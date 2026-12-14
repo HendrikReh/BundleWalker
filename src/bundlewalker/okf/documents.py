@@ -73,7 +73,11 @@ def parse_document(path: Path, root: Path) -> OkfDocument:
     frontmatter, body = _split_frontmatter(text, path)
     try:
         raw_metadata: object = yaml.safe_load(frontmatter)
-    except yaml.YAMLError as exc:
+    except RecursionError as exc:
+        raise InvalidDocumentError("frontmatter is nested too deeply", path) from exc
+    except (yaml.YAMLError, ValueError, OverflowError) as exc:
+        # PyYAML reports a value that it cannot build, such as the date 2026-02-30 or an
+        # integer with more digits than Python converts, with an error that is not its own.
         raise InvalidDocumentError("invalid frontmatter", path) from exc
     if not isinstance(raw_metadata, dict):
         raise InvalidDocumentError("frontmatter must be a mapping", path)

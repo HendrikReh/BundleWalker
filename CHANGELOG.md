@@ -45,6 +45,10 @@ All notable BundleWalker releases are recorded here.
   response count it in a new `invalid_documents` field, and the cockpit links to Lint. `ask`,
   `ingest`, and the other model-backed commands now stop before the model call and say
   `a wiki file is not a valid OKF document; run lint to find it`.
+- Fixed a wiki file whose front matter holds an impossible date such as `2026-02-30`, an
+  integer too long for Python to convert, or values nested hundreds of levels deep making
+  every command fail with an unexpected error, lint included. Such a file is now an invalid
+  document like any other, and lint names it.
 - MCP resource errors now carry the bounded public message after the error code.
 - Reading the wiki is about five times faster: a document's Markdown is parsed for links
   only by the commands that need the links (lint and the agent's read tool), no longer on

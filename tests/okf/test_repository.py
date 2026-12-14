@@ -157,6 +157,10 @@ def test_scan_readable_skips_and_names_each_invalid_document(wiki_root: Path) ->
         encoding="utf-8",
     )
     (wiki_root / "binary.md").write_bytes(b"---\ntype: Topic\n---\n\xff")
+    (wiki_root / "topics" / "impossible-date.md").write_text(
+        "---\ntype: Topic\ncreated: 2026-02-30\n---\n",
+        encoding="utf-8",
+    )
     repository = OkfRepository(wiki_root)
 
     readable = repository.scan_readable()
@@ -168,11 +172,13 @@ def test_scan_readable_skips_and_names_each_invalid_document(wiki_root: Path) ->
     ]
     assert readable.skipped == (
         SkippedDocument("binary.md", "document is not UTF-8"),
+        SkippedDocument("topics/impossible-date.md", "invalid frontmatter"),
         SkippedDocument("topics/nested/bad-yaml.md", "invalid frontmatter"),
         SkippedDocument("topics/no-front-matter.md", "missing frontmatter"),
     )
     assert [skipped.concept_id for skipped in readable.skipped] == [
         "binary",
+        "topics/impossible-date",
         "topics/nested/bad-yaml",
         "topics/no-front-matter",
     ]

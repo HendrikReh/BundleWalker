@@ -216,6 +216,22 @@ def test_parse_document_rejects_malformed_utf8(tmp_path: Path) -> None:
         (b"---\ntype: ''\n---\n", "invalid frontmatter"),
         (b"---\ntype: [\n---\n", "invalid frontmatter"),
         (b"---\ntype: Topic\n---\n\xff", "document is not UTF-8"),
+        (b"---\ntype: Topic\ncreated: 2026-02-30\n---\n", "invalid frontmatter"),
+        (b"---\ntype: Topic\ntimestamp: 2026-13-45 10:00:00\n---\n", "invalid frontmatter"),
+        (
+            b"---\ntype: Topic\nextra: " + b"[" * 5_000 + b"]" * 5_000 + b"\n---\n",
+            "frontmatter is nested too deeply",
+        ),
+    ],
+    ids=[
+        "no front matter",
+        "front matter is a list",
+        "empty type",
+        "unclosed list",
+        "not UTF-8",
+        "impossible date",
+        "impossible timestamp",
+        "nested too deeply",
     ],
 )
 def test_an_invalid_document_names_its_problem_and_its_file(

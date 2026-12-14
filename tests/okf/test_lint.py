@@ -60,7 +60,13 @@ def test_valid_bundle_has_no_findings(tmp_path: Path) -> None:
     [
         ("# Missing frontmatter\n", "missing frontmatter"),
         ("---\ntype: ''\n---\n", "invalid frontmatter"),
+        ("---\ntype: Topic\ncreated: 2026-02-30\n---\n", "invalid frontmatter"),
+        (
+            "---\ntype: Topic\nextra: " + "[" * 5_000 + "]" * 5_000 + "\n---\n",
+            "frontmatter is nested too deeply",
+        ),
     ],
+    ids=["no front matter", "empty type", "impossible date", "nested too deeply"],
 )
 def test_parse_failures_are_aggregated_as_okf_errors(
     tmp_path: Path,
