@@ -12,9 +12,11 @@ from pydantic_ai.models import KnownModelName, Model
 
 from bundlewalker.agents.common import (
     AgentDependencies,
+    build_agent,
     frame_untrusted_data,
     metadata_for_agent,
     read_tools,
+    run_agent,
 )
 from bundlewalker.domain import (
     MAX_ANSWER_BODY_CHARACTERS,
@@ -43,13 +45,16 @@ def create_query_agent(
     instructions = _read_prompt("query.md")
     if refresh:
         instructions += "\n\n" + _read_prompt("query-refresh.md")
-    return Agent(
+    return build_agent(
         model,
-        deps_type=AgentDependencies,
-        output_type=CitedAnswer,
-        tools=read_tools,
-        retries=2,
-        instructions=instructions,
+        lambda: Agent(
+            model,
+            deps_type=AgentDependencies,
+            output_type=CitedAnswer,
+            tools=read_tools,
+            retries=2,
+            instructions=instructions,
+        ),
     )
 
 
@@ -88,6 +93,25 @@ async def _run_query_agent(
         raise UsageError("question must not be empty")
 
     previous_reads = frozenset(dependencies.read_ids)
+    failure = "query agent could not produce an answer"
+    agent = create_query_agent(model, refresh=refresh_target is not None)
+    prompt = _framed_prompt(dependencies, question, refresh_target)
+    if prompt is None:
+        raise AgentRunError(failure)
+    answer = await run_agent(agent, prompt, dependencies, model=model, failure=failure)
+    run_reads = frozenset(dependencies.read_ids).difference(previous_reads)
+    if refresh_target is not None:
+        _validate_no_refresh_self_citation(answer, refresh_target.concept_id)
+    validate_cited_answer(answer, dependencies.repository, run_reads)
+    return answer, frozenset(run_reads)
+
+
+def _framed_prompt(
+    dependencies: AgentDependencies,
+    question: str,
+    refresh_target: OkfDocument | None,
+) -> str | None:
+    """Frame the run's context, or return ``None`` when it cannot be serialized."""
     try:
         payload: dict[str, Any] = {
             "workspace_conventions": {
@@ -112,19 +136,9 @@ async def _run_query_agent(
                     "content": refresh_target.body,
                 },
             }
-        result = await create_query_agent(model, refresh=refresh_target is not None).run(
-            frame_untrusted_data(payload),
-            deps=dependencies,
-        )
+        return frame_untrusted_data(payload)
     except Exception:
-        pass
-    else:
-        run_reads = frozenset(dependencies.read_ids).difference(previous_reads)
-        if refresh_target is not None:
-            _validate_no_refresh_self_citation(result.output, refresh_target.concept_id)
-        validate_cited_answer(result.output, dependencies.repository, run_reads)
-        return result.output, frozenset(run_reads)
-    raise AgentRunError("query agent could not produce an answer") from None
+        return None
 
 
 def _read_prompt(name: str) -> str:

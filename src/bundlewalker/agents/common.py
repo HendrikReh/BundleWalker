@@ -5,17 +5,27 @@ from __future__ import annotations
 
 import json
 import math
+import re
 from base64 import urlsafe_b64encode
-from collections.abc import Mapping
+from collections.abc import Callable, Mapping
 from dataclasses import dataclass, field
 from pathlib import PurePosixPath
 from typing import Any, Literal, TypedDict, cast
 
-from pydantic_ai import RunContext
+from pydantic_ai import Agent, RunContext
+from pydantic_ai.exceptions import UserError
 from pydantic_core import to_jsonable_python
 
 from bundlewalker.domain import OkfMetadata
-from bundlewalker.errors import ConfigurationError, OkfError, UsageError
+from bundlewalker.errors import (
+    AgentConfigurationError,
+    AgentRunError,
+    BundleWalkerError,
+    ConfigurationError,
+    ModelSetupProblem,
+    OkfError,
+    UsageError,
+)
 from bundlewalker.okf.repository import ConceptSummary, OkfRepository
 from bundlewalker.retrieval import LexicalRetriever
 
@@ -23,6 +33,9 @@ _MODEL_ENVIRONMENT_VARIABLE = "BUNDLEWALKER_MODEL"
 _MAX_LIST_ENTRIES = 50
 _MAX_SEARCH_RESULTS = 10
 _MAX_BODY_CHARACTERS = 64_000
+_MISSING_VARIABLE = re.compile(r"Set the `([A-Z][A-Z0-9_]{0,63})` environment variable")
+_MAX_SETUP_HINT_CHARACTERS = 240
+_MAX_MODEL_LABEL_CHARACTERS = 80
 
 
 class DirectoryEntry(TypedDict):
@@ -75,6 +88,96 @@ def resolve_model(explicit_model: str | None, environment: Mapping[str, str]) ->
     raise ConfigurationError(
         "an agent model is required; pass --model MODEL or set BUNDLEWALKER_MODEL"
     )
+
+
+def build_agent[AgentT](model: object, factory: Callable[[], AgentT]) -> AgentT:
+    """Build an agent and report a model that cannot be set up as a configuration problem.
+
+    Setting a model up reads local configuration and sends nothing, so the agent library's
+    own hint is kept for local display: it names the missing variable or package. A failure
+    the library does not explain is reported by its type alone.
+    """
+    try:
+        return factory()
+    except UserError as exc:
+        error = _setup_error(model, exc.message)
+    except ImportError as exc:
+        error = AgentConfigurationError(
+            _cannot_use(model, _one_line(exc.msg or "") or "a provider package is missing"),
+            problem=ModelSetupProblem.MISSING_PACKAGE,
+        )
+    except Exception as exc:
+        if isinstance(exc, ValueError) and str(exc).startswith("Unknown provider"):
+            error = AgentConfigurationError(
+                _cannot_use(model, "the provider is not known"),
+                problem=ModelSetupProblem.UNKNOWN_MODEL,
+            )
+        else:
+            error = AgentConfigurationError(
+                _cannot_use(model, f"set-up failed with {type(exc).__name__}")
+            )
+    raise error
+
+
+async def run_agent[OutputT](
+    agent: Agent[AgentDependencies, OutputT],
+    prompt: str,
+    dependencies: AgentDependencies,
+    *,
+    model: object,
+    failure: str,
+) -> OutputT:
+    """Run an agent once and return its output.
+
+    A provider error can quote the prompt, which holds the user's documents, so neither its
+    text nor its traceback may leave this function: the replacement is raised after the
+    handler has ended, without cause or context.
+    """
+    error: BundleWalkerError
+    try:
+        result = await agent.run(prompt, deps=dependencies)
+    except UserError:
+        error = AgentConfigurationError(_cannot_use(model, "the agent library refused the run"))
+    except Exception:
+        error = AgentRunError(failure)
+    else:
+        return result.output
+    raise error
+
+
+def _setup_error(model: object, hint: str) -> AgentConfigurationError:
+    variable = _MISSING_VARIABLE.search(hint)
+    if variable is not None:
+        name = variable.group(1)
+        return AgentConfigurationError(
+            _cannot_use(model, f"the {name} environment variable is not set"),
+            problem=ModelSetupProblem.MISSING_VARIABLE,
+            variable=name,
+        )
+    if hint.startswith("Unknown model"):
+        return AgentConfigurationError(
+            _cannot_use(model, "the model name is not known"),
+            problem=ModelSetupProblem.UNKNOWN_MODEL,
+        )
+    return AgentConfigurationError(
+        _cannot_use(model, _one_line(hint) or "the agent library gave no reason")
+    )
+
+
+def _cannot_use(model: object, problem: str) -> str:
+    label = (
+        repr(model[:_MAX_MODEL_LABEL_CHARACTERS])
+        if isinstance(model, str)
+        else type(model).__name__
+    )
+    return f"agent model {label} cannot be used: {problem}"
+
+
+def _one_line(text: str) -> str:
+    line = " ".join(text.split())
+    if len(line) <= _MAX_SETUP_HINT_CHARACTERS:
+        return line
+    return line[: _MAX_SETUP_HINT_CHARACTERS - 1] + "…"
 
 
 def list_concepts(

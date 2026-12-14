@@ -917,7 +917,7 @@ may complete or roll back an already-reviewed interrupted transaction.
 | --- | --- |
 | `0` | Success; duplicate-ingest or already-current refresh no-op; declined or interrupted review; or lint with only warnings and semantic advisories |
 | `1` | Model/provider failure, invalid model output, source or OKF validation error, deterministic lint error, archive/backup/restore failure, migration-execution or verification failure, transaction failure, or unrecoverable workspace state |
-| `2` | Command usage or configuration error, including a missing model, incompatible workspace/target, invalid restore target, or unavailable migration path |
+| `2` | Command usage or configuration error, including a missing model, a model that cannot be set up (unknown name, missing provider variable or package), incompatible workspace/target, invalid restore target, or unavailable migration path |
 
 Tracebacks are hidden by default. Errors report a concise primary cause without printing source
 content or provider credentials.
@@ -990,6 +990,18 @@ Change into the workspace root or a descendant and confirm that an ancestor cont
 Pass `--model '<pydantic-ai-model-string>'` or set `BUNDLEWALKER_MODEL`; the explicit option wins.
 Check provider credentials without printing them. See
 [Model and provider setup](#model-and-provider-setup).
+
+### The model cannot be used
+
+BundleWalker sets the model up before it sends anything. A model that cannot be set up is a
+configuration error: the command exits with code `2`, changes nothing, and says what is missing.
+
+| Message | What to do |
+| --- | --- |
+| `the agent model needs the NAME environment variable` | Export the named provider variable in the shell, MCP host, or terminal that starts BundleWalker. |
+| `the agent model name is not known; check --model or BUNDLEWALKER_MODEL` | Use a `provider:model` string that your installed PydanticAI version supports. |
+| `the provider package for the agent model is not installed` | Install that provider's Python package into the environment that runs BundleWalker. |
+| `the agent model cannot be used; check the model name and the provider credentials` | Check both. `bundlewalker doctor` reports the local model configuration. |
 
 ### The web command is unavailable
 

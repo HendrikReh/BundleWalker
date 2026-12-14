@@ -3,6 +3,7 @@
 
 from __future__ import annotations
 
+from enum import StrEnum
 from typing import TYPE_CHECKING, ClassVar
 
 if TYPE_CHECKING:
@@ -19,6 +20,34 @@ class UsageError(BundleWalkerError):
 
 class ConfigurationError(UsageError):
     pass
+
+
+class ModelSetupProblem(StrEnum):
+    """Why the selected model cannot be set up, before any request is sent."""
+
+    MISSING_VARIABLE = "missing_variable"
+    UNKNOWN_MODEL = "unknown_model"
+    MISSING_PACKAGE = "missing_package"
+    OTHER = "other"
+
+
+class AgentConfigurationError(ConfigurationError):
+    """The selected model cannot be used: unknown name, missing credential or package.
+
+    The message is for local display and may quote the agent library's set-up hint. Adapters
+    that answer a remote client build their own text from ``problem`` and ``variable``.
+    """
+
+    def __init__(
+        self,
+        message: str,
+        *,
+        problem: ModelSetupProblem = ModelSetupProblem.OTHER,
+        variable: str | None = None,
+    ) -> None:
+        self.problem = problem
+        self.variable = variable
+        super().__init__(message)
 
 
 class WorkspaceCompatibilityError(ConfigurationError):

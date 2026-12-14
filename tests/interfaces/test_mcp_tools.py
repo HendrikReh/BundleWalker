@@ -1228,6 +1228,76 @@ async def test_unknown_tool_returns_a_bounded_execution_error(
     assert "/tmp/private" not in result.content[0].text
 
 
+@pytest.mark.parametrize(
+    ("tool", "arguments"),
+    [
+        pytest.param("ask", {"question": "What do agents use?"}, id="ask"),
+        pytest.param("lint", {"semantic": True}, id="lint"),
+        pytest.param(
+            "prepare_ingestion",
+            {"source_name": "notes.txt", "content": "Agents can use tools.\n"},
+            id="prepare-ingestion",
+        ),
+        pytest.param(
+            "prepare_synthesis",
+            {"question": "What do agents use?"},
+            id="prepare-synthesis",
+        ),
+        pytest.param(
+            "prepare_refresh",
+            {
+                "instruction": "Refresh this answer",
+                "concept_id": "syntheses/current-agent-framework",
+            },
+            id="prepare-refresh",
+        ),
+    ],
+)
+@pytest.mark.parametrize(
+    ("model", "message"),
+    [
+        pytest.param(
+            "openai:gpt-4o",
+            "the agent model needs the OPENAI_API_KEY environment variable",
+            id="missing-key",
+        ),
+        pytest.param(
+            "nonsense:model",
+            "the agent model name is not known; check --model or BUNDLEWALKER_MODEL",
+            id="unknown-provider",
+        ),
+    ],
+)
+async def test_a_model_that_cannot_be_set_up_is_a_bounded_configuration_error(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    tool: str,
+    arguments: dict[str, object],
+    model: str,
+    message: str,
+) -> None:
+    for name in ("OPENAI_API_KEY", "OPENAI_BASE_URL"):
+        monkeypatch.delenv(name, raising=False)
+    workspace = _workspace(tmp_path)
+    _write_refresh_target(workspace)
+    application = WorkspaceApplication(workspace, ApplicationDependencies(environment={}))
+    server = create_mcp_server(application)
+
+    async with create_connected_server_and_client_session(server) as session:
+        result = await session.call_tool(tool, {**arguments, "model": model})
+
+    assert result.isError is True
+    assert result.structuredContent is not None
+    assert result.structuredContent["error"] == {
+        "code": "configuration_error",
+        "message": message,
+        "retryable": False,
+        "review_id": None,
+    }
+    assert result.content == [types.TextContent(type="text", text=message)]
+    assert await application.get_pending_review() is None
+
+
 async def test_application_error_is_returned_as_a_tool_execution_error(
     application: WorkspaceApplication,
     monkeypatch: pytest.MonkeyPatch,

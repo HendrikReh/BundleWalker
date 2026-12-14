@@ -42,6 +42,7 @@ from bundlewalker.backups import (
 )
 from bundlewalker.compatibility import CompatibilityStatus
 from bundlewalker.errors import (
+    AgentConfigurationError,
     AgentRunError,
     BackupError,
     BackupVerificationError,
@@ -50,6 +51,7 @@ from bundlewalker.errors import (
     ConfigurationError,
     MigrationExecutionError,
     MigrationUnavailableError,
+    ModelSetupProblem,
     OkfError,
     RestoreTargetError,
     ReviewMismatchError,
@@ -549,6 +551,76 @@ def test_translate_error_redacts_embedded_paths_credentials_and_provider_payload
     assert all(
         unsafe not in mapped.safe_message
         for unsafe in ("/tmp", "C:\\Users", "private", "token", "api_key", "Bearer", "choices")
+    )
+
+
+@pytest.mark.parametrize(
+    ("problem", "variable", "expected"),
+    [
+        (
+            ModelSetupProblem.MISSING_VARIABLE,
+            "OPENAI_API_KEY",
+            "the agent model needs the OPENAI_API_KEY environment variable",
+        ),
+        (
+            ModelSetupProblem.UNKNOWN_MODEL,
+            None,
+            "the agent model name is not known; check --model or BUNDLEWALKER_MODEL",
+        ),
+        (
+            ModelSetupProblem.MISSING_PACKAGE,
+            None,
+            "the provider package for the agent model is not installed",
+        ),
+        (
+            ModelSetupProblem.OTHER,
+            None,
+            "the agent model cannot be used; check the model name and the provider credentials",
+        ),
+    ],
+)
+def test_a_model_that_cannot_be_set_up_translates_by_the_kind_of_problem(
+    problem: ModelSetupProblem,
+    variable: str | None,
+    expected: str,
+) -> None:
+    error = AgentConfigurationError(
+        "agent model 'private-model' cannot be used: hint with token=private-token",
+        problem=problem,
+        variable=variable,
+    )
+
+    mapped = translate_error(error)
+
+    assert mapped.code is ApplicationErrorCode.CONFIGURATION_ERROR
+    assert mapped.safe_message == expected
+    assert mapped.retryable is False
+    assert "private" not in mapped.safe_message
+
+
+@pytest.mark.parametrize(
+    "variable",
+    [
+        None,
+        "",
+        "lower_case",
+        "KEY; echo private-token",
+        "KEY\nprivate-token",
+        "K" * 65,
+        "1KEY",
+    ],
+)
+def test_only_a_plain_environment_variable_name_is_ever_relayed(variable: str | None) -> None:
+    mapped = translate_error(
+        AgentConfigurationError(
+            "hint",
+            problem=ModelSetupProblem.MISSING_VARIABLE,
+            variable=variable,
+        )
+    )
+
+    assert mapped.safe_message == (
+        "the agent model cannot be used; check the model name and the provider credentials"
     )
 
 

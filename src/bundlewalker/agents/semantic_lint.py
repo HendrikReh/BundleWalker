@@ -11,7 +11,13 @@ from pydantic_ai import Agent
 from pydantic_ai.models import KnownModelName, Model
 from pydantic_ai.output import OutputSpec
 
-from bundlewalker.agents.common import AgentDependencies, frame_untrusted_data, read_tools
+from bundlewalker.agents.common import (
+    AgentDependencies,
+    build_agent,
+    frame_untrusted_data,
+    read_tools,
+    run_agent,
+)
 from bundlewalker.domain import MAX_SEMANTIC_FINDINGS, FindingOrigin, LintFinding
 from bundlewalker.errors import AgentRunError
 
@@ -42,13 +48,16 @@ def create_semantic_lint_agent(
         .read_text(encoding="utf-8")
     )
     output_spec = cast(OutputSpec[SemanticFindings], SemanticFindings)
-    return Agent[AgentDependencies, SemanticFindings](
+    return build_agent(
         model,
-        deps_type=AgentDependencies,
-        output_type=output_spec,
-        tools=read_tools,
-        retries=2,
-        instructions=instructions,
+        lambda: Agent[AgentDependencies, SemanticFindings](
+            model,
+            deps_type=AgentDependencies,
+            output_type=output_spec,
+            tools=read_tools,
+            retries=2,
+            instructions=instructions,
+        ),
     )
 
 
@@ -73,18 +82,15 @@ async def run_semantic_lint_agent(
             "content": [finding.model_dump(mode="json") for finding in deterministic_findings],
         },
     }
-    try:
-        result = await create_semantic_lint_agent(model).run(
-            frame_untrusted_data(payload),
-            deps=dependencies,
-        )
-    except Exception:
-        pass
-    else:
-        run_reads = frozenset(dependencies.read_ids).difference(previous_reads)
-        findings = validate_semantic_findings(result.output, run_reads)
-        return findings, run_reads
-    raise AgentRunError("semantic lint agent could not produce findings") from None
+    output = await run_agent(
+        create_semantic_lint_agent(model),
+        frame_untrusted_data(payload),
+        dependencies,
+        model=model,
+        failure="semantic lint agent could not produce findings",
+    )
+    run_reads = frozenset(dependencies.read_ids).difference(previous_reads)
+    return validate_semantic_findings(output, run_reads), run_reads
 
 
 def validate_semantic_findings(

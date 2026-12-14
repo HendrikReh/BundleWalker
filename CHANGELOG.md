@@ -23,6 +23,11 @@ All notable BundleWalker releases are recorded here.
 - Fixed web lint failing for a concept whose file name contains a backslash or a control
   character, and a response the server cannot represent being reported as an invalid request.
   It is now a server fault with a diagnostic ID.
+- Fixed `ingest` ending in a traceback, the web API answering 500, and MCP answering
+  "BundleWalker operation failed" when the selected model cannot be set up. `ask` and
+  `lint --semantic` reported the same situation as a failed model call. A missing provider
+  variable, an unknown model name, or a missing provider package is now a configuration error
+  (exit code `2`, HTTP 400) that names the missing variable.
 
 ## [v0.5.0] - 2026-07-30
 

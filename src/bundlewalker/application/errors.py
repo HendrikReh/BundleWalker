@@ -8,6 +8,7 @@ from dataclasses import dataclass
 from enum import StrEnum
 
 from bundlewalker.errors import (
+    AgentConfigurationError,
     AgentRunError,
     BackupError,
     BackupVerificationError,
@@ -16,6 +17,7 @@ from bundlewalker.errors import (
     ConfigurationError,
     MigrationExecutionError,
     MigrationUnavailableError,
+    ModelSetupProblem,
     OkfError,
     RestoreTargetError,
     ReviewMismatchError,
@@ -50,6 +52,16 @@ _SAFE_AGENT_MESSAGES = frozenset(
     {
         "query answer citations cannot include raw line spans",
     }
+)
+_ENVIRONMENT_VARIABLE = re.compile(r"^[A-Z][A-Z0-9_]{0,63}$")
+_MODEL_SETUP_MESSAGES = {
+    ModelSetupProblem.UNKNOWN_MODEL: (
+        "the agent model name is not known; check --model or BUNDLEWALKER_MODEL"
+    ),
+    ModelSetupProblem.MISSING_PACKAGE: "the provider package for the agent model is not installed",
+}
+_MODEL_SETUP_FALLBACK = (
+    "the agent model cannot be used; check the model name and the provider credentials"
 )
 
 
@@ -153,6 +165,11 @@ def translate_error(error: BundleWalkerError) -> ApplicationError:
             ApplicationErrorCode.WORKSPACE_INCOMPATIBLE,
             "workspace format is not supported for this operation",
         )
+    if isinstance(error, AgentConfigurationError):
+        return ApplicationError(
+            ApplicationErrorCode.CONFIGURATION_ERROR,
+            _safe_model_setup_message(error),
+        )
     if isinstance(error, ConfigurationError):
         return ApplicationError(
             ApplicationErrorCode.CONFIGURATION_ERROR,
@@ -221,6 +238,18 @@ def _safe_agent_message(error: AgentRunError) -> str:
     if message in _SAFE_AGENT_MESSAGES:
         return message
     return "model-backed operation failed"
+
+
+def _safe_model_setup_message(error: AgentConfigurationError) -> str:
+    """Build the public text from the problem's kind; the core message stays local."""
+    variable = error.variable
+    if (
+        error.problem is ModelSetupProblem.MISSING_VARIABLE
+        and variable is not None
+        and _ENVIRONMENT_VARIABLE.fullmatch(variable) is not None
+    ):
+        return f"the agent model needs the {variable} environment variable"
+    return _MODEL_SETUP_MESSAGES.get(error.problem, _MODEL_SETUP_FALLBACK)
 
 
 def _exact_message_or_fallback(
