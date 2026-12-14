@@ -122,6 +122,30 @@ def test_list_concepts_is_bounded_and_includes_child_directories(
     json.dumps(result)
 
 
+def test_list_concepts_scans_the_wiki_once(
+    dependencies: AgentDependencies,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    scans = 0
+    real_scan = OkfRepository.scan
+
+    def counted_scan(self: OkfRepository) -> dict[str, OkfDocument]:
+        nonlocal scans
+        scans += 1
+        return real_scan(self)
+
+    monkeypatch.setattr(OkfRepository, "scan", counted_scan)
+
+    root = list_concepts(_context(dependencies))
+    topics = list_concepts(_context(dependencies), "topics")
+
+    assert isinstance(root, list)
+    assert isinstance(topics, list)
+    assert {"kind": "directory", "path": "topics"} in root
+    assert topics[0] == {"kind": "directory", "path": "topics/nested"}
+    assert scans == 2
+
+
 def test_list_concepts_rejects_path_traversal(
     dependencies: AgentDependencies,
 ) -> None:

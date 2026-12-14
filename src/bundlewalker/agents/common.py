@@ -9,7 +9,6 @@ import re
 from base64 import urlsafe_b64encode
 from collections.abc import Callable, Mapping
 from dataclasses import dataclass, field
-from pathlib import PurePosixPath
 from typing import Any, Literal, TypedDict, cast
 
 from pydantic_ai import Agent, RunContext
@@ -233,15 +232,14 @@ def list_concepts(
         path: A wiki-relative directory without an absolute path or ``..`` traversal.
     """
     try:
-        concepts = ctx.deps.repository.list(path)
-        directories = _child_directories(ctx.deps.repository, path)
+        listing = ctx.deps.repository.children(path)
     except OkfError as exc:
         return _tool_error(exc)
 
     entries: list[DirectoryEntry | ConceptEntry] = [
-        DirectoryEntry(kind="directory", path=directory) for directory in directories
+        DirectoryEntry(kind="directory", path=directory) for directory in listing.directories
     ]
-    entries.extend(_summary_entry(summary) for summary in concepts)
+    entries.extend(_summary_entry(summary) for summary in listing.concepts)
     return entries[:_MAX_LIST_ENTRIES]
 
 
@@ -404,20 +402,6 @@ def _canonical_json(value: Any) -> str:
         separators=(",", ":"),
         sort_keys=True,
     )
-
-
-def _child_directories(repository: OkfRepository, directory: str) -> list[str]:
-    parent = PurePosixPath("." if directory in {"", "."} else directory)
-    children: set[str] = set()
-    for document in repository.scan().values():
-        document_parent = PurePosixPath(document.concept_id).parent
-        try:
-            relative_parent = document_parent.relative_to(parent)
-        except ValueError:
-            continue
-        if relative_parent.parts:
-            children.add((parent / relative_parent.parts[0]).as_posix())
-    return sorted(children)
 
 
 def _tool_error(exc: OkfError | UsageError) -> ToolError:

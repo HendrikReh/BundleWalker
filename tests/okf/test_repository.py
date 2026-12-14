@@ -96,6 +96,56 @@ def test_list_returns_only_immediate_concepts(wiki_root: Path) -> None:
     assert summaries[0].tags == ("language",)
 
 
+def test_children_lists_directories_and_concepts_from_one_scan(
+    wiki_root: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    scans = 0
+    real_scan = OkfRepository.scan
+
+    def counted_scan(self: OkfRepository) -> dict[str, OkfDocument]:
+        nonlocal scans
+        scans += 1
+        return real_scan(self)
+
+    monkeypatch.setattr(OkfRepository, "scan", counted_scan)
+    repository = OkfRepository(wiki_root)
+
+    root = repository.children()
+    topics = repository.children("topics")
+    nested = repository.children("topics/nested")
+    missing = repository.children("entities")
+
+    assert scans == 4
+    assert (root.directories, root.concepts) == (("topics",), ())
+    assert topics.directories == ("topics/nested",)
+    assert [summary.concept_id for summary in topics.concepts] == [
+        "topics/python",
+        "topics/typed-agents",
+    ]
+    assert nested.directories == ()
+    assert [summary.concept_id for summary in nested.concepts] == ["topics/nested/tools"]
+    assert (missing.directories, missing.concepts) == ((), ())
+
+
+def test_children_names_only_the_next_directory_level(tmp_path: Path) -> None:
+    root = tmp_path / "wiki"
+    _write_concept(root, "a/b/c/deep", title="Deep", description="Three levels down.")
+    _write_concept(root, "a/b2/other", title="Other", description="A sibling branch.")
+    _write_concept(root, "ab/near", title="Near", description="A name that starts alike.")
+    repository = OkfRepository(root)
+
+    assert repository.children().directories == ("a", "ab")
+    assert repository.children("a").directories == ("a/b", "a/b2")
+    assert repository.children("a/b").directories == ("a/b/c",)
+    assert repository.children("a/b").concepts == ()
+
+
+def test_children_rejects_unsafe_directory(wiki_root: Path) -> None:
+    with pytest.raises(OkfError, match="unsafe concept directory"):
+        OkfRepository(wiki_root).children("../topics")
+
+
 def test_get_missing_concept_raises_okf_error(wiki_root: Path) -> None:
     repository = OkfRepository(wiki_root)
 

@@ -59,6 +59,14 @@ class ReadableBundle:
     skipped: tuple[SkippedDocument, ...]
 
 
+@dataclass(frozen=True, slots=True)
+class DirectoryListing:
+    """What lies directly below one directory of a bundle."""
+
+    directories: tuple[str, ...]
+    concepts: tuple[ConceptSummary, ...]
+
+
 class _Lookup(Enum):
     NEEDS_SCAN = auto()
     """Names differ only by case, so which file is the concept depends on the others."""
@@ -202,12 +210,21 @@ class OkfRepository:
         return path if path.is_file() else None
 
     def list(self, directory: str = "") -> list[ConceptSummary]:
+        return list(self.children(directory).concepts)
+
+    def children(self, directory: str = "") -> DirectoryListing:
+        """List the directories and the concepts directly below a directory, from one scan."""
         parent = _concept_directory(directory)
-        return [
-            ConceptSummary.from_document(document)
-            for document in self.scan().values()
-            if PurePosixPath(document.concept_id).parent == parent
-        ]
+        directories: set[str] = set()
+        concepts: list[ConceptSummary] = []
+        for document in self.scan().values():
+            document_parent = PurePosixPath(document.concept_id).parent
+            if document_parent == parent:
+                concepts.append(ConceptSummary.from_document(document))
+            elif document_parent.is_relative_to(parent):
+                next_level = document_parent.relative_to(parent).parts[0]
+                directories.add((parent / next_level).as_posix())
+        return DirectoryListing(tuple(sorted(directories)), tuple(concepts))
 
 
 def _concept_name(file_name: str) -> str | None:
