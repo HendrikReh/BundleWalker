@@ -4,6 +4,7 @@
 from __future__ import annotations
 
 import json
+import threading
 from datetime import UTC, datetime
 from pathlib import Path
 
@@ -70,6 +71,28 @@ def test_lint_help_does_not_require_a_workspace() -> None:
     assert result.exit_code == 0, result.output
     assert "--semantic" in output
     assert "--model" in output
+
+
+def test_a_command_works_on_the_main_thread_where_ctrl_c_reaches_it(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    _workspace(tmp_path, monkeypatch, regenerate=True)
+    lint_bundle = lint_workflow.lint_bundle
+    threads: list[threading.Thread] = []
+
+    def observed_lint(wiki_root: Path, workspace_root: Path | None = None) -> list[LintFinding]:
+        threads.append(threading.current_thread())
+        return lint_bundle(wiki_root, workspace_root)
+
+    monkeypatch.setattr(lint_workflow, "lint_bundle", observed_lint)
+
+    result = runner.invoke(app, ["lint"])
+
+    assert result.exit_code == 0, result.output
+    # A command runs one use case and exits: there is no other request to keep a loop free
+    # for, and only the main thread is told about Ctrl-C.
+    assert threads == [threading.main_thread()]
 
 
 def test_plain_lint_reports_sorted_findings_and_exits_on_deterministic_errors(

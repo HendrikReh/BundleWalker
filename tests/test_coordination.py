@@ -7,16 +7,91 @@ import errno
 import fcntl
 import os
 import stat
-from collections.abc import Callable
+import sys
+import threading
+from collections.abc import Callable, Generator
 from pathlib import Path
 from typing import Any
 
 import pytest
 
 import bundlewalker.coordination as coordination_module
-from bundlewalker.coordination import LOCK_NAME, workspace_lock
+from bundlewalker.coordination import (
+    LOCK_NAME,
+    blocking_work_on_this_thread,
+    off_event_loop,
+    prompt_thread_switches,
+    workspace_lock,
+)
 from bundlewalker.errors import TransactionError
 from bundlewalker.workspace import initialize_workspace
+
+
+async def test_blocking_work_for_a_workspace_leaves_the_event_loop(tmp_path: Path) -> None:
+    workspace = initialize_workspace(tmp_path / "knowledge")
+
+    worker = await off_event_loop(workspace, threading.get_ident)
+
+    assert worker != threading.get_ident()
+
+
+async def test_blocking_work_reports_its_failure_to_the_caller(tmp_path: Path) -> None:
+    workspace = initialize_workspace(tmp_path / "knowledge")
+
+    def fail() -> None:
+        raise TransactionError("injected failure")
+
+    with pytest.raises(TransactionError, match="injected failure"):
+        await off_event_loop(workspace, fail)
+
+    # A failed piece of work must not keep the next one waiting.
+    assert await off_event_loop(workspace, lambda: "next") == "next"
+
+
+async def test_a_program_that_does_one_thing_keeps_its_work_on_its_own_thread(
+    tmp_path: Path,
+) -> None:
+    workspace = initialize_workspace(tmp_path / "knowledge")
+
+    with blocking_work_on_this_thread():
+        inside = await off_event_loop(workspace, threading.get_ident)
+    after = await off_event_loop(workspace, threading.get_ident)
+
+    assert inside == threading.get_ident()
+    assert after != threading.get_ident()
+
+
+@pytest.fixture
+def restored_switch_interval() -> Generator[None]:
+    before = sys.getswitchinterval()
+    try:
+        yield
+    finally:
+        sys.setswitchinterval(before)
+
+
+@pytest.mark.usefixtures("restored_switch_interval")
+def test_a_server_has_python_switch_threads_sooner_and_puts_the_setting_back() -> None:
+    sys.setswitchinterval(0.0037)
+    longer = sys.getswitchinterval()
+
+    with prompt_thread_switches():
+        inside = sys.getswitchinterval()
+
+    assert inside == pytest.approx(0.001)
+    assert sys.getswitchinterval() == longer
+
+
+@pytest.mark.usefixtures("restored_switch_interval")
+def test_a_switch_interval_that_is_already_shorter_is_left_alone() -> None:
+    sys.setswitchinterval(0.0002)
+    shorter = sys.getswitchinterval()
+
+    with prompt_thread_switches():
+        inside = sys.getswitchinterval()
+
+    assert inside == shorter
+    assert sys.getswitchinterval() == shorter
 
 
 def test_workspace_lock_creates_one_regular_private_lock(tmp_path: Path) -> None:

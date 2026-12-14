@@ -19,6 +19,7 @@ import uvicorn
 from starlette.applications import Starlette
 
 from bundlewalker.application import ApplicationError, WorkspaceApplication, translate_error
+from bundlewalker.coordination import prompt_thread_switches
 from bundlewalker.errors import BundleWalkerError
 from bundlewalker.interfaces.web.app import create_web_app
 from bundlewalker.interfaces.web.assets import validate_web_assets
@@ -103,7 +104,8 @@ def main(argv: Sequence[str] | None = None) -> None:
     if debug_requested(os.environ):
         enable_debug_log()
     try:
-        asyncio.run(serve_web(arguments.workspace))
+        with prompt_thread_switches():
+            asyncio.run(serve_web(arguments.workspace))
     except BundleWalkerError as error:
         print(f"Error: {translate_error(error).safe_message}", file=sys.stderr)
         raise SystemExit(error.exit_code) from None

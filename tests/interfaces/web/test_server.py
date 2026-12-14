@@ -3,6 +3,7 @@
 
 """Loopback server lifecycle tests."""
 
+import sys
 from collections.abc import Callable
 from io import StringIO
 from pathlib import Path
@@ -203,6 +204,25 @@ async def test_invalid_assets_fail_before_binding_or_opening_or_serving(
         )
 
     assert events == ["validate"]
+
+
+def test_main_serves_with_prompt_thread_switches_and_puts_the_setting_back(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    before = sys.getswitchinterval()
+    while_serving: list[float] = []
+
+    async def serve(_workspace_path: Path | None = None) -> None:
+        while_serving.append(sys.getswitchinterval())
+
+    monkeypatch.setattr(server_module, "serve_web", serve)
+
+    main(["--workspace", str(tmp_path)])
+
+    # The thread that answers requests must not wait long for a thread that is busy with a wiki.
+    assert while_serving == [pytest.approx(min(before, 0.001))]
+    assert sys.getswitchinterval() == pytest.approx(before)
 
 
 def test_main_prints_only_bounded_workspace_error(

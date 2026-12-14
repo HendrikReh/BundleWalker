@@ -71,6 +71,12 @@ All notable BundleWalker releases are recorded here.
 - Preparing a review reads the live wiki once to validate the proposal and to render all
   of its drafts. It was read again for every draft, so a proposal with eight drafts read
   the whole wiki nine times.
+- The MCP server and the web cockpit keep answering while they read or write a large wiki.
+  All of that work ran on the one thread that answers requests, so a lint, a review
+  preparation, or an apply stopped every other request, ping, and cancellation until it was
+  done: 1.5 to 3 seconds for a lint of 1,000 documents. It now runs on a worker thread, one
+  piece at a time for a workspace, and a ping sent during that lint is answered within
+  about 60 ms. The command line works as before.
 
 ## [v0.5.0] - 2026-07-30
 

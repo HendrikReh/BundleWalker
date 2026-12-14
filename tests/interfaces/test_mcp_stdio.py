@@ -18,7 +18,9 @@ from mcp import ClientSession, types
 from mcp.client.stdio import StdioServerParameters, stdio_client
 from pydantic import AnyUrl
 
+from bundlewalker.application import WorkspaceApplication
 from bundlewalker.domain import Citation, CitedAnswer, OkfMetadata
+from bundlewalker.interfaces import mcp as mcp_module
 from bundlewalker.okf.derived import regenerate_indexes
 from bundlewalker.okf.documents import render_document
 from bundlewalker.transactions import discard_pending_review, get_pending_review
@@ -252,6 +254,26 @@ def test_module_help_and_argparse_errors_use_standard_streams() -> None:
     assert invalid.stdout == ""
     assert "usage: bundlewalker-mcp" in invalid.stderr
     assert "unrecognized arguments: --unknown" in invalid.stderr
+
+
+def test_main_serves_with_prompt_thread_switches_and_puts_the_setting_back(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    workspace = _workspace(tmp_path)
+    before = sys.getswitchinterval()
+    while_serving: list[float] = []
+
+    async def serve(_application: WorkspaceApplication) -> None:
+        while_serving.append(sys.getswitchinterval())
+
+    monkeypatch.setattr(mcp_module, "serve_stdio", serve)
+
+    mcp_module.main(["--workspace", str(workspace.root)])
+
+    # The thread that answers requests must not wait long for a thread that is busy with a wiki.
+    assert while_serving == [pytest.approx(min(before, 0.001))]
+    assert sys.getswitchinterval() == pytest.approx(before)
 
 
 def test_startup_workspace_failure_is_bounded_and_uses_domain_exit_code(

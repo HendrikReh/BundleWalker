@@ -29,6 +29,7 @@ from bundlewalker.application import (
     WorkspaceApplication,
     translate_error,
 )
+from bundlewalker.coordination import prompt_thread_switches
 from bundlewalker.domain import MAX_CONCEPT_ID_CHARACTERS
 from bundlewalker.errors import BundleWalkerError
 from bundlewalker.interfaces.mcp_tools import register_mcp_tools
@@ -186,7 +187,8 @@ def main(argv: Sequence[str] | None = None) -> None:
     except BundleWalkerError as error:
         print(f"Error: {translate_error(error).safe_message}", file=sys.stderr)
         raise SystemExit(error.exit_code) from None
-    asyncio.run(serve_stdio(WorkspaceApplication(workspace)))
+    with prompt_thread_switches():
+        asyncio.run(serve_stdio(WorkspaceApplication(workspace)))
 
 
 async def _forward_validated_messages(

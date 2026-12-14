@@ -22,6 +22,7 @@ from bundlewalker.agents.query import (
     validate_cited_answer,
 )
 from bundlewalker.changes import ChangeValidationContext, render_draft, validate_change_set
+from bundlewalker.coordination import off_event_loop
 from bundlewalker.domain import (
     ChangeOperation,
     ChangeSet,
@@ -87,6 +88,15 @@ class SynthesisAlreadyCurrent:
     concept_id: str
 
 
+@dataclass(frozen=True, slots=True)
+class _ModelRun:
+    """What a model needs to answer from the wiki."""
+
+    repository: OkfRepository
+    model: AgentModel
+    dependencies: AgentDependencies
+
+
 async def answer_question(
     workspace: Workspace,
     question: str,
@@ -95,24 +105,40 @@ async def answer_question(
     environment: Mapping[str, str] | None = None,
     runner: QueryRunner | None = None,
 ) -> AnsweredQuestion:
-    """Recover interrupted persistence, then run and validate one cited query."""
-    recover_transactions(workspace)
-    if not question.strip():
-        raise UsageError("question must not be empty")
+    """Recover interrupted persistence, then run and validate one cited query.
 
-    validate_repository_path(workspace)
-    repository = OkfRepository(workspace.wiki_dir)
-    # An answer cites the wiki, so every document must be valid before a model is asked.
-    repository.scan()
-    dependencies = _query_dependencies(workspace, repository)
-    model = resolve_model(explicit_model, environment if environment is not None else os.environ)
+    Only the model call runs on the event loop. What reads the workspace before and after it
+    runs on a worker thread.
+    """
+
+    def model_run() -> _ModelRun:
+        recover_transactions(workspace)
+        if not question.strip():
+            raise UsageError("question must not be empty")
+
+        validate_repository_path(workspace)
+        repository = OkfRepository(workspace.wiki_dir)
+        # An answer cites the wiki, so every document must be valid before a model is asked.
+        repository.scan()
+        dependencies = _query_dependencies(workspace, repository)
+        model = resolve_model(
+            explicit_model,
+            environment if environment is not None else os.environ,
+        )
+        return _ModelRun(repository=repository, model=model, dependencies=dependencies)
+
+    prepared = await off_event_loop(workspace, model_run)
     selected_runner = runner if runner is not None else run_query_agent
-    answer, reported_reads = await selected_runner(model, dependencies, question)
-    actual_reads = frozenset(dependencies.read_ids)
-    if reported_reads != actual_reads:
-        raise AgentRunError("query runner read history does not match the actual read ledger")
-    validate_cited_answer(answer, repository, actual_reads)
-    return AnsweredQuestion(answer=answer, read_ids=actual_reads)
+    answer, reported_reads = await selected_runner(prepared.model, prepared.dependencies, question)
+
+    def answered() -> AnsweredQuestion:
+        actual_reads = frozenset(prepared.dependencies.read_ids)
+        if reported_reads != actual_reads:
+            raise AgentRunError("query runner read history does not match the actual read ledger")
+        validate_cited_answer(answer, prepared.repository, actual_reads)
+        return AnsweredQuestion(answer=answer, read_ids=actual_reads)
+
+    return await off_event_loop(workspace, answered)
 
 
 async def answer_synthesis_refresh(
@@ -124,29 +150,50 @@ async def answer_synthesis_refresh(
     environment: Mapping[str, str] | None = None,
     runner: RefreshQueryRunner | None = None,
 ) -> AnsweredSynthesisRefresh:
-    """Recover, validate one refresh target, then run one cited revision query."""
-    recover_transactions(workspace)
-    if not question.strip():
-        raise UsageError("question must not be empty")
+    """Recover, validate one refresh target, then run one cited revision query.
 
-    validate_repository_path(workspace)
-    repository = OkfRepository(workspace.wiki_dir)
-    target = _load_refresh_target(repository, concept_id)
-    ensure_no_pending_review(workspace)
-    dependencies = _query_dependencies(workspace, repository)
-    model = resolve_model(explicit_model, environment if environment is not None else os.environ)
+    Only the model call runs on the event loop. What reads the workspace before and after it
+    runs on a worker thread.
+    """
+
+    def model_run() -> tuple[_ModelRun, OkfDocument]:
+        recover_transactions(workspace)
+        if not question.strip():
+            raise UsageError("question must not be empty")
+
+        validate_repository_path(workspace)
+        repository = OkfRepository(workspace.wiki_dir)
+        target = _load_refresh_target(repository, concept_id)
+        ensure_no_pending_review(workspace)
+        dependencies = _query_dependencies(workspace, repository)
+        model = resolve_model(
+            explicit_model,
+            environment if environment is not None else os.environ,
+        )
+        return _ModelRun(repository=repository, model=model, dependencies=dependencies), target
+
+    prepared, target = await off_event_loop(workspace, model_run)
     selected_runner = runner if runner is not None else run_refresh_query_agent
-    answer, reported_reads = await selected_runner(model, dependencies, question, target)
-    actual_reads = frozenset(dependencies.read_ids)
-    if reported_reads != actual_reads:
-        raise AgentRunError("query runner read history does not match the actual read ledger")
-    _validate_no_refresh_self_citation(answer, target.concept_id)
-    validate_cited_answer(answer, repository, actual_reads)
-    return AnsweredSynthesisRefresh(
-        answer=answer,
-        read_ids=actual_reads,
-        target=target,
+    answer, reported_reads = await selected_runner(
+        prepared.model,
+        prepared.dependencies,
+        question,
+        target,
     )
+
+    def answered() -> AnsweredSynthesisRefresh:
+        actual_reads = frozenset(prepared.dependencies.read_ids)
+        if reported_reads != actual_reads:
+            raise AgentRunError("query runner read history does not match the actual read ledger")
+        _validate_no_refresh_self_citation(answer, target.concept_id)
+        validate_cited_answer(answer, prepared.repository, actual_reads)
+        return AnsweredSynthesisRefresh(
+            answer=answer,
+            read_ids=actual_reads,
+            target=target,
+        )
+
+    return await off_event_loop(workspace, answered)
 
 
 def prepare_synthesis(

@@ -3,16 +3,103 @@
 
 from __future__ import annotations
 
+import asyncio
 import fcntl
 import os
 import stat
-from collections.abc import Generator
+import sys
+import threading
+from collections.abc import Callable, Generator
 from contextlib import contextmanager, suppress
+from contextvars import ContextVar
+from weakref import WeakValueDictionary
 
 from bundlewalker.errors import TransactionError
 from bundlewalker.workspace import Workspace
 
 LOCK_NAME = "transaction.lock"
+
+_TURNS: WeakValueDictionary[str, threading.Lock] = WeakValueDictionary()
+_TURNS_GUARD = threading.Lock()
+_ON_THIS_THREAD: ContextVar[bool] = ContextVar("bundlewalker_blocking_work_on_this_thread")
+_SERVER_SWITCH_INTERVAL = 0.001
+
+
+async def off_event_loop[ResultT](workspace: Workspace, work: Callable[[], ResultT]) -> ResultT:
+    """Do blocking work for a workspace on a worker thread and wait for its result.
+
+    Reading or writing a workspace takes as long as its wiki is large. A server answers every
+    request on one event loop, so that work must not run there: nothing else would be answered
+    until it is done.
+
+    The pieces of work for one workspace still run one after another, exactly as they did
+    when each of them ran on the event loop itself. Nothing in this process therefore sees a
+    wiki that another piece of work in this process is halfway through changing. Other
+    processes are kept apart by ``workspace_lock``.
+
+    If the caller is cancelled, the piece that is running finishes; its result is dropped.
+    """
+    if _ON_THIS_THREAD.get(False):
+        return work()
+
+    def in_turn() -> ResultT:
+        turn = _turn(workspace)
+        with turn:
+            return work()
+
+    return await asyncio.to_thread(in_turn)
+
+
+@contextmanager
+def blocking_work_on_this_thread() -> Generator[None]:
+    """Keep blocking work on the thread that awaits it, for a program that does one thing.
+
+    A command runs one use case on an event loop of its own and exits. Nothing else waits on
+    that loop, so there is nothing to keep it free for, and only the main thread is told
+    about Ctrl-C: work that stays there can be interrupted, work on a worker thread cannot.
+    """
+    token = _ON_THIS_THREAD.set(True)
+    try:
+        yield
+    finally:
+        _ON_THIS_THREAD.reset(token)
+
+
+@contextmanager
+def prompt_thread_switches() -> Generator[None]:
+    """Have Python pass the interpreter on after 1 ms instead of 5, while a server runs.
+
+    A worker thread that is busy with a wiki keeps the interpreter. Python asks it to pass
+    the interpreter on only once another thread has waited a whole switch interval without
+    being woken, and every short system call of the worker wakes the waiting thread just to
+    find the interpreter taken again. Wiki work makes thousands of such calls between
+    stretches of parsing, so with the default 5 ms the thread that answers requests waited
+    up to 1.3 seconds during a lint of 1,000 documents; with 1 ms it waited 25 to 60 ms.
+
+    This sets the whole interpreter, so it belongs to the program that owns the process and
+    is put back when the server ends.
+    """
+    previous = sys.getswitchinterval()
+    if previous <= _SERVER_SWITCH_INTERVAL:
+        yield
+        return
+    sys.setswitchinterval(_SERVER_SWITCH_INTERVAL)
+    try:
+        yield
+    finally:
+        # Python keeps whole microseconds and cuts the rest off; half of one more makes
+        # the value it handed out come back as the same number.
+        sys.setswitchinterval(previous + 5e-7)
+
+
+def _turn(workspace: Workspace) -> threading.Lock:
+    key = os.path.realpath(workspace.root)
+    with _TURNS_GUARD:
+        turn = _TURNS.get(key)
+        if turn is None:
+            turn = threading.Lock()
+            _TURNS[key] = turn
+        return turn
 
 
 @contextmanager

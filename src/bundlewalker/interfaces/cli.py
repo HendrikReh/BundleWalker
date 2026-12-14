@@ -6,8 +6,9 @@ from __future__ import annotations
 import asyncio
 import logging
 import os
+from collections.abc import Coroutine
 from pathlib import Path
-from typing import NoReturn
+from typing import Any, NoReturn
 
 import typer
 
@@ -20,6 +21,7 @@ from bundlewalker.application import (
     WorkspaceApplication,
 )
 from bundlewalker.conventions import ConventionsStyle
+from bundlewalker.coordination import blocking_work_on_this_thread
 from bundlewalker.errors import BundleWalkerError, UsageError
 from bundlewalker.interfaces.doctor import (
     SupportReportTargetError,
@@ -214,7 +216,7 @@ def ingest_command(
     """Propose and review knowledge changes from one Markdown or text source."""
     application = WorkspaceApplication(current_workspace(context))
     try:
-        outcome = asyncio.run(
+        outcome = _run(
             application.prepare_file_ingestion(
                 file,
                 explicit_model=model,
@@ -246,7 +248,7 @@ def ask_command(
     application = WorkspaceApplication(current_workspace(context))
     try:
         if refresh is not None:
-            outcome = asyncio.run(
+            outcome = _run(
                 application.prepare_refresh(
                     question,
                     refresh,
@@ -261,7 +263,7 @@ def ask_command(
                 raise RuntimeError("pending refresh returned without a review")
             review = outcome.review
         elif save:
-            outcome = asyncio.run(
+            outcome = _run(
                 application.prepare_synthesis(
                     question,
                     explicit_model=model,
@@ -270,7 +272,7 @@ def ask_command(
             typer.echo(outcome.answer.markdown)
             review = outcome.review
         else:
-            answer = asyncio.run(application.ask(question, explicit_model=model))
+            answer = _run(application.ask(question, explicit_model=model))
             typer.echo(answer.markdown)
             return
     except ApplicationError as exc:
@@ -288,7 +290,7 @@ def lint_command(
     """Check deterministic wiki health and optionally add semantic advisories."""
     application = WorkspaceApplication(current_workspace(context))
     try:
-        result = asyncio.run(application.lint(semantic=semantic, explicit_model=model))
+        result = _run(application.lint(semantic=semantic, explicit_model=model))
     except ApplicationError as exc:
         _exit_for_application_error(exc)
 
@@ -308,7 +310,7 @@ def lint_command(
 def review_show(context: typer.Context) -> None:
     application = WorkspaceApplication(current_workspace(context))
     try:
-        review = asyncio.run(application.get_pending_review())
+        review = _run(application.get_pending_review())
     except ApplicationError as exc:
         _exit_for_application_error(exc)
     if review is None:
@@ -321,7 +323,7 @@ def review_show(context: typer.Context) -> None:
 def review_apply(context: typer.Context, review_id: str) -> None:
     application = WorkspaceApplication(current_workspace(context))
     try:
-        asyncio.run(application.apply_review(review_id))
+        _run(application.apply_review(review_id))
     except ApplicationError as exc:
         _exit_for_application_error(exc)
     typer.echo("Changes applied.")
@@ -331,7 +333,7 @@ def review_apply(context: typer.Context, review_id: str) -> None:
 def review_discard(context: typer.Context, review_id: str) -> None:
     application = WorkspaceApplication(current_workspace(context))
     try:
-        asyncio.run(application.discard_review(review_id))
+        _run(application.discard_review(review_id))
     except ApplicationError as exc:
         _exit_for_application_error(exc)
     typer.echo("No changes applied.")
@@ -352,16 +354,22 @@ def _review_changes(application: WorkspaceApplication, review: ReviewResult) -> 
         try:
             accepted = confirm_changes()
         except typer.Exit:
-            asyncio.run(application.discard_review(review.review_id))
+            _run(application.discard_review(review.review_id))
             raise
         if not accepted:
-            asyncio.run(application.discard_review(review.review_id))
+            _run(application.discard_review(review.review_id))
             typer.echo("No changes applied.")
             return
-        asyncio.run(application.apply_review(review.review_id))
+        _run(application.apply_review(review.review_id))
     except ApplicationError as exc:
         _exit_for_application_error(exc)
     typer.echo("Changes applied.")
+
+
+def _run[ResultT](use_case: Coroutine[Any, Any, ResultT]) -> ResultT:
+    """Run one use case to its end on this thread, so that Ctrl-C reaches its work."""
+    with blocking_work_on_this_thread():
+        return asyncio.run(use_case)
 
 
 def current_workspace(context: typer.Context) -> Workspace:
