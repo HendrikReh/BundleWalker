@@ -204,6 +204,111 @@ def test_workspace_upgrade_failure_prints_verified_backup_identity(
     assert str(archives[0]) in result.output
 
 
+def test_workspace_repair_says_when_nothing_needs_repair(tmp_path: Path) -> None:
+    root, review_id = _workspace_with_pending_review(tmp_path)
+
+    result = runner.invoke(app, ["workspace", "repair", str(root)])
+
+    assert result.exit_code == 0, result.output
+    assert result.output == "Transaction storage needs no repair.\n"
+    assert (root / ".bundlewalker" / "transactions" / review_id).is_dir()
+    assert not (root / ".bundlewalker" / "quarantine").exists()
+
+
+def test_workspace_repair_sets_unrecoverable_state_aside_and_says_where(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    workspace = initialize_workspace(tmp_path / "knowledge", occurred_at=NOW)
+    entry = workspace.root / ".bundlewalker" / "transactions" / ("b" * 32)
+    (entry / "prospective-wiki").mkdir(parents=True)
+    application = LifecycleApplication(LifecycleDependencies(clock=lambda: NOW))
+    monkeypatch.setattr(cli_module, "LifecycleApplication", lambda: application)
+
+    result = runner.invoke(app, ["workspace", "repair", str(workspace.root)])
+
+    kept = (
+        workspace.root.resolve() / ".bundlewalker" / "quarantine" / f"20260718T120000Z-{'b' * 32}"
+    )
+    assert result.exit_code == 0, result.output
+    assert result.output == (
+        f"Set aside: {'b' * 32}\n"
+        "  Reason: schema-v2 transaction authentication state is unavailable\n"
+        f"  Kept at: {kept}\n"
+        "Nothing was deleted. Run `bundlewalker lint` to check the workspace.\n"
+    )
+    assert (kept / "prospective-wiki").is_dir()
+    assert not entry.exists()
+
+
+def test_workspace_repair_says_when_it_put_the_wiki_back(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    root, review_id = _workspace_with_pending_review(tmp_path)
+    entry = root / ".bundlewalker" / "transactions" / review_id
+    manifest_path = entry / "manifest.json"
+    manifest_path.write_text(
+        manifest_path.read_text(encoding="utf-8").replace('"prepared"', '"swapping"'),
+        encoding="utf-8",
+    )
+    page = root / "wiki" / "topics" / "agents.md"
+    page.write_text(page.read_text(encoding="utf-8") + "\nA concurrent edit.\n", encoding="utf-8")
+    (root / "wiki").rename(entry / "backup-wiki")
+    application = LifecycleApplication(LifecycleDependencies(clock=lambda: NOW))
+    monkeypatch.setattr(cli_module, "LifecycleApplication", lambda: application)
+
+    result = runner.invoke(app, ["workspace", "repair", str(root)])
+
+    assert result.exit_code == 0, result.output
+    assert result.output.startswith(
+        "Put back the wiki directory that an interrupted commit had moved aside.\n"
+        f"Set aside: {review_id}\n"
+    )
+    assert "A concurrent edit." in page.read_text(encoding="utf-8")
+
+
+def test_workspace_repair_refusal_leaves_everything_in_place(tmp_path: Path) -> None:
+    workspace = initialize_workspace(tmp_path / "knowledge", occurred_at=NOW)
+    entry = workspace.root / ".bundlewalker" / "transactions" / ("c" * 32)
+    (entry / "prospective-wiki").mkdir(parents=True)
+    (workspace.root / "wiki").rename(tmp_path / "wiki-elsewhere")
+
+    result = runner.invoke(app, ["workspace", "repair", str(workspace.root)])
+
+    assert result.exit_code == 1
+    assert "Error: transaction operation failed" in result.output
+    assert "bundlewalker workspace repair" not in result.output
+    assert "Traceback" not in result.output
+    assert entry.is_dir()
+    assert not (workspace.root / ".bundlewalker" / "quarantine").exists()
+
+
+def test_a_blocked_workspace_names_the_way_out_and_repair_unblocks_it(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    workspace = initialize_workspace(tmp_path / "knowledge", occurred_at=NOW)
+    entry = workspace.root / ".bundlewalker" / "transactions" / ("d" * 32)
+    (entry / "prospective-wiki").mkdir(parents=True)
+    monkeypatch.chdir(workspace.root)
+
+    blocked = runner.invoke(app, ["lint"])
+
+    assert blocked.exit_code == 1
+    assert "Error: transaction operation failed" in blocked.output
+    assert "bundlewalker doctor" in blocked.output
+    assert "bundlewalker workspace repair" in blocked.output
+    assert "Traceback" not in blocked.output
+
+    repaired = runner.invoke(app, ["workspace", "repair"])
+    unblocked = runner.invoke(app, ["lint"])
+
+    assert repaired.exit_code == 0, repaired.output
+    assert f"Set aside: {'d' * 32}" in repaired.output
+    assert unblocked.exit_code == 0, unblocked.output
+
+
 def _workspace_with_pending_review(tmp_path: Path) -> tuple[Path, str]:
     workspace = initialize_workspace(tmp_path / "knowledge", occurred_at=NOW)
     topic = workspace.wiki_dir / "topics" / "agents.md"

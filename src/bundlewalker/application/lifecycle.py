@@ -12,6 +12,8 @@ from bundlewalker import __version__
 from bundlewalker.application.contracts import (
     BackupResult,
     CompatibilityResult,
+    QuarantinedEntryResult,
+    RepairResult,
     RestoreResult,
     UpgradeResult,
 )
@@ -28,6 +30,7 @@ from bundlewalker.errors import (
     MigrationUnavailableError,
     WorkspaceCompatibilityError,
 )
+from bundlewalker.transactions import repair_transactions
 from bundlewalker.upgrades import upgrade_workspace
 from bundlewalker.workspace import discover_workspace
 
@@ -104,6 +107,40 @@ class LifecycleApplication:
                 workspace_format=backup.manifest.workspace_format_version,
                 file_count=backup.file_count,
                 byte_count=backup.byte_count,
+            )
+        except BundleWalkerError as exc:
+            raise translate_error(exc) from exc
+
+    def repair(self, start: Path | None = None) -> RepairResult:
+        """Set aside private transaction state that automatic recovery refuses to act on."""
+        try:
+            inspected = inspect_workspace(
+                start,
+                target_version=self.dependencies.target_version,
+                migrations=self.dependencies.migrations,
+            )
+            if inspected.status is not CompatibilityStatus.CURRENT:
+                raise WorkspaceCompatibilityError(inspected.status)
+            repair = repair_transactions(
+                discover_workspace(inspected.root),
+                occurred_at=self.dependencies.clock(),
+            )
+            return RepairResult(
+                status=(
+                    "repaired"
+                    if repair.quarantined or repair.restored_wiki_from is not None
+                    else "clean"
+                ),
+                workspace_path=str(inspected.root),
+                restored_wiki=repair.restored_wiki_from is not None,
+                quarantined=tuple(
+                    QuarantinedEntryResult(
+                        name=entry.name,
+                        quarantine_path=str(entry.quarantine_path),
+                        reason=entry.reason,
+                    )
+                    for entry in repair.quarantined
+                ),
             )
         except BundleWalkerError as exc:
             raise translate_error(exc) from exc

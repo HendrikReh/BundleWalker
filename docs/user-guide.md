@@ -380,8 +380,31 @@ damaged, the review is shown with its summary and changed paths but without a di
 removes its per-operation transaction directory. In an idle workspace, `transaction.lock` may be
 the only retained file; `transactions/` and `scratch/` may remain as empty directories. The lock
 is normal coordination state, not a pending write. Files that an operating system adds on its
-own, such as `.DS_Store`, are ignored there. If recovery fails, stop and preserve
-`.bundlewalker/` for diagnosis rather than editing its manifests or staged trees.
+own, such as `.DS_Store`, are ignored there.
+
+#### Repair transaction state that recovery refuses
+
+Recovery fails closed: when it cannot authenticate an entry in `.bundlewalker/transactions/`, it
+changes nothing and every later command reports a transaction failure. Do not edit manifests or
+staged trees by hand. Run the explicit repair instead:
+
+```bash
+uv run bundlewalker doctor ./knowledge
+uv run bundlewalker workspace repair ./knowledge
+```
+
+`workspace repair` first lets normal recovery finish everything it can. Each entry that recovery
+still refuses is then moved, unchanged, to `.bundlewalker/quarantine/<UTC time>-<entry>`, and the
+command prints the entry, the reason, and where it is kept. It deletes nothing, leaves valid
+pending reviews alone, and does nothing in a healthy workspace. If an interrupted commit had moved
+the wiki directory into a transaction entry and recovery could not verify it, repair puts that
+directory back first; it refuses when the wiki is missing and it cannot tell which single
+directory to put back.
+
+Afterwards run `bundlewalker lint`, and prepare an affected change again if needed. BundleWalker
+never removes `.bundlewalker/quarantine/`: inspect what it holds, recover any content you still
+need, and delete it yourself. Quarantined entries are private state, are not part of a workspace
+backup, and may contain staged knowledge and exact source bytes.
 
 ## Back up, restore, upgrade, and roll back
 
@@ -540,6 +563,7 @@ bundlewalker workspace status [PATH]
 bundlewalker workspace backup OUTPUT [--workspace PATH]
 bundlewalker workspace restore ARCHIVE TARGET
 bundlewalker workspace upgrade [PATH] [--backup-dir DIRECTORY]
+bundlewalker workspace repair [PATH]
 ```
 
 | Command | Arguments and options | Meaning |
@@ -548,6 +572,7 @@ bundlewalker workspace upgrade [PATH] [--backup-dir DIRECTORY]
 | `backup` | required `OUTPUT`; optional `--workspace PATH` | Create and verify one absent archive outside a current workspace. |
 | `restore` | required `ARCHIVE TARGET` | Verify and restore to a new or empty target without current-workspace discovery. |
 | `upgrade` | optional `PATH`; optional `--backup-dir DIRECTORY` | Request an explicit registered migration; current format `1` is a no-op. |
+| `repair` | optional `PATH` | Move transaction state that recovery refuses to `.bundlewalker/quarantine/` without deleting it; a healthy workspace is left unchanged. |
 
 Run `uv run bundlewalker workspace COMMAND --help` for the live signature. See
 [Back up, restore, upgrade, and roll back](#back-up-restore-upgrade-and-roll-back) for procedures
@@ -858,8 +883,9 @@ my-knowledge/
 └── .bundlewalker/                  # appears when a reviewed write is staged
     ├── transaction.lock            # may remain while idle
     ├── scratch/                    # disposable staging; emptied by the next command
-    └── transactions/
-        └── <id>/                   # exists only while staged or recovering
+    ├── transactions/
+    │   └── <id>/                   # exists only while staged or recovering
+    └── quarantine/                 # only after `workspace repair`; never deleted for you
 ```
 
 | Path or setting | Meaning |
@@ -1036,6 +1062,14 @@ changed during the operation, start again from current content. See
 Run `ingest`, `ask`, or `lint` again to invoke authenticated recovery. Preserve
 `.bundlewalker/` and do not edit transaction manifests or staged trees by hand. See
 [Maintain and recover the bundle](#maintain-and-recover-the-bundle).
+
+### Every command reports a transaction failure
+
+Recovery found transaction state it cannot authenticate and refuses to guess. Run
+`bundlewalker doctor PATH` to see the transaction check, then `bundlewalker workspace repair PATH`.
+Repair moves the refused state to `.bundlewalker/quarantine/` without deleting anything and prints
+where it is kept. See
+[Repair transaction state that recovery refuses](#repair-transaction-state-that-recovery-refuses).
 
 ### Git or publication may expose private material
 

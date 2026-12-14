@@ -1292,6 +1292,29 @@ def test_diagnostics_maps_transaction_state_without_identifiers(
     )
 
 
+@pytest.mark.parametrize(
+    "state",
+    [TransactionDiagnosticStatus.INTERRUPTED, TransactionDiagnosticStatus.MALFORMED],
+)
+def test_diagnostics_names_the_way_out_of_unhealthy_transaction_state(
+    tmp_path: Path,
+    state: TransactionDiagnosticStatus,
+) -> None:
+    workspace = initialize_workspace(tmp_path / "knowledge", occurred_at=NOW)
+
+    def inspect_as(_workspace: object) -> TransactionDiagnosticStatus:
+        return state
+
+    result = DiagnosticsApplication(replace(_dependencies(), transaction_inspector=inspect_as)).run(
+        workspace.root
+    )
+
+    remediation = " ".join(_by_code(result)["transactions.state"].remediation)
+    assert "bundlewalker workspace repair PATH" in remediation
+    if state is TransactionDiagnosticStatus.MALFORMED:
+        assert "bundlewalker review show" in remediation
+
+
 @pytest.mark.parametrize("invalid_state", ["malformed", object()])
 def test_diagnostics_invalid_transaction_inspector_return_is_bounded_defect(
     tmp_path: Path,

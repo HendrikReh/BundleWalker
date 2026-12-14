@@ -466,6 +466,7 @@ def test_workspace_lifecycle_policy_and_commands_are_published() -> None:
         "bundlewalker workspace backup",
         "bundlewalker workspace restore",
         "bundlewalker workspace upgrade",
+        "bundlewalker workspace repair",
     ):
         assert command in policy
         assert command in user_guide

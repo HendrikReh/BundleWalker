@@ -166,19 +166,29 @@ bundlewalker workspace status [PATH]
 bundlewalker workspace backup OUTPUT [--workspace PATH]
 bundlewalker workspace restore ARCHIVE TARGET
 bundlewalker workspace upgrade [PATH] [--backup-dir DIRECTORY]
+bundlewalker workspace repair [PATH]
 ```
 
-`status` and `upgrade` default to normal workspace discovery. `backup` also defaults to discovery
-when `--workspace` is omitted. `restore` always requires both paths and works when no current
-workspace exists.
+`status`, `upgrade`, and `repair` default to normal workspace discovery. `backup` also defaults to
+discovery when `--workspace` is omitted. `restore` always requires both paths and works when no
+current workspace exists.
+
+`bundlewalker workspace repair` is the explicit way out when recovery refuses transaction state
+it cannot authenticate. It requires a current-format workspace, lets normal recovery finish what
+it can, and moves every entry that recovery still refuses, unchanged, to
+`.bundlewalker/quarantine/`. It deletes nothing, leaves a valid pending review alone, and changes
+nothing in a healthy workspace. If an interrupted commit left the wiki directory inside a
+transaction entry, repair moves that directory back; it refuses when the wiki is missing and no
+single directory can be identified. `.bundlewalker/`, including `quarantine/`, is never part of a
+portable backup: recover anything you need from quarantine before relying on a backup alone.
 
 ## Exit codes
 
 | Code | Lifecycle meaning |
 | --- | --- |
-| `0` | The lifecycle operation completed successfully, including a current-format upgrade no-op. |
+| `0` | The lifecycle operation completed successfully, including a current-format upgrade no-op and a repair that found nothing to do. |
 | `2` | Input, incompatible-target, incompatible-configuration, or unavailable-migration-path error. This includes an invalid restore target. |
-| `1` | Archive verification, backup I/O, restore I/O, migration execution, transaction, or post-upgrade verification failure. |
+| `1` | Archive verification, backup I/O, restore I/O, migration execution, transaction, post-upgrade verification, or refused-repair failure. |
 
 A pending review that blocks backup is a transaction failure and exits `1`; resolve it with the
 printed review commands before retrying.

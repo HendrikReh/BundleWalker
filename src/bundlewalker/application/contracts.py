@@ -340,6 +340,27 @@ class RestoreResult(BaseModel):
     byte_count: int = Field(ge=0)
 
 
+class QuarantinedEntryResult(BaseModel):
+    """One private transaction entry that a repair set aside without deleting it."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    name: str
+    quarantine_path: str
+    reason: str
+
+
+class RepairResult(BaseModel):
+    """What an explicit repair of private transaction storage changed."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    status: Literal["clean", "repaired"]
+    workspace_path: str
+    restored_wiki: bool
+    quarantined: tuple[QuarantinedEntryResult, ...]
+
+
 class UpgradeResult(BaseModel):
     """The outcome of an explicit current or migrated workspace upgrade."""
 

@@ -14,6 +14,9 @@ All notable BundleWalker releases are recorded here.
 - Changed a pending review whose staged files or stored records are damaged to be reported as
   stale and discardable instead of failing every command. A review whose records are damaged is
   shown without a diff.
+- Added `bundlewalker workspace repair [PATH]`. It moves transaction state that recovery refuses
+  to `.bundlewalker/quarantine/` without deleting anything and puts back a wiki directory that an
+  interrupted commit had moved aside. `doctor` and CLI transaction failures now name it.
 
 ## [v0.5.0] - 2026-07-30
 

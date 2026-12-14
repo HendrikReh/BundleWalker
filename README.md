@@ -174,8 +174,10 @@ prepare -> deterministic validation -> complete diff -> explicit decision -> ato
 Accepted source bytes are copied unchanged into `raw/` under content-derived names and never
 rewritten. The compiled OKF Markdown in `wiki/` can evolve through later reviewed writes. Interrupted
 accepted writes can complete or roll back safely, while a prepared review remains pending until it
-is explicitly applied or discarded. The [review and recovery guide](docs/user-guide.md#maintain-and-recover-the-bundle)
-documents duplicate no-ops, stale reviews, crash recovery, and the full decision contract.
+is explicitly applied or discarded. Transaction state that recovery cannot authenticate is never
+guessed at: `bundlewalker workspace repair` moves it aside without deleting it. The
+[review and recovery guide](docs/user-guide.md#maintain-and-recover-the-bundle)
+documents duplicate no-ops, stale reviews, crash recovery, repair, and the full decision contract.
 
 ## Operate and protect a workspace
 
@@ -187,6 +189,7 @@ bundlewalker workspace status [PATH]
 bundlewalker workspace backup OUTPUT [--workspace PATH]
 bundlewalker workspace restore ARCHIVE TARGET
 bundlewalker workspace upgrade [PATH] [--backup-dir DIRECTORY]
+bundlewalker workspace repair [PATH]
 ```
 
 Backups can contain exact raw source bytes. Read the authoritative

@@ -767,6 +767,8 @@ def _transaction_check(
             DiagnosticSeverity.FAILURE,
             "Interrupted transaction state requires recovery.",
             "Run a normal BundleWalker workspace command to trigger recovery.",
+            "If recovery keeps failing, run `bundlewalker workspace repair PATH`; it sets the "
+            "state aside without deleting it.",
         )
     if state is TransactionDiagnosticStatus.MALFORMED:
         return _check(
@@ -774,7 +776,10 @@ def _transaction_check(
             DiagnosticCategory.TRANSACTIONS,
             DiagnosticSeverity.FAILURE,
             "Transaction state is malformed or ambiguous.",
-            "Inspect the workspace with `bundlewalker workspace status PATH`.",
+            "Run `bundlewalker review show`; a damaged pending review is reported as stale "
+            "and can be discarded.",
+            "If commands keep failing, run `bundlewalker workspace repair PATH`; it sets the "
+            "state aside without deleting it.",
         )
     raise TypeError("transaction inspector returned an invalid status")
 

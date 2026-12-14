@@ -151,6 +151,25 @@ def workspace_restore(archive: Path, target: Path) -> None:
     typer.echo(f"Bytes: {result.byte_count}")
 
 
+@workspace_app.command("repair")
+def workspace_repair(path: Path | None = typer.Argument(None)) -> None:  # noqa: B008
+    """Set aside transaction state that recovery cannot handle; deletes nothing."""
+    try:
+        result = LifecycleApplication().repair(path)
+    except ApplicationError as exc:
+        _exit_for_application_error(exc, suggest_repair=False)
+    if result.status == "clean":
+        typer.echo("Transaction storage needs no repair.")
+        return
+    if result.restored_wiki:
+        typer.echo("Put back the wiki directory that an interrupted commit had moved aside.")
+    for entry in result.quarantined:
+        typer.echo(f"Set aside: {entry.name}")
+        typer.echo(f"  Reason: {entry.reason}")
+        typer.echo(f"  Kept at: {entry.quarantine_path}")
+    typer.echo("Nothing was deleted. Run `bundlewalker lint` to check the workspace.")
+
+
 @workspace_app.command("upgrade")
 def workspace_upgrade(
     path: Path | None = typer.Argument(None),  # noqa: B008
@@ -347,7 +366,11 @@ def confirm_changes(prompt: str = "Apply these changes?") -> bool:
         raise typer.Exit(code=0) from None
 
 
-def _exit_for_application_error(error: ApplicationError) -> NoReturn:
+def _exit_for_application_error(
+    error: ApplicationError,
+    *,
+    suggest_repair: bool = True,
+) -> NoReturn:
     typer.echo(f"Error: {error.safe_message}", err=True)
     if error.code is ApplicationErrorCode.REVIEW_PENDING and error.review_id is not None:
         typer.echo(f"Pending review: {error.review_id}", err=True)
@@ -355,6 +378,13 @@ def _exit_for_application_error(error: ApplicationError) -> NoReturn:
         typer.echo("  bundlewalker review show", err=True)
         typer.echo(f"  bundlewalker review apply {error.review_id}", err=True)
         typer.echo(f"  bundlewalker review discard {error.review_id}", err=True)
+    if suggest_repair and error.code is ApplicationErrorCode.TRANSACTION_FAILED:
+        typer.echo("If this keeps happening:", err=True)
+        typer.echo("  bundlewalker doctor            reports the transaction state", err=True)
+        typer.echo(
+            "  bundlewalker workspace repair  sets unrecoverable state aside; deletes nothing",
+            err=True,
+        )
     if (
         error.code is ApplicationErrorCode.MIGRATION_FAILED
         and error.backup_archive_path is not None
