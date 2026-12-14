@@ -40,7 +40,7 @@ from bundlewalker.application.errors import (
 )
 from bundlewalker.domain import MAX_CONCEPT_ID_CHARACTERS, OkfDocument
 from bundlewalker.errors import BundleWalkerError, TransactionError
-from bundlewalker.okf.repository import ConceptSummary, OkfRepository
+from bundlewalker.okf.repository import ConceptSummary, OkfRepository, SkippedDocument
 from bundlewalker.retrieval import search_documents
 from bundlewalker.transactions import (
     TransactionReview,
@@ -133,22 +133,17 @@ class WorkspaceApplication:
         _validate_public_concept_id(concept_id)
         try:
             recover_transactions(self.workspace)
-            bundle = OkfRepository(self.workspace.wiki_dir).scan_readable()
-            document = bundle.documents.get(concept_id)
+            document = OkfRepository(self.workspace.wiki_dir).find_readable(concept_id)
             if document is None:
-                for skipped in bundle.skipped:
-                    if skipped.concept_id == concept_id:
-                        raise ApplicationError(
-                            ApplicationErrorCode.OKF_ERROR,
-                            "concept is not a valid OKF document; run lint for the reason",
-                            detail=(
-                                f"{skipped.reason}: "
-                                f"{self.workspace.wiki_dir.joinpath(skipped.path)}"
-                            ),
-                        )
                 raise ApplicationError(
                     ApplicationErrorCode.CONCEPT_NOT_FOUND,
                     f"concept does not exist: {concept_id}",
+                )
+            if isinstance(document, SkippedDocument):
+                raise ApplicationError(
+                    ApplicationErrorCode.OKF_ERROR,
+                    "concept is not a valid OKF document; run lint for the reason",
+                    detail=f"{document.reason}: {self.workspace.wiki_dir.joinpath(document.path)}",
                 )
             summary = _concept_summary(document)
             markdown = document.path.read_text(encoding="utf-8")

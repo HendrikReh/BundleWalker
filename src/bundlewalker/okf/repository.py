@@ -4,8 +4,10 @@
 from __future__ import annotations
 
 import logging
-from collections.abc import Iterator
+import os
+from collections.abc import Iterable, Iterator
 from dataclasses import dataclass
+from enum import Enum, auto
 from pathlib import Path, PurePosixPath
 
 from bundlewalker.domain import OkfDocument
@@ -55,6 +57,11 @@ class ReadableBundle:
 
     documents: dict[str, OkfDocument]
     skipped: tuple[SkippedDocument, ...]
+
+
+class _Lookup(Enum):
+    NEEDS_SCAN = auto()
+    """Names differ only by case, so which file is the concept depends on the others."""
 
 
 class OkfRepository:
@@ -115,19 +122,84 @@ class OkfRepository:
         if not self.root.is_dir():
             raise OkfError(f"bundle root is not a directory: {self.root}")
         for path in self.root.rglob("*"):
-            if (
-                path.is_file()
-                and path.suffix.casefold() == ".md"
-                and path.name.casefold() not in RESERVED_NAMES
-            ):
+            if path.is_file() and _concept_name(path.name) is not None:
                 yield path
 
     def get(self, concept_id: str) -> OkfDocument:
+        """Return one document, or fail if it does not exist or is not valid.
+
+        Only that document is read. The rest of the bundle is looked at only when names
+        differ only by case, where a scan is what refuses the bundle.
+        """
         concept_path(self.root, concept_id)
+        located = self._locate(concept_id)
+        if located is _Lookup.NEEDS_SCAN:
+            document = self.scan().get(concept_id)
+        else:
+            document = None if located is None else parse_document(located, self.root)
+        if document is None or document.concept_id != concept_id:
+            raise OkfError(f"concept not found: {concept_id}")
+        return document
+
+    def find_readable(self, concept_id: str) -> OkfDocument | SkippedDocument | None:
+        """Return what `scan_readable` says about one concept, reading only its own file.
+
+        The result is the document, the reason its file was left out, or None if no file
+        holds a concept with this ID.
+        """
+        concept_path(self.root, concept_id)
+        located = self._locate(concept_id)
+        if located is None:
+            return None
+        if located is _Lookup.NEEDS_SCAN:
+            bundle = self.scan_readable()
+            return bundle.documents.get(concept_id) or next(
+                (entry for entry in bundle.skipped if entry.concept_id == concept_id),
+                None,
+            )
         try:
-            return self.scan()[concept_id]
-        except KeyError as exc:
-            raise OkfError(f"concept not found: {concept_id}") from exc
+            document = parse_document(located, self.root)
+        except InvalidDocumentError as error:
+            return SkippedDocument(located.relative_to(self.root).as_posix(), error.problem)
+        return document if document.concept_id == concept_id else None
+
+    def _locate(self, concept_id: str) -> Path | _Lookup | None:
+        """Find the file that a scan reads for a concept ID, without scanning.
+
+        A scan takes concept IDs from the names that directories list, so a name is matched
+        exactly as it is listed, never as the file system would resolve it: an ID in another
+        case or another Unicode form is a different ID. Like a scan, this does not look below
+        a directory that is a symbolic link.
+        """
+        if not self.root.is_dir():
+            raise OkfError(f"bundle root is not a directory: {self.root}")
+        parts = PurePosixPath(concept_id).parts
+        if not parts or "/".join(parts) != concept_id:
+            return None
+
+        directory = self.root
+        for part in parts[:-1]:
+            names = _entry_names(directory)
+            if part not in names:
+                return None
+            if _differs_only_by_case(part, names):
+                return _Lookup.NEEDS_SCAN
+            directory = directory / part
+            if directory.is_symlink() or not directory.is_dir():
+                return None
+
+        concepts = {
+            name: concept
+            for name in _entry_names(directory)
+            if (concept := _concept_name(name)) is not None
+        }
+        files = [name for name, concept in concepts.items() if concept == parts[-1]]
+        if not files:
+            return None
+        if len(files) > 1 or _differs_only_by_case(parts[-1], concepts.values()):
+            return _Lookup.NEEDS_SCAN
+        path = directory / files[0]
+        return path if path.is_file() else None
 
     def list(self, directory: str = "") -> list[ConceptSummary]:
         parent = _concept_directory(directory)
@@ -136,6 +208,27 @@ class OkfRepository:
             for document in self.scan().values()
             if PurePosixPath(document.concept_id).parent == parent
         ]
+
+
+def _concept_name(file_name: str) -> str | None:
+    """Return the last part of the concept ID that a file name stands for, if it is a concept."""
+    name = PurePosixPath(file_name)
+    if name.suffix.casefold() != ".md" or file_name.casefold() in RESERVED_NAMES:
+        return None
+    return name.with_suffix("").name
+
+
+def _entry_names(directory: Path) -> list[str]:
+    try:
+        with os.scandir(directory) as entries:
+            return [entry.name for entry in entries]
+    except OSError:
+        return []
+
+
+def _differs_only_by_case(name: str, names: Iterable[str]) -> bool:
+    folded = name.casefold()
+    return any(other != name and other.casefold() == folded for other in names)
 
 
 def _concept_directory(directory: str) -> PurePosixPath:

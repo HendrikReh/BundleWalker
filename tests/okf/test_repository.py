@@ -8,7 +8,7 @@ from pathlib import Path
 import pytest
 
 from bundlewalker.domain import OkfDocument
-from bundlewalker.errors import OkfError
+from bundlewalker.errors import InvalidDocumentError, OkfError
 from bundlewalker.okf import repository as repository_module
 from bundlewalker.okf.repository import OkfRepository, SkippedDocument
 
@@ -216,3 +216,262 @@ def test_scan_readable_keeps_one_of_two_colliding_documents(
 def test_scan_readable_still_needs_a_bundle_directory(tmp_path: Path) -> None:
     with pytest.raises(OkfError, match="bundle root is not a directory"):
         OkfRepository(tmp_path / "missing").scan_readable()
+
+
+@pytest.fixture
+def parsed_paths(monkeypatch: pytest.MonkeyPatch) -> list[Path]:
+    """Record every file that the repository parses."""
+    parsed: list[Path] = []
+    real_parse_document = repository_module.parse_document
+
+    def recording_parse_document(path: Path, bundle_root: Path) -> OkfDocument:
+        parsed.append(path)
+        return real_parse_document(path, bundle_root)
+
+    monkeypatch.setattr(repository_module, "parse_document", recording_parse_document)
+    return parsed
+
+
+def _write_case_twins(root: Path, first: str, second: str) -> None:
+    """Write two concepts whose IDs differ only by case, or skip where that cannot be done."""
+    _write_concept(root, first, title="Street", description="First spelling.")
+    _write_concept(root, second, title="Street duplicate", description="Second spelling.")
+    if len(list(root.rglob("*.md"))) != 2:
+        pytest.skip("this file system keeps one of two names that differ only by case")
+
+
+def test_get_reads_only_the_document_it_was_asked_for(
+    wiki_root: Path,
+    parsed_paths: list[Path],
+) -> None:
+    repository = OkfRepository(wiki_root)
+    expected = repository.scan()["topics/python"]
+    parsed_paths.clear()
+
+    document = repository.get("topics/python")
+
+    assert document == expected
+    assert parsed_paths == [wiki_root / "topics" / "python.md"]
+
+
+def test_get_needs_only_its_own_document_to_be_valid(wiki_root: Path) -> None:
+    (wiki_root / "topics" / "broken.md").write_text("# Notes\n", encoding="utf-8")
+
+    assert OkfRepository(wiki_root).get("topics/python").metadata.title == "Python"
+
+
+def test_get_rejects_a_document_that_is_not_valid(wiki_root: Path) -> None:
+    broken = wiki_root / "topics" / "broken.md"
+    broken.write_text("# Notes\n", encoding="utf-8")
+
+    with pytest.raises(InvalidDocumentError) as caught:
+        OkfRepository(wiki_root).get("topics/broken")
+
+    assert (caught.value.problem, caught.value.path) == ("missing frontmatter", broken)
+
+
+@pytest.mark.parametrize(
+    "concept_id",
+    [
+        "Topics/python",
+        "topics/Python",
+        "topics/PYTHON",
+        "topics//python",
+        "topics/python/",
+        "./topics/python",
+        "topics/./python",
+        "topics/python.md",
+        "topics",
+        "topics/nested",
+        "topics/nested/tools/more",
+        "",
+    ],
+)
+def test_get_finds_a_concept_only_under_the_id_that_a_scan_gives_it(
+    wiki_root: Path,
+    concept_id: str,
+) -> None:
+    repository = OkfRepository(wiki_root)
+
+    assert concept_id not in repository.scan()
+    assert repository.find_readable(concept_id) is None
+    with pytest.raises(OkfError, match="concept not found"):
+        repository.get(concept_id)
+
+
+@pytest.mark.parametrize("concept_id", ["../topics/python", "/topics/python", "topics/index"])
+def test_get_still_refuses_unsafe_and_reserved_ids(wiki_root: Path, concept_id: str) -> None:
+    repository = OkfRepository(wiki_root)
+
+    with pytest.raises(OkfError, match=r"unsafe concept id|reserved concept path"):
+        repository.get(concept_id)
+    with pytest.raises(OkfError, match=r"unsafe concept id|reserved concept path"):
+        repository.find_readable(concept_id)
+
+
+def test_get_finds_a_document_whose_suffix_is_upper_case(tmp_path: Path) -> None:
+    root = tmp_path / "wiki"
+    path = root / "topics" / "Notes.MD"
+    path.parent.mkdir(parents=True)
+    path.write_text("---\ntype: Topic\ntitle: Notes\n---\n\n# Notes\n", encoding="utf-8")
+    repository = OkfRepository(root)
+
+    document = repository.get("topics/Notes")
+
+    assert list(repository.scan()) == ["topics/Notes"]
+    assert document == repository.scan()["topics/Notes"]
+    assert document.path == path
+
+
+def test_get_does_not_look_below_a_linked_directory(wiki_root: Path) -> None:
+    (wiki_root / "linked").symlink_to(wiki_root / "topics", target_is_directory=True)
+    repository = OkfRepository(wiki_root)
+
+    assert "linked/python" not in repository.scan()
+    assert repository.find_readable("linked/python") is None
+    with pytest.raises(OkfError, match="concept not found: linked/python"):
+        repository.get("linked/python")
+
+
+def test_get_reads_a_linked_file_as_a_scan_does(wiki_root: Path) -> None:
+    (wiki_root / "topics" / "alias.md").symlink_to(wiki_root / "topics" / "python.md")
+    repository = OkfRepository(wiki_root)
+
+    assert repository.get("topics/alias") == repository.scan()["topics/alias"]
+
+
+def test_get_refuses_a_linked_file_that_leaves_the_bundle(wiki_root: Path) -> None:
+    outside = wiki_root.parent / "outside.md"
+    outside.write_text("---\ntype: Topic\n---\n", encoding="utf-8")
+    (wiki_root / "topics" / "alias.md").symlink_to(outside)
+    repository = OkfRepository(wiki_root)
+
+    with pytest.raises(InvalidDocumentError, match="document escapes bundle"):
+        repository.get("topics/alias")
+    assert repository.find_readable("topics/alias") == SkippedDocument(
+        "topics/alias.md",
+        "document escapes bundle",
+    )
+
+
+def test_get_still_needs_a_bundle_directory(tmp_path: Path) -> None:
+    repository = OkfRepository(tmp_path / "missing")
+
+    with pytest.raises(OkfError, match="bundle root is not a directory"):
+        repository.get("topics/python")
+    with pytest.raises(OkfError, match="bundle root is not a directory"):
+        repository.find_readable("topics/python")
+
+
+def test_get_asks_the_whole_bundle_when_concept_names_differ_only_by_case(
+    tmp_path: Path,
+) -> None:
+    root = tmp_path / "wiki"
+    _write_case_twins(root, "topics/Straße", "topics/STRASSE")
+    repository = OkfRepository(root)
+
+    for concept_id in ("topics/Straße", "topics/STRASSE"):
+        with pytest.raises(OkfError, match="case-folded concept path collision"):
+            repository.get(concept_id)
+
+
+def test_get_asks_the_whole_bundle_when_directory_names_differ_only_by_case(
+    tmp_path: Path,
+) -> None:
+    root = tmp_path / "wiki"
+    _write_case_twins(root, "Straße/street", "STRASSE/street")
+    repository = OkfRepository(root)
+
+    for concept_id in ("Straße/street", "STRASSE/street"):
+        with pytest.raises(OkfError, match="case-folded concept path collision"):
+            repository.get(concept_id)
+
+
+@pytest.mark.parametrize(
+    ("directory", "twin"),
+    [("topics", "PYTHON.md"), ("topics", "Python.MD"), ("", "Topics")],
+    ids=["concept name", "concept name and suffix", "directory name"],
+)
+def test_a_name_that_differs_only_by_case_sends_the_lookup_to_a_whole_scan(
+    wiki_root: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    directory: str,
+    twin: str,
+) -> None:
+    """Works on a file system that cannot hold both names: the listing is what is faked."""
+    real_entry_names = repository_module._entry_names  # pyright: ignore[reportPrivateUsage]
+    scans: list[str] = []
+
+    def entry_names_with_a_twin(listed: Path) -> list[str]:
+        names = real_entry_names(listed)
+        return [*names, twin] if listed == wiki_root / directory else names
+
+    def counted(name: str) -> None:
+        real = getattr(OkfRepository, name)
+
+        def counting(self: OkfRepository) -> object:
+            scans.append(name)
+            return real(self)
+
+        monkeypatch.setattr(OkfRepository, name, counting)
+
+    monkeypatch.setattr(repository_module, "_entry_names", entry_names_with_a_twin)
+    counted("scan")
+    counted("scan_readable")
+    repository = OkfRepository(wiki_root)
+
+    assert repository.get("topics/python").metadata.title == "Python"
+    assert scans == ["scan"]
+    found = repository.find_readable("topics/python")
+    assert isinstance(found, OkfDocument)
+    assert found.metadata.title == "Python"
+    assert scans == ["scan", "scan_readable"]
+    assert repository.get("topics/nested/tools").metadata.title == "Tools"
+    assert len(scans) == (3 if directory == "" else 2)
+
+
+def test_find_readable_reads_only_the_document_it_was_asked_for(
+    wiki_root: Path,
+    parsed_paths: list[Path],
+) -> None:
+    (wiki_root / "topics" / "broken.md").write_text("# Notes\n", encoding="utf-8")
+    repository = OkfRepository(wiki_root)
+
+    found = repository.find_readable("topics/python")
+    broken = repository.find_readable("topics/broken")
+    missing = repository.find_readable("topics/missing")
+
+    assert isinstance(found, OkfDocument)
+    assert found.metadata.title == "Python"
+    assert broken == SkippedDocument("topics/broken.md", "missing frontmatter")
+    assert missing is None
+    assert parsed_paths == [
+        wiki_root / "topics" / "python.md",
+        wiki_root / "topics" / "broken.md",
+    ]
+
+
+@pytest.mark.parametrize(
+    ("first", "second"),
+    [("topics/Straße", "topics/STRASSE"), ("Straße/street", "STRASSE/street")],
+    ids=["concept names", "directory names"],
+)
+def test_find_readable_agrees_with_a_whole_scan(
+    wiki_root: Path,
+    first: str,
+    second: str,
+) -> None:
+    (wiki_root / "topics" / "no-front-matter.md").write_text("# Notes\n", encoding="utf-8")
+    (wiki_root / "binary.md").write_bytes(b"---\ntype: Topic\n---\n\xff")
+    _write_concept(wiki_root, first, title="Street", description="First spelling.")
+    _write_concept(wiki_root, second, title="Street duplicate", description="Second.")
+    repository = OkfRepository(wiki_root)
+    readable = repository.scan_readable()
+    skipped = {entry.concept_id: entry for entry in readable.skipped}
+
+    assert len(readable.documents) >= 4
+    assert len(skipped) >= 2
+    for concept_id, document in readable.documents.items():
+        assert repository.find_readable(concept_id) == document
+    for concept_id, entry in skipped.items():
+        assert repository.find_readable(concept_id) == entry

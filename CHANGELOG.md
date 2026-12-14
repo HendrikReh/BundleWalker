@@ -59,6 +59,8 @@ All notable BundleWalker releases are recorded here.
   each. The MCP server and the web cockpit answer repeated reads and lints of unchanged
   files from memory. What is remembered is found by content, never by path or modification
   time, and is limited to about 100 MiB.
+- Reading one concept reads one file. The MCP concept resource, the web concept page, and
+  the agent's read tool scanned the whole wiki for every read.
 
 ## [v0.5.0] - 2026-07-30
 

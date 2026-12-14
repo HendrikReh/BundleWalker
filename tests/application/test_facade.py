@@ -281,6 +281,22 @@ async def test_read_concept_returns_markdown_and_safe_metadata(
     assert str(application.workspace.root) not in result.model_dump_json()
 
 
+async def test_read_concept_reads_one_document_without_scanning_the_wiki(
+    application: WorkspaceApplication,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    def unexpected_scan(_self: OkfRepository) -> object:
+        raise AssertionError("reading one concept must not scan the wiki")
+
+    monkeypatch.setattr(OkfRepository, "scan", unexpected_scan)
+    monkeypatch.setattr(OkfRepository, "scan_readable", unexpected_scan)
+
+    result = await application.read_concept("topics/agents")
+
+    assert result.concept_id == "topics/agents"
+    assert result.title == "Agents"
+
+
 async def test_read_concept_translates_missing_concept(application: WorkspaceApplication) -> None:
     with pytest.raises(ApplicationError) as raised:
         await application.read_concept("topics/missing")
