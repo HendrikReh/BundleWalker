@@ -661,18 +661,37 @@ def apply_pending_review(workspace: Workspace, review_id: str) -> None:
         review = _load_transaction_review(workspace, transaction_dir, manifest)
         if review.status is ReviewStatus.STALE:
             raise ReviewStaleError(f"pending review is stale: {review_id}")
-        _accept_and_commit_locked(workspace, transaction_dir, manifest)
+        _accept_and_commit_locked(
+            workspace,
+            transaction_dir,
+            manifest,
+            content_is_current=True,
+        )
 
 
 def _accept_and_commit_locked(
     workspace: Workspace,
     transaction_dir: Path,
     manifest: _Manifest,
+    *,
+    content_is_current: bool = False,
 ) -> None:
+    """Make the last checks on a pending review, accept it, and carry the commit out.
+
+    ``content_is_current`` says that the caller has just found the review pending: under the
+    lock it still holds, the staged proposal, the live wiki and the live concepts all matched
+    what was reviewed. They are then not read a second time before the review is accepted.
+    The commit reads the proposal again before the swap and the replaced wiki after it.
+    """
     if manifest.phase != "prepared":
         raise TransactionError(f"transaction is not pending: {manifest.phase}")
     try:
-        _verify_pending_transaction(workspace, transaction_dir, manifest)
+        _verify_pending_transaction(
+            workspace,
+            transaction_dir,
+            manifest,
+            content_is_current=content_is_current,
+        )
     except _RawDestinationCompatibilityError as exc:
         raise ReviewStaleError(f"pending review is stale because {exc}") from exc
     manifest = replace(manifest, phase="accepted")
@@ -1261,16 +1280,26 @@ def _verify_pending_transaction(
     workspace: Workspace,
     transaction_dir: Path,
     manifest: _Manifest,
+    *,
+    content_is_current: bool = False,
 ) -> None:
+    """Check what has to hold before a pending review is accepted.
+
+    The checks that read a whole tree are the ones a review's status is worked out from, so a
+    caller that has just found the review pending passes ``content_is_current`` to leave them
+    out. Where the trees are, and whether the raw destination is still free, is always checked.
+    """
     if manifest.schema_version != _SCHEMA_VERSION or manifest.phase != "prepared":
         raise TransactionError(f"transaction is not pending: {manifest.phase}")
     identity = _load_authenticated_identity(transaction_dir, manifest)
     prospective, backup = _manifest_paths(workspace, transaction_dir, manifest)
-    _verify_pending_raw_payload(transaction_dir, manifest)
+    if not content_is_current:
+        _verify_pending_raw_payload(transaction_dir, manifest)
     _validate_configured_wiki(workspace)
-    _verify_prospective(prospective, workspace, identity.prospective_digest, lint=False)
-    _revalidate_operations(workspace, manifest.drafts)
-    _verify_live_base(workspace, transaction_dir, manifest)
+    if not content_is_current:
+        _verify_prospective(prospective, workspace, identity.prospective_digest, lint=False)
+        _revalidate_operations(workspace, manifest.drafts)
+        _verify_live_base(workspace, transaction_dir, manifest)
     if backup.exists() or backup.is_symlink():
         raise TransactionError(f"transaction backup already exists: {backup}")
     if workspace.wiki_dir.is_symlink() or not workspace.wiki_dir.is_dir():

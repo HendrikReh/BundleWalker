@@ -1253,16 +1253,13 @@ def test_final_raw_check_runs_after_live_checks_and_preserves_prepared_phase(
     assert pending is not None
     destination = prepared.workspace.root / source.stored_relative_path
     events: list[str] = []
-    original_verify_live = transactions._verify_live_base  # pyright: ignore[reportPrivateUsage]
+    original_live_digest = transactions._materialized_tree_digest  # pyright: ignore[reportPrivateUsage]
     original_require_raw = transactions._require_compatible_raw_destination  # pyright: ignore[reportPrivateUsage]
 
-    def observe_live_check(
-        workspace: Workspace,
-        transaction_dir: Path,
-        manifest: transactions._Manifest,  # pyright: ignore[reportPrivateUsage]
-    ) -> None:
-        events.append("live-base")
-        original_verify_live(workspace, transaction_dir, manifest)
+    def observe_live_check(path: Path, transaction_dir: Path) -> str:
+        if path == prepared.workspace.wiki_dir:
+            events.append("live-base")
+        return original_live_digest(path, transaction_dir)
 
     def inject_at_final_raw_check(
         workspace: Workspace,
@@ -1272,7 +1269,7 @@ def test_final_raw_check_runs_after_live_checks_and_preserves_prepared_phase(
         destination.write_bytes(b"boundary conflicting bytes\n")
         original_require_raw(workspace, manifest)
 
-    monkeypatch.setattr(transactions, "_verify_live_base", observe_live_check)
+    monkeypatch.setattr(transactions, "_materialized_tree_digest", observe_live_check)
     monkeypatch.setattr(
         transactions,
         "_require_compatible_raw_destination",

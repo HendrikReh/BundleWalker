@@ -65,6 +65,9 @@ All notable BundleWalker releases are recorded here.
   without symbolic links is hashed where it is. Applying one review made five such copies.
 - Fixed a wiki directory that cannot be read being hashed as if it were empty. It now fails
   the check, so its content can never be missed when a review is compared or applied.
+- Applying a review reads the staged proposal, the live wiki, and the live concepts once
+  before it accepts the review, no longer twice. An edit made to the live wiki after that
+  is still found after the swap, which then puts the edited wiki back.
 
 ## [v0.5.0] - 2026-07-30
 
