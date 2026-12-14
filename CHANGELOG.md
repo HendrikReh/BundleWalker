@@ -17,6 +17,9 @@ All notable BundleWalker releases are recorded here.
 - Added `bundlewalker workspace repair [PATH]`. It moves transaction state that recovery refuses
   to `.bundlewalker/quarantine/` without deleting anything and puts back a wiki directory that an
   interrupted commit had moved aside. `doctor` and CLI transaction failures now name it.
+- Fixed the local web cockpit answering 500 for ordinary technical text. A review whose summary
+  or documents mention file paths, endpoints, URIs, or HTML is shown and can be applied or
+  discarded in the browser; the cockpit no longer scans that text for paths.
 
 ## [v0.5.0] - 2026-07-30
 

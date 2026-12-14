@@ -6,7 +6,6 @@
 import re
 import unicodedata
 from typing import Annotated, Final, Literal, Self
-from urllib.parse import unquote_to_bytes, urlsplit
 
 from pydantic import (
     AwareDatetime,
@@ -51,32 +50,6 @@ MAX_WEB_REQUEST_BYTES: Final = 4_100_000
 MAX_WEB_MODEL_NAME_CHARACTERS: Final = 255
 _REVIEW_ID_PATTERN = r"^[0-9a-f]{32}$"
 _WINDOWS_DRIVE_PATH = re.compile(r"^[A-Za-z]:")
-_WINDOWS_ABSOLUTE_PATH_TEXT = re.compile(r"(?<![A-Za-z0-9])[A-Za-z]:[\\/]")
-_WINDOWS_UNC_PATH_TEXT = re.compile(r"(?<![\\A-Za-z0-9])\\\\[^\\\s]+\\[^\\\s]+")
-_UNIX_ABSOLUTE_PATH_TEXT = re.compile(r"(?<![:A-Za-z0-9])/(?!/)[^\s\"'<>`]+")
-_MARKDOWN_LINK_DESTINATION = re.compile(
-    r"(?P<prefix>(?<!!)\[[^\]\r\n]+\]\()"
-    r"(?P<destination>[^)\r\n]+)"
-    r"(?P<close>\))"
-)
-_MALFORMED_PERCENT_ESCAPE = re.compile(r"%(?![0-9A-Fa-f]{2})")
-_HTTP_URL_TEXT = re.compile(r"(?<![A-Za-z0-9+.-])https?://[^\s\"'<>`]+", re.IGNORECASE)
-_HTTP_SCHEME_TEXT = re.compile(r"(?<![A-Za-z0-9+.-])https?:", re.IGNORECASE)
-_DANGEROUS_URI_TEXT = re.compile(
-    r"(?<![A-Za-z0-9+.-])(?:data|file|javascript|vbscript):(?=\S)",
-    re.IGNORECASE,
-)
-_SCHEME_SUFFIX_TEXT = re.compile(
-    r"(?<![A-Za-z0-9+.-])"
-    r"(?P<scheme>[A-Za-z][A-Za-z0-9+.-]*):"
-    r"(?P<suffix>[^\s\"'<>`]*)",
-)
-_FILE_URI_PATH = re.compile(
-    r"(?<![A-Za-z0-9+.-])file:(?:/{1,3}|%(?:25)*(?:2f|5c))",
-    re.IGNORECASE,
-)
-_OKF_CONCEPT_CATEGORIES = frozenset({"sources", "topics", "entities", "syntheses"})
-_MAX_PERCENT_DECODE_PASSES = 8
 
 ModelName = Annotated[
     str,
@@ -97,13 +70,6 @@ class WebPendingReviewSummary(_WebModel):
     kind: ReviewKind
     status: ReviewStatus
     summary: str
-
-    @field_validator("summary")
-    @classmethod
-    def reject_summary_absolute_paths(cls, value: str) -> str:
-        if _contains_absolute_path(value):
-            raise ValueError("review metadata must not contain absolute paths")
-        return value
 
 
 class WebWorkspaceResponse(_WebModel):
@@ -226,6 +192,15 @@ class WebIngestionRequest(_WebModel):
 
 
 class WebReviewResponse(_WebModel):
+    """A review as the browser shows it.
+
+    ``summary`` and ``diff`` are text that the model and the user's own documents supply, and
+    the browser renders both as plain text. They are passed through unchanged: a knowledge base
+    about software names files, endpoints and URIs all the time. The server contributes only
+    the diff's file headers, which are built from wiki-relative paths, and ``changed_paths``,
+    which is validated below.
+    """
+
     review_id: str = Field(pattern=_REVIEW_ID_PATTERN)
     kind: ReviewKind
     status: ReviewStatus
@@ -240,20 +215,6 @@ class WebReviewResponse(_WebModel):
         for value in values:
             _require_safe_relative_path(value)
         return values
-
-    @field_validator("summary")
-    @classmethod
-    def reject_summary_absolute_paths(cls, value: str) -> str:
-        if _contains_absolute_path(value):
-            raise ValueError("review metadata must not contain absolute paths")
-        return value
-
-    @field_validator("diff")
-    @classmethod
-    def reject_diff_absolute_paths(cls, value: str) -> str:
-        if _contains_absolute_path(value, allow_concept_markdown_links=True):
-            raise ValueError("review metadata must not contain absolute paths")
-        return value
 
 
 class WebIngestionResponse(_WebModel):
@@ -448,196 +409,5 @@ def _require_safe_relative_path(value: str) -> None:
         raise ValueError("web paths must be safe relative paths")
 
 
-def _contains_absolute_path(
-    value: str,
-    *,
-    allow_concept_markdown_links: bool = False,
-) -> bool:
-    if (
-        _contains_file_uri_destination(value)
-        or _DANGEROUS_URI_TEXT.search(value) is not None
-        or _contains_unknown_path_scheme(value)
-    ):
-        return True
-    inspected = _mask_safe_browser_destinations(
-        value,
-        allow_concept_markdown_links=allow_concept_markdown_links,
-    )
-    if (
-        _HTTP_SCHEME_TEXT.search(inspected) is not None
-        or _WINDOWS_ABSOLUTE_PATH_TEXT.search(inspected) is not None
-        or _WINDOWS_UNC_PATH_TEXT.search(inspected) is not None
-    ):
-        return True
-    return any(
-        match.group().rstrip(".,);]}") != "/dev/null"
-        for match in _UNIX_ABSOLUTE_PATH_TEXT.finditer(inspected)
-    )
-
-
-def _mask_safe_browser_destinations(
-    value: str,
-    *,
-    allow_concept_markdown_links: bool,
-) -> str:
-    def replace(match: re.Match[str]) -> str:
-        destination = match.group("destination")
-        if not (
-            _is_safe_http_url(destination)
-            or (allow_concept_markdown_links and _is_safe_concept_destination(destination))
-        ):
-            return match.group()
-        return f"{match.group('prefix')}bundlewalker-link{match.group('close')}"
-
-    inspected = _MARKDOWN_LINK_DESTINATION.sub(replace, value)
-    return _HTTP_URL_TEXT.sub(
-        lambda match: "bundlewalker-link" if _is_safe_http_url(match.group()) else match.group(),
-        inspected,
-    )
-
-
-def _contains_file_uri_destination(value: str) -> bool:
-    return _FILE_URI_PATH.search(value) is not None or any(
-        match.group("destination").casefold().startswith("file:")
-        for match in _MARKDOWN_LINK_DESTINATION.finditer(value)
-    )
-
-
-def _contains_unknown_path_scheme(value: str) -> bool:
-    for match in _SCHEME_SUFFIX_TEXT.finditer(value):
-        if match.group("scheme").casefold() in {
-            "data",
-            "file",
-            "http",
-            "https",
-            "javascript",
-            "vbscript",
-        }:
-            continue
-        suffix = match.group("suffix")
-        decoded = _decode_percent_recursively(suffix) if "%" in suffix else suffix
-        if decoded is None:
-            return True
-        if "/" in decoded or "\\" in decoded:
-            return True
-    return False
-
-
-def _is_safe_http_url(value: str) -> bool:
-    if (
-        "\\" in value
-        or _contains_control_character(value)
-        or _MALFORMED_PERCENT_ESCAPE.search(value) is not None
-    ):
-        return False
-    try:
-        parsed = urlsplit(value)
-        _ = parsed.port
-    except ValueError:
-        return False
-    if (
-        parsed.scheme.casefold() not in {"http", "https"}
-        or not parsed.netloc
-        or parsed.hostname is None
-        or parsed.username is not None
-        or parsed.password is not None
-        or parsed.netloc.endswith(":")
-    ):
-        return False
-
-    decoded_netloc = _decode_percent_recursively(parsed.netloc)
-    decoded_path = _decode_percent_recursively(parsed.path)
-    decoded_query = _decode_percent_recursively(parsed.query)
-    decoded_fragment = _decode_percent_recursively(parsed.fragment)
-    if (
-        decoded_netloc is None
-        or decoded_path is None
-        or decoded_query is None
-        or decoded_fragment is None
-    ):
-        return False
-    return not (
-        "@" in decoded_netloc
-        or "/" in decoded_netloc
-        or "\\" in decoded_netloc
-        or _contains_control_character(decoded_netloc)
-        or "\\" in decoded_path
-        or "\\" in decoded_query
-        or "\\" in decoded_fragment
-        or _contains_control_character(decoded_path)
-        or _contains_control_character(decoded_query)
-        or _contains_control_character(decoded_fragment)
-        or any(segment in {".", ".."} for segment in decoded_path.split("/"))
-    )
-
-
-def _is_safe_concept_destination(destination: str) -> bool:
-    if (
-        not destination.startswith("/")
-        or destination.startswith("//")
-        or "\\" in destination
-        or any(character.isspace() for character in destination)
-        or _contains_control_character(destination)
-        or _MALFORMED_PERCENT_ESCAPE.search(destination) is not None
-    ):
-        return False
-
-    suffix_start = min(
-        (index for marker in ("?", "#") if (index := destination.find(marker)) >= 0),
-        default=len(destination),
-    )
-    raw_path = destination[:suffix_start]
-    suffix = destination[suffix_start:]
-    raw_segments = raw_path[1:].split("/")
-    if len(raw_segments) < 2 or any(not segment for segment in raw_segments):
-        return False
-
-    decoded_segments: list[str] = []
-    for segment in raw_segments:
-        decoded = _decode_percent_recursively(segment)
-        if decoded is None or _decoded_path_segment_is_unsafe(decoded):
-            return False
-        decoded_segments.append(decoded)
-    decoded_suffix = _decode_percent_recursively(suffix)
-    if decoded_suffix is None:
-        return False
-
-    if (
-        "/" in decoded_suffix
-        or "\\" in decoded_suffix
-        or _contains_control_character(decoded_suffix)
-    ):
-        return False
-    last_segment = decoded_segments[-1]
-    return (
-        decoded_segments[0] in _OKF_CONCEPT_CATEGORIES
-        and last_segment.endswith(".md")
-        and bool(last_segment[: -len(".md")])
-    )
-
-
 def _contains_control_character(value: str) -> bool:
     return any(unicodedata.category(character) == "Cc" for character in value)
-
-
-def _decoded_path_segment_is_unsafe(value: str) -> bool:
-    return (
-        value in {".", ".."} or "/" in value or "\\" in value or _contains_control_character(value)
-    )
-
-
-def _decode_percent_recursively(value: str) -> str | None:
-    inspected = value
-    for _ in range(_MAX_PERCENT_DECODE_PASSES):
-        if _MALFORMED_PERCENT_ESCAPE.search(inspected) is not None:
-            return None
-        if "%" not in inspected:
-            return inspected
-        try:
-            decoded = unquote_to_bytes(inspected).decode("utf-8")
-        except UnicodeDecodeError:
-            return None
-        if decoded == inspected:
-            return inspected
-        inspected = decoded
-    return None if "%" in inspected else inspected
