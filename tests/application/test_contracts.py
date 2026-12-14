@@ -31,6 +31,7 @@ from bundlewalker.application.contracts import (
     ReviewResult,
 )
 from bundlewalker.application.errors import (
+    ApplicationError,
     ApplicationErrorCode,
     translate_error,
 )
@@ -800,6 +801,73 @@ def test_translate_error_never_relays_relative_paths_credentials_or_provider_pro
         private not in mapped.safe_message
         for private in ("raw/", "wiki/", ".bundlewalker", "private", "provider", "upstream")
     )
+
+
+@pytest.mark.parametrize(
+    ("error", "safe_message"),
+    [
+        (
+            OkfError("missing frontmatter: /home/me/knowledge/wiki/topics/broken.md"),
+            "knowledge bundle operation failed",
+        ),
+        (
+            TransactionError("repair refused: the live wiki directory is missing"),
+            "transaction operation failed",
+        ),
+        (
+            ConfigurationError("workspace configuration has unexpected keys: bundlewalker.toml"),
+            "workspace configuration is invalid",
+        ),
+        (
+            ChangeSetError("draft citation 2 has no matching marker: topics/agents"),
+            "proposed change is invalid",
+        ),
+        (ReviewStaleError("pending review is stale because the wiki changed"), "review is stale"),
+    ],
+)
+def test_translated_error_keeps_the_core_message_as_local_detail(
+    error: BundleWalkerError,
+    safe_message: str,
+) -> None:
+    mapped = translate_error(error)
+
+    assert mapped.safe_message == safe_message
+    assert mapped.detail == str(error)
+    assert str(mapped) == safe_message
+
+
+@pytest.mark.parametrize(
+    "error",
+    [
+        ReviewPendingError("a" * 32),
+        ReviewNotFoundError("review was not found"),
+        UsageError("question must not be empty"),
+        ConfigurationError(
+            "an agent model is required; pass --model MODEL or set BUNDLEWALKER_MODEL"
+        ),
+    ],
+)
+def test_a_detail_that_would_repeat_the_public_message_is_left_out(
+    error: BundleWalkerError,
+) -> None:
+    mapped = translate_error(error)
+
+    assert mapped.detail is None
+
+
+def test_local_detail_is_one_bounded_line() -> None:
+    mapped = translate_error(OkfError("invalid frontmatter:\n\t/wiki/a.md " + "x" * 5_000))
+
+    assert mapped.detail is not None
+    assert mapped.detail.startswith("invalid frontmatter: /wiki/a.md xxx")
+    assert "\n" not in mapped.detail
+    assert len(mapped.detail) <= 1_000
+
+
+def test_an_application_error_has_no_detail_unless_one_is_given() -> None:
+    error = ApplicationError(ApplicationErrorCode.OKF_ERROR, "knowledge bundle operation failed")
+
+    assert error.detail is None
 
 
 def test_translate_error_uses_closed_fallback_for_unknown_core_error() -> None:

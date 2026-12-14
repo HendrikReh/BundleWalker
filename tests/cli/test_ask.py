@@ -200,7 +200,7 @@ def test_a_failed_model_call_names_its_kind_and_exits_one(
         _dependencies: AgentDependencies,
         _question: str,
     ) -> tuple[CitedAnswer, frozenset[str]]:
-        raise AgentRunError("provider said private-token", reason=reason)
+        raise AgentRunError("query agent could not produce an answer (Failure)", reason=reason)
 
     monkeypatch.setattr(ask_workflow, "run_query_agent", failing_runner)
     before = _tree_bytes(cli_workspace)
@@ -208,7 +208,10 @@ def test_a_failed_model_call_names_its_kind_and_exits_one(
     result = runner.invoke(app, ["ask", "How do agents use tools?", "--model", "test:model"])
 
     assert result.exit_code == 1, result.output
-    assert result.output.strip() == f"Error: {message}"
+    assert result.output.splitlines() == [
+        f"Error: {message}",
+        "Detail: query agent could not produce an answer (Failure)",
+    ]
     assert _tree_bytes(cli_workspace) == before
 
 

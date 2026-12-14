@@ -277,9 +277,11 @@ def test_workspace_repair_refusal_leaves_everything_in_place(tmp_path: Path) -> 
     result = runner.invoke(app, ["workspace", "repair", str(workspace.root)])
 
     assert result.exit_code == 1
-    assert "Error: transaction operation failed" in result.output
-    assert "bundlewalker workspace repair" not in result.output
-    assert "Traceback" not in result.output
+    assert result.output.splitlines() == [
+        "Error: transaction operation failed",
+        "Detail: repair refused: the live wiki directory is missing and 0 displaced wiki trees "
+        "were found where exactly one is required; restore the wiki directory before repairing",
+    ]
     assert entry.is_dir()
     assert not (workspace.root / ".bundlewalker" / "quarantine").exists()
 
@@ -296,7 +298,11 @@ def test_a_blocked_workspace_names_the_way_out_and_repair_unblocks_it(
     blocked = runner.invoke(app, ["lint"])
 
     assert blocked.exit_code == 1
-    assert "Error: transaction operation failed" in blocked.output
+    assert blocked.output.splitlines()[:3] == [
+        "Error: transaction operation failed",
+        "Detail: schema-v2 transaction authentication state is unavailable",
+        "If this keeps happening:",
+    ]
     assert "bundlewalker doctor" in blocked.output
     assert "bundlewalker workspace repair" in blocked.output
     assert "Traceback" not in blocked.output

@@ -4,7 +4,7 @@
 """Closed, safe-by-construction error translation for every delivery adapter."""
 
 import re
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from enum import StrEnum
 
 from bundlewalker.errors import (
@@ -55,6 +55,7 @@ _SAFE_AGENT_MESSAGES = frozenset(
     }
 )
 _ENVIRONMENT_VARIABLE = re.compile(r"^[A-Z][A-Z0-9_]{0,63}$")
+_MAX_DETAIL_CHARACTERS = 1_000
 _MODEL_SETUP_MESSAGES = {
     ModelSetupProblem.UNKNOWN_MODEL: (
         "the agent model name is not known; check --model or BUNDLEWALKER_MODEL"
@@ -121,7 +122,12 @@ class ApplicationErrorCode(StrEnum):
 
 @dataclass(frozen=True, slots=True)
 class ApplicationError(Exception):
-    """A public, serializable failure without provider or filesystem detail."""
+    """A public, serializable failure without provider or filesystem detail.
+
+    ``detail`` is the exception to that: it is the core failure's own message, which names
+    local files and identifiers. It is for the person at this machine. An adapter that answers
+    a browser or a model host must not send it; the command line prints it.
+    """
 
     code: ApplicationErrorCode
     safe_message: str
@@ -129,6 +135,7 @@ class ApplicationError(Exception):
     review_id: str | None = None
     backup_archive_path: str | None = None
     backup_archive_sha256: str | None = None
+    detail: str | None = None
 
     def __str__(self) -> str:
         return self.safe_message
@@ -136,6 +143,21 @@ class ApplicationError(Exception):
 
 def translate_error(error: BundleWalkerError) -> ApplicationError:
     """Map bounded core failures to the one public error vocabulary."""
+    translated = _translate(error)
+    return replace(translated, detail=_local_detail(error, translated.safe_message))
+
+
+def _local_detail(error: BundleWalkerError, safe_message: str) -> str | None:
+    """Return the core message as one bounded line, unless it adds nothing."""
+    detail = " ".join(str(error).split())
+    if not detail or detail == safe_message:
+        return None
+    if len(detail) > _MAX_DETAIL_CHARACTERS:
+        return detail[: _MAX_DETAIL_CHARACTERS - 1] + "…"
+    return detail
+
+
+def _translate(error: BundleWalkerError) -> ApplicationError:
     if isinstance(error, ReviewPendingError):
         review_id = error.review_id if _REVIEW_ID.fullmatch(error.review_id) is not None else None
         return ApplicationError(

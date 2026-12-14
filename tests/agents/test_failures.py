@@ -245,6 +245,13 @@ def _http(status_code: int) -> Callable[[], Exception]:
     return lambda: ModelHTTPError(status_code, "provider-model", body={"echo": SECRET})
 
 
+def _label(failure: Exception) -> str:
+    name = type(failure).__name__
+    if isinstance(failure, ModelHTTPError):
+        return f"{name}, status {failure.status_code}"
+    return name
+
+
 @pytest.mark.parametrize("run", RUNNERS)
 @pytest.mark.parametrize(
     ("failure", "reason"),
@@ -301,6 +308,7 @@ async def test_a_failed_run_keeps_its_kind_and_nothing_else(
 
     error = caught.value
     assert error.reason is reason
+    assert str(error).endswith(f"({_label(failure())})")
     assert error.__cause__ is None
     assert error.__context__ is None
     formatted = "".join(traceback.format_exception(error))
@@ -348,3 +356,20 @@ async def test_made_up_output_from_the_offline_test_model_is_rejected_output(
 
 def test_a_run_error_without_a_stated_reason_is_of_unknown_kind() -> None:
     assert AgentRunError("could not produce an answer").reason is AgentFailure.UNKNOWN
+
+
+async def test_a_status_code_that_is_not_a_number_is_not_trusted(tmp_path: Path) -> None:
+    dependencies = _dependencies(tmp_path)
+
+    def fail(_messages: list[ModelMessage], _info: AgentInfo) -> ModelResponse:
+        failure = ModelHTTPError(500, "provider-model")
+        failure.status_code = SECRET  # type: ignore[assignment]
+        raise failure
+
+    with pytest.raises(AgentRunError) as caught:
+        await _ask(FunctionModel(fail), dependencies, tmp_path)
+
+    assert caught.value.reason is AgentFailure.REQUEST_REJECTED
+    assert str(caught.value) == (
+        "query agent could not produce an answer (ModelHTTPError, status 0)"
+    )

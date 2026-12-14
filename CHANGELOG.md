@@ -32,6 +32,9 @@ All notable BundleWalker releases are recorded here.
   model, rate limit, rejected request, provider error, unreachable provider, or unusable
   output. Provider responses are still never shown. The `retryable` flag of the API error
   is no longer always true: it is false where trying again cannot help.
+- The command line now prints a `Detail:` line under an error with the underlying cause, for
+  example which draft is invalid or why a repair was refused. MCP tool errors and web
+  responses do not carry it.
 
 ## [v0.5.0] - 2026-07-30
 

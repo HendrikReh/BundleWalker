@@ -372,6 +372,8 @@ def _exit_for_application_error(
     suggest_repair: bool = True,
 ) -> NoReturn:
     typer.echo(f"Error: {error.safe_message}", err=True)
+    if error.detail is not None:
+        typer.echo(f"Detail: {error.detail}", err=True)
     if error.code is ApplicationErrorCode.REVIEW_PENDING and error.review_id is not None:
         typer.echo(f"Pending review: {error.review_id}", err=True)
         typer.echo("Resolve it with one of:", err=True)

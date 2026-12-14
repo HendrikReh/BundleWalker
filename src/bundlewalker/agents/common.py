@@ -135,9 +135,10 @@ async def run_agent[OutputT](
 ) -> OutputT:
     """Run an agent once and return its output.
 
-    A failed run keeps its kind and nothing else. A provider error can quote the prompt, which
-    holds the user's documents, so neither its text nor its traceback may leave this function:
-    the replacement is raised after the handler has ended, without cause or context.
+    A failed run keeps its kind, the name of the exception type and nothing else. A provider
+    error can quote the prompt, which holds the user's documents, so neither its text nor its
+    traceback may leave this function: the replacement is raised after the handler has ended,
+    without cause or context.
     """
     error: BundleWalkerError
     try:
@@ -145,7 +146,7 @@ async def run_agent[OutputT](
     except UserError:
         error = AgentConfigurationError(_cannot_use(model, "the agent library refused the run"))
     except Exception as exc:
-        error = AgentRunError(failure, reason=_failure_kind(exc))
+        error = AgentRunError(f"{failure} ({_failure_label(exc)})", reason=_failure_kind(exc))
     else:
         return result.output
     raise error
@@ -186,10 +187,24 @@ def _one_line(text: str) -> str:
     return line[: _MAX_SETUP_HINT_CHARACTERS - 1] + "…"
 
 
+def _status_code(error: ModelHTTPError) -> int:
+    """Return the status code, or 0 if the provider library did not supply a number."""
+    status = cast(object, error.status_code)
+    return status if isinstance(status, int) else 0
+
+
+def _failure_label(error: Exception) -> str:
+    """Name a failed run by its exception type, and by its status code if it has one."""
+    name = type(error).__name__
+    if isinstance(error, ModelHTTPError):
+        return f"{name}, status {_status_code(error)}"
+    return name
+
+
 def _failure_kind(error: Exception) -> AgentFailure:
     """Classify a failed run by exception type and status code only."""
     if isinstance(error, ModelHTTPError):
-        status = error.status_code
+        status = _status_code(error)
         if status in {401, 403}:
             return AgentFailure.CREDENTIALS_REJECTED
         if status == 404:

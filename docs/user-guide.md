@@ -919,8 +919,18 @@ may complete or roll back an already-reviewed interrupted transaction.
 | `1` | Model/provider failure, invalid model output, source or OKF validation error, deterministic lint error, archive/backup/restore failure, migration-execution or verification failure, transaction failure, or unrecoverable workspace state |
 | `2` | Command usage or configuration error, including a missing model, a model that cannot be set up (unknown name, missing provider variable or package), incompatible workspace/target, invalid restore target, or unavailable migration path |
 
-Tracebacks are hidden by default. Errors report a concise primary cause without printing source
-content or provider credentials.
+Tracebacks are hidden by default. An error reports a concise primary cause on its first line. On
+the command line a second line, `Detail:`, may name the file, concept, or transaction state
+behind it:
+
+```text
+Error: transaction operation failed
+Detail: repair refused: the live wiki directory is missing and 0 displaced wiki trees were found
+where exactly one is required; restore the wiki directory before repairing
+```
+
+MCP tool errors and the web cockpit never carry the detail line, because it names local files.
+Neither line prints source content, provider responses, or provider credentials.
 
 ## Limits and compatibility
 

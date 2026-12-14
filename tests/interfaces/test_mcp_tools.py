@@ -1322,6 +1322,35 @@ async def test_application_error_is_returned_as_a_tool_execution_error(
     ]
 
 
+async def test_the_local_detail_of_an_application_error_never_reaches_the_host(
+    application: WorkspaceApplication,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    async def fail_status() -> WorkspaceStatus:
+        raise ApplicationError(
+            ApplicationErrorCode.OKF_ERROR,
+            "knowledge bundle operation failed",
+            detail="missing frontmatter: /Users/private/knowledge/wiki/topics/broken.md",
+        )
+
+    monkeypatch.setattr(application, "status", fail_status)
+    server = create_mcp_server(application)
+
+    async with create_connected_server_and_client_session(server) as session:
+        result = await session.call_tool("workspace_status", {})
+
+    assert result.isError is True
+    assert result.structuredContent == {
+        "error": {
+            "code": "okf_error",
+            "message": "knowledge bundle operation failed",
+            "retryable": False,
+            "review_id": None,
+        }
+    }
+    assert "private" not in result.model_dump_json()
+
+
 async def test_facade_validation_error_is_logged_as_unexpected_and_redacted(
     application: WorkspaceApplication,
     monkeypatch: pytest.MonkeyPatch,
