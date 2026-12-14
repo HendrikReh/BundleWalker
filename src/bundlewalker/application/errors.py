@@ -123,13 +123,17 @@ class ApplicationErrorCode(StrEnum):
     DIAGNOSTIC_FAILED = "diagnostic_failed"
 
 
-@dataclass(frozen=True, slots=True)
+@dataclass(unsafe_hash=True)
 class ApplicationError(Exception):
     """A public, serializable failure without provider or filesystem detail.
 
     ``detail`` is the exception to that: it is the core failure's own message, which names
     local files and identifiers. It is for the person at this machine. An adapter that answers
     a browser or a model host must not send it; the command line prints it.
+
+    Treat an instance as read-only. The class is not frozen, because Python and its libraries
+    attach to an exception while it travels: a traceback as it leaves a ``with`` block, notes,
+    a cause. A frozen exception fails at the first of those instead of arriving.
     """
 
     code: ApplicationErrorCode

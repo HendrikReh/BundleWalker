@@ -1,7 +1,8 @@
 # Copyright (C) 2026 Hendrik Reh
 # SPDX-License-Identifier: GPL-3.0-or-later
 
-from collections.abc import Callable
+from collections.abc import Callable, Generator
+from contextlib import contextmanager
 from datetime import UTC, datetime
 from pathlib import Path
 
@@ -868,6 +869,38 @@ def test_an_application_error_has_no_detail_unless_one_is_given() -> None:
     error = ApplicationError(ApplicationErrorCode.OKF_ERROR, "knowledge bundle operation failed")
 
     assert error.detail is None
+
+
+def test_an_application_error_can_leave_a_with_block() -> None:
+    @contextmanager
+    def block() -> Generator[None]:
+        yield
+
+    error = ApplicationError(ApplicationErrorCode.INVALID_INPUT, "bad input")
+
+    # A ``with`` block written as a generator hands the error its traceback again as it leaves.
+    with pytest.raises(ApplicationError) as raised, block():
+        raise error
+
+    assert raised.value is error
+
+
+def test_an_application_error_accepts_what_python_attaches_to_an_exception() -> None:
+    error = ApplicationError(ApplicationErrorCode.INVALID_INPUT, "bad input")
+
+    error.add_note("seen while reading the request")
+    error.__traceback__ = None
+
+    assert error.__notes__ == ["seen while reading the request"]
+
+
+def test_application_errors_with_the_same_content_are_equal() -> None:
+    first = ApplicationError(ApplicationErrorCode.INVALID_INPUT, "bad input", detail="where")
+    second = ApplicationError(ApplicationErrorCode.INVALID_INPUT, "bad input", detail="where")
+
+    assert first == second
+    assert hash(first) == hash(second)
+    assert first != ApplicationError(ApplicationErrorCode.INVALID_INPUT, "bad input")
 
 
 def test_translate_error_uses_closed_fallback_for_unknown_core_error() -> None:
