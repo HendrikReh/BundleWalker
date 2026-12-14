@@ -61,6 +61,10 @@ All notable BundleWalker releases are recorded here.
   time, and is limited to about 100 MiB.
 - Reading one concept reads one file. The MCP concept resource, the web concept page, and
   the agent's read tool scanned the whole wiki for every read.
+- Comparing the live wiki with a review no longer copies the whole wiki first: a wiki
+  without symbolic links is hashed where it is. Applying one review made five such copies.
+- Fixed a wiki directory that cannot be read being hashed as if it were empty. It now fails
+  the check, so its content can never be missed when a review is compared or applied.
 
 ## [v0.5.0] - 2026-07-30
 

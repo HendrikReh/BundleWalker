@@ -209,6 +209,10 @@ class _IncompleteManifestError(Exception):
     pass
 
 
+class _TreeContainsSymlinkError(TransactionError):
+    """A tree that was to be hashed where it is holds a symbolic link."""
+
+
 class _ConcurrentLiveEditError(Exception):
     pass
 
@@ -2940,34 +2944,63 @@ def _resolve_workspace_relative(workspace: Workspace, value: str) -> Path:
 
 
 def _tree_digest(root: Path) -> str:
+    """Return the identity of a tree: every relative path below it and every file's bytes."""
     if root.is_symlink() or not root.is_dir():
         raise TransactionError(f"wiki tree is not a regular directory: {root}")
     digest = hashlib.sha256()
     try:
-        entries = sorted(root.rglob("*"), key=lambda path: path.relative_to(root).as_posix())
-        for path in entries:
-            relative = path.relative_to(root).as_posix().encode()
-            if path.is_symlink():
-                raise TransactionError(f"wiki tree contains a symlink: {path}")
-            if path.is_dir():
+        for relative, entry in _tree_entries(root):
+            name = relative.encode("utf-8", "surrogateescape")
+            if entry.is_symlink():
+                raise _TreeContainsSymlinkError(f"wiki tree contains a symlink: {entry.path}")
+            if entry.is_dir(follow_symlinks=False):
                 digest.update(b"D")
-                digest.update(len(relative).to_bytes(8, "big"))
-                digest.update(relative)
-            elif path.is_file():
-                content = path.read_bytes()
+                digest.update(len(name).to_bytes(8, "big"))
+                digest.update(name)
+            elif entry.is_file(follow_symlinks=False):
+                content = Path(entry.path).read_bytes()
                 digest.update(b"F")
-                digest.update(len(relative).to_bytes(8, "big"))
-                digest.update(relative)
+                digest.update(len(name).to_bytes(8, "big"))
+                digest.update(name)
                 digest.update(len(content).to_bytes(8, "big"))
                 digest.update(content)
             else:
-                raise TransactionError(f"wiki tree contains a special file: {path}")
+                raise TransactionError(f"wiki tree contains a special file: {entry.path}")
     except OSError as exc:
         raise TransactionError(f"could not hash wiki tree: {root}") from exc
     return digest.hexdigest()
 
 
+def _tree_entries(root: Path) -> list[tuple[str, os.DirEntry[str]]]:
+    """List everything below a directory with its relative POSIX path, ordered by that path.
+
+    A glob passes over a directory that it cannot read. This fails instead, so that what
+    such a directory holds is never left out of a digest without anyone noticing.
+    """
+    found: list[tuple[str, os.DirEntry[str]]] = []
+    pending = [("", os.fspath(root))]
+    while pending:
+        prefix, directory = pending.pop()
+        with os.scandir(directory) as entries:
+            for entry in entries:
+                relative = f"{prefix}{entry.name}"
+                found.append((relative, entry))
+                if entry.is_dir(follow_symlinks=False):
+                    pending.append((f"{relative}/", entry.path))
+    found.sort(key=lambda item: item[0])
+    return found
+
+
 def _materialized_tree_digest(source: Path, transaction_dir: Path) -> str:
+    """Return the identity of a tree as if every symbolic link in it were what it points to.
+
+    A tree without links is its own materialized form and is hashed where it is. Only a tree
+    that holds a link is copied first, with the links followed.
+    """
+    try:
+        return _tree_digest(source)
+    except _TreeContainsSymlinkError:
+        pass
     scratch_parent = transaction_dir if transaction_dir.is_dir() else transaction_dir.parent
     try:
         scratch = Path(
