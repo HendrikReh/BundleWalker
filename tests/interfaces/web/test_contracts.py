@@ -871,6 +871,111 @@ def test_review_mapper_rejects_absolute_paths_in_safe_source_link_labels(
         to_web_review(review)
 
 
+def test_review_mapper_preserves_okf_provenance_frontmatter_in_exact_diff() -> None:
+    diff = (
+        "diff --git a/topics/agents.md b/topics/agents.md\n"
+        "--- a/topics/agents.md\n"
+        "+++ b/topics/agents.md\n"
+        "@@ -5,3 +5,17 @@\n"
+        " timestamp: 2026-07-15 12:00:00+00:00\n"
+        "+generated:\n"
+        "+  by: bundlewalker/0.5.0\n"
+        "+  at: '2026-07-15T12:00:00Z'\n"
+        "+sources:\n"
+        "+- id: '1'\n"
+        "+  resource: /sources/source-evidence.md\n"
+        "+  title: Source evidence\n"
+        "+  x-bundlewalker-raw-lines:\n"
+        "+    start: 1\n"
+        "+    end: 2\n"
+        "+- id: '2'\n"
+        "+  resource: urn:bundlewalker:source:sha256:" + "a" * 64 + "\n"
+        "+  title: Raw evidence\n"
+        " ---\n"
+        "+Claim supported by source [1].\n"
+    )
+    review = _review().model_copy(update={"diff": diff})
+
+    response = to_web_review(review)
+
+    assert response.diff == diff
+
+
+@pytest.mark.parametrize(
+    "line",
+    [
+        "+  resource: /sources/source-evidence.md",
+        "-  resource: /sources/source-evidence.md",
+        "   resource: /topics/agent%20tools.md",
+        "+    resource: /entities/agents/tools.md",
+        "+- resource: /entities/agents/tools.md",
+        "-- resource: /entities/agents/tools.md",
+        "+resource: /syntheses/agent-tools.md",
+        "+  resource: '/sources/source-evidence.md'",
+        '+  resource: "/sources/source-evidence.md"',
+        "+  resource: /sources/source-evidence.md\r",
+    ],
+)
+def test_review_mapper_preserves_bundle_paths_in_okf_resource_fields(line: str) -> None:
+    diff = (
+        "diff --git a/topics/agents.md b/topics/agents.md\n"
+        "--- a/topics/agents.md\n"
+        "+++ b/topics/agents.md\n"
+        f"{line}\n"
+        "+  title: Source evidence\n"
+    )
+    review = _review().model_copy(update={"diff": diff})
+
+    response = to_web_review(review)
+
+    assert response.diff == diff
+
+
+@pytest.mark.parametrize(
+    "line",
+    [
+        "+  resource: /Users/private/agents.md",
+        "+  resource: /etc/passwd.md",
+        "+  resource: /sources/../private.md",
+        "+  resource: /sources/%2e%2e/private.md",
+        "+  resource: /sources/%252Fetc.md",
+        "+  resource: /unknown/agents.md",
+        "+  resource: /sources/source-evidence",
+        "+  resource: /sources/source-evidence.md /etc/passwd",
+        "+  resource: /sources/source-evidence.md # /etc/passwd",
+        "+  resource: /sources/source-evidence.md?next=/etc/passwd",
+        "+  resource: '/sources/source-evidence.md\"",
+        "+  resource: '/sources/source-evidence.md",
+        "+  resource: file:///sources/source-evidence.md",
+        "+  resource: ../sources/source-evidence.md",
+        "+  raw_path: /sources/source-evidence.md",
+        "+  title: /sources/source-evidence.md",
+        "+  x-resource: /sources/source-evidence.md",
+        "+Read the resource: /sources/source-evidence.md",
+    ],
+)
+def test_review_mapper_rejects_other_absolute_paths_around_okf_resource_fields(
+    line: str,
+) -> None:
+    diff = (
+        "diff --git a/topics/agents.md b/topics/agents.md\n"
+        "--- a/topics/agents.md\n"
+        "+++ b/topics/agents.md\n"
+        f"{line}\n"
+    )
+    review = _review().model_copy(update={"diff": diff})
+
+    with pytest.raises(ValueError, match="absolute"):
+        to_web_review(review)
+
+
+def test_review_summary_still_rejects_a_bundle_path_in_resource_field_form() -> None:
+    review = _review().model_copy(update={"summary": "  resource: /sources/source-evidence.md"})
+
+    with pytest.raises(ValueError, match="absolute"):
+        to_web_review(review)
+
+
 def test_review_mapper_preserves_arbitrary_non_path_source_link_label() -> None:
     diff = (
         "diff --git a/topics/agents.md b/topics/agents.md\n"

@@ -11,6 +11,7 @@ from pathlib import Path
 import pytest
 
 import bundlewalker.workflows.ask as ask_workflow
+from bundlewalker import __version__
 from bundlewalker.agents.common import AgentDependencies
 from bundlewalker.agents.query import AgentModel
 from bundlewalker.changes import ChangeValidationContext
@@ -26,7 +27,12 @@ from bundlewalker.errors import AgentRunError, ChangeSetError, ReviewPendingErro
 from bundlewalker.okf.derived import regenerate_indexes
 from bundlewalker.okf.documents import render_document
 from bundlewalker.okf.repository import OkfRepository
-from bundlewalker.transactions import PreparedTransaction, discard_transaction, get_pending_review
+from bundlewalker.transactions import (
+    PreparedTransaction,
+    commit_transaction,
+    discard_transaction,
+    get_pending_review,
+)
 from bundlewalker.workflows.ask import (
     AnsweredQuestion,
     AnsweredSynthesisRefresh,
@@ -40,6 +46,10 @@ from bundlewalker.workspace import Workspace, initialize_workspace
 
 NOW = datetime(2026, 7, 15, 12, tzinfo=UTC)
 REFRESHED_AT = datetime(2026, 7, 16, 14, 30, tzinfo=UTC)
+REFRESHED_PROVENANCE = {
+    "generated": {"by": f"bundlewalker/{__version__}", "at": "2026-07-16T14:30:00Z"},
+    "sources": [{"id": "1", "resource": "/topics/agents.md", "title": "Agents"}],
+}
 
 
 def _tree_bytes(root: Path) -> dict[str, bytes]:
@@ -1021,7 +1031,7 @@ async def test_prepare_refresh_builds_one_digest_protected_replace_without_secon
     assert "[1] [Agents](/topics/agents.md)" in rendered
     refreshed = OkfRepository(transaction.prospective_wiki).get(target.concept_id)
     assert refreshed.metadata.timestamp == REFRESHED_AT
-    assert refreshed.metadata.model_extra == {"owner": "hendrik"}
+    assert refreshed.metadata.model_extra == {**REFRESHED_PROVENANCE, "owner": "hendrik"}
     log = (transaction.prospective_wiki / "log.md").read_text(encoding="utf-8")
     assert "## 2026-07-16" in log
     assert "Refreshed synthesis: Updated Agent Framework" in log
@@ -1047,7 +1057,7 @@ def test_prepare_refresh_uses_default_description_when_target_omits_it(
     assert draft.description == "A saved answer to a knowledge query."
     refreshed = OkfRepository(transaction.prospective_wiki).get(target.concept_id)
     assert refreshed.metadata.description == "A saved answer to a knowledge query."
-    assert refreshed.metadata.model_extra == {"owner": "hendrik"}
+    assert refreshed.metadata.model_extra == {**REFRESHED_PROVENANCE, "owner": "hendrik"}
     discard_transaction(transaction)
 
 
@@ -1068,7 +1078,7 @@ def test_prepare_refresh_uses_occurred_at_when_target_omits_timestamp(
     assert isinstance(transaction, PreparedTransaction)
     refreshed = OkfRepository(transaction.prospective_wiki).get(target.concept_id)
     assert refreshed.metadata.timestamp == REFRESHED_AT
-    assert refreshed.metadata.model_extra == {"owner": "hendrik"}
+    assert refreshed.metadata.model_extra == {**REFRESHED_PROVENANCE, "owner": "hendrik"}
     discard_transaction(transaction)
 
 
@@ -1121,6 +1131,95 @@ def test_prepare_equivalent_refresh_is_canonical_no_op(tmp_path: Path) -> None:
     assert not (workspace.root / ".bundlewalker").exists()
 
 
+def _accept_refresh(workspace: Workspace, target: OkfDocument) -> OkfDocument:
+    transaction = prepare_synthesis_refresh(
+        workspace,
+        AnsweredSynthesisRefresh(
+            answer=_refreshed_answer(),
+            read_ids=frozenset({"topics/agents"}),
+            target=target,
+        ),
+        occurred_at=REFRESHED_AT,
+    )
+    assert isinstance(transaction, PreparedTransaction)
+    commit_transaction(transaction)
+    return OkfRepository(workspace.wiki_dir).get(target.concept_id)
+
+
+def test_prepare_equivalent_refresh_of_a_page_with_okf_provenance_is_canonical_no_op(
+    tmp_path: Path,
+) -> None:
+    workspace = _workspace(tmp_path)
+    accepted = _accept_refresh(workspace, _write_refresh_target(workspace))
+    assert accepted.metadata.model_extra == {**REFRESHED_PROVENANCE, "owner": "hendrik"}
+    answered = AnsweredSynthesisRefresh(
+        answer=_refreshed_answer(),
+        read_ids=frozenset({"topics/agents"}),
+        target=accepted,
+    )
+    before = _tree_bytes(workspace.root)
+
+    result = prepare_synthesis_refresh(workspace, answered, occurred_at=NOW)
+
+    assert result == SynthesisAlreadyCurrent(accepted.concept_id)
+    assert _tree_bytes(workspace.root) == before
+
+
+def test_prepare_equivalent_refresh_keeps_a_page_generated_by_another_release_current(
+    tmp_path: Path,
+) -> None:
+    workspace = _workspace(tmp_path)
+    accepted = _accept_refresh(workspace, _write_refresh_target(workspace))
+    current_actor = f"  by: bundlewalker/{__version__}\n"
+    page = accepted.path.read_text(encoding="utf-8")
+    assert page.count(current_actor) == 1
+    accepted.path.write_text(
+        page.replace(current_actor, "  by: bundlewalker/0.0.1\n"),
+        encoding="utf-8",
+    )
+    earlier_release = OkfRepository(workspace.wiki_dir).get(accepted.concept_id)
+    answered = AnsweredSynthesisRefresh(
+        answer=_refreshed_answer(),
+        read_ids=frozenset({"topics/agents"}),
+        target=earlier_release,
+    )
+    before = _tree_bytes(workspace.root)
+
+    result = prepare_synthesis_refresh(workspace, answered, occurred_at=NOW)
+
+    assert result == SynthesisAlreadyCurrent(accepted.concept_id)
+    assert _tree_bytes(workspace.root) == before
+
+
+def test_prepare_refresh_rewrites_a_malformed_generation_record(tmp_path: Path) -> None:
+    workspace = _workspace(tmp_path)
+    accepted = _accept_refresh(workspace, _write_refresh_target(workspace))
+    current_record = f"generated:\n  by: bundlewalker/{__version__}\n  at: '2026-07-16T14:30:00Z'\n"
+    page = accepted.path.read_text(encoding="utf-8")
+    assert page.count(current_record) == 1
+    accepted.path.write_text(
+        page.replace(current_record, "generated: by hand\n"),
+        encoding="utf-8",
+    )
+    malformed = OkfRepository(workspace.wiki_dir).get(accepted.concept_id)
+    answered = AnsweredSynthesisRefresh(
+        answer=_refreshed_answer(),
+        read_ids=frozenset({"topics/agents"}),
+        target=malformed,
+    )
+
+    transaction = prepare_synthesis_refresh(workspace, answered, occurred_at=NOW)
+
+    assert isinstance(transaction, PreparedTransaction)
+    refreshed = OkfRepository(transaction.prospective_wiki).get(accepted.concept_id)
+    assert refreshed.metadata.model_extra == {
+        "generated": {"by": f"bundlewalker/{__version__}", "at": "2026-07-15T12:00:00Z"},
+        "sources": REFRESHED_PROVENANCE["sources"],
+        "owner": "hendrik",
+    }
+    discard_transaction(transaction)
+
+
 def test_prepare_no_op_rechecks_live_target_after_canonical_render(
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
@@ -1144,12 +1243,16 @@ def test_prepare_no_op_rechecks_live_target_after_canonical_render(
         *,
         occurred_at: datetime,
         prospective_drafts: Iterable[DraftConcept] = (),
+        generated_by: str | None = None,
+        legacy_shape: bool = False,
     ) -> str:
         canonical = original_render(
             draft,
             context,
             occurred_at=occurred_at,
             prospective_drafts=prospective_drafts,
+            generated_by=generated_by,
+            legacy_shape=legacy_shape,
         )
         target.path.write_text(
             render_document(

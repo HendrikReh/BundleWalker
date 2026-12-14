@@ -9,6 +9,7 @@ from pathlib import Path
 
 import pytest
 
+from bundlewalker import __version__
 from bundlewalker.changes import (
     ChangeValidationContext,
     build_prospective_wiki,
@@ -35,6 +36,7 @@ from bundlewalker.workspace import (
 )
 
 NOW = datetime(2026, 7, 15, 12, tzinfo=UTC)
+GENERATED_NOW = {"by": f"bundlewalker/{__version__}", "at": "2026-07-15T12:00:00Z"}
 
 
 def _draft(
@@ -650,12 +652,214 @@ def test_render_draft_preserves_unknown_metadata_and_normalizes_citations(
     assert parsed.metadata.description == "A concise description."
     assert parsed.metadata.tags == ["agents"]
     assert parsed.metadata.timestamp == NOW
-    assert parsed.metadata.model_extra == {"owner": "Hendrik", "review_state": "draft"}
-    assert "resource:" not in rendered
+    assert parsed.metadata.model_extra == {
+        "generated": GENERATED_NOW,
+        "sources": [
+            {
+                "id": "1",
+                "resource": f"/{source_id}.md",
+                "title": "Evidence source",
+                "x-bundlewalker-raw-lines": {"start": 1, "end": 1},
+            }
+        ],
+        "owner": "Hendrik",
+        "review_state": "draft",
+    }
+    assert "\nresource:" not in rendered
     assert parsed.body == (
         "# New title\n\nEvidence [1].\n\n"
         "# Citations\n\n"
         f"[1] [Evidence source](/{source_id}.md) — raw lines 1\u20131\n"
+    )
+
+
+def test_render_draft_records_okf_generation_and_sources(tmp_path: Path) -> None:
+    workspace, source, context = _ingest_context(tmp_path)
+    _write_concept(workspace, "topics/existing", title="Existing [notes]")
+    source_draft = _valid_source_draft(source)
+    topic = _draft(
+        body="# Agents\n\nIncoming evidence [1] extends existing notes [2].\n",
+        citations=[
+            Citation(number=2, concept_id="topics/existing"),
+            Citation(number=1, concept_id=source.concept_id, start_line=2, end_line=3),
+        ],
+    )
+
+    rendered = render_draft(
+        topic,
+        context,
+        occurred_at=NOW,
+        prospective_drafts=(source_draft, topic),
+    )
+
+    assert rendered == (
+        "---\n"
+        "type: Topic\n"
+        "title: Agents\n"
+        "description: A concise description.\n"
+        "tags:\n"
+        "- agents\n"
+        "timestamp: 2026-07-15 12:00:00+00:00\n"
+        "generated:\n"
+        f"  by: bundlewalker/{__version__}\n"
+        "  at: '2026-07-15T12:00:00Z'\n"
+        "sources:\n"
+        "- id: '1'\n"
+        f"  resource: /{source.concept_id}.md\n"
+        "  title: Incoming source\n"
+        "  x-bundlewalker-raw-lines:\n"
+        "    start: 2\n"
+        "    end: 3\n"
+        "- id: '2'\n"
+        "  resource: /topics/existing.md\n"
+        "  title: Existing [notes]\n"
+        "---\n"
+        "# Agents\n\nIncoming evidence [1] extends existing notes [2].\n\n"
+        "# Citations\n\n"
+        f"[1] [Incoming source](/{source.concept_id}.md) — raw lines 2\u20133\n"
+        "[2] [Existing \\[notes\\]](/topics/existing.md)\n"
+    )
+
+
+def test_render_draft_points_a_source_self_citation_at_its_raw_bytes(tmp_path: Path) -> None:
+    _, source, context = _ingest_context(tmp_path)
+    source_draft = _valid_source_draft(source)
+
+    rendered = render_draft(
+        source_draft,
+        context,
+        occurred_at=NOW,
+        prospective_drafts=(source_draft,),
+    )
+    rendered_path = tmp_path / "rendered.md"
+    rendered_path.write_text(rendered, encoding="utf-8")
+    parsed = parse_document(rendered_path, tmp_path)
+
+    raw_urn = f"urn:bundlewalker:source:sha256:{source.sha256}"
+    assert parsed.metadata.resource == raw_urn
+    assert parsed.metadata.model_extra == {
+        "generated": GENERATED_NOW,
+        "sources": [
+            {
+                "id": "1",
+                "resource": raw_urn,
+                "title": "Incoming source",
+                "x-bundlewalker-raw-lines": {"start": 1, "end": 2},
+            }
+        ],
+        "source_sha256": source.sha256,
+        "raw_path": source.stored_relative_path.as_posix(),
+    }
+
+
+def test_render_draft_omits_sources_without_citations(tmp_path: Path) -> None:
+    _, _, context = _ingest_context(tmp_path)
+    topic = _draft()
+
+    rendered = render_draft(topic, context, occurred_at=NOW, prospective_drafts=(topic,))
+    rendered_path = tmp_path / "rendered.md"
+    rendered_path.write_text(rendered, encoding="utf-8")
+    parsed = parse_document(rendered_path, tmp_path)
+
+    assert parsed.metadata.model_extra == {"generated": GENERATED_NOW}
+
+
+def test_render_draft_replaces_provenance_of_the_page_it_replaces(tmp_path: Path) -> None:
+    workspace, _, context = _ingest_context(tmp_path)
+    _write_concept(
+        workspace,
+        "topics/agents",
+        extra=(
+            "generated: {by: reference_agent/gemini-2.5-pro, at: '2026-06-20T22:53:05Z'}\n"
+            "verified: {by: 'human:ahormati', at: '2026-06-25T09:00:00Z'}\n"
+            "status: stable\n"
+            "stale_after: '2026-12-31T00:00:00Z'\n"
+            "sources:\n"
+            "- {id: ga4-schema, resource: https://example.com/schema, usage_count: 5000}\n"
+            "usage_window: {from: '2026-06-01T00:00:00Z', to: '2026-06-30T00:00:00Z'}\n"
+            "x-acme-owner: data\n"
+        ),
+    )
+    existing = OkfRepository(workspace.wiki_dir).get("topics/agents")
+    replacement = _draft(
+        operation=ChangeOperation.REPLACE,
+        body="# Agents\n\nRewritten without evidence.\n",
+        base_digest=existing.digest,
+    )
+
+    rendered = render_draft(
+        replacement,
+        context,
+        occurred_at=NOW,
+        prospective_drafts=(replacement,),
+    )
+    rendered_path = tmp_path / "rendered.md"
+    rendered_path.write_text(rendered, encoding="utf-8")
+    parsed = parse_document(rendered_path, tmp_path)
+
+    assert parsed.metadata.model_extra == {
+        "generated": GENERATED_NOW,
+        "verified": {"by": "human:ahormati", "at": "2026-06-25T09:00:00Z"},
+        "status": "stable",
+        "stale_after": "2026-12-31T00:00:00Z",
+        "x-acme-owner": "data",
+    }
+
+
+def test_render_draft_accepts_a_recorded_generator(tmp_path: Path) -> None:
+    _, _, context = _ingest_context(tmp_path)
+    topic = _draft()
+
+    rendered = render_draft(
+        topic,
+        context,
+        occurred_at=NOW,
+        prospective_drafts=(topic,),
+        generated_by="bundlewalker/0.0.1",
+    )
+
+    assert "generated:\n  by: bundlewalker/0.0.1\n  at: '2026-07-15T12:00:00Z'\n" in rendered
+
+
+def test_render_draft_can_reproduce_the_shape_before_okf_provenance(tmp_path: Path) -> None:
+    workspace, _, context = _ingest_context(tmp_path)
+    _write_concept(workspace, "topics/existing")
+    _write_concept(
+        workspace,
+        "topics/agents",
+        extra="sources:\n- {resource: https://example.com/schema}\nowner: Hendrik\n",
+    )
+    existing = OkfRepository(workspace.wiki_dir).get("topics/agents")
+    replacement = _draft(
+        operation=ChangeOperation.REPLACE,
+        body="# Agents\n\nExisting notes [1].\n",
+        citations=[Citation(number=1, concept_id="topics/existing")],
+        base_digest=existing.digest,
+    )
+
+    rendered = render_draft(
+        replacement,
+        context,
+        occurred_at=NOW,
+        prospective_drafts=(replacement,),
+        legacy_shape=True,
+    )
+
+    assert rendered == (
+        "---\n"
+        "type: Topic\n"
+        "title: Agents\n"
+        "description: A concise description.\n"
+        "tags:\n"
+        "- agents\n"
+        "timestamp: 2026-07-15 12:00:00+00:00\n"
+        "sources:\n"
+        "- resource: https://example.com/schema\n"
+        "owner: Hendrik\n"
+        "---\n"
+        "# Agents\n\nExisting notes [1].\n\n"
+        "# Citations\n\n"
+        "[1] [Existing](/topics/existing.md)\n"
     )
 
 
@@ -689,6 +893,37 @@ def test_build_prospective_wiki_updates_derived_files_and_logs_once(
     after_log = (destination / "log.md").read_text(encoding="utf-8")
     assert after_log.count("Integrated an incoming source.") == 1
     assert after_log.count("* **Update**:") == before_log.count("* **Update**:") + 1
+
+
+def test_build_prospective_wiki_keeps_bundle_metadata_of_the_root_index(
+    tmp_path: Path,
+) -> None:
+    workspace, source, context = _ingest_context(tmp_path)
+    (workspace.root / source.stored_relative_path).write_bytes(source.content)
+    root_index = workspace.wiki_dir / "index.md"
+    bundle_metadata = (
+        "---\n"
+        'okf_version: "0.3"\n'
+        "title:   Agent notes   # spacing and comments are the owner's\n"
+        "description: Use for questions about agent tooling.\n"
+        "x-owner: hendrik\n"
+        "---\n"
+    )
+    seeded = root_index.read_text(encoding="utf-8")
+    assert seeded.startswith('---\nokf_version: "0.3"\n---\n\n# Knowledge Index\n')
+    root_index.write_text(
+        seeded.replace('---\nokf_version: "0.3"\n---\n', bundle_metadata),
+        encoding="utf-8",
+    )
+    destination = tmp_path / "prospective"
+
+    build_prospective_wiki(workspace, _valid_ingest(source), context, destination, NOW)
+
+    prospective_index = (destination / "index.md").read_text(encoding="utf-8")
+    assert prospective_index.startswith(f"{bundle_metadata}\n# Knowledge Index\n")
+    assert f"[Incoming source]({source.concept_id.removeprefix('sources/')}.md)" in (
+        destination / "sources/index.md"
+    ).read_text(encoding="utf-8")
 
 
 def test_build_prospective_wiki_refuses_deterministic_lint_errors(

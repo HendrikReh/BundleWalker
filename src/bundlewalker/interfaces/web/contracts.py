@@ -59,6 +59,13 @@ _MARKDOWN_LINK_DESTINATION = re.compile(
     r"(?P<destination>[^)\r\n]+)"
     r"(?P<close>\))"
 )
+# One diff line holding an OKF ``resource`` key, as in a ``sources`` entry of concept frontmatter.
+_OKF_RESOURCE_FIELD_LINE = re.compile(
+    r"^(?P<prefix>[ +-][ \t]*(?:-[ \t]+)?resource:[ \t]+(?P<quote>['\"]?))"
+    r"(?P<destination>[^\s'\"]+)"
+    r"(?P<close>(?P=quote)[ \t]*\r?)$",
+    re.MULTILINE,
+)
 _MALFORMED_PERCENT_ESCAPE = re.compile(r"%(?![0-9A-Fa-f]{2})")
 _HTTP_URL_TEXT = re.compile(r"(?<![A-Za-z0-9+.-])https?://[^\s\"'<>`]+", re.IGNORECASE)
 _HTTP_SCHEME_TEXT = re.compile(r"(?<![A-Za-z0-9+.-])https?:", re.IGNORECASE)
@@ -251,7 +258,7 @@ class WebReviewResponse(_WebModel):
     @field_validator("diff")
     @classmethod
     def reject_diff_absolute_paths(cls, value: str) -> str:
-        if _contains_absolute_path(value, allow_concept_markdown_links=True):
+        if _contains_absolute_path(value, allow_concept_destinations=True):
             raise ValueError("review metadata must not contain absolute paths")
         return value
 
@@ -451,7 +458,7 @@ def _require_safe_relative_path(value: str) -> None:
 def _contains_absolute_path(
     value: str,
     *,
-    allow_concept_markdown_links: bool = False,
+    allow_concept_destinations: bool = False,
 ) -> bool:
     if (
         _contains_file_uri_destination(value)
@@ -461,7 +468,7 @@ def _contains_absolute_path(
         return True
     inspected = _mask_safe_browser_destinations(
         value,
-        allow_concept_markdown_links=allow_concept_markdown_links,
+        allow_concept_destinations=allow_concept_destinations,
     )
     if (
         _HTTP_SCHEME_TEXT.search(inspected) is not None
@@ -478,18 +485,27 @@ def _contains_absolute_path(
 def _mask_safe_browser_destinations(
     value: str,
     *,
-    allow_concept_markdown_links: bool,
+    allow_concept_destinations: bool,
 ) -> str:
     def replace(match: re.Match[str]) -> str:
         destination = match.group("destination")
         if not (
             _is_safe_http_url(destination)
-            or (allow_concept_markdown_links and _is_safe_concept_destination(destination))
+            or (allow_concept_destinations and _is_safe_concept_destination(destination))
         ):
             return match.group()
         return f"{match.group('prefix')}bundlewalker-link{match.group('close')}"
 
     inspected = _MARKDOWN_LINK_DESTINATION.sub(replace, value)
+    if allow_concept_destinations:
+        inspected = _OKF_RESOURCE_FIELD_LINE.sub(
+            lambda match: (
+                f"{match.group('prefix')}bundlewalker-link{match.group('close')}"
+                if _is_safe_concept_destination(match.group("destination"))
+                else match.group()
+            ),
+            inspected,
+        )
     return _HTTP_URL_TEXT.sub(
         lambda match: "bundlewalker-link" if _is_safe_http_url(match.group()) else match.group(),
         inspected,
