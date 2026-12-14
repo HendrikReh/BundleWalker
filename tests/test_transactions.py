@@ -1837,6 +1837,48 @@ def test_concurrent_edit_before_backup_deletion_is_restored_and_commit_aborts(
     assert not prepared.transaction_dir.exists()
 
 
+def test_a_commit_that_cannot_move_the_old_wiki_out_fails_once_and_can_be_tried_again(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    prepared, _ = _prepare(tmp_path)
+    old_tree = _tree_bytes(prepared.workspace.wiki_dir)
+    new_tree = _tree_bytes(prepared.prospective_wiki)
+    original_rename = os.rename
+    attempts = 0
+
+    def refuse_to_move_the_old_wiki_out(
+        path: os.PathLike[str] | str,
+        target: os.PathLike[str] | str,
+        *,
+        src_dir_fd: int | None = None,
+        dst_dir_fd: int | None = None,
+    ) -> None:
+        nonlocal attempts
+        if os.fspath(path) == "wiki" and os.fspath(target) == "backup-wiki":
+            attempts += 1
+            raise OSError(errno.EPERM, "injected rename failure")
+        original_rename(path, target, src_dir_fd=src_dir_fd, dst_dir_fd=dst_dir_fd)
+
+    with monkeypatch.context() as while_it_fails:
+        while_it_fails.setattr(os, "rename", refuse_to_move_the_old_wiki_out)
+        with pytest.raises(TransactionError) as raised:
+            commit_transaction(prepared)
+
+    # Nothing had moved, so there was nothing to recover: starting the same commit again
+    # from inside its own failure would only fail the same way, again and again.
+    assert attempts == 1
+    assert str(raised.value).count("could not rename workspace entry") == 1
+    assert _tree_bytes(prepared.workspace.wiki_dir) == old_tree
+    assert prepared.transaction_dir.is_dir()
+
+    # The review stays accepted. The next command finishes it once the cause is gone.
+    recover_transactions(prepared.workspace)
+
+    assert _tree_bytes(prepared.workspace.wiki_dir) == new_tree
+    assert not prepared.transaction_dir.exists()
+
+
 def test_a_failure_between_the_two_renames_puts_the_old_wiki_back(
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,

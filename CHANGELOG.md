@@ -93,6 +93,10 @@ All notable BundleWalker releases are recorded here.
   the directory was missing for about 100 ms, growing with the size of the wiki, and an editor,
   a file watcher, or another BundleWalker process that looked then found no wiki. It is now
   missing for about 0.1 ms at any size.
+- Fixed an apply restarting itself from inside its own failure when the operating system
+  refuses to rename the wiki directory: about 240 attempts over several seconds, ending in an
+  error message of some 50,000 characters. It now fails once and names the cause. The review
+  stays accepted, and the next command completes it once the cause is gone.
 
 ## [v0.5.0] - 2026-07-30
 

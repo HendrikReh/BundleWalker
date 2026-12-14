@@ -773,7 +773,27 @@ def _resume_accepted_commit_locked(
     except _ConcurrentLiveEditError as exc:
         raise TransactionError(str(exc)) from exc
     except (OSError, TransactionError) as exc:
+        if _swap_has_not_begun(workspace, prospective, backup):
+            # Nothing has moved, so there is nothing to put right. Recovery would resume
+            # this accepted commit, which is the very thing that has just failed, and would
+            # do so from inside every one of its own failures. The review stays accepted,
+            # and the next command tries the commit again.
+            raise TransactionError(
+                f"transaction commit failed before the wiki was replaced: {exc}"
+            ) from exc
         _recover_after_commit_error(workspace, transaction_dir, identity, exc)
+
+
+def _swap_has_not_begun(workspace: Workspace, prospective: Path, backup: Path) -> bool:
+    """Whether the live wiki and the new one are both still where the commit found them."""
+    return (
+        workspace.wiki_dir.is_dir()
+        and not workspace.wiki_dir.is_symlink()
+        and prospective.is_dir()
+        and not prospective.is_symlink()
+        and not backup.exists()
+        and not backup.is_symlink()
+    )
 
 
 def discard_transaction(prepared: PreparedTransaction) -> None:
