@@ -4,7 +4,7 @@
 from __future__ import annotations
 
 import json
-from collections.abc import Iterable
+from collections.abc import Iterable, Mapping
 from datetime import UTC, datetime
 from pathlib import Path
 
@@ -1144,12 +1144,14 @@ def test_prepare_no_op_rechecks_live_target_after_canonical_render(
         *,
         occurred_at: datetime,
         prospective_drafts: Iterable[DraftConcept] = (),
+        live_documents: Mapping[str, OkfDocument] | None = None,
     ) -> str:
         canonical = original_render(
             draft,
             context,
             occurred_at=occurred_at,
             prospective_drafts=prospective_drafts,
+            live_documents=live_documents,
         )
         target.path.write_text(
             render_document(

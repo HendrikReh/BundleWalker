@@ -68,6 +68,9 @@ All notable BundleWalker releases are recorded here.
 - Applying a review reads the staged proposal, the live wiki, and the live concepts once
   before it accepts the review, no longer twice. An edit made to the live wiki after that
   is still found after the swap, which then puts the edited wiki back.
+- Preparing a review reads the live wiki once to validate the proposal and to render all
+  of its drafts. It was read again for every draft, so a proposal with eight drafts read
+  the whole wiki nine times.
 
 ## [v0.5.0] - 2026-07-30
 

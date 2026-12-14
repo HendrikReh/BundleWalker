@@ -144,6 +144,29 @@ def _new_concepts(workspace: Workspace) -> list[str]:
     ]
 
 
+def test_preparing_a_review_goes_over_the_wiki_a_fixed_number_of_times(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    proposal = _proposal(tmp_path / "knowledge")
+    passes = _Passes(monkeypatch)
+
+    counts = passes.during(proposal.prepare)
+
+    assert len(proposal.change_set.drafts) == 2
+    assert counts == {
+        # The live wiki and the raw sources, into a private snapshot to build and lint against.
+        "copy": 2,
+        "diff": 1,
+        # The snapshot, which is the base of the review, and the proposed tree.
+        "digest": 2,
+        "index": 1,
+        "lint": 1,
+        # One to validate the proposal and render every draft, one to write the indexes.
+        "scan": 2,
+    }
+
+
 def test_showing_a_review_goes_over_the_wiki_a_fixed_number_of_times(
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,

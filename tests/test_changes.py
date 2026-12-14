@@ -21,6 +21,7 @@ from bundlewalker.domain import (
     Citation,
     ConceptType,
     DraftConcept,
+    OkfDocument,
 )
 from bundlewalker.errors import ChangeSetError
 from bundlewalker.okf.derived import regenerate_indexes
@@ -657,6 +658,63 @@ def test_render_draft_preserves_unknown_metadata_and_normalizes_citations(
         "# Citations\n\n"
         f"[1] [Evidence source](/{source_id}.md) — raw lines 1\u20131\n"
     )
+
+
+def test_validation_returns_the_live_documents_it_validated_against(tmp_path: Path) -> None:
+    workspace, source, context = _ingest_context(tmp_path)
+    _write_concept(workspace, "topics/existing")
+
+    live_documents = validate_change_set(_valid_ingest(source), context)
+
+    assert list(live_documents) == ["topics/existing"]
+    assert live_documents["topics/existing"].metadata.title == "Existing"
+
+
+def test_render_draft_reads_the_wiki_only_when_it_is_not_given_the_live_documents(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    workspace, source, context = _ingest_context(tmp_path)
+    _write_concept(workspace, "topics/agents", extra="owner: Hendrik\n")
+    existing = context.repository.get("topics/agents")
+    replacement = _draft(
+        operation=ChangeOperation.REPLACE,
+        path="topics/agents",
+        body="# Agents\n\nIncoming evidence [1].\n",
+        citations=[Citation(number=1, concept_id=source.concept_id, start_line=1, end_line=1)],
+        base_digest=existing.digest,
+    )
+    change_set = _valid_ingest(source, replacement)
+    live_documents = validate_change_set(change_set, context)
+    scans = 0
+    scan = OkfRepository.scan
+
+    def counted_scan(repository: OkfRepository) -> dict[str, OkfDocument]:
+        nonlocal scans
+        scans += 1
+        return scan(repository)
+
+    monkeypatch.setattr(OkfRepository, "scan", counted_scan)
+
+    from_given_documents = render_draft(
+        replacement,
+        context,
+        occurred_at=NOW,
+        prospective_drafts=change_set.drafts,
+        live_documents=live_documents,
+    )
+    assert scans == 0
+    from_its_own_reading = render_draft(
+        replacement,
+        context,
+        occurred_at=NOW,
+        prospective_drafts=change_set.drafts,
+    )
+    assert scans == 1
+
+    assert from_given_documents == from_its_own_reading
+    assert "owner: Hendrik\n" in from_given_documents
+    assert "[1] [Incoming source]" in from_given_documents
 
 
 def test_build_prospective_wiki_updates_derived_files_and_logs_once(

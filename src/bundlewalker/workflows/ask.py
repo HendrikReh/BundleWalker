@@ -225,11 +225,16 @@ def prepare_synthesis_refresh(
         repository=repository,
         readable_concepts=refresh.read_ids,
     )
-    validate_change_set(change_set, context)
+    live_documents = validate_change_set(change_set, context)
 
     actual_occurred_at = occurred_at or datetime.now(UTC)
     comparison_time = refresh.target.metadata.timestamp or actual_occurred_at
-    canonical = render_draft(draft, context, occurred_at=comparison_time)
+    canonical = render_draft(
+        draft,
+        context,
+        occurred_at=comparison_time,
+        live_documents=live_documents,
+    )
     if document_digest(canonical.encode("utf-8")) == refresh.target.digest:
         _require_current_refresh_target(repository, refresh.target)
         return SynthesisAlreadyCurrent(refresh.target.concept_id)

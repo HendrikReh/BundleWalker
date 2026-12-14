@@ -5,7 +5,7 @@ from __future__ import annotations
 
 import re
 import shutil
-from collections.abc import Iterable
+from collections.abc import Iterable, Mapping
 from dataclasses import dataclass
 from datetime import datetime
 from pathlib import Path, PurePosixPath
@@ -58,8 +58,12 @@ class ChangeValidationContext:
 def validate_change_set(
     change_set: ChangeSet,
     context: ChangeValidationContext,
-) -> None:
-    """Validate a model-produced proposal against live and prospective concepts."""
+) -> dict[str, OkfDocument]:
+    """Validate a model-produced proposal against live and prospective concepts.
+
+    Returns the live documents that the proposal was validated against, so that a caller
+    which goes on to render the drafts does so from the same reading of the wiki.
+    """
     try:
         change_set = ChangeSet.model_validate(change_set.model_dump(mode="python"))
     except ValidationError as exc:
@@ -89,6 +93,7 @@ def validate_change_set(
 
     _validate_mode(change_set, context, normalized_drafts, live_documents)
     _validate_citations(context, normalized_drafts, live_documents)
+    return live_documents
 
 
 def render_draft(
@@ -97,10 +102,16 @@ def render_draft(
     *,
     occurred_at: datetime,
     prospective_drafts: Iterable[DraftConcept] = (),
+    live_documents: Mapping[str, OkfDocument] | None = None,
 ) -> str:
-    """Render one validated draft as deterministic OKF Markdown."""
+    """Render one validated draft as deterministic OKF Markdown.
+
+    ``live_documents`` are the documents the draft was validated against. Without them the
+    live wiki is read here, once for every draft that is rendered.
+    """
     concept_id = _normalized_draft_path(draft.path)
-    live_documents = context.repository.scan()
+    if live_documents is None:
+        live_documents = context.repository.scan()
     existing = live_documents.get(concept_id)
     prospective_by_id = {
         _normalized_draft_path(candidate.path): candidate for candidate in prospective_drafts
@@ -153,7 +164,7 @@ def build_prospective_wiki(
     occurred_at: datetime,
 ) -> None:
     """Build and lint the complete wiki tree that a proposal would produce."""
-    validate_change_set(change_set, context)
+    live_documents = validate_change_set(change_set, context)
     _validate_destination_location(workspace.root, destination)
     _require_empty_destination(destination)
     _validate_copy_symlinks(workspace.wiki_dir)
@@ -173,6 +184,7 @@ def build_prospective_wiki(
                     context,
                     occurred_at=occurred_at,
                     prospective_drafts=change_set.drafts,
+                    live_documents=live_documents,
                 ),
                 encoding="utf-8",
             )
@@ -358,7 +370,7 @@ def _bounded_marker_numbers(body: str, concept_id: str) -> list[int]:
 def _render_citation(
     citation: Citation,
     *,
-    live_documents: dict[str, OkfDocument],
+    live_documents: Mapping[str, OkfDocument],
     prospective_drafts: dict[str, DraftConcept],
 ) -> str:
     prospective = prospective_drafts.get(citation.concept_id)
