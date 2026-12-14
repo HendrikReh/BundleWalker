@@ -4,6 +4,7 @@
 from __future__ import annotations
 
 import importlib.util
+import logging
 import os
 import platform
 import re
@@ -51,6 +52,8 @@ from bundlewalker.workspace import (
     WorkspaceConfig,
     workspace_config_from_mapping,
 )
+
+_LOGGER = logging.getLogger(__name__)
 
 ONE_GIB = 1024**3
 MAX_MODEL_PREFIX_CHARACTERS = 128
@@ -885,6 +888,7 @@ class DiagnosticsApplication:
         except ApplicationError:
             raise
         except Exception as exc:
+            _LOGGER.debug("diagnostic run failed", exc_info=exc)
             raise ApplicationError(
                 ApplicationErrorCode.DIAGNOSTIC_FAILED,
                 "diagnostic operation failed",
@@ -925,6 +929,7 @@ class DiagnosticsApplication:
         try:
             return SupportReport(generated_at=self.dependencies.clock(), result=result)
         except Exception as exc:
+            _LOGGER.debug("support report could not be built", exc_info=exc)
             raise ApplicationError(
                 ApplicationErrorCode.DIAGNOSTIC_FAILED,
                 "diagnostic operation failed",

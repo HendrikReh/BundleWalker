@@ -5,6 +5,8 @@
 
 import argparse
 import asyncio
+import logging
+import os
 import secrets
 import socket
 import sys
@@ -21,7 +23,10 @@ from bundlewalker.errors import BundleWalkerError
 from bundlewalker.interfaces.web.app import create_web_app
 from bundlewalker.interfaces.web.assets import validate_web_assets
 from bundlewalker.interfaces.web.security import BrowserSessionStore
+from bundlewalker.logs import debug_requested, enable_debug_log
 from bundlewalker.workspace import discover_workspace
+
+_LOGGER = logging.getLogger(__name__)
 
 LOOPBACK_HOST = "127.0.0.1"
 
@@ -95,15 +100,19 @@ def main(argv: Sequence[str] | None = None) -> None:
     parser = argparse.ArgumentParser(prog="bundlewalker-web")
     parser.add_argument("--workspace", type=Path)
     arguments = parser.parse_args(argv)
+    if debug_requested(os.environ):
+        enable_debug_log()
     try:
         asyncio.run(serve_web(arguments.workspace))
     except BundleWalkerError as error:
         print(f"Error: {translate_error(error).safe_message}", file=sys.stderr)
         raise SystemExit(error.exit_code) from None
     except ApplicationError as error:
+        _LOGGER.debug("local web server could not start", exc_info=error)
         print(f"Error: {error.safe_message}", file=sys.stderr)
         raise SystemExit(1) from None
-    except Exception:
+    except Exception as error:
+        _LOGGER.debug("local web server failed", exc_info=error)
         print("Error: local web server failed", file=sys.stderr)
         raise SystemExit(1) from None
 

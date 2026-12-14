@@ -35,6 +35,10 @@ All notable BundleWalker releases are recorded here.
 - The command line now prints a `Detail:` line under an error with the underlying cause, for
   example which draft is invalid or why a repair was refused. MCP tool errors and web
   responses do not carry it.
+- Added a diagnostic log that is off by default. `bundlewalker --debug COMMAND` or
+  `BUNDLEWALKER_DEBUG=1` writes the underlying failure and its traceback to standard error;
+  the variable also works for `bundlewalker-mcp` and `bundlewalker-web`. The log never contains
+  provider responses and does not turn on the logs of other libraries.
 
 ## [v0.5.0] - 2026-07-30
 

@@ -513,6 +513,9 @@ contains `doctor`, `init`, `ingest`, `ask`, `lint`, `review`, and `workspace`:
 uv run bundlewalker --help
 ```
 
+One option is global and goes before the command: `--debug` turns on the
+[diagnostic log](#diagnostic-log).
+
 ### `doctor`
 
 ```text
@@ -696,8 +699,9 @@ For a command-and-arguments MCP configuration, the same launch is:
 
 The optional `--workspace` is resolved once at startup; omitting it uses normal workspace discovery
 from the server process's current directory. After startup, only MCP protocol messages use stdout.
-Diagnostics use stderr or MCP logging. The separately launched local web cockpit can open the same
-workspace and inspect or resolve the MCP server's one pending review.
+Diagnostics use stderr or MCP logging; set `BUNDLEWALKER_DEBUG=1` in the server's environment to
+add the [diagnostic log](#diagnostic-log) on stderr. The separately launched local web cockpit can
+open the same workspace and inspect or resolve the MCP server's one pending review.
 
 ### Resources and review lifecycle
 
@@ -931,6 +935,24 @@ where exactly one is required; restore the wiki directory before repairing
 
 MCP tool errors and the web cockpit never carry the detail line, because it names local files.
 Neither line prints source content, provider responses, or provider credentials.
+
+### Diagnostic log
+
+To see where a failure came from, put the global `--debug` option before the command, or set
+`BUNDLEWALKER_DEBUG=1`:
+
+```bash
+uv run bundlewalker --debug lint
+```
+
+BundleWalker then writes its diagnostic log to standard error: the underlying failure with its
+traceback, followed by the usual `Error:` lines. `BUNDLEWALKER_DEBUG=1` does the same for
+`bundlewalker-mcp` and `bundlewalker-web`; the values `1`, `true`, `yes`, and `on` turn it on.
+
+The log is meant for the person at this machine. It names local files, and a traceback can quote
+the part of a wiki document that could not be parsed, so read it before you share it. It never
+contains provider responses, and it does not turn on the logs of HTTP or provider libraries,
+which would print request bodies.
 
 ## Limits and compatibility
 

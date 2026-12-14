@@ -4,6 +4,8 @@
 from __future__ import annotations
 
 import asyncio
+import logging
+import os
 from pathlib import Path
 from typing import NoReturn
 
@@ -25,7 +27,10 @@ from bundlewalker.interfaces.doctor import (
     render_diagnostic_lines,
     write_support_report,
 )
+from bundlewalker.logs import DEBUG_VARIABLE, debug_requested, enable_debug_log
 from bundlewalker.workspace import Workspace, discover_workspace, initialize_workspace
+
+_LOGGER = logging.getLogger(__name__)
 
 app = typer.Typer(
     add_completion=False,
@@ -39,8 +44,20 @@ app.add_typer(workspace_app, name="workspace")
 
 
 @app.callback()
-def main(context: typer.Context) -> None:
+def main(
+    context: typer.Context,
+    debug: bool = typer.Option(
+        False,
+        "--debug",
+        help=(
+            "Print diagnostic details and tracebacks to standard error. "
+            f"Setting {DEBUG_VARIABLE}=1 does the same."
+        ),
+    ),
+) -> None:
     """Build and maintain a local, review-first OKF knowledge workspace."""
+    if debug or debug_requested(os.environ):
+        enable_debug_log()
     if context.invoked_subcommand in {None, "doctor", "init", "workspace"}:
         return
     try:
@@ -405,5 +422,6 @@ def _exit_for_application_error(
 
 
 def _exit_for_error(error: BundleWalkerError) -> NoReturn:
+    _LOGGER.debug("%s: %s", type(error).__name__, error, exc_info=error)
     typer.echo(f"Error: {error}", err=True)
     raise typer.Exit(code=error.exit_code)

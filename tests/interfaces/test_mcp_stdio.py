@@ -279,6 +279,36 @@ def test_startup_workspace_failure_is_bounded_and_uses_domain_exit_code(
     assert str(tmp_path) not in result.stderr
 
 
+def test_startup_failure_adds_the_diagnostic_log_only_when_asked(
+    tmp_path: Path,
+) -> None:
+    missing = tmp_path / "private" / "missing"
+
+    result = subprocess.run(
+        [
+            sys.executable,
+            "-m",
+            "bundlewalker.interfaces.mcp",
+            "--workspace",
+            str(missing),
+        ],
+        check=False,
+        capture_output=True,
+        text=True,
+        cwd=PROJECT_ROOT,
+        env={**os.environ, "BUNDLEWALKER_DEBUG": "1"},
+    )
+
+    assert result.returncode == 1
+    assert result.stdout == ""
+    lines = result.stderr.splitlines()
+    assert lines[0].startswith(
+        "DEBUG bundlewalker.application.errors: WorkspaceError: could not find bundlewalker.toml"
+    )
+    assert lines[1] == "Traceback (most recent call last):"
+    assert lines[-1] == "Error: workspace operation failed"
+
+
 def test_console_script_is_registered() -> None:
     project = tomllib.loads((PROJECT_ROOT / "pyproject.toml").read_text(encoding="utf-8"))
 

@@ -437,6 +437,27 @@ def test_doctor_bounds_support_report_construction_failure(
     assert not report.exists()
 
 
+def test_doctor_shows_what_failed_only_when_the_diagnostic_log_is_on(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    def fail_clock() -> datetime:
+        raise RuntimeError("the clock is broken")
+
+    application = DiagnosticsApplication(DiagnosticsDependencies(clock=fail_clock))
+    monkeypatch.setattr(cli_module, "DiagnosticsApplication", lambda: application)
+
+    result = runner.invoke(app, ["--debug", "doctor", "--report", str(tmp_path / "support.json")])
+
+    assert result.exit_code == 1
+    assert (
+        "DEBUG bundlewalker.application.diagnostics: support report could not be built\n"
+        "Traceback (most recent call last):\n"
+    ) in result.output
+    assert "RuntimeError: the clock is broken\n" in result.output
+    assert result.output.endswith("Error: diagnostic operation failed\n")
+
+
 def test_doctor_bounds_private_support_report_validation_failure(
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,

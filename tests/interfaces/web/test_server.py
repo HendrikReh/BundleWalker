@@ -216,6 +216,25 @@ def test_main_prints_only_bounded_workspace_error(
     assert capsys.readouterr().err == "Error: workspace operation failed\n"
 
 
+def test_main_adds_the_diagnostic_log_only_when_asked(
+    tmp_path: Path,
+    capsys: pytest.CaptureFixture[str],
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setenv("BUNDLEWALKER_DEBUG", "1")
+
+    with pytest.raises(SystemExit) as raised:
+        main(["--workspace", str(tmp_path / "missing")])
+
+    assert raised.value.code == 1
+    lines = capsys.readouterr().err.splitlines()
+    assert lines[0].startswith(
+        "DEBUG bundlewalker.application.errors: WorkspaceError: could not find bundlewalker.toml"
+    )
+    assert lines[1] == "Traceback (most recent call last):"
+    assert lines[-1] == "Error: workspace operation failed"
+
+
 def test_main_prints_only_bounded_web_asset_error(
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
@@ -268,6 +287,30 @@ def test_main_bounds_unexpected_socket_failure(
     error_output = capsys.readouterr().err
     assert error_output == "Error: local web server failed\n"
     assert str(private_path) not in error_output
+
+
+def test_main_shows_what_failed_only_when_the_diagnostic_log_is_on(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    workspace = initialize_workspace(tmp_path / "workspace")
+
+    def fail_bind() -> socket:
+        raise OSError("could not bind the loopback listener")
+
+    monkeypatch.setattr(server_module, "bind_loopback_socket", fail_bind)
+    monkeypatch.setenv("BUNDLEWALKER_DEBUG", "1")
+
+    with pytest.raises(SystemExit) as raised:
+        main(["--workspace", str(workspace.root)])
+
+    assert raised.value.code == 1
+    lines = capsys.readouterr().err.splitlines()
+    assert lines[0] == "DEBUG bundlewalker.interfaces.web.server: local web server failed"
+    assert lines[1] == "Traceback (most recent call last):"
+    assert lines[-2] == "OSError: could not bind the loopback listener"
+    assert lines[-1] == "Error: local web server failed"
 
 
 def test_main_bounds_unexpected_server_failure_and_cleans_up(

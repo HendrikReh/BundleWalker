@@ -5,6 +5,7 @@
 
 import argparse
 import asyncio
+import os
 import sys
 import unicodedata
 from collections.abc import AsyncGenerator, Sequence
@@ -31,6 +32,7 @@ from bundlewalker.application import (
 from bundlewalker.domain import MAX_CONCEPT_ID_CHARACTERS
 from bundlewalker.errors import BundleWalkerError
 from bundlewalker.interfaces.mcp_tools import register_mcp_tools
+from bundlewalker.logs import debug_requested, enable_debug_log
 from bundlewalker.workspace import discover_workspace
 
 _CONCEPT_AUTHORITY = "concept"
@@ -176,6 +178,8 @@ def main(argv: Sequence[str] | None = None) -> None:
     parser = argparse.ArgumentParser(prog="bundlewalker-mcp")
     parser.add_argument("--workspace", type=Path)
     arguments = parser.parse_args(argv)
+    if debug_requested(os.environ):
+        enable_debug_log()
     try:
         workspace = discover_workspace(arguments.workspace)
     except BundleWalkerError as error:

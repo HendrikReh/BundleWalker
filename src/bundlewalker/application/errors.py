@@ -3,6 +3,7 @@
 
 """Closed, safe-by-construction error translation for every delivery adapter."""
 
+import logging
 import re
 from dataclasses import dataclass, replace
 from enum import StrEnum
@@ -56,6 +57,7 @@ _SAFE_AGENT_MESSAGES = frozenset(
 )
 _ENVIRONMENT_VARIABLE = re.compile(r"^[A-Z][A-Z0-9_]{0,63}$")
 _MAX_DETAIL_CHARACTERS = 1_000
+_LOGGER = logging.getLogger(__name__)
 _MODEL_SETUP_MESSAGES = {
     ModelSetupProblem.UNKNOWN_MODEL: (
         "the agent model name is not known; check --model or BUNDLEWALKER_MODEL"
@@ -142,7 +144,12 @@ class ApplicationError(Exception):
 
 
 def translate_error(error: BundleWalkerError) -> ApplicationError:
-    """Map bounded core failures to the one public error vocabulary."""
+    """Map bounded core failures to the one public error vocabulary.
+
+    The core failure and where it was raised go to the diagnostic log, which is off unless the
+    person running BundleWalker turned it on.
+    """
+    _LOGGER.debug("%s: %s", type(error).__name__, error, exc_info=error)
     translated = _translate(error)
     return replace(translated, detail=_local_detail(error, translated.safe_message))
 
