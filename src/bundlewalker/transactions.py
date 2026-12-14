@@ -16,7 +16,7 @@ import uuid
 from collections.abc import Generator
 from contextlib import contextmanager, suppress
 from dataclasses import dataclass, field, replace
-from datetime import datetime
+from datetime import UTC, datetime
 from enum import StrEnum
 from pathlib import Path, PurePosixPath
 from typing import Literal, cast
@@ -68,6 +68,10 @@ _MAX_DIAGNOSTIC_MANIFEST_BYTES = 1_048_576
 # identity.json contains only three SHA-256 values; 4 KiB leaves ample format headroom.
 _MAX_DIAGNOSTIC_IDENTITY_BYTES = 4_096
 _MAX_DIAGNOSTIC_TRANSACTION_ENTRIES = 64
+_UNREADABLE_REVIEW_DIFF = (
+    "The stored records of this review are damaged, so its changes can be neither shown nor "
+    "applied. Discard the review and prepare the change again.\n"
+)
 _MAX_DIAGNOSTIC_QUARANTINE_NAME_ENTRIES = 64
 
 
@@ -745,13 +749,14 @@ def discard_transaction(prepared: PreparedTransaction) -> None:
 
 
 def discard_pending_review(workspace: Workspace, review_id: str) -> None:
-    """Discard the current durable review selected by its opaque identity."""
+    """Discard the current durable review selected by its opaque identity.
+
+    Discarding deletes only the private staged proposal, and a ``prepared`` manifest proves
+    that BundleWalker has not touched live content for it. A damaged staged tree, raw payload,
+    or review record therefore never prevents a proposal from being thrown away.
+    """
     with workspace_lock(workspace):
-        transaction_dir, manifest = _require_pending_manifest_locked(
-            workspace,
-            review_id,
-            verify_raw_destination=False,
-        )
+        transaction_dir, manifest = _require_pending_manifest_locked(workspace, review_id)
         _discard_pending_manifest_locked(workspace, transaction_dir, manifest)
 
 
@@ -807,19 +812,13 @@ def quiescent_workspace(workspace: Workspace) -> Generator[QuiescentWorkspace]:
 def _require_pending_manifest_locked(
     workspace: Workspace,
     review_id: object,
-    *,
-    verify_raw_destination: bool = True,
 ) -> tuple[Path, _Manifest]:
     if not isinstance(review_id, str) or _REVIEW_ID.fullmatch(review_id) is None:
         raise ReviewMismatchError("review ID does not match the pending review")
     transactions_root = workspace.root.joinpath(*_TRANSACTIONS_PATH.parts)
     if not transactions_root.exists():
         raise ReviewNotFoundError("workspace has no pending review")
-    _recover_transactions_locked(
-        workspace,
-        transactions_root,
-        verify_raw_destination=verify_raw_destination,
-    )
+    _recover_transactions_locked(workspace, transactions_root)
 
     found: tuple[Path, _Manifest] | None = None
     for transaction_dir in _transaction_directories(transactions_root):
@@ -852,43 +851,27 @@ def _load_transaction_review(
 def _recover_transactions_locked(
     workspace: Workspace,
     transactions_root: Path,
-    *,
-    verify_raw_destination: bool = True,
 ) -> None:
+    _validate_transactions_root(workspace, transactions_root)
+    _sweep_scratch(workspace)
+
+    pending_review_ids: list[str] = []
+    for transaction_dir in _transaction_directories(transactions_root):
+        pending_review_id = _recover_transaction_entry(workspace, transaction_dir)
+        if pending_review_id is None:
+            continue
+        pending_review_ids.append(pending_review_id)
+        if len(pending_review_ids) > 1:
+            raise TransactionError("workspace contains more than one pending review")
+
+
+def _validate_transactions_root(workspace: Workspace, transactions_root: Path) -> None:
     if transactions_root.is_symlink() or not transactions_root.is_dir():
         raise TransactionError("transaction storage is not a regular directory")
     if not transactions_root.resolve(strict=False).is_relative_to(
         workspace.root.resolve(strict=False)
     ):
         raise TransactionError("transaction storage escapes workspace")
-
-    _sweep_scratch(workspace)
-
-    pending_review_ids: list[str] = []
-    for transaction_dir in _transaction_directories(transactions_root):
-        try:
-            try:
-                manifest = _load_manifest(workspace, transaction_dir)
-            except _IncompleteManifestError:
-                _recover_transaction(workspace, transaction_dir)
-                continue
-            if manifest.schema_version == _SCHEMA_VERSION and manifest.phase == "prepared":
-                _validate_pending_topology(workspace, transaction_dir, manifest)
-                pending = _pending_review_from_manifest(
-                    workspace,
-                    transaction_dir,
-                    manifest,
-                    verify_raw_destination=verify_raw_destination,
-                )
-                pending_review_ids.append(pending.review_id)
-                if len(pending_review_ids) > 1:
-                    raise TransactionError("workspace contains more than one pending review")
-                continue
-            _recover_transaction(workspace, transaction_dir)
-        except OSError as exc:
-            raise TransactionError(
-                f"could not recover transaction: {transaction_dir.name}"
-            ) from exc
 
 
 def _transaction_directories(transactions_root: Path) -> list[Path]:
@@ -916,15 +899,41 @@ def _is_os_metadata_file(path: Path) -> bool:
         return False
 
 
+def _recover_transaction_entry(workspace: Workspace, transaction_dir: Path) -> str | None:
+    """Recover one journal entry; return its review ID when it is a pending review.
+
+    A pending review is inert: its ``prepared`` manifest records that no live content has
+    been touched for it. Recovery therefore only confirms that nothing contradicts that and
+    leaves the proposal alone. Whether the proposal can still be shown or applied is decided
+    where it is used, so a damaged proposal never blocks reading, recovery, or its discard.
+    """
+    try:
+        try:
+            manifest = _load_manifest(workspace, transaction_dir)
+        except _IncompleteManifestError:
+            _recover_transaction(workspace, transaction_dir)
+            return None
+        if manifest.schema_version == _SCHEMA_VERSION and manifest.phase == "prepared":
+            _validate_pending_topology(workspace, transaction_dir, manifest)
+            return manifest.transaction_id
+        _recover_transaction(workspace, transaction_dir)
+    except OSError as exc:
+        raise TransactionError(f"could not recover transaction: {transaction_dir.name}") from exc
+    return None
+
+
 def _validate_pending_topology(
     workspace: Workspace,
     transaction_dir: Path,
     manifest: _Manifest,
 ) -> None:
-    prospective, backup = _manifest_paths(workspace, transaction_dir, manifest)
+    """Reject a pending entry that shows any sign of a wiki swap.
+
+    A missing or altered staged tree is not checked here: it makes the review stale and
+    discardable, but it is not evidence that live content was touched.
+    """
+    _prospective, backup = _manifest_paths(workspace, transaction_dir, manifest)
     backup = _recovery_backup_path(transaction_dir, backup)
-    if not _directory_exists(prospective, "prospective wiki"):
-        raise TransactionError("pending transaction prospective wiki is missing")
     if _directory_exists(backup, "transaction backup"):
         raise TransactionError("pending transaction unexpectedly contains a backup wiki")
 
@@ -952,29 +961,21 @@ def _pending_review_from_manifest(
     workspace: Workspace,
     transaction_dir: Path,
     manifest: _Manifest,
-    *,
-    verify_raw_destination: bool = True,
 ) -> TransactionReview:
     try:
-        identity = _load_identity(transaction_dir)
-    except _IncompleteManifestError as exc:
-        raise TransactionError("transaction review identity is unavailable") from exc
-    if identity.review_digest is None:
-        raise TransactionError("transaction review identity is missing its review digest")
-    if (
-        manifest.base_wiki_digest != identity.base_wiki_digest
-        or manifest.prospective_digest != identity.prospective_digest
-    ):
-        raise TransactionError("manifest identities do not match transaction review identity")
-    review = _validate_manifest_review(transaction_dir, manifest)
-    if review is None:
-        raise TransactionError("pending transaction does not contain a durable review")
+        identity, review = _authenticated_review_records(transaction_dir, manifest)
+    except TransactionError:
+        return _unreadable_review(transaction_dir, manifest)
     prospective, _backup = _manifest_paths(workspace, transaction_dir, manifest)
-    _verify_pending_raw_payload(transaction_dir, manifest)
-    _verify_prospective(prospective, workspace, identity.prospective_digest, lint=False)
+    staged_proposal_intact = _staged_proposal_is_intact(
+        workspace,
+        transaction_dir,
+        manifest,
+        prospective,
+        identity,
+    )
     raw_destination_compatible = (
-        not verify_raw_destination
-        or _raw_destination_compatibility(workspace, manifest)
+        _raw_destination_compatibility(workspace, manifest)
         is _RawDestinationCompatibility.COMPATIBLE
     )
 
@@ -990,7 +991,12 @@ def _pending_review_from_manifest(
         kind=review.kind,
         status=(
             ReviewStatus.PENDING
-            if live_matches_base and preconditions_match and raw_destination_compatible
+            if (
+                staged_proposal_intact
+                and live_matches_base
+                and preconditions_match
+                and raw_destination_compatible
+            )
             else ReviewStatus.STALE
         ),
         summary=review.summary,
@@ -998,6 +1004,55 @@ def _pending_review_from_manifest(
         changed_paths=review.changed_paths,
         created_at=review.created_at,
     )
+
+
+def _unreadable_review(transaction_dir: Path, manifest: _Manifest) -> TransactionReview:
+    """Describe a pending review whose own records no longer vouch for each other.
+
+    Its stored diff and metadata cannot be trusted, so none of them is shown. The review is
+    reported from the manifest alone and as stale, which is what it is to the user: a
+    proposal that cannot be applied any more and has to be discarded.
+    """
+    try:
+        written_at = (transaction_dir / _MANIFEST_NAME).stat().st_mtime
+    except OSError as exc:
+        raise TransactionError("could not inspect pending transaction manifest") from exc
+    if manifest.raw_path is not None:
+        kind = ReviewKind.INGESTION
+    elif any(draft.operation is ChangeOperation.REPLACE for draft in manifest.drafts):
+        kind = ReviewKind.REFRESH
+    else:
+        kind = ReviewKind.SYNTHESIS
+    return TransactionReview(
+        review_id=manifest.transaction_id,
+        kind=kind,
+        status=ReviewStatus.STALE,
+        summary=manifest.summary,
+        diff=_UNREADABLE_REVIEW_DIFF,
+        changed_paths=tuple(draft.path for draft in manifest.drafts),
+        created_at=datetime.fromtimestamp(written_at, tz=UTC),
+    )
+
+
+def _staged_proposal_is_intact(
+    workspace: Workspace,
+    transaction_dir: Path,
+    manifest: _Manifest,
+    prospective: Path,
+    identity: _Identity,
+) -> bool:
+    """Return whether the staged raw payload and wiki tree still match the reviewed bytes.
+
+    Damage to staged content makes a review impossible to apply, exactly like a live edit
+    does, so it is reported as a stale review that stays inspectable and discardable instead
+    of an error that blocks every operation on the workspace.
+    """
+    try:
+        _verify_pending_raw_payload(transaction_dir, manifest)
+        _verify_prospective(prospective, workspace, identity.prospective_digest, lint=False)
+    except TransactionError:
+        return False
+    return True
 
 
 def _verify_pending_raw_payload(transaction_dir: Path, manifest: _Manifest) -> None:
@@ -1016,6 +1071,15 @@ def _load_authenticated_identity(
     transaction_dir: Path,
     manifest: _Manifest,
 ) -> _Identity:
+    identity, _review = _authenticated_review_records(transaction_dir, manifest)
+    return identity
+
+
+def _authenticated_review_records(
+    transaction_dir: Path,
+    manifest: _Manifest,
+) -> tuple[_Identity, _ReviewRecord]:
+    """Load the identity and review record that the manifest and each other vouch for."""
     try:
         identity = _load_identity(transaction_dir)
     except _IncompleteManifestError as exc:
@@ -1030,7 +1094,7 @@ def _load_authenticated_identity(
     review = _validate_manifest_review(transaction_dir, manifest)
     if review is None:
         raise TransactionError("pending transaction does not contain a durable review")
-    return identity
+    return identity, review
 
 
 def _verify_pending_transaction(

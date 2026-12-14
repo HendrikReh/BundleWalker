@@ -370,6 +370,12 @@ is staged in `.bundlewalker/scratch/` and enters `transactions/` complete, in on
 finished transaction leaves `transactions/` in one rename before its files are deleted. Whatever
 an interrupted process leaves in `scratch/` is disposable, and the next command removes it.
 
+A pending review is inert until you accept it, so damage to it never blocks the workspace. If its
+staged files or stored records are changed, removed, or unreadable, the review becomes stale just
+as it does after a live edit: it cannot apply, reading and recovery continue, and
+`bundlewalker review discard REVIEW_ID` removes it. When the stored records themselves are
+damaged, the review is shown with its summary and changed paths but without a diff.
+
 `.bundlewalker/` appears when the first reviewed write is staged. Completed and discarded work
 removes its per-operation transaction directory. In an idle workspace, `transaction.lock` may be
 the only retained file; `transactions/` and `scratch/` may remain as empty directories. The lock
@@ -624,8 +630,8 @@ bundlewalker review [OPTIONS] COMMAND [ARGS]...
 
 Use these commands when an MCP host or an earlier process prepared a review, or when a process
 ended before it resolved one. A wrong review ID never resolves the current review. If live content
-changed after preparation, the review becomes stale: it remains inspectable but cannot apply;
-discard it explicitly and prepare a new review.
+changed after preparation, or the staged proposal itself was damaged, the review becomes stale: it
+remains inspectable but cannot apply; discard it explicitly and prepare a new review.
 
 ## Use BundleWalker through a local MCP host
 
@@ -985,7 +991,8 @@ retry. The browser never stores provider credentials.
 Another CLI, MCP, browser process, or editor may have changed authoritative state. The cockpit
 does not retry a write silently; it reloads the current review or blocks resolution if
 reconciliation fails. Inspect the new state. A stale review cannot be applied, so Discard it by
-its exact ID and prepare a fresh proposal from current content.
+its exact ID and prepare a fresh proposal from current content. A review also becomes stale when
+its staged files or stored records were damaged; it is then shown without a diff.
 
 ### OpenAI returns 401 or 403
 

@@ -24,10 +24,14 @@ import pytest
 
 from bundlewalker import transactions
 from bundlewalker.domain import Citation, CitedAnswer, OkfMetadata
+from bundlewalker.errors import ReviewStaleError
 from bundlewalker.okf.derived import regenerate_indexes
 from bundlewalker.okf.documents import render_document
 from bundlewalker.transactions import (
+    ReviewStatus,
     TransactionDiagnosticStatus,
+    apply_pending_review,
+    get_pending_review,
     inspect_transaction_state,
     recover_transactions,
 )
@@ -85,6 +89,21 @@ def _tree_snapshot(root: Path) -> dict[str, tuple[str, int, bytes | str]]:
 
 def _transaction_dir(workspace: Workspace) -> Path:
     return next((workspace.root / ".bundlewalker/transactions").iterdir())
+
+
+def _assert_damaged_pending_review_is_inert_and_stale(
+    workspace: Workspace,
+    before: dict[str, tuple[str, int, bytes | str]],
+) -> None:
+    """A damaged proposal blocks nothing: recovery leaves it alone and it can only go."""
+    recover_transactions(workspace)
+    assert _tree_snapshot(workspace.root) == before
+    review = get_pending_review(workspace)
+    assert review is not None
+    assert review.status is ReviewStatus.STALE
+    with pytest.raises(ReviewStaleError):
+        apply_pending_review(workspace, review.review_id)
+    assert _tree_snapshot(workspace.root) == before
 
 
 def _manifest_values(transaction_dir: Path) -> dict[str, object]:
@@ -275,6 +294,9 @@ def test_diagnostics_and_recovery_require_manifest_digest_identity(
     assert inspect_transaction_state(workspace) is TransactionDiagnosticStatus.MALFORMED
     assert _tree_snapshot(workspace.root) == before
 
+    if (schema_version, phase) == (2, "prepared"):
+        _assert_damaged_pending_review_is_inert_and_stale(workspace, before)
+        return
     with pytest.raises(
         transactions.TransactionError,
         match=r"manifest identities do not match transaction(?: review)? identity",
@@ -301,13 +323,7 @@ def test_transaction_diagnostics_authenticates_identity_against_manifest(
 
     assert inspect_transaction_state(workspace) is TransactionDiagnosticStatus.MALFORMED
     assert _tree_snapshot(workspace.root) == before
-
-    with pytest.raises(
-        transactions.TransactionError,
-        match=r"manifest identities do not match transaction(?: review)? identity",
-    ):
-        recover_transactions(workspace)
-    assert _tree_snapshot(workspace.root) == before
+    _assert_damaged_pending_review_is_inert_and_stale(workspace, before)
 
 
 @pytest.mark.parametrize(
@@ -348,6 +364,9 @@ def test_transaction_diagnostics_enforces_schema_identity_rules_in_every_phase(
 
     assert inspect_transaction_state(workspace) is TransactionDiagnosticStatus.MALFORMED
     assert _tree_snapshot(workspace.root) == before
+    if (schema_version, phase) == (2, "prepared"):
+        _assert_damaged_pending_review_is_inert_and_stale(workspace, before)
+        return
     with pytest.raises(transactions.TransactionError):
         recover_transactions(workspace)
     assert _tree_snapshot(workspace.root) == before
@@ -380,6 +399,9 @@ def test_schema_v2_identity_requires_a_non_null_sha256_review_digest_in_every_ph
 
     assert inspect_transaction_state(workspace) is TransactionDiagnosticStatus.MALFORMED, mutation
     assert _tree_snapshot(workspace.root) == before
+    if phase == "prepared":
+        _assert_damaged_pending_review_is_inert_and_stale(workspace, before)
+        return
     with pytest.raises(transactions.TransactionError):
         recover_transactions(workspace)
     assert _tree_snapshot(workspace.root) == before

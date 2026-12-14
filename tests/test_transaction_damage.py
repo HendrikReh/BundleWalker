@@ -1,0 +1,303 @@
+# Copyright (C) 2026 Hendrik Reh
+# SPDX-License-Identifier: GPL-3.0-or-later
+
+"""Damage to a pending proposal must not block a workspace.
+
+A pending review is inert until it is accepted, so nothing that happens to its staged files
+may stop reading, recovery, or its own discard.
+"""
+
+from __future__ import annotations
+
+import json
+import shutil
+from collections.abc import Callable
+from datetime import UTC, datetime
+from pathlib import Path
+
+import pytest
+
+from bundlewalker.changes import ChangeValidationContext
+from bundlewalker.domain import (
+    ChangeOperation,
+    ChangeSet,
+    Citation,
+    CitedAnswer,
+    ConceptType,
+    DraftConcept,
+    OkfMetadata,
+)
+from bundlewalker.errors import ReviewPendingError, ReviewStaleError, TransactionError
+from bundlewalker.okf.derived import regenerate_indexes
+from bundlewalker.okf.documents import render_document
+from bundlewalker.okf.repository import OkfRepository
+from bundlewalker.transactions import (
+    PreparedTransaction,
+    ReviewKind,
+    ReviewStatus,
+    apply_pending_review,
+    discard_pending_review,
+    get_pending_review,
+    prepare_transaction,
+    recover_transactions,
+)
+from bundlewalker.workflows.ask import (
+    AnsweredQuestion,
+    AnsweredSynthesisRefresh,
+    prepare_synthesis,
+    prepare_synthesis_refresh,
+)
+from bundlewalker.workspace import Workspace, initialize_workspace, load_raw_source
+
+NOW = datetime(2026, 7, 20, 9, 0, tzinfo=UTC)
+
+
+def _tree_bytes(root: Path) -> dict[str, bytes]:
+    return {
+        path.relative_to(root).as_posix(): path.read_bytes()
+        for path in sorted(root.rglob("*"))
+        if path.is_file() and not path.is_symlink()
+    }
+
+
+def _workspace(root: Path) -> Workspace:
+    workspace = initialize_workspace(root, occurred_at=NOW)
+    (workspace.wiki_dir / "topics" / "agents.md").write_text(
+        render_document(
+            OkfMetadata(
+                type="Topic",
+                title="Agents",
+                description="Knowledge about agents.",
+                timestamp=NOW,
+            ),
+            "# Agents\n\nAgents can use tools.\n",
+        ),
+        encoding="utf-8",
+    )
+    regenerate_indexes(workspace.wiki_dir)
+    return workspace
+
+
+def _prepare_ingestion(workspace: Workspace, name: str = "notes") -> PreparedTransaction:
+    source_path = workspace.root.parent / f"{workspace.root.name}-{name}.txt"
+    source_path.write_bytes(f"{name} first line\n{name} second line\n".encode())
+    source = load_raw_source(source_path, workspace)
+    draft = DraftConcept(
+        operation=ChangeOperation.CREATE,
+        path=source.concept_id,
+        type=ConceptType.SOURCE,
+        title=f"Source {name}",
+        description=f"Knowledge about {name}.",
+        tags=["test"],
+        body=f"# Source {name}\n\nA grounded claim [1].\n",
+        citations=[Citation(number=1, concept_id=source.concept_id, start_line=1, end_line=2)],
+    )
+    return prepare_transaction(
+        workspace,
+        ChangeSet(
+            summary=f"Integrated {name}.",
+            source_sha256=source.sha256,
+            drafts=[draft],
+        ),
+        ChangeValidationContext(
+            mode="ingest",
+            repository=OkfRepository(workspace.wiki_dir),
+            readable_concepts=frozenset(),
+            source=source,
+        ),
+        source,
+        NOW,
+        kind=ReviewKind.INGESTION,
+    )
+
+
+def _answer(body: str) -> CitedAnswer:
+    return CitedAnswer(
+        title="Agent tools",
+        body=body,
+        citations=[Citation(number=1, concept_id="topics/agents")],
+    )
+
+
+def _prepare_synthesis(workspace: Workspace) -> PreparedTransaction:
+    return prepare_synthesis(
+        workspace,
+        AnsweredQuestion(
+            answer=_answer("# Answer\n\nAgents can use tools [1].\n"),
+            read_ids=frozenset({"topics/agents"}),
+        ),
+        occurred_at=NOW,
+    )
+
+
+def _prepare_refresh(workspace: Workspace) -> PreparedTransaction:
+    apply_pending_review(workspace, _prepare_synthesis(workspace).transaction_id)
+    target = OkfRepository(workspace.wiki_dir).get("syntheses/agent-tools")
+    prepared = prepare_synthesis_refresh(
+        workspace,
+        AnsweredSynthesisRefresh(
+            answer=_answer("# Answer\n\nAgents can also call tools [1].\n"),
+            read_ids=frozenset({"topics/agents"}),
+            target=target,
+        ),
+        occurred_at=NOW,
+    )
+    assert isinstance(prepared, PreparedTransaction)
+    return prepared
+
+
+def _edit_staged_page(prepared: PreparedTransaction) -> None:
+    page = prepared.prospective_wiki / "log.md"
+    page.write_text(page.read_text(encoding="utf-8") + "\ntampered\n", encoding="utf-8")
+
+
+def _remove_staged_tree(prepared: PreparedTransaction) -> None:
+    shutil.rmtree(prepared.prospective_wiki)
+
+
+def _edit_staged_raw_payload(prepared: PreparedTransaction) -> None:
+    (prepared.transaction_dir / "raw-source").write_bytes(b"different bytes\n")
+
+
+def _remove_staged_raw_payload(prepared: PreparedTransaction) -> None:
+    (prepared.transaction_dir / "raw-source").unlink()
+
+
+def _remove_identity(prepared: PreparedTransaction) -> None:
+    (prepared.transaction_dir / "identity.json").unlink()
+
+
+def _truncate_identity(prepared: PreparedTransaction) -> None:
+    (prepared.transaction_dir / "identity.json").write_bytes(b"")
+
+
+def _remove_review_record(prepared: PreparedTransaction) -> None:
+    (prepared.transaction_dir / "review.json").unlink()
+
+
+def _forge_review_record(prepared: PreparedTransaction) -> None:
+    review_path = prepared.transaction_dir / "review.json"
+    values = json.loads(review_path.read_text(encoding="utf-8"))
+    values["diff"] = "forged diff\n"
+    review_path.write_text(json.dumps(values, indent=2, sort_keys=True) + "\n", encoding="utf-8")
+
+
+_STAGED_CONTENT_DAMAGE: list[Callable[[PreparedTransaction], None]] = [
+    _edit_staged_page,
+    _remove_staged_tree,
+    _edit_staged_raw_payload,
+    _remove_staged_raw_payload,
+]
+_REVIEW_RECORD_DAMAGE: list[Callable[[PreparedTransaction], None]] = [
+    _remove_identity,
+    _truncate_identity,
+    _remove_review_record,
+    _forge_review_record,
+]
+
+
+@pytest.mark.parametrize(
+    "damage",
+    _STAGED_CONTENT_DAMAGE + _REVIEW_RECORD_DAMAGE,
+    ids=lambda damage: damage.__name__.removeprefix("_"),
+)
+def test_a_damaged_proposal_is_stale_blocks_nothing_and_can_be_discarded(
+    tmp_path: Path,
+    damage: Callable[[PreparedTransaction], None],
+) -> None:
+    workspace = _workspace(tmp_path / "knowledge")
+    live_wiki = _tree_bytes(workspace.wiki_dir)
+    prepared = _prepare_ingestion(workspace)
+    damage(prepared)
+
+    # Recovery runs before every operation, reads included, and must not be stopped.
+    recover_transactions(workspace)
+    review = get_pending_review(workspace)
+
+    assert review is not None
+    assert review.review_id == prepared.transaction_id
+    assert review.status is ReviewStatus.STALE
+    assert review.kind is ReviewKind.INGESTION
+    assert review.summary == "Integrated notes."
+    assert review.changed_paths == tuple(draft.path for draft in prepared.change_set.drafts)
+    with pytest.raises(ReviewStaleError):
+        apply_pending_review(workspace, prepared.transaction_id)
+    with pytest.raises(ReviewPendingError) as pending:
+        _prepare_ingestion(workspace, "other")
+    assert pending.value.review_id == prepared.transaction_id
+    assert _tree_bytes(workspace.wiki_dir) == live_wiki
+    assert not any(workspace.raw_dir.iterdir())
+
+    discard_pending_review(workspace, prepared.transaction_id)
+
+    assert get_pending_review(workspace) is None
+    assert not prepared.transaction_dir.exists()
+    assert _tree_bytes(workspace.wiki_dir) == live_wiki
+    follow_up = _prepare_ingestion(workspace, "other")
+    apply_pending_review(workspace, follow_up.transaction_id)
+    assert get_pending_review(workspace) is None
+
+
+@pytest.mark.parametrize(
+    "damage",
+    _REVIEW_RECORD_DAMAGE,
+    ids=lambda damage: damage.__name__.removeprefix("_"),
+)
+def test_a_review_with_damaged_records_shows_none_of_their_content(
+    tmp_path: Path,
+    damage: Callable[[PreparedTransaction], None],
+) -> None:
+    workspace = _workspace(tmp_path / "knowledge")
+    prepared = _prepare_ingestion(workspace)
+    damage(prepared)
+
+    review = get_pending_review(workspace)
+
+    assert review is not None
+    assert "damaged" in review.diff
+    assert "forged" not in review.diff
+    assert prepared.diff not in review.diff
+    assert review.created_at.tzinfo is not None
+
+
+@pytest.mark.parametrize(
+    ("prepare", "kind"),
+    [
+        (_prepare_ingestion, ReviewKind.INGESTION),
+        (_prepare_synthesis, ReviewKind.SYNTHESIS),
+        (_prepare_refresh, ReviewKind.REFRESH),
+    ],
+    ids=["ingestion", "synthesis", "refresh"],
+)
+def test_a_review_with_damaged_records_keeps_its_kind(
+    tmp_path: Path,
+    prepare: Callable[[Workspace], PreparedTransaction],
+    kind: ReviewKind,
+) -> None:
+    workspace = _workspace(tmp_path / "knowledge")
+    prepared = prepare(workspace)
+    intact = get_pending_review(workspace)
+    assert intact is not None
+    assert intact.kind is kind
+    _remove_review_record(prepared)
+
+    damaged = get_pending_review(workspace)
+
+    assert damaged is not None
+    assert damaged.kind is kind
+    assert damaged.summary == intact.summary
+    assert damaged.changed_paths == intact.changed_paths
+    assert damaged.status is ReviewStatus.STALE
+
+
+def test_a_pending_entry_that_holds_a_displaced_wiki_still_fails_closed(tmp_path: Path) -> None:
+    workspace = _workspace(tmp_path / "knowledge")
+    prepared = _prepare_ingestion(workspace)
+    prepared.backup_wiki.mkdir()
+
+    with pytest.raises(TransactionError, match="backup"):
+        recover_transactions(workspace)
+    with pytest.raises(TransactionError, match="backup"):
+        discard_pending_review(workspace, prepared.transaction_id)
+
+    assert prepared.backup_wiki.is_dir()

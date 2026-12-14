@@ -606,13 +606,23 @@ def test_recovery_rejects_more_than_one_valid_pending_review(tmp_path: Path) -> 
         recover_transactions(first.workspace)
 
 
-def test_corrupted_review_record_is_not_loadable(tmp_path: Path) -> None:
+def test_corrupted_review_record_is_never_shown_and_makes_the_review_stale(
+    tmp_path: Path,
+) -> None:
     prepared, _source = _prepare(tmp_path)
     review_path = prepared.transaction_dir / "review.json"
     review_path.write_text("{}\n", encoding="utf-8")
 
-    with pytest.raises(TransactionError, match="review identity"):
-        get_pending_review(prepared.workspace)
+    review = get_pending_review(prepared.workspace)
+
+    assert review is not None
+    assert review.review_id == prepared.transaction_id
+    assert review.status is ReviewStatus.STALE
+    assert "damaged" in review.diff
+    assert prepared.diff not in review.diff
+    with pytest.raises(ReviewStaleError):
+        apply_pending_review(prepared.workspace, prepared.transaction_id)
+    assert _manifest(prepared)["phase"] == "prepared"
 
 
 def test_recovery_cleans_legacy_schema_v1_prepared_transaction(tmp_path: Path) -> None:
@@ -626,15 +636,18 @@ def test_recovery_cleans_legacy_schema_v1_prepared_transaction(tmp_path: Path) -
     assert not prepared.transaction_dir.exists()
 
 
-def test_schema_v2_pending_recovery_rejects_missing_prospective_and_retains_journal(
+def test_schema_v2_pending_review_without_prospective_is_stale_and_retains_journal(
     tmp_path: Path,
 ) -> None:
     prepared, _source = _prepare(tmp_path)
     shutil.rmtree(prepared.prospective_wiki)
 
-    with pytest.raises(TransactionError, match="prospective"):
-        get_pending_review(prepared.workspace)
+    review = get_pending_review(prepared.workspace)
 
+    assert review is not None
+    assert review.status is ReviewStatus.STALE
+    with pytest.raises(ReviewStaleError):
+        apply_pending_review(prepared.workspace, prepared.transaction_id)
     assert prepared.transaction_dir.is_dir()
     assert _manifest(prepared)["phase"] == "prepared"
 

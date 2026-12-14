@@ -11,6 +11,9 @@ All notable BundleWalker releases are recorded here.
   review is now staged in `.bundlewalker/scratch/` and enters transaction storage complete, in one
   rename; a finished transaction leaves it in one rename before its files are deleted. Leftovers
   in `scratch/` are disposable and removed by the next command.
+- Changed a pending review whose staged files or stored records are damaged to be reported as
+  stale and discardable instead of failing every command. A review whose records are damaged is
+  shown without a diff.
 
 ## [v0.5.0] - 2026-07-30
 
