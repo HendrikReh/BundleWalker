@@ -23,6 +23,19 @@ def is_os_metadata_name(name: str) -> bool:
     return name.casefold() in _OS_METADATA_NAMES or name.startswith(_APPLEDOUBLE_PREFIX)
 
 
+def belongs_to_another_program(name: str) -> bool:
+    """Return whether a name inside a wiki is another program's and not part of the wiki.
+
+    Editors, file managers, version control and synchronizers keep files of their own next
+    to the documents they work on: ``.obsidian/``, ``.git/``, ``.DS_Store``, a lock or swap
+    file for as long as a document is open. By the convention that all of them follow, such
+    a name starts with a dot. The files that operating systems add without one count too.
+
+    BundleWalker neither reads nor writes below such a name, whatever it holds.
+    """
+    return name.startswith(".") or is_os_metadata_name(name)
+
+
 def normalize_workspace_config_path(value: object) -> str | None:
     """Return the canonical spelling of a safe workspace-relative config path."""
     if not isinstance(value, str) or not value:

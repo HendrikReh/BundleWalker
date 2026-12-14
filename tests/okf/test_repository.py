@@ -3,6 +3,7 @@
 
 from __future__ import annotations
 
+import os
 from pathlib import Path
 
 import pytest
@@ -11,6 +12,7 @@ from bundlewalker.domain import OkfDocument
 from bundlewalker.errors import InvalidDocumentError, OkfError
 from bundlewalker.okf import repository as repository_module
 from bundlewalker.okf.repository import OkfRepository, SkippedDocument
+from tests.other_programs import add_files_of_other_programs
 
 
 def _write_concept(
@@ -525,3 +527,56 @@ def test_find_readable_agrees_with_a_whole_scan(
         assert repository.find_readable(concept_id) == document
     for concept_id, entry in skipped.items():
         assert repository.find_readable(concept_id) == entry
+
+
+def test_what_other_programs_keep_in_a_wiki_is_not_a_concept(wiki_root: Path) -> None:
+    add_files_of_other_programs(wiki_root)
+    repository = OkfRepository(wiki_root)
+    concepts = ["topics/nested/tools", "topics/python", "topics/typed-agents"]
+
+    assert list(repository.scan()) == concepts
+    readable = repository.scan_readable()
+    assert list(readable.documents) == concepts
+    assert readable.skipped == ()
+    assert repository.children().directories == ("topics",)
+    assert [summary.concept_id for summary in repository.list("topics")] == concepts[1:]
+
+
+@pytest.mark.parametrize(
+    "concept_id",
+    [
+        ".trash/old-note",
+        ".obsidian/plugins/dataview/README",
+        "topics/._agents",
+        "topics/.#agents",
+    ],
+)
+def test_a_file_of_another_program_cannot_be_read_as_a_concept(
+    wiki_root: Path,
+    concept_id: str,
+) -> None:
+    add_files_of_other_programs(wiki_root)
+    repository = OkfRepository(wiki_root)
+
+    assert repository.find_readable(concept_id) is None
+    with pytest.raises(OkfError, match="concept not found"):
+        repository.get(concept_id)
+
+
+def test_a_scan_does_not_look_into_the_directories_of_other_programs(
+    wiki_root: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    add_files_of_other_programs(wiki_root)
+    listed: list[str] = []
+    original_scandir = os.scandir
+
+    def recording_scandir(path: str | os.PathLike[str]) -> object:
+        listed.append(Path(path).relative_to(wiki_root).as_posix())
+        return original_scandir(path)
+
+    monkeypatch.setattr(os, "scandir", recording_scandir)
+
+    OkfRepository(wiki_root).scan()
+
+    assert sorted(listed) == [".", "topics", "topics/nested"]

@@ -11,6 +11,7 @@ from urllib.parse import quote
 
 from bundlewalker.domain import OkfDocument
 from bundlewalker.okf.repository import OkfRepository
+from bundlewalker.okf.tree import bundle_entries
 
 _LOG_TITLE = "# Knowledge Update Log"
 _LOG_HEADING = re.compile(r"^## (?P<date>\d{4}-\d{2}-\d{2})$")
@@ -20,7 +21,9 @@ def regenerate_indexes(root: Path) -> None:
     root.mkdir(parents=True, exist_ok=True)
     documents = OkfRepository(root).scan()
     directories = {root}
-    directories.update(path for path in root.rglob("*") if path.is_dir() and not path.is_symlink())
+    directories.update(
+        path for path in bundle_entries(root) if path.is_dir() and not path.is_symlink()
+    )
 
     for directory in sorted(directories, key=lambda path: path.relative_to(root).as_posix()):
         relative_directory = directory.relative_to(root)

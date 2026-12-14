@@ -29,7 +29,8 @@ from bundlewalker.domain import (
 from bundlewalker.errors import OkfError
 from bundlewalker.okf.derived import render_index
 from bundlewalker.okf.documents import RESERVED_NAMES, document_links, parse_document
-from bundlewalker.paths import normalize_workspace_config_path
+from bundlewalker.okf.tree import bundle_entries
+from bundlewalker.paths import belongs_to_another_program, normalize_workspace_config_path
 
 _SEVERITY_ORDER = {
     Severity.ERROR: 0,
@@ -127,7 +128,10 @@ def has_errors(findings: Iterable[LintFinding]) -> bool:
 
 
 def _lint_path_structure(root: Path) -> list[LintFinding]:
-    """Inspect entries with lstat semantics so links and special files are never followed."""
+    """Inspect entries with lstat semantics so links and special files are never followed.
+
+    What another program keeps in the bundle is not inspected: it is not part of the bundle.
+    """
     findings: list[LintFinding] = []
     pending = [root]
     while pending:
@@ -146,6 +150,8 @@ def _lint_path_structure(root: Path) -> list[LintFinding]:
             )
             continue
         for entry in entries:
+            if belongs_to_another_program(entry.name):
+                continue
             relative = entry.relative_to(root).as_posix()
             try:
                 mode = entry.lstat().st_mode
@@ -186,11 +192,11 @@ def _parse_documents(root: Path) -> tuple[list[OkfDocument], list[LintFinding]]:
         paths = sorted(
             (
                 path
-                for path in root.rglob("*")
-                if not path.is_symlink()
-                and path.is_file()
-                and path.suffix.casefold() == ".md"
+                for path in bundle_entries(root)
+                if path.suffix.casefold() == ".md"
                 and path.name.casefold() not in RESERVED_NAMES
+                and not path.is_symlink()
+                and path.is_file()
             ),
             key=lambda path: path.relative_to(root).as_posix(),
         )
@@ -231,7 +237,7 @@ def _lint_indexes(root: Path, documents: list[OkfDocument]) -> list[LintFinding]
     try:
         directories = {root}
         directories.update(
-            path for path in root.rglob("*") if not path.is_symlink() and path.is_dir()
+            path for path in bundle_entries(root) if not path.is_symlink() and path.is_dir()
         )
     except OSError:
         return [_finding(Severity.ERROR, "INDEX001", "cannot scan bundle directories")]
@@ -304,8 +310,8 @@ def _lint_logs(root: Path) -> list[LintFinding]:
         log_paths = sorted(
             (
                 path
-                for path in root.rglob("*")
-                if not path.is_symlink() and path.is_file() and path.name.casefold() == "log.md"
+                for path in bundle_entries(root)
+                if path.name.casefold() == "log.md" and not path.is_symlink() and path.is_file()
             ),
             key=lambda path: path.relative_to(root).as_posix(),
         )
@@ -760,6 +766,10 @@ def _resolve_internal_link(
         relative_candidate = normalized_candidate.relative_to(absolute_root)
     except (ValueError, OSError, RuntimeError):
         return True, None
+    if any(belongs_to_another_program(part) for part in relative_candidate.parts):
+        # What another program keeps in the bundle is not part of it, so a link into it
+        # leaves the bundle as a link to another site does, and is checked as little.
+        return False, None
     current = absolute_root
     for part in relative_candidate.parts:
         current /= part

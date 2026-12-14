@@ -13,6 +13,7 @@ from bundlewalker.okf.derived import (
     tree_diff,
 )
 from bundlewalker.okf.documents import extract_links
+from tests.other_programs import add_files_of_other_programs
 
 
 def _write_concept(
@@ -235,3 +236,27 @@ def test_tree_diff_reports_removing_only_the_final_newline(tmp_path: Path) -> No
     diff = tree_diff(old, new)
 
     assert "-same\n+same\n\\ No newline at end of file\n" in diff
+
+
+def test_regenerate_indexes_leaves_the_directories_of_other_programs_alone(
+    tmp_path: Path,
+) -> None:
+    root = tmp_path / "wiki"
+    _write_concept(root, "topics/agents", title="Agents", description="Tool-using systems.")
+    added = add_files_of_other_programs(root)
+
+    regenerate_indexes(root)
+
+    assert sorted(path.relative_to(root).as_posix() for path in root.rglob("index.md")) == [
+        "index.md",
+        "topics/index.md",
+    ]
+    assert (root / "index.md").read_text(encoding="utf-8") == (
+        "# Knowledge Index\n\n## Directories\n\n"
+        "* [Topics](topics/index.md) - Browse Topics concepts.\n"
+    )
+    assert (root / "topics" / "index.md").read_text(encoding="utf-8") == (
+        "# Topics\n\n## Concepts\n\n* [Agents](agents.md) - Tool-using systems.\n"
+    )
+    for relative, content in added.items():
+        assert (root / relative).read_bytes() == content

@@ -25,6 +25,7 @@ from bundlewalker.okf import lint as lint_module
 from bundlewalker.okf.derived import prepend_log_entry, regenerate_indexes
 from bundlewalker.okf.documents import parse_document
 from bundlewalker.okf.lint import has_errors, lint_bundle
+from tests.other_programs import add_files_of_other_programs
 
 FIXTURE = Path(__file__).parents[1] / "fixtures" / "wiki-valid"
 
@@ -229,6 +230,29 @@ def test_lint_reports_fifo_without_opening_or_blocking_on_it(tmp_path: Path) -> 
         ("unexpected.pipe", Severity.ERROR)
     ]
     assert "regular file" in path_findings[0].message
+
+
+def test_lint_passes_over_what_other_programs_keep_in_a_wiki(tmp_path: Path) -> None:
+    root = _copy_fixture(tmp_path)
+    add_files_of_other_programs(root)
+    # Not even a named pipe or a log of its own matters where another program keeps its files.
+    os.mkfifo(root / ".obsidian" / "plugins" / "dataview" / "requests.pipe")
+    (root / ".obsidian" / "log.md").write_text("## not a date\n", encoding="utf-8")
+
+    assert lint_bundle(root) == []
+
+
+def test_a_link_into_the_files_of_another_program_is_not_checked(tmp_path: Path) -> None:
+    root = _copy_fixture(tmp_path)
+    agents = root / "topics" / "agents.md"
+    agents.write_text(
+        agents.read_text(encoding="utf-8")
+        + "\nSee the [sketch](/.attachments/sketch.png)"
+        + " and the [settings](../.obsidian/app.json).\n",
+        encoding="utf-8",
+    )
+
+    assert _findings_with_code(lint_bundle(root), "LINK001") == []
 
 
 def test_lint_reports_file_symlink_without_parsing_its_target(tmp_path: Path) -> None:

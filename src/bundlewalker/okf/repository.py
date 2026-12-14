@@ -13,6 +13,8 @@ from pathlib import Path, PurePosixPath
 from bundlewalker.domain import OkfDocument
 from bundlewalker.errors import InvalidDocumentError, OkfError
 from bundlewalker.okf.documents import RESERVED_NAMES, concept_path, parse_document
+from bundlewalker.okf.tree import bundle_entries
+from bundlewalker.paths import belongs_to_another_program
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -129,8 +131,8 @@ class OkfRepository:
     def _document_paths(self) -> Iterator[Path]:
         if not self.root.is_dir():
             raise OkfError(f"bundle root is not a directory: {self.root}")
-        for path in self.root.rglob("*"):
-            if path.is_file() and _concept_name(path.name) is not None:
+        for path in bundle_entries(self.root):
+            if _concept_name(path.name) is not None and path.is_file():
                 yield path
 
     def get(self, concept_id: str) -> OkfDocument:
@@ -177,12 +179,14 @@ class OkfRepository:
         A scan takes concept IDs from the names that directories list, so a name is matched
         exactly as it is listed, never as the file system would resolve it: an ID in another
         case or another Unicode form is a different ID. Like a scan, this does not look below
-        a directory that is a symbolic link.
+        a directory that is a symbolic link, nor at what another program keeps in the bundle.
         """
         if not self.root.is_dir():
             raise OkfError(f"bundle root is not a directory: {self.root}")
         parts = PurePosixPath(concept_id).parts
         if not parts or "/".join(parts) != concept_id:
+            return None
+        if any(belongs_to_another_program(part) for part in parts):
             return None
 
         directory = self.root

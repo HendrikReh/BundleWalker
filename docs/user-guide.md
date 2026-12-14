@@ -924,6 +924,19 @@ my-knowledge/
 | `wiki/log.md` | Newest-first record of accepted knowledge operations. |
 | `.bundlewalker/` | Coordination and temporary authenticated transaction state; exclude it from the portable bundle. |
 
+### Files of other programs in `wiki/`
+
+A file manager, an editor, a note-taking app, or a synchronizer may keep files of its own next to
+the documents it works on: `.DS_Store`, `.obsidian/`, a lock or swap file for as long as a
+document is open. BundleWalker takes every entry below `wiki/` whose name starts with a dot to
+belong to another program, at any depth, and with it the files that operating systems add under
+other names: `Thumbs.db`, `ehthumbs.db`, and `desktop.ini`.
+
+Such an entry is not part of the wiki, whatever it holds. It is never read as a concept, listed,
+searched, or linted, a directory of this kind gets no `index.md` and no line in the index above
+it, and a link that leads into it is not checked. A document that you want in the wiki therefore
+needs a name, and directories above it, that do not start with a dot.
+
 ### Review outcomes
 
 | Action | Process result | Knowledge result |

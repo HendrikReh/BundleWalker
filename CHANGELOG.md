@@ -97,6 +97,16 @@ All notable BundleWalker releases are recorded here.
   refuses to rename the wiki directory: about 240 attempts over several seconds, ending in an
   error message of some 50,000 characters. It now fails once and names the cause. The review
   stays accepted, and the next command completes it once the cause is gone.
+- Fixed files that other programs keep in `wiki/` being read as part of the wiki. A Markdown
+  file that an Obsidian plugin brings along, or a `._*` companion file that macOS writes on exFAT
+  and network volumes, was read as a concept; being none, it made every read and every write of
+  the workspace fail. A note in Obsidian's bin stayed a concept of the wiki. A directory such as
+  `.obsidian/` received an `index.md` and a line in the wiki's index, and lint reported what it
+  held. An entry below `wiki/` whose name starts with a dot, and a file that an operating system
+  adds, is now not part of the wiki at any depth: it is not read, listed, searched, linted, or
+  indexed, and a link into it is not checked. An `index.md` that an earlier version wrote into
+  such a directory can be deleted. The wiki's own index loses its line for the directory with
+  the next applied change; until then `lint` reports that index as stale.
 
 ## [v0.5.0] - 2026-07-30
 
