@@ -107,6 +107,15 @@ All notable BundleWalker releases are recorded here.
   indexed, and a link into it is not checked. An `index.md` that an earlier version wrote into
   such a directory can be deleted. The wiki's own index loses its line for the directory with
   the next applied change; until then `lint` reports that index as stale.
+- Fixed a pending review becoming stale, so that the model run had to be repeated, whenever
+  another program touched a file of its own in `wiki/`: Finder writing a `.DS_Store`, Obsidian
+  saving its layout, an editor creating a swap file. A lock file that Emacs keeps beside an
+  unsaved document stopped every preparation. Entries whose names start with a dot, and the
+  files that operating systems add, are now no part of a review: it is prepared without them,
+  and only a change to the wiki itself makes it stale. An apply copies them into the new wiki as
+  they are at that moment, where it used to put back the copies from the time of preparation.
+  A review that an earlier version prepared in a wiki holding such entries is reported as stale
+  after the upgrade; discard it and prepare it again.
 
 ## [v0.5.0] - 2026-07-30
 

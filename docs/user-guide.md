@@ -937,6 +937,20 @@ searched, or linted, a directory of this kind gets no `index.md` and no line in 
 it, and a link that leads into it is not checked. A document that you want in the wiki therefore
 needs a name, and directories above it, that do not start with a dot.
 
+It is not part of a review either. A review is prepared without these entries and does not show
+them, and they may appear, change, and disappear while it waits: only a change to the wiki itself
+makes a review stale. Applying a review replaces the directory `wiki/` with a new one, so
+BundleWalker first copies every such entry into the new wiki, as it is at that moment and without
+following links. Three limits follow from the copy:
+
+- A socket, a named pipe, or a device is not copied. The program that owns it makes a new one.
+- If an entry cannot be read, the review is not applied and stays pending. The error names the
+  entry.
+- A program that holds a file of its own open across an apply keeps writing to the old file,
+  which is then gone. Keep databases and other files that stay open out of `wiki/`.
+
+A portable backup still contains every file below `wiki/`, these entries included.
+
 ### Review outcomes
 
 | Action | Process result | Knowledge result |

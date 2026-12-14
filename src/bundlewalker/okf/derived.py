@@ -177,7 +177,7 @@ def _read_text_tree(root: Path) -> dict[PurePosixPath, str]:
     files: dict[PurePosixPath, str] = {}
     if not root.is_dir():
         return files
-    for path in root.rglob("*"):
+    for path in bundle_entries(root):
         if not path.is_file() or path.is_symlink():
             continue
         try:

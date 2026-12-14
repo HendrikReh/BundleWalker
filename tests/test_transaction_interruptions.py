@@ -176,6 +176,17 @@ def _scenario(root: Path) -> _Scenario:
     return _open_scenario(workspace)
 
 
+def _scenario_with_other_programs(root: Path) -> _Scenario:
+    """A workspace whose wiki also holds what a file manager and editors keep in it."""
+    # Not imported at the top: this file also runs as a script, where "tests" is no package.
+    from tests.other_programs import add_files_of_other_programs
+
+    workspace = initialize_workspace(root, occurred_at=NOW)
+    _source_path(workspace).write_bytes(b"first line\nsecond line\n")
+    add_files_of_other_programs(workspace.wiki_dir)
+    return _open_scenario(workspace)
+
+
 def _prepare(scenario: _Scenario) -> PreparedTransaction:
     return prepare_transaction(
         scenario.workspace,
@@ -264,9 +275,14 @@ def _interrupt_everywhere(
     setup: Callable[[_Scenario], dict[str, bytes] | None],
     operation: Callable[[_Scenario], object],
     accepted: bool = False,
+    new_scenario: Callable[[Path], _Scenario] = _scenario,
+    also: Callable[[_Scenario], None] | None = None,
 ) -> tuple[int, set[str], list[str]]:
-    """Interrupt ``operation`` before each step; return step count, outcomes and failures."""
-    rehearsal = _scenario(tmp_path / "rehearsal")
+    """Interrupt ``operation`` before each step; return step count, outcomes and failures.
+
+    ``also`` is one more check of the recovered workspace, on top of the common ones.
+    """
+    rehearsal = new_scenario(tmp_path / "rehearsal")
     setup(rehearsal)
     assert injector.run(lambda: operation(rehearsal), crash_at=None) is False
     steps = list(injector.trace)
@@ -274,7 +290,7 @@ def _interrupt_everywhere(
     outcomes: set[str] = set()
     failures: list[str] = []
     for crash_at, step in enumerate(steps, start=1):
-        scenario = _scenario(tmp_path / f"crash-{crash_at:04d}")
+        scenario = new_scenario(tmp_path / f"crash-{crash_at:04d}")
         new_tree = setup(scenario)
         interrupted = injector.run(lambda bound=scenario: operation(bound), crash_at=crash_at)
         assert interrupted, f"step {crash_at} was never reached"
@@ -282,6 +298,8 @@ def _interrupt_everywhere(
             outcomes.add(
                 _assert_recovers_to_a_usable_workspace(scenario, new_tree, accepted=accepted)
             )
+            if also is not None:
+                also(scenario)
         except Exception as error:
             failures.append(
                 f"interrupted before step {crash_at}/{len(steps)} ({step}): "
@@ -368,6 +386,60 @@ def test_interrupting_apply_at_any_step_keeps_the_workspace_usable(
     assert steps >= 8
     assert not failures, _report(failures)
     # Early interruptions keep the reviewed base; later ones complete the accepted commit.
+    assert outcomes == {"base", "new"}
+
+
+def test_interrupting_apply_at_any_step_keeps_what_other_programs_keep_in_the_wiki(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Wherever an apply stops, the files of other programs are all there afterwards."""
+    injector = _CrashInjector(monkeypatch)
+    review_ids: dict[Path, str] = {}
+    kept: dict[Path, dict[str, bytes]] = {}
+
+    def theirs(tree: dict[str, bytes]) -> dict[str, bytes]:
+        return {
+            relative: content
+            for relative, content in tree.items()
+            if any(part.startswith(".") for part in relative.split("/"))
+            or relative.endswith("Thumbs.db")
+        }
+
+    def prepare_review(scenario: _Scenario) -> dict[str, bytes] | None:
+        prepared = _prepare(scenario)
+        review_ids[scenario.workspace.root] = prepared.transaction_id
+        kept[scenario.workspace.root] = theirs(scenario.base_tree)
+        assert len(kept[scenario.workspace.root]) == 9
+        # A review holds nothing of other programs; the applied wiki has all of it.
+        new_tree = _tree_bytes(prepared.prospective_wiki)
+        assert theirs(new_tree) == {}
+        return new_tree | kept[scenario.workspace.root]
+
+    def apply(scenario: _Scenario) -> None:
+        apply_pending_review(scenario.workspace, review_ids[scenario.workspace.root])
+
+    def nothing_of_theirs_is_lost(scenario: _Scenario) -> None:
+        # By now recovery has run and a second review was applied on top.
+        wiki = scenario.workspace.wiki_dir
+        assert theirs(_tree_bytes(wiki)) == kept[scenario.workspace.root]
+        lock = wiki / "topics" / ".#agents.md"
+        assert lock.is_symlink()
+        assert os.readlink(lock) == "someone@host.1234:1700000000"
+
+    steps, outcomes, failures = _interrupt_everywhere(
+        tmp_path,
+        injector,
+        setup=prepare_review,
+        operation=apply,
+        accepted=True,
+        new_scenario=_scenario_with_other_programs,
+        also=nothing_of_theirs_is_lost,
+    )
+
+    # Copying their directories into the new wiki adds steps of its own.
+    assert steps >= 16
+    assert not failures, _report(failures)
     assert outcomes == {"base", "new"}
 
 

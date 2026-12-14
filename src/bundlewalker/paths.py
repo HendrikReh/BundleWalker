@@ -36,6 +36,11 @@ def belongs_to_another_program(name: str) -> bool:
     return name.startswith(".") or is_os_metadata_name(name)
 
 
+def names_of_other_programs(_directory: str, names: list[str]) -> set[str]:
+    """Pick the names that are not part of a wiki, the way ``shutil.copytree`` asks for them."""
+    return {name for name in names if belongs_to_another_program(name)}
+
+
 def normalize_workspace_config_path(value: object) -> str | None:
     """Return the canonical spelling of a safe workspace-relative config path."""
     if not isinstance(value, str) or not value:

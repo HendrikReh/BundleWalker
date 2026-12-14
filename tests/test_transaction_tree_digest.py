@@ -13,11 +13,13 @@ import pytest
 
 from bundlewalker import transactions
 from bundlewalker.errors import TransactionError
+from tests.other_programs import add_files_of_other_programs
 
-# Digests of the tree that _build_tree() writes, computed before trees were hashed in place.
-# A change here would make every review that was prepared earlier look stale.
-PLAIN_TREE_DIGEST = "4b81935b21c789f5874acfdc5e21292b41f86208abfb7fb4a884235b7c14414c"
-LINKED_TREE_DIGEST = "33b715cccb6432b6e640252baf82afd7f8439c34542917f3256174e212fcaaf1"
+# Digests of the tree that _build_tree() writes, computed while every entry of a tree was
+# still part of its identity and before trees were hashed in place. A change here would make
+# every review that was prepared earlier look stale.
+PLAIN_TREE_DIGEST = "76c5c376de7779e8f9bb0dca9979c7ccd73f3f049a7e288a4f366f454ad76545"
+LINKED_TREE_DIGEST = "d610df0b6b97291e3b3bef8a6a1b0a46aa29715c28695142cccd651059060f34"
 
 
 def _tree_digest(root: Path) -> str:
@@ -40,7 +42,6 @@ def _build_tree(root: Path) -> Path:
     (root / "topics" / "nested" / "tools.md").write_bytes(b"---\ntype: Entity\n---\n\n# Tools\r\n")
     (root / "a-b" / "x.md").write_bytes(b"one")
     (root / "a" / "x.md").write_bytes(b"two")
-    (root / ".hidden").write_bytes(b"")
     (root / "index.md").write_bytes(b"# Index\n")
     return root
 
@@ -69,6 +70,78 @@ def test_the_digest_of_a_tree_has_not_changed(tree: Path, transaction_dir: Path)
     _add_links(tree)
 
     assert _materialized_tree_digest(tree, transaction_dir) == LINKED_TREE_DIGEST
+
+
+def test_what_other_programs_keep_in_a_tree_is_not_part_of_its_identity(
+    tree: Path,
+    transaction_dir: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    add_files_of_other_programs(tree)
+    (tree / ".hidden").write_bytes(b"")
+    os.mkfifo(tree / ".obsidian" / "requests.pipe")
+    (tree / ".obsidian" / "elsewhere").symlink_to(tree.parent)
+
+    def unexpected_copy(source: Path, _destination: Path) -> None:
+        raise AssertionError(f"a link of another program is no reason to copy: {source}")
+
+    with monkeypatch.context() as hashed_in_place:
+        hashed_in_place.setattr(transactions, "_copy_tree_materialized", unexpected_copy)
+        assert _tree_digest(tree) == PLAIN_TREE_DIGEST
+        assert _materialized_tree_digest(tree, transaction_dir) == PLAIN_TREE_DIGEST
+
+    _add_links(tree)
+
+    assert _materialized_tree_digest(tree, transaction_dir) == LINKED_TREE_DIGEST
+    assert list(transaction_dir.iterdir()) == []
+
+
+def test_a_changed_file_of_another_program_leaves_the_identity_as_it_is(tree: Path) -> None:
+    add_files_of_other_programs(tree)
+    before = _tree_digest(tree)
+
+    (tree / ".obsidian" / "workspace.json").write_bytes(b"{}")
+    (tree / "topics" / ".DS_Store").unlink()
+    (tree / "a" / ".DS_Store").write_bytes(b"new")
+
+    assert _tree_digest(tree) == before
+
+    (tree / "a" / "y.md").write_bytes(b"three")
+
+    assert _tree_digest(tree) != before
+
+
+def test_a_tree_is_synced_without_what_other_programs_keep_in_it(
+    tree: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    add_files_of_other_programs(tree)
+    os.mkfifo(tree / ".obsidian" / "requests.pipe")
+    (tree / ".obsidian" / "elsewhere").symlink_to(tree.parent)
+    opened: list[str] = []
+    original_open = os.open
+
+    def recording_open(path: str | os.PathLike[str], flags: int, *args: int, **kwargs: int) -> int:
+        opened.append(Path(path).relative_to(tree).as_posix())
+        return original_open(path, flags, *args, **kwargs)
+
+    monkeypatch.setattr(os, "open", recording_open)
+
+    transactions._sync_tree(tree)  # pyright: ignore[reportPrivateUsage]
+
+    assert sorted(opened) == [
+        ".",
+        "a",
+        "a-b",
+        "a-b/x.md",
+        "a/x.md",
+        "empty",
+        "index.md",
+        "topics",
+        "topics/agents.md",
+        "topics/nested",
+        "topics/nested/tools.md",
+    ]
 
 
 def test_a_tree_without_links_is_hashed_where_it_is(

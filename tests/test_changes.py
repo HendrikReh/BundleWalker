@@ -34,6 +34,7 @@ from bundlewalker.workspace import (
     initialize_workspace,
     load_raw_source,
 )
+from tests.other_programs import add_files_of_other_programs
 
 NOW = datetime(2026, 7, 15, 12, tzinfo=UTC)
 
@@ -747,6 +748,25 @@ def test_build_prospective_wiki_updates_derived_files_and_logs_once(
     after_log = (destination / "log.md").read_text(encoding="utf-8")
     assert after_log.count("Integrated an incoming source.") == 1
     assert after_log.count("* **Update**:") == before_log.count("* **Update**:") + 1
+
+
+def test_build_prospective_wiki_leaves_out_what_other_programs_keep_in_the_live_one(
+    tmp_path: Path,
+) -> None:
+    workspace, source, context = _ingest_context(tmp_path)
+    (workspace.root / source.stored_relative_path).write_bytes(source.content)
+    add_files_of_other_programs(workspace.wiki_dir)
+    destination = tmp_path / "prospective"
+
+    build_prospective_wiki(workspace, _valid_ingest(source), context, destination, NOW)
+
+    assert (destination / f"{source.concept_id}.md").is_file()
+    assert [
+        path.relative_to(destination).as_posix()
+        for path in destination.rglob("*")
+        if any(part.startswith(".") for part in path.relative_to(destination).parts)
+        or path.name == "Thumbs.db"
+    ] == []
 
 
 def test_build_prospective_wiki_refuses_deterministic_lint_errors(

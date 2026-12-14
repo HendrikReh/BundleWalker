@@ -29,6 +29,8 @@ from bundlewalker.okf.derived import prepend_log_entry, regenerate_indexes
 from bundlewalker.okf.documents import concept_path, render_document
 from bundlewalker.okf.lint import has_errors, lint_bundle
 from bundlewalker.okf.repository import OkfRepository
+from bundlewalker.okf.tree import bundle_entries
+from bundlewalker.paths import names_of_other_programs
 from bundlewalker.workspace import RawSource, Workspace
 
 _CITATION_MARKER = re.compile(r"\[(\d+)]")
@@ -163,7 +165,10 @@ def build_prospective_wiki(
     destination: Path,
     occurred_at: datetime,
 ) -> None:
-    """Build and lint the complete wiki tree that a proposal would produce."""
+    """Build and lint the complete wiki tree that a proposal would produce.
+
+    What other programs keep in the live wiki is no part of a proposal and is not copied.
+    """
     live_documents = validate_change_set(change_set, context)
     _validate_destination_location(workspace.root, destination)
     _require_empty_destination(destination)
@@ -174,6 +179,7 @@ def build_prospective_wiki(
             destination,
             dirs_exist_ok=destination.exists(),
             symlinks=False,
+            ignore=names_of_other_programs,
         )
         for draft in change_set.drafts:
             target = concept_path(destination, _normalized_draft_path(draft.path))
@@ -416,8 +422,7 @@ def _validate_destination_location(workspace_root: Path, destination: Path) -> N
 def _validate_copy_symlinks(root: Path) -> None:
     resolved_root = root.resolve(strict=False)
     try:
-        paths = root.rglob("*")
-        for path in paths:
+        for path in bundle_entries(root):
             if not path.is_symlink():
                 continue
             try:

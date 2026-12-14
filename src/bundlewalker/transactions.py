@@ -40,7 +40,11 @@ from bundlewalker.errors import (
 from bundlewalker.okf.derived import tree_diff
 from bundlewalker.okf.lint import has_errors, lint_bundle
 from bundlewalker.okf.repository import OkfRepository
-from bundlewalker.paths import is_os_metadata_name
+from bundlewalker.paths import (
+    belongs_to_another_program,
+    is_os_metadata_name,
+    names_of_other_programs,
+)
 from bundlewalker.workspace import RawSource, Workspace
 
 _SCHEMA_VERSION = 2
@@ -694,6 +698,10 @@ def _accept_and_commit_locked(
         )
     except _RawDestinationCompatibilityError as exc:
         raise ReviewStaleError(f"pending review is stale because {exc}") from exc
+    # The commit carries over what other programs keep in the wiki right before the swap.
+    # Doing it here as well shows whether it can be done while the review can still wait.
+    prospective, _ = _manifest_paths(workspace, transaction_dir, manifest)
+    _carry_over_other_programs_entries(workspace, prospective)
     manifest = replace(manifest, phase="accepted")
     _write_manifest(transaction_dir, manifest)
     _resume_accepted_commit_locked(workspace, transaction_dir, manifest)
@@ -746,6 +754,9 @@ def _resume_accepted_commit_locked(
         manifest = replace(manifest, phase="swapping")
         _write_manifest(transaction_dir, manifest)
     try:
+        # The swap replaces the whole directory. Last of all before it, the new wiki gets
+        # what other programs keep in the live one, as it is at this moment.
+        _carry_over_other_programs_entries(workspace, prospective)
         _rename_workspace_entries(
             workspace,
             ((workspace.wiki_dir, backup), (prospective, workspace.wiki_dir)),
@@ -1891,19 +1902,179 @@ def _stage_validation_workspace(
 
 
 def _copy_tree_materialized(source: Path, destination: Path) -> None:
+    """Copy a tree with every symbolic link replaced by what it points to.
+
+    What another program keeps in the tree is not copied.
+    """
     if source.is_symlink() or not source.is_dir():
         raise TransactionError(f"workspace tree is not a regular directory: {source}")
     resolved_source = source.resolve(strict=False)
     try:
-        for path in source.rglob("*"):
-            if path.is_symlink():
-                target = path.resolve(strict=True)
+        for _, entry in _tree_entries(source):
+            if entry.is_symlink():
+                target = Path(entry.path).resolve(strict=True)
                 if not target.is_relative_to(resolved_source):
-                    raise TransactionError(f"workspace symlink escapes its tree: {path}")
+                    raise TransactionError(f"workspace symlink escapes its tree: {entry.path}")
         destination.parent.mkdir(parents=True, exist_ok=True)
-        shutil.copytree(source, destination, symlinks=False)
+        shutil.copytree(source, destination, symlinks=False, ignore=names_of_other_programs)
     except (OSError, RuntimeError) as exc:
         raise TransactionError(f"could not stage workspace tree: {source}") from exc
+
+
+# How often the files of other programs are copied before an apply gives up on a program
+# that writes to them every time.
+_CARRY_OVER_ATTEMPTS = 3
+
+
+def _carry_over_other_programs_entries(workspace: Workspace, prospective: Path) -> None:
+    """Give the new wiki what other programs keep in the live one, as it is right now.
+
+    A file manager, an editor or a note-taking app keeps files of its own in a wiki. They
+    are no part of a review: the new wiki is staged without them, and they may come, change
+    and go while a review waits. The swap replaces the whole directory, though, and would
+    take them away with the old wiki. So they are copied into the new one.
+
+    A program may write while its files are copied. The copy is therefore repeated until
+    those files are the same after it as before it, and given up after a few attempts.
+    """
+    live = workspace.wiki_dir
+    try:
+        for _ in range(_CARRY_OVER_ATTEMPTS):
+            before = _other_programs_state(live)
+            _replace_other_programs_entries(live, prospective)
+            if _other_programs_state(live) == before:
+                return
+    except OSError as exc:
+        raise TransactionError(
+            "could not carry over what another program keeps in the wiki: "
+            f"{_entry_and_reason(exc, live, prospective)}"
+        ) from exc
+    raise TransactionError(
+        "what other programs keep in the wiki kept changing while it was carried over"
+    )
+
+
+def _entry_and_reason(error: OSError, *trees: Path) -> str:
+    """Name what an error is about by its path below a wiki tree, followed by the reason."""
+    reason = error.strerror or type(error).__name__
+    filename: object = error.filename
+    if not isinstance(filename, str | Path):
+        return reason
+    name = os.fspath(filename)
+    for tree in trees:
+        if name.startswith(f"{tree}{os.sep}"):
+            name = name[len(f"{tree}{os.sep}") :]
+            break
+    return f"{name}: {reason}"
+
+
+def _other_programs_entries(root: Path) -> list[tuple[str, Path]]:
+    """Find what other programs keep in a wiki tree, by relative POSIX path.
+
+    An entry of theirs is found wherever it lies in the tree. It is listed as one entry,
+    whatever it holds.
+    """
+    found: list[tuple[str, Path]] = []
+    pending = [("", root)]
+    while pending:
+        prefix, directory = pending.pop()
+        with os.scandir(directory) as entries:
+            for entry in entries:
+                relative = f"{prefix}{entry.name}"
+                if belongs_to_another_program(entry.name):
+                    found.append((relative, Path(entry.path)))
+                elif entry.is_dir(follow_symlinks=False):
+                    pending.append((f"{relative}/", Path(entry.path)))
+    found.sort()
+    return found
+
+
+def _other_programs_state(root: Path) -> list[tuple[str, str, int, int]]:
+    """Describe what other programs keep in a wiki tree, to tell whether it has changed.
+
+    A file is described by its size and the time it was last written, a link by where it
+    points. Reading none of the files keeps this cheap enough to do twice for every copy.
+    """
+    state: list[tuple[str, str, int, int]] = []
+    pending = _other_programs_entries(root)
+    while pending:
+        relative, path = pending.pop()
+        try:
+            status = path.lstat()
+            if stat.S_ISLNK(status.st_mode):
+                state.append((relative, f"link to {os.readlink(path)}", 0, 0))
+            elif stat.S_ISDIR(status.st_mode):
+                state.append((relative, "directory", 0, 0))
+                with os.scandir(path) as entries:
+                    pending.extend(
+                        (f"{relative}/{entry.name}", Path(entry.path)) for entry in entries
+                    )
+            elif stat.S_ISREG(status.st_mode):
+                state.append((relative, "file", status.st_size, status.st_mtime_ns))
+        except FileNotFoundError:
+            # Gone since it was listed. It is missing from this description, and the one
+            # it is compared with says whether that is a change.
+            continue
+    state.sort()
+    return state
+
+
+def _replace_other_programs_entries(live: Path, prospective: Path) -> None:
+    """Put a copy of what other programs keep in the live wiki into the new one.
+
+    Whatever an earlier or interrupted attempt left in the new wiki is removed first, so
+    that the outcome depends on the live wiki alone.
+    """
+    changed: set[Path] = set()
+    for _, left_over in _other_programs_entries(prospective):
+        if left_over.is_dir() and not left_over.is_symlink():
+            shutil.rmtree(left_over)
+        else:
+            left_over.unlink()
+        changed.add(left_over.parent)
+    for relative, source in _other_programs_entries(live):
+        destination = prospective.joinpath(*relative.split("/"))
+        if not destination.parent.is_dir():
+            # The new wiki has no such directory, and so no place for what was kept in it.
+            continue
+        if _copy_other_programs_entry(source, destination):
+            changed.add(destination.parent)
+    for directory in changed:
+        _sync_directory(directory)
+
+
+def _copy_other_programs_entry(source: Path, destination: Path) -> bool:
+    """Copy one entry as it is, never following a link; say whether there is a copy now.
+
+    An entry that has gone since it was listed has no copy. Neither has a socket, a pipe or
+    a device: the program that owns it makes a new one.
+    """
+    try:
+        status = source.lstat()
+        if stat.S_ISLNK(status.st_mode):
+            os.symlink(os.readlink(source), destination)
+        elif stat.S_ISDIR(status.st_mode):
+            destination.mkdir()
+            with os.scandir(source) as entries:
+                names = sorted(entry.name for entry in entries)
+            for name in names:
+                _copy_other_programs_entry(source / name, destination / name)
+            shutil.copystat(source, destination, follow_symlinks=False)
+            # Whatever the directory allowed its owner, the copy can be replaced next time.
+            destination.chmod(stat.S_IMODE(status.st_mode) | stat.S_IRWXU)
+            _sync_directory(destination)
+        elif stat.S_ISREG(status.st_mode):
+            shutil.copy2(source, destination, follow_symlinks=False)
+            _sync_file(destination)
+        else:
+            return False
+    except FileNotFoundError:
+        if destination.is_dir() and not destination.is_symlink():
+            shutil.rmtree(destination)
+        else:
+            destination.unlink(missing_ok=True)
+        return False
+    return True
 
 
 def _validate_source_pair(
@@ -3026,7 +3197,7 @@ def _resolve_workspace_relative(workspace: Workspace, value: str) -> Path:
 
 
 def _tree_digest(root: Path) -> str:
-    """Return the identity of a tree: every relative path below it and every file's bytes."""
+    """Return the identity of a wiki tree: every relative path in it and every file's bytes."""
     if root.is_symlink() or not root.is_dir():
         raise TransactionError(f"wiki tree is not a regular directory: {root}")
     digest = hashlib.sha256()
@@ -3054,7 +3225,11 @@ def _tree_digest(root: Path) -> str:
 
 
 def _tree_entries(root: Path) -> list[tuple[str, os.DirEntry[str]]]:
-    """List everything below a directory with its relative POSIX path, ordered by that path.
+    """List what a wiki tree consists of, by relative POSIX path and ordered by that path.
+
+    What another program keeps in the tree is no part of it and is left out, with all that
+    is below it. Such files neither make a tree a different one nor are they BundleWalker's
+    to flush to disk or to follow.
 
     A glob passes over a directory that it cannot read. This fails instead, so that what
     such a directory holds is never left out of a digest without anyone noticing.
@@ -3065,6 +3240,8 @@ def _tree_entries(root: Path) -> list[tuple[str, os.DirEntry[str]]]:
         prefix, directory = pending.pop()
         with os.scandir(directory) as entries:
             for entry in entries:
+                if belongs_to_another_program(entry.name):
+                    continue
                 relative = f"{prefix}{entry.name}"
                 found.append((relative, entry))
                 if entry.is_dir(follow_symlinks=False):
@@ -3120,24 +3297,19 @@ def _sync_tree(root: Path) -> None:
     resolved_root = root.resolve(strict=False)
     directories = [root]
     try:
-        entries = sorted(root.rglob("*"), key=lambda path: path.relative_to(root).as_posix())
-        for path in entries:
-            if path.is_symlink():
+        for _, entry in _tree_entries(root):
+            path = Path(entry.path)
+            if entry.is_symlink():
                 target = path.resolve(strict=True)
                 if not target.is_relative_to(resolved_root):
                     raise TransactionError(f"tree symlink escapes during sync: {path}")
                 continue
-            if path.is_dir():
+            if entry.is_dir(follow_symlinks=False):
                 directories.append(path)
                 continue
-            if not path.is_file():
+            if not entry.is_file(follow_symlinks=False):
                 raise TransactionError(f"tree contains a special file during sync: {path}")
-            flags = os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0)
-            descriptor = os.open(path, flags)
-            try:
-                os.fsync(descriptor)
-            finally:
-                os.close(descriptor)
+            _sync_file(path)
         for directory in sorted(
             directories,
             key=lambda path: len(path.relative_to(root).parts),
@@ -3146,6 +3318,14 @@ def _sync_tree(root: Path) -> None:
             _sync_directory(directory)
     except OSError as exc:
         raise TransactionError(f"could not recursively sync tree: {root}") from exc
+
+
+def _sync_file(path: Path) -> None:
+    descriptor = os.open(path, os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0))
+    try:
+        os.fsync(descriptor)
+    finally:
+        os.close(descriptor)
 
 
 def _file_digest(path: Path) -> str:

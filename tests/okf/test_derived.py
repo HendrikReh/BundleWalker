@@ -260,3 +260,16 @@ def test_regenerate_indexes_leaves_the_directories_of_other_programs_alone(
     )
     for relative, content in added.items():
         assert (root / relative).read_bytes() == content
+
+
+def test_tree_diff_passes_over_what_other_programs_keep_in_a_wiki(tmp_path: Path) -> None:
+    old = tmp_path / "old"
+    new = tmp_path / "new"
+    _write_concept(old, "topics/agents", title="Agents", description="Tool-using systems.")
+    _write_concept(new, "topics/agents", title="Agents", description="Tool-using systems.")
+    add_files_of_other_programs(old)
+    (old / ".gitignore").write_text("*.tmp\n", encoding="utf-8")
+    (new / ".obsidian").mkdir()
+    (new / ".obsidian" / "app.json").write_text("{}\n", encoding="utf-8")
+
+    assert tree_diff(old, new) == ""
