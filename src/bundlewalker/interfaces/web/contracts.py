@@ -139,14 +139,14 @@ class WebLintFinding(_WebModel):
     @classmethod
     def validate_path(cls, value: str | None) -> str | None:
         if value is not None:
-            _require_safe_relative_path(value)
+            _require_relative_path(value)
         return value
 
     @field_validator("evidence_paths")
     @classmethod
     def validate_evidence_paths(cls, values: tuple[str, ...]) -> tuple[str, ...]:
         for value in values:
-            _require_safe_relative_path(value)
+            _require_relative_path(value)
         return values
 
 
@@ -396,7 +396,19 @@ def _to_web_concept_summary(result: ConceptSummaryResult) -> WebConceptSummary:
     )
 
 
+def _require_relative_path(value: str) -> None:
+    """Require a path that stays inside the wiki, whatever its file names look like.
+
+    Lint describes files that already exist, and a file system allows names with backslashes,
+    control characters or a drive-like prefix. Such a file must stay reportable, so only what
+    would leave the wiki is rejected: an absolute path or an empty, ``.`` or ``..`` segment.
+    """
+    if not value or any(segment in {"", ".", ".."} for segment in value.split("/")):
+        raise ValueError("web paths must be relative paths inside the wiki")
+
+
 def _require_safe_relative_path(value: str) -> None:
+    """Require a canonical path of the kind BundleWalker itself writes."""
     segments = value.split("/")
     if (
         not value

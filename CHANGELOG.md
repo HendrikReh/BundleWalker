@@ -20,6 +20,9 @@ All notable BundleWalker releases are recorded here.
 - Fixed the local web cockpit answering 500 for ordinary technical text. A review whose summary
   or documents mention file paths, endpoints, URIs, or HTML is shown and can be applied or
   discarded in the browser; the cockpit no longer scans that text for paths.
+- Fixed web lint failing for a concept whose file name contains a backslash or a control
+  character, and a response the server cannot represent being reported as an invalid request.
+  It is now a server fault with a diagnostic ID.
 
 ## [v0.5.0] - 2026-07-30
 

@@ -134,3 +134,22 @@ def authenticated_client(
     )
     with TestClient(app, base_url=EXPECTED_ORIGIN) as test_client:
         yield AuthenticatedWebClient(test_client, sessions, BOOTSTRAP_SECRET)
+
+
+@pytest.fixture
+def browser_client(
+    application: WorkspaceApplication,
+    sessions: BrowserSessionStore,
+) -> Generator[AuthenticatedWebClient]:
+    """A session that sees what a browser sees: a server fault arrives as a response."""
+    app = create_web_app(
+        application,
+        expected_host=EXPECTED_HOST,
+        sessions=sessions,
+    )
+    with TestClient(
+        app,
+        base_url=EXPECTED_ORIGIN,
+        raise_server_exceptions=False,
+    ) as test_client:
+        yield AuthenticatedWebClient(test_client, sessions, BOOTSTRAP_SECRET)

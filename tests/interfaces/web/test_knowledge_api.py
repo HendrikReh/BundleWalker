@@ -6,6 +6,7 @@
 from collections.abc import Awaitable, Callable
 from typing import Protocol
 
+import pytest
 from httpx2 import Response
 
 from bundlewalker.agents.common import AgentDependencies
@@ -17,7 +18,15 @@ from bundlewalker.application import (
     WorkspaceApplication,
 )
 from bundlewalker.application.contracts import AnswerResult, LintResult
-from bundlewalker.domain import Citation, CitedAnswer, FindingOrigin, LintFinding, Severity
+from bundlewalker.domain import (
+    Citation,
+    CitedAnswer,
+    FindingOrigin,
+    LintFinding,
+    OkfMetadata,
+    Severity,
+)
+from bundlewalker.okf.documents import render_document
 from bundlewalker.workflows.ask import AnsweredQuestion, prepare_synthesis
 
 
@@ -278,3 +287,88 @@ async def test_model_name_limit_is_checked_before_lint_dispatch(
     assert response.status_code == 422
     assert response.json()["error"]["code"] == "invalid_input"
     assert calls == 0
+
+
+@pytest.mark.parametrize(
+    "file_name",
+    [
+        pytest.param("back\\slash.md", id="backslash"),
+        pytest.param("tab\tname.md", id="tab"),
+        pytest.param("line\nbreak.md", id="newline"),
+        pytest.param("C:drive.md", id="drive-like"),
+    ],
+)
+async def test_lint_reports_a_concept_whose_file_name_is_unusual(
+    file_name: str,
+    application: WorkspaceApplication,
+    authenticated_client: AuthenticatedWebClient,
+) -> None:
+    (application.workspace.wiki_dir / "topics" / file_name).write_text(
+        render_document(
+            OkfMetadata(type="Topic", title="Odd", description="An oddly named concept."),
+            "# Odd\n\nText.\n",
+        ),
+        encoding="utf-8",
+    )
+
+    response = authenticated_client.post_json("/api/v1/lint", {"semantic": False})
+
+    assert response.status_code == 200, response.text
+    assert f"topics/{file_name}" in {finding["path"] for finding in response.json()["findings"]}
+
+
+@pytest.mark.parametrize("path", ["/etc/hosts", "topics/../../outside.md", "topics//agents.md", ""])
+async def test_a_lint_result_that_leaves_the_wiki_is_a_server_fault_not_a_bad_request(
+    path: str,
+    application: WorkspaceApplication,
+    browser_client: AuthenticatedWebClient,
+) -> None:
+    async def lint(*, semantic: bool, explicit_model: str | None) -> LintResult:
+        return LintResult(
+            findings=(
+                LintFinding(
+                    origin=FindingOrigin.DETERMINISTIC,
+                    severity=Severity.WARNING,
+                    code="ORPHAN001",
+                    message="concept has no inbound concept links",
+                    path=path,
+                ),
+            ),
+            deterministic_has_errors=False,
+        )
+
+    application.lint = lint  # type: ignore[method-assign]
+
+    response = browser_client.post_json("/api/v1/lint", {"semantic": False})
+
+    _assert_server_fault(response)
+
+
+async def test_an_answer_that_breaks_the_response_contract_is_not_reported_as_a_bad_request(
+    application: WorkspaceApplication,
+    browser_client: AuthenticatedWebClient,
+) -> None:
+    async def ask(question: str, *, explicit_model: str | None) -> AnswerResult:
+        answer = CitedAnswer(
+            title="Agent tools",
+            body="Agents use tools [1].",
+            citations=[Citation(number=1, concept_id="topics/agents")],
+        )
+        return AnswerResult(
+            answer=answer.model_copy(update={"title": ""}),
+            markdown="# Agent tools\n",
+        )
+
+    application.ask = ask  # type: ignore[method-assign]
+
+    response = browser_client.post_json("/api/v1/ask", {"question": "What do agents use?"})
+
+    _assert_server_fault(response)
+
+
+def _assert_server_fault(response: Response) -> None:
+    assert response.status_code == 500, response.text
+    error = response.json()["error"]
+    assert error["code"] == "internal_error"
+    assert error["message"] == "An unexpected error occurred"
+    assert len(error["diagnostic_id"]) == 32
