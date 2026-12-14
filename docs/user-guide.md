@@ -368,8 +368,9 @@ apply or discard. Read-only work remains available while it is pending.
 `.bundlewalker/` appears when the first reviewed write is staged. Completed and discarded work
 removes its per-operation transaction directory. In an idle workspace, `transaction.lock` may be
 the only retained file; `transactions/` may remain as an empty directory. The lock is normal
-coordination state, not a pending write. If recovery fails, stop and preserve `.bundlewalker/`
-for diagnosis rather than editing its manifests or staged trees.
+coordination state, not a pending write. Files that an operating system adds on its own, such as
+`.DS_Store`, are ignored there. If recovery fails, stop and preserve `.bundlewalker/` for
+diagnosis rather than editing its manifests or staged trees.
 
 ## Back up, restore, upgrade, and roll back
 

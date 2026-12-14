@@ -4,6 +4,10 @@ All notable BundleWalker releases are recorded here.
 
 ## [Unreleased]
 
+- Fixed transaction recovery, pending-review lookup, and `doctor` reading `.DS_Store`,
+  AppleDouble `._*`, `Thumbs.db`, and similar operating-system files in
+  `.bundlewalker/transactions/` as tampering that blocks the workspace.
+
 ## [v0.5.0] - 2026-07-30
 
 - Added the local `bundlewalker-web` review cockpit for one workspace, with Browse, Ask, lint,

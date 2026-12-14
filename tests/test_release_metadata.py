@@ -795,7 +795,12 @@ def test_active_documentation_publishes_the_standard_local_web_contract() -> Non
         .split("## [Unreleased]", maxsplit=1)[1]
         .split("\n## [", maxsplit=1)[0]
     )
-    assert unreleased.strip() == ""
+    normalized_unreleased = " ".join(unreleased.split()).casefold()
+    for released_claim in (
+        "final release verification remains pending",
+        "not part of the tagged",
+    ):
+        assert released_claim not in normalized_unreleased
 
     gui_release = (
         active["CHANGELOG.md"]

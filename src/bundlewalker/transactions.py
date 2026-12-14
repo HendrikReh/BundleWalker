@@ -39,6 +39,7 @@ from bundlewalker.errors import (
 from bundlewalker.okf.derived import tree_diff
 from bundlewalker.okf.lint import has_errors, lint_bundle
 from bundlewalker.okf.repository import OkfRepository
+from bundlewalker.paths import is_os_metadata_name
 from bundlewalker.workspace import RawSource, Workspace
 
 _SCHEMA_VERSION = 2
@@ -309,12 +310,15 @@ def _inspect_transaction_entries(
             transactions_descriptor,
             _MAX_DIAGNOSTIC_TRANSACTION_ENTRIES,
         )
-        if not entries:
-            return TransactionDiagnosticStatus.CLEAN
 
         prepared = 0
         interrupted = 0
         for transaction_name in entries:
+            if (
+                is_os_metadata_name(transaction_name)
+                and _diagnostic_node_kind(transactions_descriptor, transaction_name) == "regular"
+            ):
+                continue
             transaction_descriptor = os.open(
                 transaction_name,
                 directory_flags,
@@ -346,6 +350,8 @@ def _inspect_transaction_entries(
             finally:
                 os.close(transaction_descriptor)
 
+        if prepared == 0 and interrupted == 0:
+            return TransactionDiagnosticStatus.CLEAN
         if prepared == 1 and interrupted == 0:
             return TransactionDiagnosticStatus.PENDING
         if prepared == 0 and interrupted >= 1:
@@ -809,13 +815,7 @@ def _require_pending_manifest_locked(
     )
 
     found: tuple[Path, _Manifest] | None = None
-    try:
-        transaction_dirs = sorted(transactions_root.iterdir(), key=lambda path: path.name)
-    except OSError as exc:
-        raise TransactionError("could not inspect transaction storage") from exc
-    for transaction_dir in transaction_dirs:
-        if transaction_dir.is_symlink() or not transaction_dir.is_dir():
-            raise TransactionError(f"invalid transaction entry: {transaction_dir.name}")
+    for transaction_dir in _transaction_directories(transactions_root):
         try:
             manifest = _load_manifest(workspace, transaction_dir)
         except _IncompleteManifestError as exc:
@@ -855,14 +855,8 @@ def _recover_transactions_locked(
     ):
         raise TransactionError("transaction storage escapes workspace")
 
-    try:
-        transaction_dirs = sorted(transactions_root.iterdir(), key=lambda path: path.name)
-    except OSError as exc:
-        raise TransactionError("could not inspect transaction storage") from exc
     pending_review_ids: list[str] = []
-    for transaction_dir in transaction_dirs:
-        if transaction_dir.is_symlink() or not transaction_dir.is_dir():
-            raise TransactionError(f"invalid transaction entry: {transaction_dir.name}")
+    for transaction_dir in _transaction_directories(transactions_root):
         try:
             try:
                 manifest = _load_manifest(workspace, transaction_dir)
@@ -888,6 +882,31 @@ def _recover_transactions_locked(
             ) from exc
 
 
+def _transaction_directories(transactions_root: Path) -> list[Path]:
+    """Return journal entries in stable order, skipping operating-system metadata files."""
+    try:
+        entries = sorted(transactions_root.iterdir(), key=lambda path: path.name)
+    except OSError as exc:
+        raise TransactionError("could not inspect transaction storage") from exc
+    directories: list[Path] = []
+    for entry in entries:
+        if _is_os_metadata_file(entry):
+            continue
+        if entry.is_symlink() or not entry.is_dir():
+            raise TransactionError(f"invalid transaction entry: {entry.name}")
+        directories.append(entry)
+    return directories
+
+
+def _is_os_metadata_file(path: Path) -> bool:
+    if not is_os_metadata_name(path.name):
+        return False
+    try:
+        return stat.S_ISREG(path.lstat().st_mode)
+    except OSError:
+        return False
+
+
 def _validate_pending_topology(
     workspace: Workspace,
     transaction_dir: Path,
@@ -906,13 +925,7 @@ def _get_pending_review_locked(
     transactions_root: Path,
 ) -> TransactionReview | None:
     pending: TransactionReview | None = None
-    try:
-        transaction_dirs = sorted(transactions_root.iterdir(), key=lambda path: path.name)
-    except OSError as exc:
-        raise TransactionError("could not inspect transaction storage") from exc
-    for transaction_dir in transaction_dirs:
-        if transaction_dir.is_symlink() or not transaction_dir.is_dir():
-            raise TransactionError(f"invalid transaction entry: {transaction_dir.name}")
+    for transaction_dir in _transaction_directories(transactions_root):
         try:
             manifest = _load_manifest(workspace, transaction_dir)
         except _IncompleteManifestError as exc:
