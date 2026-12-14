@@ -38,6 +38,16 @@ def document_digest(content: bytes) -> str:
     return sha256(content).hexdigest()
 
 
+def document_links(document: OkfDocument) -> tuple[str, ...]:
+    """Return the link targets in a document's body.
+
+    Finding them means parsing the Markdown, which costs far more than everything else that
+    reading a document involves. Most uses of a document never look at its links, so they are
+    not part of the parsed document.
+    """
+    return extract_links(document.body)
+
+
 def extract_links(markdown: str) -> tuple[str, ...]:
     links: list[str] = []
     for token in _walk_tokens(_MARKDOWN.parse(markdown)):
@@ -77,7 +87,6 @@ def parse_document(path: Path, root: Path) -> OkfDocument:
         path=path,
         metadata=metadata,
         body=body,
-        links=extract_links(body),
         digest=document_digest(content),
     )
 

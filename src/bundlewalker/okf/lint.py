@@ -28,7 +28,7 @@ from bundlewalker.domain import (
 )
 from bundlewalker.errors import OkfError
 from bundlewalker.okf.derived import render_index
-from bundlewalker.okf.documents import RESERVED_NAMES, parse_document
+from bundlewalker.okf.documents import RESERVED_NAMES, document_links, parse_document
 from bundlewalker.paths import normalize_workspace_config_path
 
 _SEVERITY_ORDER = {
@@ -377,7 +377,7 @@ def _lint_links(
 
     for document in documents:
         relative_path = document.path.relative_to(root).as_posix()
-        for href in document.links:
+        for href in document_links(document):
             internal, target = _resolve_internal_link(root, document.path, href)
             if not internal:
                 continue

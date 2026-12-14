@@ -32,6 +32,7 @@ from bundlewalker.errors import (
     OkfError,
     UsageError,
 )
+from bundlewalker.okf.documents import document_links
 from bundlewalker.okf.repository import ConceptSummary, OkfRepository
 from bundlewalker.retrieval import LexicalRetriever
 
@@ -292,7 +293,7 @@ def read_concept(
             concept_id=document.concept_id,
             metadata=metadata_for_agent(document.metadata),
             body=body,
-            links=list(document.links),
+            links=list(document_links(document)),
             digest=document.digest,
             truncated=len(document.body) > len(body),
         )

@@ -11,9 +11,11 @@ import pytest
 
 from bundlewalker.domain import OkfMetadata
 from bundlewalker.errors import InvalidDocumentError, OkfError
+from bundlewalker.okf import documents as documents_module
 from bundlewalker.okf.documents import (
     concept_path,
     document_digest,
+    document_links,
     extract_links,
     parse_document,
     render_document,
@@ -56,7 +58,30 @@ def test_round_trip_preserves_extra_frontmatter(tmp_path: Path) -> None:
     reparsed_path.write_text(rendered, encoding="utf-8")
     reparsed = parse_document(reparsed_path, root)
     assert reparsed.metadata.model_extra == {"owner": "Hendrik"}
-    assert reparsed.links == ("/entities/pydantic.md",)
+    assert document_links(reparsed) == ("/entities/pydantic.md",)
+
+
+def test_parsing_a_document_does_not_parse_its_markdown(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    root = tmp_path / "wiki"
+    path = root / "topics" / "agents.md"
+    path.parent.mkdir(parents=True)
+    path.write_text(
+        "---\ntype: Topic\n---\n\nSee [Pydantic](/entities/pydantic.md).\n",
+        encoding="utf-8",
+    )
+
+    def unexpected_markdown_parse(_markdown: str) -> tuple[str, ...]:
+        raise AssertionError("links are found only when something asks for them")
+
+    monkeypatch.setattr(documents_module, "extract_links", unexpected_markdown_parse)
+
+    parsed = parse_document(path, root)
+
+    assert parsed.body == "\nSee [Pydantic](/entities/pydantic.md).\n"
+    assert not hasattr(parsed, "links")
 
 
 def test_parse_document_populates_identity_and_exact_byte_digest(tmp_path: Path) -> None:

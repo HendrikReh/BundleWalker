@@ -46,6 +46,9 @@ All notable BundleWalker releases are recorded here.
   `ingest`, and the other model-backed commands now stop before the model call and say
   `a wiki file is not a valid OKF document; run lint to find it`.
 - MCP resource errors now carry the bounded public message after the error code.
+- Reading the wiki is about five times faster: a document's Markdown is parsed for links
+  only by the commands that need the links (lint and the agent's read tool), no longer on
+  every scan.
 
 ## [v0.5.0] - 2026-07-30
 

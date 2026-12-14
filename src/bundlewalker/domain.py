@@ -74,7 +74,6 @@ class OkfDocument(BaseModel):
     path: Path
     metadata: OkfMetadata
     body: str
-    links: tuple[str, ...] = ()
     digest: str = Field(min_length=64, max_length=64)
 
 
