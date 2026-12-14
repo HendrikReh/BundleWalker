@@ -82,20 +82,28 @@ def _prepare_review(workspace: Workspace) -> tuple[PreparedTransaction, RawSourc
 
 def _child(workspace_root: Path, phase: str, review_id: str | None) -> None:
     original = transactions._write_manifest  # pyright: ignore[reportPrivateUsage]
+    original_publish = transactions._publish_staged_transaction  # pyright: ignore[reportPrivateUsage]
 
     def write_then_exit(
         transaction_dir: Path,
         manifest: transactions._Manifest,  # pyright: ignore[reportPrivateUsage]
     ) -> None:
         original(transaction_dir, manifest)
-        if manifest.phase == phase:
+        # A prepared review is durable once it is published, not once its manifest exists.
+        if manifest.phase == phase and phase != "prepared":
+            os._exit(CRASH_EXIT)
+
+    def publish_then_exit(staging_dir: Path, transaction_dir: Path) -> None:
+        original_publish(staging_dir, transaction_dir)
+        if phase == "prepared":
             os._exit(CRASH_EXIT)
 
     transactions._write_manifest = write_then_exit  # pyright: ignore[reportPrivateUsage]
+    transactions._publish_staged_transaction = publish_then_exit  # pyright: ignore[reportPrivateUsage]
     workspace = discover_workspace(workspace_root)
     if phase == "prepared":
         _prepare_review(workspace)
-        raise AssertionError("prepared manifest hook did not terminate the child")
+        raise AssertionError("prepared publication hook did not terminate the child")
     if review_id is None:
         raise AssertionError("accepted-phase worker requires a review ID")
     apply_pending_review(workspace, review_id)

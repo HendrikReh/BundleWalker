@@ -8,12 +8,13 @@ import hashlib
 import json
 import os
 import re
+import secrets
 import shutil
 import stat
 import tempfile
 import uuid
 from collections.abc import Generator
-from contextlib import contextmanager
+from contextlib import contextmanager, suppress
 from dataclasses import dataclass, field, replace
 from datetime import datetime
 from enum import StrEnum
@@ -44,6 +45,11 @@ from bundlewalker.workspace import RawSource, Workspace
 
 _SCHEMA_VERSION = 2
 _TRANSACTIONS_PATH = PurePosixPath(".bundlewalker/transactions")
+# Scratch storage holds only disposable work: a review that is still being staged and
+# finished transactions on their way to deletion. Nothing in it is ever authoritative.
+_SCRATCH_PATH = PurePosixPath(".bundlewalker/scratch")
+_STAGING_PREFIX = "staging-"
+_RETIRED_PREFIX = "retired-"
 _MANIFEST_NAME = "manifest.json"
 _IDENTITY_NAME = "identity.json"
 _REVIEW_NAME = "review.json"
@@ -511,24 +517,33 @@ def _prepare_transaction_locked(
     transaction_dir = transactions_root / transaction_id
     prospective_wiki = transaction_dir / _PROSPECTIVE_NAME
     backup_wiki = transaction_dir / _BACKUP_NAME
-    validation_root = transaction_dir / _VALIDATION_WORKSPACE_NAME
-    owns_transaction_dir = False
+    if transaction_dir.exists() or transaction_dir.is_symlink():
+        raise TransactionError(f"transaction ID is already in use: {transaction_id}")
+
+    # Staging takes many steps and is not atomic, so it happens in scratch storage. The
+    # journal only ever gains a complete, authenticated entry, in one rename; an interrupted
+    # preparation leaves nothing behind that recovery would have to interpret.
+    scratch_root = _ensure_scratch_root(workspace)
+    staging_dir = scratch_root / f"{_STAGING_PREFIX}{transaction_id}"
+    staged_prospective = staging_dir / _PROSPECTIVE_NAME
+    validation_root = staging_dir / _VALIDATION_WORKSPACE_NAME
+    owns_staging_dir = False
 
     try:
-        transaction_dir.mkdir()
-        owns_transaction_dir = True
-        _sync_directory(transactions_root)
+        staging_dir.mkdir()
+        owns_staging_dir = True
+        _sync_directory(scratch_root)
         validation_workspace = Workspace(root=validation_root, config=workspace.config)
         _stage_validation_workspace(workspace, validation_workspace, raw_source)
         build_prospective_wiki(
             validation_workspace,
             change_set,
             context,
-            prospective_wiki,
+            staged_prospective,
             occurred_at,
         )
-        diff = tree_diff(workspace.wiki_dir, prospective_wiki)
-        prospective_digest = _tree_digest(prospective_wiki)
+        diff = tree_diff(workspace.wiki_dir, staged_prospective)
+        prospective_digest = _tree_digest(staged_prospective)
         base_wiki_digest = _tree_digest(validation_workspace.wiki_dir)
         review = _ReviewRecord(
             schema_version=_REVIEW_SCHEMA_VERSION,
@@ -563,25 +578,25 @@ def _prepare_transaction_locked(
             prospective_digest=prospective_digest,
             base_wiki_digest=base_wiki_digest,
         )
-        _write_raw_payload(transaction_dir, raw_source)
+        _write_raw_payload(staging_dir, raw_source)
         _remove_tree(validation_root)
-        _write_review(transaction_dir, review)
-        _write_identity(
-            transaction_dir,
-            _Identity(
-                base_wiki_digest=base_wiki_digest,
-                prospective_digest=prospective_digest,
-                review_digest=_review_digest(transaction_dir),
-            ),
+        _write_review(staging_dir, review)
+        identity = _Identity(
+            base_wiki_digest=base_wiki_digest,
+            prospective_digest=prospective_digest,
+            review_digest=_review_digest(staging_dir),
         )
-        _write_manifest(transaction_dir, manifest)
+        _write_identity(staging_dir, identity)
+        _write_manifest(staging_dir, manifest)
+        _publish_staged_transaction(staging_dir, transaction_dir)
+        owns_staging_dir = False
     except OSError as exc:
-        if owns_transaction_dir:
-            _remove_tree_if_safe(transaction_dir)
+        if owns_staging_dir:
+            _remove_scratch_entry(staging_dir)
         raise TransactionError("could not prepare transaction staging") from exc
     except BaseException:
-        if owns_transaction_dir:
-            _remove_tree_if_safe(transaction_dir)
+        if owns_staging_dir:
+            _remove_scratch_entry(staging_dir)
         raise
 
     prepared = PreparedTransaction(
@@ -595,15 +610,7 @@ def _prepare_transaction_locked(
         summary=change_set.summary,
         diff=diff,
     )
-    object.__setattr__(
-        prepared,
-        "_identity",
-        _Identity(
-            base_wiki_digest=base_wiki_digest,
-            prospective_digest=prospective_digest,
-            review_digest=_review_digest(transaction_dir),
-        ),
-    )
+    object.__setattr__(prepared, "_identity", identity)
     return prepared
 
 
@@ -854,6 +861,8 @@ def _recover_transactions_locked(
         workspace.root.resolve(strict=False)
     ):
         raise TransactionError("transaction storage escapes workspace")
+
+    _sweep_scratch(workspace)
 
     pending_review_ids: list[str] = []
     for transaction_dir in _transaction_directories(transactions_root):
@@ -1496,8 +1505,80 @@ def _cleanup_transaction(workspace: Workspace, transaction_dir: Path) -> None:
                 _sync_tree(backup)
     if transaction_dir.is_dir() and not transaction_dir.is_symlink():
         _sync_directory(transaction_dir)
-        _remove_tree(transaction_dir)
+        _retire_transaction_directory(workspace, transaction_dir)
     _sync_directory(transaction_dir.parent)
+
+
+def _retire_transaction_directory(workspace: Workspace, transaction_dir: Path) -> None:
+    """Take a finished transaction out of the journal in one rename, then delete it.
+
+    Deleting a directory tree is not atomic. Removing an entry in place lets an interruption
+    leave a half-deleted journal entry that recovery can no longer authenticate, so the entry
+    first moves to scratch storage, where leftovers carry no meaning and are simply swept.
+    """
+    scratch_root = _ensure_scratch_root(workspace)
+    tombstone = scratch_root / f"{_RETIRED_PREFIX}{transaction_dir.name}-{secrets.token_hex(8)}"
+    try:
+        os.rename(transaction_dir, tombstone)
+    except OSError as exc:
+        raise TransactionError(f"could not retire transaction: {transaction_dir.name}") from exc
+    # The rename must be durable before any content disappears; otherwise a power loss could
+    # resurrect the journal entry with part of its files already gone.
+    _sync_directory(transaction_dir.parent)
+    _sync_directory(scratch_root)
+    _remove_scratch_entry(tombstone)
+
+
+def _publish_staged_transaction(staging_dir: Path, transaction_dir: Path) -> None:
+    """Move a completely staged review into the journal with one atomic rename."""
+    if transaction_dir.exists() or transaction_dir.is_symlink():
+        raise TransactionError(f"transaction ID is already in use: {transaction_dir.name}")
+    _sync_directory(staging_dir)
+    try:
+        os.rename(staging_dir, transaction_dir)
+    except OSError as exc:
+        raise TransactionError("could not publish the staged transaction") from exc
+    _sync_directory(transaction_dir.parent)
+    _sync_directory(staging_dir.parent)
+
+
+def _ensure_scratch_root(workspace: Workspace) -> Path:
+    private_root = workspace.root / ".bundlewalker"
+    scratch_root = workspace.root.joinpath(*_SCRATCH_PATH.parts)
+    if scratch_root.is_symlink():
+        raise TransactionError(f"transaction scratch path is a symlink: {scratch_root}")
+    try:
+        if not scratch_root.exists():
+            scratch_root.mkdir(mode=0o700)
+            _sync_directory(private_root)
+        elif not scratch_root.is_dir():
+            raise TransactionError("transaction scratch storage is not a regular directory")
+    except OSError as exc:
+        raise TransactionError("could not create transaction scratch storage") from exc
+    return scratch_root
+
+
+def _sweep_scratch(workspace: Workspace) -> None:
+    """Delete what an interrupted staging or retirement left behind; never raises.
+
+    Every writer creates and removes its scratch entries while it holds the workspace lock,
+    so whatever the current lock holder finds here belongs to a process that no longer runs.
+    """
+    scratch_root = workspace.root.joinpath(*_SCRATCH_PATH.parts)
+    if scratch_root.is_symlink() or not scratch_root.is_dir():
+        return
+    with suppress(OSError):
+        for entry in list(scratch_root.iterdir()):
+            _remove_scratch_entry(entry)
+
+
+def _remove_scratch_entry(path: Path) -> None:
+    """Delete one disposable entry on a best-effort basis; the next sweep retries."""
+    with suppress(OSError):
+        if path.is_symlink() or not path.is_dir():
+            path.unlink(missing_ok=True)
+        else:
+            shutil.rmtree(path, ignore_errors=True)
 
 
 def _stage_validation_workspace(

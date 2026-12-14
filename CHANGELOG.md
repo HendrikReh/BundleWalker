@@ -7,6 +7,10 @@ All notable BundleWalker releases are recorded here.
 - Fixed transaction recovery, pending-review lookup, and `doctor` reading `.DS_Store`,
   AppleDouble `._*`, `Thumbs.db`, and similar operating-system files in
   `.bundlewalker/transactions/` as tampering that blocks the workspace.
+- Fixed two ways an interrupted process could lock a workspace out of every later command. A
+  review is now staged in `.bundlewalker/scratch/` and enters transaction storage complete, in one
+  rename; a finished transaction leaves it in one rename before its files are deleted. Leftovers
+  in `scratch/` are disposable and removed by the next command.
 
 ## [v0.5.0] - 2026-07-30
 

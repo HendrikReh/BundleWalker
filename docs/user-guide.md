@@ -365,12 +365,17 @@ interrupted during its commit. This recovery never authorizes new model output. 
 review is different: it remains inspectable and blocks another write preparation until an explicit
 apply or discard. Read-only work remains available while it is pending.
 
+An interruption cannot leave a half-written review or a half-deleted transaction behind. A review
+is staged in `.bundlewalker/scratch/` and enters `transactions/` complete, in one rename; a
+finished transaction leaves `transactions/` in one rename before its files are deleted. Whatever
+an interrupted process leaves in `scratch/` is disposable, and the next command removes it.
+
 `.bundlewalker/` appears when the first reviewed write is staged. Completed and discarded work
 removes its per-operation transaction directory. In an idle workspace, `transaction.lock` may be
-the only retained file; `transactions/` may remain as an empty directory. The lock is normal
-coordination state, not a pending write. Files that an operating system adds on its own, such as
-`.DS_Store`, are ignored there. If recovery fails, stop and preserve `.bundlewalker/` for
-diagnosis rather than editing its manifests or staged trees.
+the only retained file; `transactions/` and `scratch/` may remain as empty directories. The lock
+is normal coordination state, not a pending write. Files that an operating system adds on its
+own, such as `.DS_Store`, are ignored there. If recovery fails, stop and preserve
+`.bundlewalker/` for diagnosis rather than editing its manifests or staged trees.
 
 ## Back up, restore, upgrade, and roll back
 
@@ -846,6 +851,7 @@ my-knowledge/
 │       └── index.md
 └── .bundlewalker/                  # appears when a reviewed write is staged
     ├── transaction.lock            # may remain while idle
+    ├── scratch/                    # disposable staging; emptied by the next command
     └── transactions/
         └── <id>/                   # exists only while staged or recovering
 ```
