@@ -82,6 +82,11 @@ All notable BundleWalker releases are recorded here.
   exit code `1` on the command line, and the new retryable error code `workspace_busy` for MCP
   tools and the web API (HTTP 503). Before, a process that hung while it held the workspace
   lock stopped every other command, the MCP server, and the cockpit until it was ended.
+- The web cockpit reports a failed request at once. It repeated every failed read three times
+  in silence, so a missing concept or a server fault appeared after about seven seconds. Only
+  a busy workspace is now asked for once more.
+- Fixed the web cockpit stopping all reading and writing when the computer lost its network
+  connection, until the connection came back. Its server is on the same machine.
 
 ## [v0.5.0] - 2026-07-30
 

@@ -49,9 +49,10 @@ test("exchanges the bootstrap secret and opens a clean Browse workbench", async 
 test("focuses and titles a route-level error", async ({ page }) => {
   await page.goto("/browse/topics/missing");
 
+  // A failure is shown at once: with silent retries this took seven seconds.
   await expect(
     page.getByRole("heading", { name: "Concept unavailable", level: 1 }),
-  ).toBeFocused({ timeout: 10_000 });
+  ).toBeFocused();
   await expect(page).toHaveTitle("Concept unavailable · BundleWalker");
   await expect(page.getByRole("alert")).toContainText("concept does not exist");
 });
@@ -64,6 +65,18 @@ test("searches and reads one hierarchical concept", async ({ page }) => {
   await expect(
     page.getByRole("heading", { name: "Agents", level: 1 }),
   ).toBeFocused();
+  await expect(page.getByText("Agents can use tools.")).toBeVisible();
+});
+
+test("keeps reading when the browser reports that the network is gone", async ({
+  page,
+}) => {
+  await expect(page.getByRole("link", { name: "Agents" })).toBeVisible();
+  // What a browser tells a page when the network drops. The server is on this machine.
+  await page.evaluate(() => window.dispatchEvent(new Event("offline")));
+
+  await page.getByRole("link", { name: "Agents" }).click();
+
   await expect(page.getByText("Agents can use tools.")).toBeVisible();
 });
 

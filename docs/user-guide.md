@@ -844,6 +844,14 @@ to reload authoritative workspace and pending-review state.
 If a wiki file is not a valid OKF document, the Explorer says how many files are left out and
 links to Lint, which names them. Browse and search keep working with the valid documents.
 
+The cockpit loads the current state when it opens, after each change it makes, and when its
+browser tab becomes visible again; a page also loads its own content when you open it. Work done
+meanwhile through the CLI or an MCP host shows up then, and reloading the page shows it at once.
+A request that fails is reported immediately. Only a busy workspace is asked for once more before
+`workspace is busy; try again` appears. The cockpit talks only to the BundleWalker process on the
+same machine, so browsing, deterministic lint, and review need no network connection;
+model-backed operations still have to reach their provider.
+
 ### Inspect and resolve the exact proposal
 
 Review displays the proposal kind, summary, changed paths, opaque review ID, and complete persisted
