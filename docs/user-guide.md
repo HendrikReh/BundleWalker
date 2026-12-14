@@ -42,7 +42,8 @@ A BundleWalker workspace separates original evidence from maintained knowledge:
 
 - `raw/` holds exact, immutable copies of accepted source bytes under content-derived names.
 - `wiki/` is the compiled Open Knowledge Format (OKF) knowledge layer. It contains Source,
-  Topic, Entity, and Synthesis pages, generated indexes, and a change log.
+  Topic, Entity, and Synthesis pages, generated indexes, and a change log. BundleWalker
+  produces [OKF v0.3](#okf-version-bundle-metadata-and-page-provenance).
 - `conventions.md` is the editable instruction and schema layer supplied to model-backed work.
   After initialization, it is the workspace's authority for local writing and knowledge rules.
 - `.bundlewalker/` holds the coordination lock and temporary authenticated transaction state used
@@ -160,8 +161,10 @@ uv run --project "$PROJECT_ROOT" bundlewalker lint
 ```
 
 `init` creates `bundlewalker.toml`, editable `conventions.md`, `raw/`, four wiki categories,
-generated indexes, and the initial log. It validates the empty wiki before succeeding and never
-needs a model or review prompt. Success prints the resolved workspace path:
+generated indexes, and the initial log. The root index declares the bundle's
+[OKF version](#okf-version-bundle-metadata-and-page-provenance). `init` validates the empty wiki
+before succeeding and never needs a model or review prompt. Success prints the resolved
+workspace path:
 
 ```text
 Initialized BundleWalker workspace at /resolved/path/to/my-knowledge
@@ -311,7 +314,9 @@ Refresh keeps the same concept path so inbound links remain valid. The visible t
 citations may change. BundleWalker preserves an existing description, tags, and representable
 metadata extensions. A missing description uses the fallback
 `A saved answer to a knowledge query.` An
-accepted replacement receives the operation timestamp even when the old page had none.
+accepted replacement receives the operation timestamp even when the old page had none, and its
+[`generated` and `sources` provenance](#okf-version-bundle-metadata-and-page-provenance) is
+written anew.
 
 The target's digest is recorded and checked again during preparation and commit. If another
 process or editor changes the page, BundleWalker refuses to overwrite it. Start a new refresh so
@@ -328,6 +333,11 @@ the existing Synthesis does the command skip review and print exactly:
 ```text
 Synthesis is already current; no changes applied.
 ```
+
+The comparison follows the page as it is. A Synthesis written before BundleWalker recorded OKF
+provenance is compared without those fields, and a Synthesis that has them is compared under the
+BundleWalker version it records. Installing a newer BundleWalker therefore never turns an
+unchanged Synthesis into a review.
 
 That no-op creates no transaction state, timestamp-only change, mutation, or log entry. A semantic
 `SEM-STALE` finding can motivate an explicit refresh, but remains advisory; lint does not start,
@@ -855,7 +865,7 @@ my-knowledge/
 | `conventions.md` | Editable local instructions supplied to model-backed operations. |
 | `raw/` | Exact accepted source bytes. |
 | `wiki/` | Portable OKF bundle and canonical compiled knowledge layer. |
-| `wiki/index.md` and category `index.md` files | Deterministically generated navigation. |
+| `wiki/index.md` and category `index.md` files | Deterministically generated navigation. `wiki/index.md` may start with a [bundle metadata block](#okf-version-bundle-metadata-and-page-provenance) that BundleWalker keeps unchanged. |
 | `wiki/log.md` | Newest-first record of accepted knowledge operations. |
 | `.bundlewalker/` | Coordination and temporary authenticated transaction state; exclude it from the portable bundle. |
 
@@ -919,11 +929,82 @@ categories.
 | Change summary | 2,000 characters |
 
 Existing OKF content is read permissively: a non-empty unknown concept type and unknown metadata
-fields are accepted, and representable metadata extensions survive round-tripping. This allows
+fields are accepted, and representable metadata extensions survive round-tripping. The only
+exceptions are the provenance keys that BundleWalker owns and rewrites, described in the next
+section. This allows
 compatible external OKF extensions without letting v3 model proposals invent new producer types.
 Broken internal links are warnings rather than parser failures. Refresh remains narrower: its
 target must have exact type `Synthesis`, and metadata that must be re-produced has to fit the
 producer bounds above.
+
+### OKF version, bundle metadata, and page provenance
+
+`wiki/` follows the [Open Knowledge Format (OKF)](https://github.com/open-knowledge-format/open-knowledge-format)
+and BundleWalker produces OKF v0.3. Releases through `0.5.0` wrote only the OKF v0.1 fields
+described at the end of this section.
+
+**Bundle metadata.** A newly initialized workspace declares its OKF version in a frontmatter block
+at the top of `wiki/index.md`:
+
+```markdown
+---
+okf_version: "0.3"
+---
+
+# Knowledge Index
+```
+
+You may edit that block by hand to describe the bundle, for example with `title`, a one-sentence
+`description` that tells an agent when to use the bundle, a `license`, or your own `x-` keys.
+BundleWalker regenerates only the listing below the block and keeps the block byte for byte. The
+block must stay a YAML mapping, with one blank line between it and the listing; deterministic lint
+reports `INDEX001` otherwise. Category indexes never have frontmatter. Model-backed operations
+receive the root index as context, so they read this block too.
+
+A workspace created by an earlier release has no block, and BundleWalker does not add one. Add it
+yourself when you want the bundle to declare its version.
+
+**Page provenance.** Every page that BundleWalker writes records how it was made:
+
+```yaml
+timestamp: 2026-12-14 12:00:00+00:00
+generated:
+  by: bundlewalker/<version>
+  at: '2026-12-14T12:00:00Z'
+sources:
+- id: '1'
+  resource: /sources/7fb0df98f02f-source-notes.md
+  title: Source notes
+  x-bundlewalker-raw-lines:
+    start: 1
+    end: 2
+```
+
+- `generated.by` names the BundleWalker version that rendered the page, and `generated.at` is the
+  operation timestamp, the same instant as `timestamp`. The model is not recorded.
+- `sources` has one entry for each citation. `id` is the citation number used by the `[n]` marker
+  in the body, `resource` is the cited page as a path from the bundle root, and
+  `x-bundlewalker-raw-lines` repeats an evidence line span. A Source page that cites its own
+  evidence names the raw bytes instead: `urn:bundlewalker:source:sha256:<digest>`.
+- A page without citations has no `sources` key.
+
+BundleWalker rewrites `generated` and `sources` on every accepted write of a page, and removes a
+`usage_window` that described replaced sources. It keeps every other key it does not own,
+including `verified`, `status`, and `stale_after` set by you or by another OKF tool. An OKF v0.3
+consumer treats a `verified` event that is older than the new `generated.at` as history.
+BundleWalker writes no `verified` event itself: applying a review is not recorded as a check
+against the sources.
+
+**What stays from OKF v0.1.** The `timestamp` key and the numbered `# Citations` list in the body
+are still written, so existing pages, older BundleWalker releases, and v0.1 readers keep working.
+The list remains what deterministic lint checks; `sources` is derived from the same citations and
+is not checked against the list. If you correct a citation by hand, edit the list. The next
+accepted write of that page writes both anew. Pages written before this change are valid as they
+are and are not rewritten.
+
+BundleWalker `0.5.0` and earlier do not know these additions. The
+[workspace compatibility policy](workspace-compatibility.md#okf-version-of-the-bundle) describes
+what happens when such a release works on a workspace written by a newer one.
 
 ### Git and privacy boundary
 

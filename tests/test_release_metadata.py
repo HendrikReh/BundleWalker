@@ -70,6 +70,7 @@ PYTHON_HEADER = "# Copyright (C) 2026 Hendrik Reh\n# SPDX-License-Identifier: GP
 ACTIVE_DOCUMENTATION = (
     Path("README.md"),
     Path("CHANGELOG.md"),
+    Path("CLAUDE.md"),
     Path("CONTRIBUTING.md"),
     Path("LICENSE-SCOPE.md"),
     Path("SECURITY.md"),
@@ -795,7 +796,9 @@ def test_active_documentation_publishes_the_standard_local_web_contract() -> Non
         .split("## [Unreleased]", maxsplit=1)[1]
         .split("\n## [", maxsplit=1)[0]
     )
-    assert unreleased.strip() == ""
+    # The cockpit shipped in 0.5.0, so its release notes must not reappear as unreleased work.
+    assert "bundlewalker-web" not in unreleased
+    assert "review cockpit" not in unreleased.casefold()
 
     gui_release = (
         active["CHANGELOG.md"]

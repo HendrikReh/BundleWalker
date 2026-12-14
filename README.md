@@ -5,8 +5,9 @@
 [![License](https://img.shields.io/badge/license-GPL--3.0--or--later%20%2B%20CC0--1.0-blue)](LICENSE-SCOPE.md)
 
 BundleWalker is a local-first tool that turns a source bundle into a navigable knowledge workspace for people and AI agents.
-It proposes review-first writes to cited, interlinked OKF Markdown while preserving the exact bytes
-of every accepted source as immutable evidence.
+It proposes review-first writes to cited, interlinked
+[Open Knowledge Format (OKF)](https://github.com/open-knowledge-format/open-knowledge-format) Markdown while
+preserving the exact bytes of every accepted source as immutable evidence.
 
 [Tutorial](docs/tutorial.md) · [User Guide](docs/user-guide.md) ·
 [Changelog](CHANGELOG.md) · [Contributing](CONTRIBUTING.md) ·
@@ -20,6 +21,10 @@ of every accepted source as immutable evidence.
   you decide whether it becomes durable knowledge.
 - **Trace answers to evidence.** Cited answers link back to the OKF Markdown concepts they read,
   while accepted source bytes stay unchanged.
+- **Stay in an open format.** `wiki/` is a portable OKF v0.3 bundle of plain Markdown. Every page
+  BundleWalker writes records how it was generated and which cited pages it draws on, and pages
+  written by earlier releases stay valid. See
+  [OKF version, bundle metadata, and page provenance](docs/user-guide.md#okf-version-bundle-metadata-and-page-provenance).
 - **Use the same workspace from different interfaces.** Work directly through the command-line
   interface, connect an AI agent through the local MCP server, or inspect and resolve work in the
   local browser cockpit.

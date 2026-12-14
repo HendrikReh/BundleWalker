@@ -4,6 +4,21 @@ All notable BundleWalker releases are recorded here.
 
 ## [Unreleased]
 
+- Moved the produced Open Knowledge Format from v0.1 to v0.3 as an additive step. Every page that
+  BundleWalker writes now records `generated` (`by: bundlewalker/<version>`, `at`) and, when it
+  has citations, a `sources` list derived from them. The `timestamp` key and the numbered
+  `# Citations` list are still written.
+- `wiki/index.md` may now start with a bundle metadata frontmatter block. Index regeneration keeps
+  it byte for byte, deterministic lint accepts it, and newly initialized workspaces declare
+  `okf_version: "0.3"` there.
+- Kept workspace format `1` with no migration. Existing workspaces and pages stay valid and are not
+  rewritten; a page gains the new fields at its next accepted write, and an equivalent Synthesis
+  refresh remains a no-op for pages written by any release.
+- The local web review now accepts a bundle-root concept path as the value of a frontmatter
+  `resource` key in a diff, under the same rule as a Markdown link destination.
+- Documented the downgrade effects for release `0.5.0` and earlier in the workspace compatibility
+  policy, and pointed active documentation at the specification's current repository.
+
 ## [v0.5.0] - 2026-07-30
 
 - Added the local `bundlewalker-web` review cockpit for one workspace, with Browse, Ask, lint,
