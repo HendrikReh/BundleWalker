@@ -70,6 +70,7 @@ from bundlewalker.okf.derived import regenerate_indexes
 from bundlewalker.okf.documents import render_document
 from bundlewalker.workflows.ask import AnsweredQuestion, prepare_synthesis
 from bundlewalker.workspace import RawSource, Workspace, initialize_workspace, load_inline_source
+from tests.locks import workspace_held_elsewhere
 
 NOW = datetime(2026, 7, 17, 12, tzinfo=UTC)
 
@@ -393,6 +394,30 @@ async def test_workspace_status_tool_returns_structured_and_text_content(
     assert isinstance(result.content[0], types.TextContent)
     assert validated.display_name in result.content[0].text
     assert str(application.workspace.root) not in result.content[0].text
+
+
+@pytest.mark.usefixtures("impatient_for_the_workspace")
+async def test_a_workspace_another_process_keeps_busy_is_a_retryable_tool_error(
+    application_with_pending_review: WorkspaceApplication,
+) -> None:
+    application = application_with_pending_review
+    server = create_mcp_server(application)
+
+    async with create_connected_server_and_client_session(server) as session:
+        with workspace_held_elsewhere(application.workspace.root):
+            busy = await session.call_tool("workspace_status", {})
+        afterwards = await session.call_tool("workspace_status", {})
+
+    assert busy.isError is True
+    assert busy.structuredContent == {
+        "error": {
+            "code": "workspace_busy",
+            "message": "workspace is busy; try again",
+            "retryable": True,
+            "review_id": None,
+        }
+    }
+    assert afterwards.isError is False
 
 
 async def test_workspace_status_tool_does_not_mention_invalid_documents_when_there_are_none(

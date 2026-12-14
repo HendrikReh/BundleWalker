@@ -8,6 +8,7 @@ from collections.abc import Generator
 
 import pytest
 
+import bundlewalker.coordination as coordination
 from bundlewalker.okf.documents import clear_parse_cache
 
 
@@ -23,6 +24,12 @@ def diagnostic_log_is_off_unless_a_test_turns_it_on(
     logger.handlers[:] = handlers
     logger.setLevel(level)
     logger.propagate = propagate
+
+
+@pytest.fixture
+def impatient_for_the_workspace(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Wait a twentieth of a second for a busy workspace instead of half a minute."""
+    monkeypatch.setattr(coordination, "LOCK_WAIT_SECONDS", 0.05)
 
 
 @pytest.fixture(autouse=True)

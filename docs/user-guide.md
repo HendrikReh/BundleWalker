@@ -382,6 +382,12 @@ the only retained file; `transactions/` and `scratch/` may remain as empty direc
 is normal coordination state, not a pending write. Files that an operating system adds on its
 own, such as `.DS_Store`, are ignored there.
 
+Only one BundleWalker process works in a workspace at a time: the lock keeps commands, an MCP
+server, and the web cockpit apart. A model call does not hold it, so only the reading and writing
+of the workspace itself is ever waited for. An operation that finds the workspace in use waits
+for up to 30 seconds. If it is still in use then, the operation ends with
+`workspace is busy; try again`. No change is left half-done, and running it again is safe.
+
 #### Repair transaction state that recovery refuses
 
 Recovery fails closed: when it cannot authenticate an entry in `.bundlewalker/transactions/`, it
@@ -928,7 +934,7 @@ may complete or roll back an already-reviewed interrupted transaction.
 | Code | Meaning |
 | --- | --- |
 | `0` | Success; duplicate-ingest or already-current refresh no-op; declined or interrupted review; or lint with only warnings and semantic advisories |
-| `1` | Model/provider failure, invalid model output, source or OKF validation error, deterministic lint error, archive/backup/restore failure, migration-execution or verification failure, transaction failure, or unrecoverable workspace state |
+| `1` | Model/provider failure, invalid model output, source or OKF validation error, deterministic lint error, archive/backup/restore failure, migration-execution or verification failure, transaction failure, a workspace that stays busy, or unrecoverable workspace state |
 | `2` | Command usage or configuration error, including a missing model, a model that cannot be set up (unknown name, missing provider variable or package), incompatible workspace/target, invalid restore target, or unavailable migration path |
 
 Tracebacks are hidden by default. An error reports a concise primary cause on its first line. On
@@ -1144,6 +1150,19 @@ changed during the operation, start again from current content. See
 Run `ingest`, `ask`, or `lint` again to invoke authenticated recovery. Preserve
 `.bundlewalker/` and do not edit transaction manifests or staged trees by hand. See
 [Maintain and recover the bundle](#maintain-and-recover-the-bundle).
+
+### The workspace is busy
+
+`workspace is busy; try again` means that another BundleWalker process was still reading or
+writing the workspace after 30 seconds: a command in another terminal, an MCP server, or the web
+cockpit. No change is left half-done, so run the command again. If it was preparing a review that
+had already been stored, the second run names that pending review instead. MCP tool errors and
+the web API (HTTP 503) mark this error as retryable.
+
+If it keeps happening, a BundleWalker process is hanging or busy with a very large operation such
+as a backup. `bundlewalker doctor PATH` reports `The workspace is busy with another operation.`
+for as long as one holds the lock. The lock is released when that process ends; never delete
+`.bundlewalker/transaction.lock` to get past it.
 
 ### Every command reports a transaction failure
 

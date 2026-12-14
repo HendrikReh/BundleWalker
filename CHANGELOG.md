@@ -77,6 +77,11 @@ All notable BundleWalker releases are recorded here.
   done: 1.5 to 3 seconds for a lint of 1,000 documents. It now runs on a worker thread, one
   piece at a time for a workspace, and a ping sent during that lint is answered within
   about 60 ms. The command line works as before.
+- An operation no longer waits without end for a workspace that another BundleWalker process
+  is using. After 30 seconds it ends with `workspace is busy; try again` and can be run again:
+  exit code `1` on the command line, and the new retryable error code `workspace_busy` for MCP
+  tools and the web API (HTTP 503). Before, a process that hung while it held the workspace
+  lock stopped every other command, the MCP server, and the cockpit until it was ended.
 
 ## [v0.5.0] - 2026-07-30
 

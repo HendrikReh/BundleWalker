@@ -3,12 +3,14 @@
 
 from __future__ import annotations
 
+import asyncio
 import errno
 import fcntl
 import os
 import stat
 import sys
 import threading
+import time
 from collections.abc import Callable, Generator
 from pathlib import Path
 from typing import Any
@@ -23,8 +25,9 @@ from bundlewalker.coordination import (
     prompt_thread_switches,
     workspace_lock,
 )
-from bundlewalker.errors import TransactionError
+from bundlewalker.errors import TransactionError, WorkspaceBusyError
 from bundlewalker.workspace import initialize_workspace
+from tests.locks import workspace_held_elsewhere
 
 
 async def test_blocking_work_for_a_workspace_leaves_the_event_loop(tmp_path: Path) -> None:
@@ -33,6 +36,56 @@ async def test_blocking_work_for_a_workspace_leaves_the_event_loop(tmp_path: Pat
     worker = await off_event_loop(workspace, threading.get_ident)
 
     assert worker != threading.get_ident()
+
+
+async def test_work_queued_behind_a_busy_workspace_gives_up_together(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    workspace = initialize_workspace(tmp_path / "knowledge")
+    monkeypatch.setattr(coordination_module, "LOCK_WAIT_SECONDS", 0.4)
+
+    def enter() -> None:
+        with workspace_lock(workspace):
+            pytest.fail("a busy workspace must not be entered")
+
+    started = time.monotonic()
+    with workspace_held_elsewhere(workspace.root):
+        outcomes = await asyncio.gather(
+            *(off_event_loop(workspace, enter) for _ in range(3)),
+            return_exceptions=True,
+        )
+    waited = time.monotonic() - started
+
+    assert [type(outcome) for outcome in outcomes] == [WorkspaceBusyError] * 3
+    # Each request waits once. Waiting one after another would take three times as long,
+    # and the last of many requests would outlast any client's own timeout.
+    assert 0.4 <= waited < 0.8
+
+
+async def test_a_request_gives_up_on_work_of_this_process_that_does_not_end(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    workspace = initialize_workspace(tmp_path / "knowledge")
+    monkeypatch.setattr(coordination_module, "LOCK_WAIT_SECONDS", 0.05)
+    working = threading.Event()
+    may_end = threading.Event()
+
+    def long_work() -> str:
+        working.set()
+        assert may_end.wait(timeout=5)
+        return "done"
+
+    first = asyncio.create_task(off_event_loop(workspace, long_work))
+    try:
+        assert await asyncio.to_thread(working.wait, 5)
+        with pytest.raises(WorkspaceBusyError, match="this process"):
+            await off_event_loop(workspace, lambda: pytest.fail("must wait for its turn"))
+    finally:
+        may_end.set()
+
+    assert await first == "done"
 
 
 async def test_blocking_work_reports_its_failure_to_the_caller(tmp_path: Path) -> None:
@@ -106,6 +159,64 @@ def test_workspace_lock_creates_one_regular_private_lock(tmp_path: Path) -> None
     assert lock.is_file()
 
 
+@pytest.mark.usefixtures("impatient_for_the_workspace")
+def test_workspace_lock_gives_up_on_a_workspace_that_stays_busy(tmp_path: Path) -> None:
+    workspace = initialize_workspace(tmp_path / "knowledge")
+    started = time.monotonic()
+
+    with workspace_held_elsewhere(workspace.root):
+        with (
+            pytest.raises(WorkspaceBusyError, match="another process still had") as raised,
+            workspace_lock(workspace),
+        ):
+            pytest.fail("a busy workspace must not be entered")
+        waited = time.monotonic() - started
+
+    # Being busy is a kind of transaction failure, so code that handles those handles it.
+    assert isinstance(raised.value, TransactionError)
+    assert 0.05 <= waited < 5
+    with workspace_lock(workspace):
+        pass
+
+
+def test_workspace_lock_waits_for_a_holder_that_lets_go(tmp_path: Path) -> None:
+    workspace = initialize_workspace(tmp_path / "knowledge")
+    released_at: list[float] = []
+    holding = threading.Event()
+
+    def hold_briefly() -> None:
+        with workspace_held_elsewhere(workspace.root):
+            holding.set()
+            time.sleep(0.1)
+            released_at.append(time.monotonic())
+
+    holder = threading.Thread(target=hold_briefly)
+    holder.start()
+    try:
+        assert holding.wait(timeout=5)
+        with workspace_lock(workspace):
+            entered_at = time.monotonic()
+    finally:
+        holder.join()
+
+    assert entered_at >= released_at[0]
+
+
+@pytest.mark.usefixtures("impatient_for_the_workspace")
+def test_workspace_lock_closes_descriptor_when_the_workspace_stays_busy(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    workspace = initialize_workspace(tmp_path / "knowledge")
+
+    with workspace_held_elsewhere(workspace.root):
+        opened, closed, original_fstat = _track_lock_descriptor(monkeypatch)
+        with pytest.raises(WorkspaceBusyError), workspace_lock(workspace):
+            pytest.fail("a busy workspace must not be entered")
+
+    _assert_lock_descriptor_closed_once(opened, closed, original_fstat)
+
+
 def test_workspace_lock_closes_descriptor_when_fstat_fails(
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
@@ -141,7 +252,7 @@ def test_workspace_lock_closes_descriptor_when_flock_fails_without_unlocking(
     def fail_lock_acquisition(descriptor: int, operation: int) -> None:
         if descriptor in opened:
             operations.append(operation)
-            if operation == fcntl.LOCK_EX:
+            if operation == fcntl.LOCK_EX | fcntl.LOCK_NB:
                 raise OSError(errno.EIO, "injected lock acquisition failure")
         original_flock(descriptor, operation)
 
@@ -153,7 +264,7 @@ def test_workspace_lock_closes_descriptor_when_flock_fails_without_unlocking(
     ):
         pytest.fail("lock acquisition failure must prevent entry")
 
-    assert operations == [fcntl.LOCK_EX]
+    assert operations == [fcntl.LOCK_EX | fcntl.LOCK_NB]
     _assert_lock_descriptor_closed_once(opened, closed, original_fstat)
 
 

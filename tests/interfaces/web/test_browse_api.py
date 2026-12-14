@@ -6,9 +6,14 @@
 from typing import Protocol
 from urllib.parse import quote
 
+import pytest
 from httpx2 import Response
 
 from bundlewalker.application import WorkspaceApplication
+from bundlewalker.domain import Citation, CitedAnswer
+from bundlewalker.transactions import discard_transaction
+from bundlewalker.workflows.ask import AnsweredQuestion, prepare_synthesis
+from tests.locks import workspace_held_elsewhere
 
 
 class AuthenticatedWebClient(Protocol):
@@ -31,6 +36,42 @@ def test_workspace_endpoint_returns_status_and_csrf(
         "invalid_documents": 0,
         "csrf_token": authenticated_client.csrf_token,
     }
+
+
+@pytest.mark.usefixtures("impatient_for_the_workspace")
+def test_a_workspace_another_process_keeps_busy_is_a_retryable_503(
+    application: WorkspaceApplication,
+    authenticated_client: AuthenticatedWebClient,
+) -> None:
+    # A workspace that has had a review coordinates every later read with other processes.
+    prepared = prepare_synthesis(
+        application.workspace,
+        AnsweredQuestion(
+            answer=CitedAnswer(
+                title="Existing proposal",
+                body="Agents can use tools [1].",
+                citations=[Citation(number=1, concept_id="topics/agents")],
+            ),
+            read_ids=frozenset({"topics/agents"}),
+        ),
+    )
+    discard_transaction(prepared)
+
+    with workspace_held_elsewhere(application.workspace.root):
+        response = authenticated_client.get("/api/v1/workspace")
+    afterwards = authenticated_client.get("/api/v1/workspace")
+
+    assert response.status_code == 503
+    assert response.json() == {
+        "error": {
+            "code": "workspace_busy",
+            "message": "workspace is busy; try again",
+            "retryable": True,
+            "review_id": None,
+            "diagnostic_id": None,
+        }
+    }
+    assert afterwards.status_code == 200
 
 
 def test_one_invalid_wiki_file_does_not_take_the_cockpit_down(

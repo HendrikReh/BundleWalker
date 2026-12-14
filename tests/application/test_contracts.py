@@ -63,6 +63,7 @@ from bundlewalker.errors import (
     ReviewStaleError,
     TransactionError,
     UsageError,
+    WorkspaceBusyError,
     WorkspaceCompatibilityError,
     WorkspaceError,
 )
@@ -459,6 +460,12 @@ def test_application_error_redacts_absolute_paths() -> None:
             ApplicationErrorCode.TRANSACTION_FAILED,
             "transaction operation failed",
             False,
+        ),
+        (
+            WorkspaceBusyError("another process still had the workspace after 30 seconds"),
+            ApplicationErrorCode.WORKSPACE_BUSY,
+            "workspace is busy; try again",
+            True,
         ),
     ],
 )

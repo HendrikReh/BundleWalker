@@ -9,19 +9,44 @@ import os
 import stat
 import sys
 import threading
+import time
 from collections.abc import Callable, Generator
 from contextlib import contextmanager, suppress
 from contextvars import ContextVar
+from dataclasses import dataclass
 from weakref import WeakValueDictionary
 
-from bundlewalker.errors import TransactionError
+from bundlewalker.errors import TransactionError, WorkspaceBusyError
 from bundlewalker.workspace import Workspace
 
 LOCK_NAME = "transaction.lock"
+LOCK_WAIT_SECONDS = 30.0
+"""How long one piece of work waits for a workspace that is in use, before it gives up."""
+
+_FIRST_LOCK_PAUSE = 0.005
+_LONGEST_LOCK_PAUSE = 0.05
+
+
+@dataclass(slots=True)
+class _Patience:
+    """The seconds one piece of work will still wait for its workspace.
+
+    A piece of work in a server may wait for an earlier piece of that server, and then for
+    another process each time it enters the workspace. Every wait takes from one allowance.
+    Requests that queue up behind a workspace that stays busy therefore all give up after
+    one allowance, and not one allowance after another.
+    """
+
+    seconds: float
+
+    def spend(self, seconds: float) -> None:
+        self.seconds = max(self.seconds - seconds, 0.0)
+
 
 _TURNS: WeakValueDictionary[str, threading.Lock] = WeakValueDictionary()
 _TURNS_GUARD = threading.Lock()
 _ON_THIS_THREAD: ContextVar[bool] = ContextVar("bundlewalker_blocking_work_on_this_thread")
+_PATIENCE: ContextVar[_Patience] = ContextVar("bundlewalker_patience_for_the_workspace")
 _SERVER_SWITCH_INTERVAL = 0.001
 
 
@@ -37,14 +62,16 @@ async def off_event_loop[ResultT](workspace: Workspace, work: Callable[[], Resul
     wiki that another piece of work in this process is halfway through changing. Other
     processes are kept apart by ``workspace_lock``.
 
+    A piece waits ``LOCK_WAIT_SECONDS`` at most, for its turn and for other processes taken
+    together, and then gives up with ``WorkspaceBusyError``.
+
     If the caller is cancelled, the piece that is running finishes; its result is dropped.
     """
     if _ON_THIS_THREAD.get(False):
         return work()
 
     def in_turn() -> ResultT:
-        turn = _turn(workspace)
-        with turn:
+        with _a_turn(workspace):
             return work()
 
     return await asyncio.to_thread(in_turn)
@@ -90,6 +117,28 @@ def prompt_thread_switches() -> Generator[None]:
         # Python keeps whole microseconds and cuts the rest off; half of one more makes
         # the value it handed out come back as the same number.
         sys.setswitchinterval(previous + 5e-7)
+
+
+@contextmanager
+def _a_turn(workspace: Workspace) -> Generator[None]:
+    """Let the earlier pieces of work for this workspace end, then run one piece."""
+    patience = _Patience(LOCK_WAIT_SECONDS)
+    turn = _turn(workspace)
+    began = time.monotonic()
+    if not turn.acquire(timeout=patience.seconds):
+        raise WorkspaceBusyError(
+            "this process was still working on the workspace after "
+            f"{LOCK_WAIT_SECONDS:g} seconds of waiting"
+        )
+    try:
+        patience.spend(time.monotonic() - began)
+        token = _PATIENCE.set(patience)
+        try:
+            yield
+        finally:
+            _PATIENCE.reset(token)
+    finally:
+        turn.release()
 
 
 def _turn(workspace: Workspace) -> threading.Lock:
@@ -147,6 +196,12 @@ def open_workspace_directory(
 
 @contextmanager
 def workspace_lock(workspace: Workspace) -> Generator[None]:
+    """Keep every other BundleWalker process out of the workspace for the length of the block.
+
+    Waits up to ``LOCK_WAIT_SECONDS`` for a process that is already in, then gives up with
+    ``WorkspaceBusyError`` and leaves everything as it is. Inside ``off_event_loop`` the
+    piece of work has that long for all of its waits together.
+    """
     flags = os.O_RDWR | getattr(os, "O_NOFOLLOW", 0)
     with open_workspace_directory(
         workspace,
@@ -171,7 +226,7 @@ def workspace_lock(workspace: Workspace) -> Generator[None]:
                 metadata = os.fstat(descriptor)
                 if not stat.S_ISREG(metadata.st_mode):
                     raise TransactionError("workspace transaction lock is not a regular file")
-                fcntl.flock(descriptor, fcntl.LOCK_EX)
+                _lock_patiently(descriptor, _PATIENCE.get(None) or _Patience(LOCK_WAIT_SECONDS))
                 locked = True
             except OSError as exc:
                 raise TransactionError("could not acquire workspace transaction lock") from exc
@@ -183,3 +238,31 @@ def workspace_lock(workspace: Workspace) -> Generator[None]:
                         fcntl.flock(descriptor, fcntl.LOCK_UN)
                 finally:
                     os.close(descriptor)
+
+
+def _lock_patiently(descriptor: int, patience: _Patience) -> None:
+    """Take the exclusive lock, asking again and again until it is free or patience is spent.
+
+    Asking once and waiting would wait for as long as the other process keeps the lock, and
+    a process that hangs keeps it forever. A server would then hold one request, and at its
+    shutdown one thread, for just as long.
+    """
+    began = time.monotonic()
+    pause = _FIRST_LOCK_PAUSE
+    try:
+        while True:
+            try:
+                fcntl.flock(descriptor, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            except BlockingIOError:
+                remaining = patience.seconds - (time.monotonic() - began)
+                if remaining <= 0:
+                    raise WorkspaceBusyError(
+                        "another process still had the workspace after "
+                        f"{LOCK_WAIT_SECONDS:g} seconds of waiting"
+                    ) from None
+                time.sleep(min(pause, remaining))
+                pause = min(pause * 2, _LONGEST_LOCK_PAUSE)
+            else:
+                return
+    finally:
+        patience.spend(time.monotonic() - began)

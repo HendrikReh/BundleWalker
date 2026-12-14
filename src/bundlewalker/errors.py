@@ -131,6 +131,14 @@ class TransactionError(BundleWalkerError):
     pass
 
 
+class WorkspaceBusyError(TransactionError):
+    """Another process kept the workspace to itself for longer than a command waits.
+
+    Nothing is wrong with the workspace and nothing was changed; the same call can simply
+    be made again.
+    """
+
+
 class ReviewPendingError(TransactionError):
     def __init__(self, review_id: str) -> None:
         self.review_id = review_id

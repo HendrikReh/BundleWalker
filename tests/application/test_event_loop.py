@@ -23,10 +23,13 @@ from pathlib import Path, PurePath
 
 import pytest
 
+import bundlewalker.coordination as coordination
 from bundlewalker.agents.common import AgentDependencies
 from bundlewalker.agents.query import AgentModel
 from bundlewalker.application import (
     ApplicationDependencies,
+    ApplicationError,
+    ApplicationErrorCode,
     InlineSource,
     WorkspaceApplication,
 )
@@ -45,6 +48,7 @@ from bundlewalker.okf.derived import regenerate_indexes
 from bundlewalker.okf.documents import render_document
 from bundlewalker.okf.repository import OkfRepository, ReadableBundle
 from bundlewalker.workspace import RawSource, Workspace, initialize_workspace
+from tests.locks import workspace_held_elsewhere
 
 NOW = datetime(2026, 7, 17, 12, tzinfo=UTC)
 REFRESH_TARGET = "syntheses/current-agent-framework"
@@ -360,6 +364,40 @@ async def test_the_event_loop_keeps_running_while_the_wiki_is_read(
     assert status.concept_counts == {"Synthesis": 1, "Topic": 1}
     # About thirty beats fit into the scan. A loaded machine fits fewer, a blocked loop none.
     assert beats >= 5
+
+
+async def test_the_event_loop_keeps_running_while_another_process_has_the_workspace(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    application = _application(tmp_path)
+    # A workspace with a review coordinates every read with other processes.
+    await _pending_review_id(application)
+    monkeypatch.setattr(coordination, "LOCK_WAIT_SECONDS", 0.3)
+    beats = 0
+
+    async def heartbeat() -> None:
+        nonlocal beats
+        while True:
+            await asyncio.sleep(0.01)
+            beats += 1
+
+    task = asyncio.create_task(heartbeat())
+    try:
+        with (
+            workspace_held_elsewhere(application.workspace.root),
+            pytest.raises(ApplicationError) as raised,
+        ):
+            await application.status()
+    finally:
+        task.cancel()
+
+    assert raised.value.code is ApplicationErrorCode.WORKSPACE_BUSY
+    assert raised.value.retryable is True
+    assert raised.value.safe_message == "workspace is busy; try again"
+    # The wait for the other process is on a worker thread, so the loop went on beating.
+    assert beats >= 5
+    assert (await application.status()).pending_review is not None
 
 
 async def test_work_for_one_workspace_still_runs_one_piece_at_a_time(

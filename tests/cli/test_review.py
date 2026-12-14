@@ -26,6 +26,7 @@ from bundlewalker.okf.repository import OkfRepository
 from bundlewalker.transactions import ReviewKind, prepare_transaction
 from bundlewalker.workflows.ask import AnsweredQuestion, prepare_synthesis
 from bundlewalker.workspace import Workspace, initialize_workspace, load_inline_source
+from tests.locks import workspace_held_elsewhere
 
 NOW = datetime(2026, 7, 17, 12, tzinfo=UTC)
 runner = CliRunner()
@@ -126,6 +127,27 @@ def test_review_show_apply_survives_new_cli_invocation(
     assert applied.exit_code == 0
     assert "Changes applied." in applied.output
     assert not list((root / ".bundlewalker" / "transactions").glob("*/manifest.json"))
+
+
+@pytest.mark.usefixtures("impatient_for_the_workspace")
+def test_a_command_gives_up_on_a_busy_workspace_and_says_so(
+    cli_workspace_with_pending_review: tuple[Path, str],
+) -> None:
+    root, review_id = cli_workspace_with_pending_review
+
+    with workspace_held_elsewhere(root):
+        busy = runner.invoke(app, ["review", "show"])
+    afterwards = runner.invoke(app, ["review", "show"])
+
+    assert busy.exit_code == 1
+    assert busy.output.splitlines() == [
+        "Error: workspace is busy; try again",
+        "Detail: another process still had the workspace after 0.05 seconds of waiting",
+    ]
+    # Nothing is wrong with the transaction state, so repair is not the way out.
+    assert "repair" not in busy.output
+    assert afterwards.exit_code == 0
+    assert review_id in afterwards.output
 
 
 def test_write_command_reports_existing_review_before_model(

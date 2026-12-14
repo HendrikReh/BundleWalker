@@ -29,6 +29,7 @@ from bundlewalker.errors import (
     ReviewStaleError,
     TransactionError,
     UsageError,
+    WorkspaceBusyError,
     WorkspaceCompatibilityError,
     WorkspaceError,
 )
@@ -114,6 +115,7 @@ class ApplicationErrorCode(StrEnum):
     REVIEW_ID_MISMATCH = "review_id_mismatch"
     REVIEW_STALE = "review_stale"
     TRANSACTION_FAILED = "transaction_failed"
+    WORKSPACE_BUSY = "workspace_busy"
     WORKSPACE_INCOMPATIBLE = "workspace_incompatible"
     BACKUP_INVALID = "backup_invalid"
     BACKUP_FAILED = "backup_failed"
@@ -280,6 +282,12 @@ def _translate(error: BundleWalkerError) -> ApplicationError:
             ApplicationErrorCode.MODEL_FAILED,
             message,
             retryable=retryable,
+        )
+    if isinstance(error, WorkspaceBusyError):
+        return ApplicationError(
+            ApplicationErrorCode.WORKSPACE_BUSY,
+            "workspace is busy; try again",
+            retryable=True,
         )
     if isinstance(error, TransactionError):
         return ApplicationError(
