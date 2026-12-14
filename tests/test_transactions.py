@@ -3,6 +3,7 @@
 
 from __future__ import annotations
 
+import errno
 import hashlib
 import inspect
 import json
@@ -10,6 +11,7 @@ import multiprocessing
 import os
 import shutil
 import uuid
+from collections.abc import Callable
 from dataclasses import fields, replace
 from datetime import UTC, datetime
 from pathlib import Path
@@ -1601,32 +1603,92 @@ def test_prepare_fsyncs_the_transactions_parent_after_directory_creation(
     assert True in observations
 
 
-def test_commit_recursively_syncs_trees_before_each_swap_boundary(
+def _record_swap_events(monkeypatch: pytest.MonkeyPatch) -> list[tuple[str, str]]:
+    """Record, in order, every rename, every flush to disk and every pass over a tree."""
+    events: list[tuple[str, str]] = []
+
+    def record(owner: object, name: str, label: str, describe: Callable[..., str]) -> None:
+        original: Callable[..., Any] = getattr(owner, name)
+
+        def recorded(*args: Any, **kwargs: Any) -> Any:
+            events.append((label, describe(*args)))
+            return original(*args, **kwargs)
+
+        monkeypatch.setattr(owner, name, recorded)
+
+    def tree(path: Path, *_rest: object) -> str:
+        return path.name
+
+    def moved(source: object, target: object) -> str:
+        return f"{source} -> {target}"
+
+    def nothing(_descriptor: object) -> str:
+        return ""
+
+    record(os, "rename", "rename", moved)
+    record(os, "fsync", "fsync", nothing)
+    record(transactions, "_sync_tree", "sync-tree", tree)
+    record(transactions, "_materialized_tree_digest", "digest", tree)
+    return events
+
+
+def test_commit_moves_the_new_wiki_in_right_after_it_moves_the_old_one_out(
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     prepared, _ = _prepare(tmp_path)
-    events: list[tuple[str, Path]] = []
-    original_rename = transactions._rename_workspace_entry  # pyright: ignore[reportPrivateUsage]
-
-    def recording_sync_tree(path: Path) -> None:
-        events.append(("sync-tree", path))
-
-    def recording_rename(workspace: Workspace, path: Path, target: Path) -> None:
-        events.append(("rename", path))
-        original_rename(workspace, path, target)
-
-    monkeypatch.setattr(transactions, "_sync_tree", recording_sync_tree, raising=False)
-    monkeypatch.setattr(transactions, "_rename_workspace_entry", recording_rename)
+    events = _record_swap_events(monkeypatch)
 
     commit_transaction(prepared)
 
-    prospective_sync = events.index(("sync-tree", prepared.prospective_wiki))
-    old_rename = events.index(("rename", prepared.workspace.wiki_dir))
-    backup_sync = events.index(("sync-tree", prepared.backup_wiki))
-    new_rename = events.index(("rename", prepared.prospective_wiki))
-    live_sync = events.index(("sync-tree", prepared.workspace.wiki_dir))
-    assert prospective_sync < old_rename < backup_sync < new_rename < live_sync
+    moved_out = events.index(("rename", "wiki -> backup-wiki"))
+    moved_in = events.index(("rename", "prospective-wiki -> wiki"))
+    # Between these two renames the workspace has no wiki directory. Other programs read it
+    # without taking the lock, so nothing that takes time may happen in between.
+    assert moved_in == moved_out + 1
+    # Both trees are on disk and the live one is known to be the reviewed base before either
+    # of them moves, so that a crash in between finds two trees it can identify.
+    passes_before = [event for event in events[:moved_out] if event[0] != "fsync"]
+    assert ("sync-tree", "prospective-wiki") in passes_before
+    assert passes_before[-2:] == [("sync-tree", "wiki"), ("digest", "wiki")]
+    assert ("sync-tree", "wiki") in events[moved_in + 1 :]
+
+
+def test_an_edit_found_before_the_swap_moves_neither_wiki(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    prepared, _ = _prepare(tmp_path)
+    edited = prepared.workspace.wiki_dir / "topics" / "edited-meanwhile.md"
+    events = _record_swap_events(monkeypatch)
+    verify_prospective = transactions._verify_prospective  # pyright: ignore[reportPrivateUsage]
+
+    def edit_then_verify(*args: Any, **kwargs: Any) -> None:
+        # The commit lints the new wiki only after it has accepted the review; this is an
+        # editor that saves a moment later.
+        if kwargs["lint"] and not edited.exists():
+            edited.write_text(
+                "---\n"
+                "type: Topic\n"
+                "title: Edited meanwhile\n"
+                "description: Written by an editor while the review was being applied.\n"
+                "tags: []\n"
+                "---\n\n"
+                "# Edited meanwhile\n",
+                encoding="utf-8",
+            )
+        verify_prospective(*args, **kwargs)
+
+    monkeypatch.setattr(transactions, "_verify_prospective", edit_then_verify)
+
+    with pytest.raises(TransactionError, match="live wiki changed during swap"):
+        commit_transaction(prepared)
+
+    assert edited.is_file()
+    assert not prepared.transaction_dir.exists()
+    renames = [what for label, what in events if label == "rename"]
+    assert "wiki -> backup-wiki" not in renames
+    assert "prospective-wiki -> wiki" not in renames
 
 
 def test_commit_rejects_joint_manifest_and_prospective_tree_tampering(
@@ -1775,31 +1837,37 @@ def test_concurrent_edit_before_backup_deletion_is_restored_and_commit_aborts(
     assert not prepared.transaction_dir.exists()
 
 
-def test_transaction_error_during_swap_recovers_a_valid_live_wiki(
+def test_a_failure_between_the_two_renames_puts_the_old_wiki_back(
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     prepared, _ = _prepare(tmp_path)
     old_tree = _tree_bytes(prepared.workspace.wiki_dir)
-    original_sync = transactions._sync_directory  # pyright: ignore[reportPrivateUsage]
+    original_rename = os.rename
     failed = False
 
-    def fail_once_after_old_rename(path: Path) -> None:
+    def fail_once_to_move_the_new_wiki_in(
+        path: os.PathLike[str] | str,
+        target: os.PathLike[str] | str,
+        *,
+        src_dir_fd: int | None = None,
+        dst_dir_fd: int | None = None,
+    ) -> None:
         nonlocal failed
-        if (
-            not failed
-            and prepared.backup_wiki.is_dir()
-            and not prepared.workspace.wiki_dir.exists()
-        ):
+        if not failed and os.fspath(path) == "prospective-wiki":
             failed = True
-            raise TransactionError("injected directory fsync failure")
-        original_sync(path)
+            assert prepared.backup_wiki.is_dir()
+            assert not prepared.workspace.wiki_dir.exists()
+            raise OSError(errno.EIO, "injected rename failure")
+        original_rename(path, target, src_dir_fd=src_dir_fd, dst_dir_fd=dst_dir_fd)
 
-    monkeypatch.setattr(transactions, "_sync_directory", fail_once_after_old_rename)
+    monkeypatch.setattr(os, "rename", fail_once_to_move_the_new_wiki_in)
 
-    with pytest.raises(TransactionError, match="injected directory fsync failure"):
+    with pytest.raises(TransactionError, match="filesystem state was recovered") as raised:
         commit_transaction(prepared)
 
+    assert failed
+    assert "prospective-wiki" in str(raised.value)
     assert _tree_bytes(prepared.workspace.wiki_dir) == old_tree
     assert not prepared.transaction_dir.exists()
 
@@ -2037,7 +2105,7 @@ def test_recovery_never_deletes_a_changed_quarantined_backup(tmp_path: Path) -> 
     assert quarantine.is_dir()
 
 
-def test_nested_wiki_commit_syncs_live_parent_after_each_rename(
+def test_nested_wiki_commit_syncs_live_parent_after_the_swap(
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
@@ -2100,7 +2168,9 @@ def test_nested_wiki_commit_syncs_live_parent_after_each_rename(
         for index, event in enumerate(events)
         if event == ("sync", os.fspath(workspace.wiki_dir.parent), None)
     ]
-    assert any(old_rename < index < new_rename for index in live_parent_syncs)
+    # One flush of the parent after the second rename makes both renames durable. A flush
+    # between them would only lengthen the time without a wiki directory.
+    assert new_rename == old_rename + 1
     assert any(new_rename < index for index in live_parent_syncs)
 
 

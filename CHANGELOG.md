@@ -87,6 +87,12 @@ All notable BundleWalker releases are recorded here.
   a busy workspace is now asked for once more.
 - Fixed the web cockpit stopping all reading and writing when the computer lost its network
   connection, until the connection came back. Its server is on the same machine.
+- Applying a review no longer leaves the workspace without its `wiki/` directory while the old
+  tree is checked. The old wiki is moved out and the new one moved in by two renames, one right
+  after the other; the last check of the old tree now comes before them. With 1,000 documents
+  the directory was missing for about 100 ms, growing with the size of the wiki, and an editor,
+  a file watcher, or another BundleWalker process that looked then found no wiki. It is now
+  missing for about 0.1 ms at any size.
 
 ## [v0.5.0] - 2026-07-30
 

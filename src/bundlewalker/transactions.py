@@ -13,8 +13,8 @@ import shutil
 import stat
 import tempfile
 import uuid
-from collections.abc import Generator
-from contextlib import contextmanager, suppress
+from collections.abc import Generator, Sequence
+from contextlib import ExitStack, contextmanager, suppress
 from dataclasses import dataclass, field, replace
 from datetime import UTC, datetime
 from enum import StrEnum
@@ -735,18 +735,21 @@ def _resume_accepted_commit_locked(
         lint=True,
     )
     _sync_tree(prospective)
+    # The last look at the live wiki comes before the swap and not in the middle of it:
+    # whatever runs between the two renames runs while the workspace has no wiki directory.
+    _sync_tree(workspace.wiki_dir)
+    if _materialized_tree_digest(workspace.wiki_dir, transaction_dir) != identity.base_wiki_digest:
+        _cleanup_transaction(workspace, transaction_dir)
+        raise TransactionError("live wiki changed during swap")
 
     if manifest.phase != "swapping":
         manifest = replace(manifest, phase="swapping")
         _write_manifest(transaction_dir, manifest)
     try:
-        _rename_workspace_entry(workspace, workspace.wiki_dir, backup)
-        _sync_tree(backup)
-        actual_base = _materialized_tree_digest(backup, transaction_dir)
-        if actual_base != identity.base_wiki_digest:
-            _restore_concurrent_backup(workspace, transaction_dir, backup)
-            raise _ConcurrentLiveEditError("live wiki changed during swap")
-        _rename_workspace_entry(workspace, prospective, workspace.wiki_dir)
+        _rename_workspace_entries(
+            workspace,
+            ((workspace.wiki_dir, backup), (prospective, workspace.wiki_dir)),
+        )
         _sync_tree(workspace.wiki_dir)
         manifest = replace(manifest, phase="new-live")
         _write_manifest(transaction_dir, manifest)
@@ -2902,34 +2905,64 @@ def _workspace_entry_parts(workspace: Workspace, path: Path) -> tuple[str, ...]:
 
 
 def _rename_workspace_entry(workspace: Workspace, source: Path, target: Path) -> None:
-    source_parts = _workspace_entry_parts(workspace, source)
-    target_parts = _workspace_entry_parts(workspace, target)
+    _rename_workspace_entries(workspace, ((source, target),))
+
+
+def _rename_workspace_entries(
+    workspace: Workspace,
+    renames: Sequence[tuple[Path, Path]],
+) -> None:
+    """Rename entries one right after the other, then make every rename durable.
+
+    Between two renames the workspace is in neither the old state nor the new one. Every
+    directory is therefore opened before the first rename, and nothing is flushed to disk
+    until the last one is done.
+    """
+    names = [
+        (_workspace_entry_parts(workspace, source), _workspace_entry_parts(workspace, target))
+        for source, target in renames
+    ]
+    moving = renames[0][0]
     try:
-        with (
-            open_workspace_directory(
-                workspace,
-                source_parts[:-1],
-                label="rename source parent",
-            ) as source_parent,
-            open_workspace_directory(
-                workspace,
-                target_parts[:-1],
-                label="rename target parent",
-            ) as target_parent,
-        ):
-            os.rename(
-                source_parts[-1],
-                target_parts[-1],
-                src_dir_fd=source_parent,
-                dst_dir_fd=target_parent,
-            )
-            os.fsync(source_parent)
-            os.fsync(target_parent)
+        with ExitStack() as opened:
+            parents = [
+                (
+                    opened.enter_context(
+                        open_workspace_directory(
+                            workspace,
+                            source_parts[:-1],
+                            label="rename source parent",
+                        )
+                    ),
+                    opened.enter_context(
+                        open_workspace_directory(
+                            workspace,
+                            target_parts[:-1],
+                            label="rename target parent",
+                        )
+                    ),
+                )
+                for source_parts, target_parts in names
+            ]
+            for rename, (source_parts, target_parts), (source_parent, target_parent) in zip(
+                renames, names, parents, strict=True
+            ):
+                moving = rename[0]
+                os.rename(
+                    source_parts[-1],
+                    target_parts[-1],
+                    src_dir_fd=source_parent,
+                    dst_dir_fd=target_parent,
+                )
+            for source_parent, target_parent in parents:
+                os.fsync(source_parent)
+                os.fsync(target_parent)
     except OSError as exc:
-        raise TransactionError(f"could not rename workspace entry: {source}") from exc
-    _sync_directory(source.parent)
-    if target.parent != source.parent:
-        _sync_directory(target.parent)
+        raise TransactionError(f"could not rename workspace entry: {moving}") from exc
+    for source, target in renames:
+        _sync_directory(source.parent)
+        if target.parent != source.parent:
+            _sync_directory(target.parent)
 
 
 def _remove_live_wiki(workspace: Workspace) -> None:

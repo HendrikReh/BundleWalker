@@ -199,7 +199,7 @@ def test_applying_a_review_checks_it_once_before_accepting_it(
 
     assert counts == {
         # Proposed tree: staleness, before the swap with lint, after the swap with lint.
-        # Reviewed base: staleness, after the first rename, after the second, in quarantine.
+        # Reviewed base: staleness, right before the swap, after it, in quarantine.
         "digest": 7,
         "lint": 2,
         "scan": 1,
@@ -221,8 +221,8 @@ def test_an_edit_made_after_the_review_was_found_pending_is_still_caught(
         manifest: transactions._Manifest,  # pyright: ignore[reportPrivateUsage]
     ) -> None:
         # This is the last check before a review is accepted. Everything that the status of
-        # the review is worked out from has been read by now and is not read again before
-        # the swap, so only the comparison after the swap can notice this edit.
+        # the review is worked out from has been read by now, so only the comparison right
+        # before the swap can notice this edit.
         edited.write_text(
             "---\n"
             "type: Topic\n"
