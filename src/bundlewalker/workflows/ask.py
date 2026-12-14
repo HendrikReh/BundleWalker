@@ -31,6 +31,7 @@ from bundlewalker.domain import (
     OkfDocument,
 )
 from bundlewalker.errors import (
+    AgentFailure,
     AgentRunError,
     ChangeSetError,
     OkfError,
@@ -252,7 +253,10 @@ def render_cited_answer(answer: CitedAnswer, repository: OkfRepository) -> str:
     for citation in sorted(answer.citations, key=lambda item: item.number):
         document = documents.get(citation.concept_id)
         if document is None:
-            raise AgentRunError(f"query citation target does not exist: {citation.concept_id}")
+            raise AgentRunError(
+                f"query citation target does not exist: {citation.concept_id}",
+                reason=AgentFailure.OUTPUT_REJECTED,
+            )
         title = document.metadata.title or PurePosixPath(citation.concept_id).name
         escaped_title = title.replace("\\", "\\\\").replace("[", r"\[").replace("]", r"\]")
         target = quote(f"/{citation.concept_id}.md", safe="/")
@@ -361,4 +365,7 @@ def _validate_no_refresh_self_citation(answer: CitedAnswer, concept_id: str) -> 
     except Exception:
         raise AgentRunError("query citations could not be checked") from None
     if cites_self:
-        raise AgentRunError(f"refreshed synthesis cannot cite itself: {concept_id}")
+        raise AgentRunError(
+            f"refreshed synthesis cannot cite itself: {concept_id}",
+            reason=AgentFailure.OUTPUT_REJECTED,
+        )

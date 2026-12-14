@@ -17,6 +17,7 @@ from bundlewalker.agents.query import AgentModel
 from bundlewalker.application import MAX_QUESTION_CHARACTERS
 from bundlewalker.cli import app
 from bundlewalker.domain import Citation, CitedAnswer, OkfDocument, OkfMetadata
+from bundlewalker.errors import AgentFailure, AgentRunError
 from bundlewalker.okf.derived import regenerate_indexes
 from bundlewalker.okf.documents import render_document
 from bundlewalker.okf.repository import OkfRepository
@@ -168,6 +169,46 @@ def test_plain_ask_prints_answer_and_citations_without_writing(
     assert "[1] [Agents](/topics/agents.md)" in result.output
     assert "Apply these changes?" not in result.output
     assert calls == ["How do agents use tools?"]
+    assert _tree_bytes(cli_workspace) == before
+
+
+@pytest.mark.parametrize(
+    ("reason", "message"),
+    [
+        (
+            AgentFailure.CREDENTIALS_REJECTED,
+            "the model provider rejected the credentials or denied access to the model",
+        ),
+        (
+            AgentFailure.PROVIDER_UNREACHABLE,
+            "the model provider could not be reached; check the network connection",
+        ),
+        (
+            AgentFailure.OUTPUT_REJECTED,
+            "the model did not return a usable result; try again or use another model",
+        ),
+    ],
+)
+def test_a_failed_model_call_names_its_kind_and_exits_one(
+    cli_workspace: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    reason: AgentFailure,
+    message: str,
+) -> None:
+    async def failing_runner(
+        _model: AgentModel,
+        _dependencies: AgentDependencies,
+        _question: str,
+    ) -> tuple[CitedAnswer, frozenset[str]]:
+        raise AgentRunError("provider said private-token", reason=reason)
+
+    monkeypatch.setattr(ask_workflow, "run_query_agent", failing_runner)
+    before = _tree_bytes(cli_workspace)
+
+    result = runner.invoke(app, ["ask", "How do agents use tools?", "--model", "test:model"])
+
+    assert result.exit_code == 1, result.output
+    assert result.output.strip() == f"Error: {message}"
     assert _tree_bytes(cli_workspace) == before
 
 

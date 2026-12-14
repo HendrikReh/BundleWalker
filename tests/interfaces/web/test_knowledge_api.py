@@ -26,6 +26,7 @@ from bundlewalker.domain import (
     OkfMetadata,
     Severity,
 )
+from bundlewalker.errors import AgentFailure, AgentRunError
 from bundlewalker.okf.documents import render_document
 from bundlewalker.workflows.ask import AnsweredQuestion, prepare_synthesis
 
@@ -141,6 +142,55 @@ async def test_ask_contract_rejects_invalid_questions_before_facade_dispatch(
     assert calls == 0
     assert all(response.status_code == 422 for response in responses)
     assert all(response.json()["error"]["code"] == "invalid_input" for response in responses)
+
+
+@pytest.mark.parametrize(
+    ("reason", "message", "retryable"),
+    [
+        (
+            AgentFailure.RATE_LIMITED,
+            "the model provider is limiting requests; try again later",
+            True,
+        ),
+        (
+            AgentFailure.CREDENTIALS_REJECTED,
+            "the model provider rejected the credentials or denied access to the model",
+            False,
+        ),
+    ],
+)
+async def test_a_failed_model_call_reports_its_kind_and_whether_to_retry(
+    application: WorkspaceApplication,
+    authenticated_client: AuthenticatedWebClient,
+    reason: AgentFailure,
+    message: str,
+    retryable: bool,
+) -> None:
+    async def failing_runner(
+        _model: QueryAgentModel,
+        _dependencies: AgentDependencies,
+        _question: str,
+    ) -> tuple[CitedAnswer, frozenset[str]]:
+        raise AgentRunError("provider said private-token", reason=reason)
+
+    application.dependencies = ApplicationDependencies(
+        environment={},
+        query_runner=failing_runner,
+    )
+
+    response = authenticated_client.post_json(
+        "/api/v1/ask",
+        {"question": "What do agents use?", "model": "test:model"},
+    )
+
+    assert response.status_code == 502
+    assert response.json()["error"] == {
+        "code": "model_failed",
+        "message": message,
+        "retryable": retryable,
+        "review_id": None,
+        "diagnostic_id": None,
+    }
 
 
 async def test_deterministic_lint_runs_once_and_remains_read_only(

@@ -1003,6 +1003,24 @@ configuration error: the command exits with code `2`, changes nothing, and says 
 | `the provider package for the agent model is not installed` | Install that provider's Python package into the environment that runs BundleWalker. |
 | `the agent model cannot be used; check the model name and the provider credentials` | Check both. `bundlewalker doctor` reports the local model configuration. |
 
+### A model call fails
+
+A model-backed operation that fails exits with code `1` and changes nothing. The message names the
+kind of failure; it never repeats a provider response, which could quote your sources.
+
+| Message | What to do |
+| --- | --- |
+| `the model provider rejected the credentials or denied access to the model` | Check the key and that the account may use this model. |
+| `the model provider does not know the agent model; check the model name` | Correct the model ID after the provider prefix. |
+| `the model provider is limiting requests; try again later` | Wait, then run the command again. |
+| `the model provider rejected the request` | The provider refused the request itself, for example because the input is too large for this model. |
+| `the model provider reported a server error; try again later` | Run the command again later. |
+| `the model provider could not be reached; check the network connection` | Check connectivity, proxy settings, and any custom provider address. |
+| `the model did not return a usable result; try again or use another model` | The output did not pass BundleWalker's validation within its retries. Run the command again or choose a more capable model. |
+| `model-backed operation failed` | The failure could not be classified. |
+
+MCP tool errors and the web cockpit report the same messages.
+
 ### The web command is unavailable
 
 The web runtime is part of the standard package. Do not add a separate feature suffix to the

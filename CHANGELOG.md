@@ -28,6 +28,10 @@ All notable BundleWalker releases are recorded here.
   `lint --semantic` reported the same situation as a failed model call. A missing provider
   variable, an unknown model name, or a missing provider package is now a configuration error
   (exit code `2`, HTTP 400) that names the missing variable.
+- A failed model call now says what kind of failure it was: rejected credentials, unknown
+  model, rate limit, rejected request, provider error, unreachable provider, or unusable
+  output. Provider responses are still never shown. The `retryable` flag of the API error
+  is no longer always true: it is false where trying again cannot help.
 
 ## [v0.5.0] - 2026-07-30
 

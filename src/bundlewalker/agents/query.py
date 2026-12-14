@@ -25,7 +25,7 @@ from bundlewalker.domain import (
     CitedAnswer,
     OkfDocument,
 )
-from bundlewalker.errors import AgentRunError, UsageError
+from bundlewalker.errors import AgentFailure, AgentRunError, UsageError
 from bundlewalker.okf.repository import OkfRepository
 
 type AgentModel = Model | KnownModelName | str
@@ -147,7 +147,10 @@ def _read_prompt(name: str) -> str:
 
 def _validate_no_refresh_self_citation(answer: CitedAnswer, concept_id: str) -> None:
     if any(citation.concept_id == concept_id for citation in answer.citations):
-        raise AgentRunError(f"refreshed synthesis cannot cite itself: {concept_id}")
+        raise AgentRunError(
+            f"refreshed synthesis cannot cite itself: {concept_id}",
+            reason=AgentFailure.OUTPUT_REJECTED,
+        )
 
 
 def validate_cited_answer(
@@ -156,15 +159,15 @@ def validate_cited_answer(
     read_ids: frozenset[str],
 ) -> None:
     """Reject malformed, nonexistent, or unread concept citations."""
-    error_message: str | None = None
+    error: AgentRunError | None = None
     try:
         _validate_cited_answer(answer, repository, read_ids)
     except AgentRunError as exc:
-        error_message = str(exc)
+        error = AgentRunError(str(exc), reason=AgentFailure.OUTPUT_REJECTED)
     except Exception:
-        error_message = "query citations could not be checked"
-    if error_message is not None:
-        raise AgentRunError(error_message) from None
+        error = AgentRunError("query citations could not be checked")
+    if error is not None:
+        raise error
 
 
 def _validate_cited_answer(

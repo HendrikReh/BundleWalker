@@ -95,8 +95,25 @@ class ChangeSetError(BundleWalkerError):
     pass
 
 
+class AgentFailure(StrEnum):
+    """The kind of a failed model-backed run, as far as it is known without provider text."""
+
+    CREDENTIALS_REJECTED = "credentials_rejected"
+    MODEL_NOT_FOUND = "model_not_found"
+    RATE_LIMITED = "rate_limited"
+    REQUEST_REJECTED = "request_rejected"
+    PROVIDER_FAILED = "provider_failed"
+    PROVIDER_UNREACHABLE = "provider_unreachable"
+    OUTPUT_REJECTED = "output_rejected"
+    UNKNOWN = "unknown"
+
+
 class AgentRunError(BundleWalkerError):
-    pass
+    """A model-backed run did not produce a usable result."""
+
+    def __init__(self, message: str, *, reason: AgentFailure = AgentFailure.UNKNOWN) -> None:
+        self.reason = reason
+        super().__init__(message)
 
 
 class TransactionError(BundleWalkerError):

@@ -9,6 +9,7 @@ from enum import StrEnum
 
 from bundlewalker.errors import (
     AgentConfigurationError,
+    AgentFailure,
     AgentRunError,
     BackupError,
     BackupVerificationError,
@@ -63,6 +64,35 @@ _MODEL_SETUP_MESSAGES = {
 _MODEL_SETUP_FALLBACK = (
     "the agent model cannot be used; check the model name and the provider credentials"
 )
+# The public message and whether trying again can help, for every kind of failed run.
+_AGENT_FAILURES = {
+    AgentFailure.CREDENTIALS_REJECTED: (
+        "the model provider rejected the credentials or denied access to the model",
+        False,
+    ),
+    AgentFailure.MODEL_NOT_FOUND: (
+        "the model provider does not know the agent model; check the model name",
+        False,
+    ),
+    AgentFailure.RATE_LIMITED: (
+        "the model provider is limiting requests; try again later",
+        True,
+    ),
+    AgentFailure.REQUEST_REJECTED: ("the model provider rejected the request", False),
+    AgentFailure.PROVIDER_FAILED: (
+        "the model provider reported a server error; try again later",
+        True,
+    ),
+    AgentFailure.PROVIDER_UNREACHABLE: (
+        "the model provider could not be reached; check the network connection",
+        True,
+    ),
+    AgentFailure.OUTPUT_REJECTED: (
+        "the model did not return a usable result; try again or use another model",
+        True,
+    ),
+    AgentFailure.UNKNOWN: ("model-backed operation failed", True),
+}
 
 
 class ApplicationErrorCode(StrEnum):
@@ -204,10 +234,13 @@ def translate_error(error: BundleWalkerError) -> ApplicationError:
             ),
         )
     if isinstance(error, AgentRunError):
+        message, retryable = _AGENT_FAILURES[error.reason]
+        if str(error) in _SAFE_AGENT_MESSAGES:
+            message = str(error)
         return ApplicationError(
             ApplicationErrorCode.MODEL_FAILED,
-            _safe_agent_message(error),
-            retryable=True,
+            message,
+            retryable=retryable,
         )
     if isinstance(error, TransactionError):
         return ApplicationError(
@@ -231,13 +264,6 @@ def _safe_usage_message(error: UsageError) -> str:
     if message.startswith("refresh target is not a Synthesis:"):
         return "refresh target is not a Synthesis"
     return "invalid input"
-
-
-def _safe_agent_message(error: AgentRunError) -> str:
-    message = str(error)
-    if message in _SAFE_AGENT_MESSAGES:
-        return message
-    return "model-backed operation failed"
 
 
 def _safe_model_setup_message(error: AgentConfigurationError) -> str:

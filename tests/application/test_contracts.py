@@ -43,6 +43,7 @@ from bundlewalker.backups import (
 from bundlewalker.compatibility import CompatibilityStatus
 from bundlewalker.errors import (
     AgentConfigurationError,
+    AgentFailure,
     AgentRunError,
     BackupError,
     BackupVerificationError,
@@ -622,6 +623,63 @@ def test_only_a_plain_environment_variable_name_is_ever_relayed(variable: str | 
     assert mapped.safe_message == (
         "the agent model cannot be used; check the model name and the provider credentials"
     )
+
+
+@pytest.mark.parametrize(
+    ("reason", "expected", "retryable"),
+    [
+        (
+            AgentFailure.CREDENTIALS_REJECTED,
+            "the model provider rejected the credentials or denied access to the model",
+            False,
+        ),
+        (
+            AgentFailure.MODEL_NOT_FOUND,
+            "the model provider does not know the agent model; check the model name",
+            False,
+        ),
+        (
+            AgentFailure.RATE_LIMITED,
+            "the model provider is limiting requests; try again later",
+            True,
+        ),
+        (AgentFailure.REQUEST_REJECTED, "the model provider rejected the request", False),
+        (
+            AgentFailure.PROVIDER_FAILED,
+            "the model provider reported a server error; try again later",
+            True,
+        ),
+        (
+            AgentFailure.PROVIDER_UNREACHABLE,
+            "the model provider could not be reached; check the network connection",
+            True,
+        ),
+        (
+            AgentFailure.OUTPUT_REJECTED,
+            "the model did not return a usable result; try again or use another model",
+            True,
+        ),
+        (AgentFailure.UNKNOWN, "model-backed operation failed", True),
+    ],
+)
+def test_a_failed_run_translates_by_its_kind_and_never_by_its_text(
+    reason: AgentFailure,
+    expected: str,
+    retryable: bool,
+) -> None:
+    mapped = translate_error(AgentRunError("provider said token=private-token", reason=reason))
+
+    assert mapped.code is ApplicationErrorCode.MODEL_FAILED
+    assert mapped.safe_message == expected
+    assert mapped.retryable is retryable
+
+
+def test_every_kind_of_failed_run_has_a_public_message() -> None:
+    for reason in AgentFailure:
+        mapped = translate_error(AgentRunError("failure", reason=reason))
+
+        assert mapped.code is ApplicationErrorCode.MODEL_FAILED
+        assert 0 < len(mapped.safe_message) < 100
 
 
 @pytest.mark.parametrize(

@@ -19,7 +19,7 @@ from bundlewalker.agents.common import (
     run_agent,
 )
 from bundlewalker.domain import MAX_SEMANTIC_FINDINGS, FindingOrigin, LintFinding
-from bundlewalker.errors import AgentRunError
+from bundlewalker.errors import AgentFailure, AgentRunError
 
 type AgentModel = Model | KnownModelName | str
 SemanticFindings: TypeAlias = Annotated[  # noqa: UP040 - PydanticAI needs runtime Annotated
@@ -99,17 +99,21 @@ def validate_semantic_findings(
 ) -> list[LintFinding]:
     """Normalize semantic origin and reject unsupported codes or unread evidence."""
     if len(findings) > MAX_SEMANTIC_FINDINGS:
-        raise AgentRunError(
+        raise _rejected(
             f"semantic lint returned too many findings; maximum is {MAX_SEMANTIC_FINDINGS}"
         )
     validated: list[LintFinding] = []
     for finding in findings:
         if finding.code not in _ALLOWED_CODES:
-            raise AgentRunError(f"semantic lint code is not allowed: {finding.code}")
+            raise _rejected(f"semantic lint code is not allowed: {finding.code}")
         if not finding.evidence_paths:
-            raise AgentRunError("semantic lint finding must include evidence paths")
+            raise _rejected("semantic lint finding must include evidence paths")
         for evidence_path in finding.evidence_paths:
             if evidence_path not in read_ids:
-                raise AgentRunError(f"semantic lint evidence path was not read: {evidence_path}")
+                raise _rejected(f"semantic lint evidence path was not read: {evidence_path}")
         validated.append(finding.model_copy(update={"origin": FindingOrigin.SEMANTIC}))
     return validated
+
+
+def _rejected(message: str) -> AgentRunError:
+    return AgentRunError(message, reason=AgentFailure.OUTPUT_REJECTED)

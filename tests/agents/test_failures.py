@@ -1,7 +1,7 @@
 # Copyright (C) 2026 Hendrik Reh
 # SPDX-License-Identifier: GPL-3.0-or-later
 
-"""How every agent runner reports a model that cannot be set up."""
+"""How every agent runner reports a model that cannot be set up or a run that fails."""
 
 from __future__ import annotations
 
@@ -11,7 +11,13 @@ from datetime import UTC, datetime
 from pathlib import Path
 
 import pytest
-from pydantic_ai.exceptions import UserError
+from pydantic_ai.exceptions import (
+    ContentFilterError,
+    ModelAPIError,
+    ModelHTTPError,
+    UnexpectedModelBehavior,
+    UserError,
+)
 from pydantic_ai.messages import ModelMessage, ModelResponse
 from pydantic_ai.models import Model
 from pydantic_ai.models.function import AgentInfo, FunctionModel
@@ -22,7 +28,12 @@ from bundlewalker.agents.ingest import run_ingestion_agent
 from bundlewalker.agents.query import run_query_agent, run_refresh_query_agent
 from bundlewalker.agents.semantic_lint import run_semantic_lint_agent
 from bundlewalker.domain import OkfMetadata
-from bundlewalker.errors import AgentConfigurationError, ModelSetupProblem
+from bundlewalker.errors import (
+    AgentConfigurationError,
+    AgentFailure,
+    AgentRunError,
+    ModelSetupProblem,
+)
 from bundlewalker.okf.derived import regenerate_indexes
 from bundlewalker.okf.documents import render_document
 from bundlewalker.okf.repository import OkfRepository
@@ -230,6 +241,73 @@ def test_an_unexpected_setup_failure_is_reported_by_type_only() -> None:
     assert error.__context__ is None
 
 
+def _http(status_code: int) -> Callable[[], Exception]:
+    return lambda: ModelHTTPError(status_code, "provider-model", body={"echo": SECRET})
+
+
+@pytest.mark.parametrize("run", RUNNERS)
+@pytest.mark.parametrize(
+    ("failure", "reason"),
+    [
+        pytest.param(_http(401), AgentFailure.CREDENTIALS_REJECTED, id="401"),
+        pytest.param(_http(403), AgentFailure.CREDENTIALS_REJECTED, id="403"),
+        pytest.param(_http(404), AgentFailure.MODEL_NOT_FOUND, id="404"),
+        pytest.param(_http(429), AgentFailure.RATE_LIMITED, id="429"),
+        pytest.param(_http(400), AgentFailure.REQUEST_REJECTED, id="400"),
+        pytest.param(_http(413), AgentFailure.REQUEST_REJECTED, id="413"),
+        pytest.param(_http(500), AgentFailure.PROVIDER_FAILED, id="500"),
+        pytest.param(_http(529), AgentFailure.PROVIDER_FAILED, id="529"),
+        pytest.param(
+            lambda: ModelAPIError("provider-model", f"Connection error for {SECRET}"),
+            AgentFailure.PROVIDER_UNREACHABLE,
+            id="connection",
+        ),
+        pytest.param(
+            lambda: TimeoutError(SECRET),
+            AgentFailure.PROVIDER_UNREACHABLE,
+            id="timeout",
+        ),
+        pytest.param(
+            lambda: ConnectionResetError(SECRET),
+            AgentFailure.PROVIDER_UNREACHABLE,
+            id="reset",
+        ),
+        pytest.param(
+            lambda: UnexpectedModelBehavior(f"bad output {SECRET}", body=SECRET),
+            AgentFailure.OUTPUT_REJECTED,
+            id="unexpected-behavior",
+        ),
+        pytest.param(
+            lambda: ContentFilterError(f"filtered {SECRET}"),
+            AgentFailure.OUTPUT_REJECTED,
+            id="content-filter",
+        ),
+        pytest.param(lambda: RuntimeError(SECRET), AgentFailure.UNKNOWN, id="unknown"),
+    ],
+)
+async def test_a_failed_run_keeps_its_kind_and_nothing_else(
+    run: Run,
+    failure: Callable[[], Exception],
+    reason: AgentFailure,
+    tmp_path: Path,
+) -> None:
+    dependencies = _dependencies(tmp_path)
+
+    def fail(_messages: list[ModelMessage], _info: AgentInfo) -> ModelResponse:
+        raise failure()
+
+    with pytest.raises(AgentRunError) as caught:
+        await run(FunctionModel(fail), dependencies, tmp_path)
+
+    error = caught.value
+    assert error.reason is reason
+    assert error.__cause__ is None
+    assert error.__context__ is None
+    formatted = "".join(traceback.format_exception(error))
+    assert SECRET not in formatted
+    assert "provider-model" not in formatted
+
+
 @pytest.mark.parametrize("run", RUNNERS)
 async def test_a_run_the_agent_library_refuses_is_a_configuration_error(
     run: Run,
@@ -251,3 +329,22 @@ async def test_a_run_the_agent_library_refuses_is_a_configuration_error(
     assert SECRET not in "".join(traceback.format_exception(error))
     assert error.__cause__ is None
     assert error.__context__ is None
+
+
+@pytest.mark.parametrize("run", RUNNERS)
+async def test_made_up_output_from_the_offline_test_model_is_rejected_output(
+    run: Run,
+    tmp_path: Path,
+) -> None:
+    dependencies = _dependencies(tmp_path)
+
+    with pytest.raises(AgentRunError) as caught:
+        await run(TestModel(), dependencies, tmp_path)
+
+    assert caught.value.reason is AgentFailure.OUTPUT_REJECTED
+    assert caught.value.__cause__ is None
+    assert caught.value.__context__ is None
+
+
+def test_a_run_error_without_a_stated_reason_is_of_unknown_kind() -> None:
+    assert AgentRunError("could not produce an answer").reason is AgentFailure.UNKNOWN
