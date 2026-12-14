@@ -41,7 +41,7 @@ from bundlewalker.application.errors import (
 from bundlewalker.domain import MAX_CONCEPT_ID_CHARACTERS, OkfDocument
 from bundlewalker.errors import BundleWalkerError, TransactionError
 from bundlewalker.okf.repository import ConceptSummary, OkfRepository
-from bundlewalker.retrieval import LexicalRetriever
+from bundlewalker.retrieval import search_documents
 from bundlewalker.transactions import (
     TransactionReview,
     apply_pending_review,
@@ -87,14 +87,15 @@ class WorkspaceApplication:
     async def status(self) -> WorkspaceStatus:
         try:
             recover_transactions(self.workspace)
-            documents = OkfRepository(self.workspace.wiki_dir).scan().values()
-            counts = Counter(document.metadata.type for document in documents)
+            bundle = OkfRepository(self.workspace.wiki_dir).scan_readable()
+            counts = Counter(document.metadata.type for document in bundle.documents.values())
             pending = get_pending_review(self.workspace)
             return WorkspaceStatus(
                 display_name=self.workspace.root.name,
                 config_version=self.workspace.config.version,
                 concept_counts=dict(sorted(counts.items())),
                 pending_review=_to_review_summary(pending),
+                invalid_documents=len(bundle.skipped),
             )
         except BundleWalkerError as exc:
             raise translate_error(exc) from exc
@@ -112,7 +113,7 @@ class WorkspaceApplication:
             )
         try:
             recover_transactions(self.workspace)
-            documents = OkfRepository(self.workspace.wiki_dir).scan()
+            documents = OkfRepository(self.workspace.wiki_dir).scan_readable().documents
             ordered_ids = sorted(documents)
             start = _cursor_start(ordered_ids, cursor)
             selected = ordered_ids[start : start + limit]
@@ -132,9 +133,19 @@ class WorkspaceApplication:
         _validate_public_concept_id(concept_id)
         try:
             recover_transactions(self.workspace)
-            documents = OkfRepository(self.workspace.wiki_dir).scan()
-            document = documents.get(concept_id)
+            bundle = OkfRepository(self.workspace.wiki_dir).scan_readable()
+            document = bundle.documents.get(concept_id)
             if document is None:
+                for skipped in bundle.skipped:
+                    if skipped.concept_id == concept_id:
+                        raise ApplicationError(
+                            ApplicationErrorCode.OKF_ERROR,
+                            "concept is not a valid OKF document; run lint for the reason",
+                            detail=(
+                                f"{skipped.reason}: "
+                                f"{self.workspace.wiki_dir.joinpath(skipped.path)}"
+                            ),
+                        )
                 raise ApplicationError(
                     ApplicationErrorCode.CONCEPT_NOT_FOUND,
                     f"concept does not exist: {concept_id}",
@@ -170,8 +181,8 @@ class WorkspaceApplication:
             )
         try:
             recover_transactions(self.workspace)
-            repository = OkfRepository(self.workspace.wiki_dir)
-            matches = LexicalRetriever(repository).search(query, concept_type, limit)
+            bundle = OkfRepository(self.workspace.wiki_dir).scan_readable()
+            matches = search_documents(bundle.documents.values(), query, concept_type, limit)
             return ConceptSearchResult(
                 items=tuple(_concept_summary_result(item) for item in matches)
             )

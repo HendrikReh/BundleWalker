@@ -77,6 +77,7 @@ class WebWorkspaceResponse(_WebModel):
     config_version: int
     concept_counts: dict[str, int]
     pending_review: WebPendingReviewSummary | None
+    invalid_documents: int = Field(ge=0)
     csrf_token: str = Field(min_length=1)
 
 
@@ -293,6 +294,7 @@ def to_web_workspace(
             if pending is not None
             else None
         ),
+        invalid_documents=status.invalid_documents,
         csrf_token=csrf_token,
     )
 

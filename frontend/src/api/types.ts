@@ -18,6 +18,7 @@ export interface WebWorkspaceResponse {
   readonly config_version: number;
   readonly concept_counts: Readonly<Record<string, number>>;
   readonly pending_review: WebPendingReviewSummary | null;
+  readonly invalid_documents: number;
   readonly csrf_token: string;
 }
 

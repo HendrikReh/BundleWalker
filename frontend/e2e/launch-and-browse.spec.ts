@@ -1,9 +1,12 @@
 // Copyright (C) 2026 Hendrik Reh
 // SPDX-License-Identifier: GPL-3.0-or-later
 
+import { rmSync, writeFileSync } from "node:fs";
+import { join } from "node:path";
+
 import AxeBuilder from "@axe-core/playwright";
 
-import { expect, test } from "./fixtures";
+import { expect, smokeState, test } from "./fixtures";
 
 test("exchanges the bootstrap secret and opens a clean Browse workbench", async ({
   authenticatedBrowser,
@@ -82,4 +85,32 @@ test("runs deterministic Ask and lint without provider credentials", async ({
   await page.getByRole("button", { name: "Run lint" }).click();
   await expect(page.getByRole("status")).toContainText("Lint complete");
   await expect(page.getByText(/Severity:/)).toBeVisible();
+});
+
+test("keeps browsing and points to lint when a wiki file is invalid", async ({
+  page,
+}) => {
+  const broken = join(smokeState.workspace, "wiki", "topics", "broken.md");
+  writeFileSync(broken, "no front matter\n", "utf8");
+  try {
+    await page.reload();
+    const explorer = page.getByRole("complementary", { name: "Workspace" });
+    await expect(explorer.getByRole("status")).toContainText(
+      "1 wiki file is not a valid OKF document and is left out.",
+    );
+    await expect(page.getByRole("link", { name: "Agents" })).toBeVisible();
+
+    const scan = await new AxeBuilder({ page }).analyze();
+    expect(
+      scan.violations.filter(
+        ({ impact }) => impact === "serious" || impact === "critical",
+      ),
+    ).toEqual([]);
+
+    await explorer.getByRole("link", { name: "Run lint to find it." }).click();
+    await page.getByRole("button", { name: "Run lint" }).click();
+    await expect(page.getByText("topics/broken.md").first()).toBeVisible();
+  } finally {
+    rmSync(broken, { force: true });
+  }
 });

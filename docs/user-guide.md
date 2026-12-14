@@ -712,6 +712,11 @@ resource on later pages. When one exists, `bundlewalker://review/pending` is lis
 page and returns its exact persisted complete diff, review ID, kind, status, and summary. Raw
 sources, arbitrary workspace files, transaction paths, and credentials are not resources.
 
+A wiki file that is not a valid OKF document is left out of resource listings and
+`search_concepts` results instead of failing them. `workspace_status` reports how many files are
+left out in `invalid_documents`, and the `lint` tool names each one. See
+[A wiki file is not a valid OKF document](#a-wiki-file-is-not-a-valid-okf-document).
+
 The required write sequence is:
 
 ```text
@@ -759,7 +764,7 @@ The ten tools form three operational groups:
 
 | Tool | Strict input fields | Structured result | Provider use | State effect |
 | --- | --- | --- | --- | --- |
-| `workspace_status` | none | `WorkspaceStatus` (name, config version, concept counts, optional review summary) | Never | Read-only. |
+| `workspace_status` | none | `WorkspaceStatus` (name, config version, concept counts, optional review summary, number of invalid documents) | Never | Read-only. |
 | `search_concepts` | `query`; optional `concept_type`; optional `limit` 1–10 (default 10) | `ConceptSearchResult` (concept summaries and resource URIs) | Never | Read-only lexical search. |
 | `ask` | `question`; optional `model` | `AnswerResult` (validated cited answer and rendered Markdown) | Yes | Read-only. |
 | `lint` | optional `semantic` and `model` | `LintResult` (findings and deterministic-error flag) | Only when `semantic` is true | Read-only. |
@@ -829,6 +834,9 @@ otherwise it opens Browse. The workbenches provide:
 Long-running model operations use one ordinary request. Their forms prevent duplicate submission
 and show progress, but closing the tab does not promise provider cancellation. Reopen the cockpit
 to reload authoritative workspace and pending-review state.
+
+If a wiki file is not a valid OKF document, the Explorer says how many files are left out and
+links to Lint, which names them. Browse and search keep working with the valid documents.
 
 ### Inspect and resolve the exact proposal
 
@@ -1105,6 +1113,18 @@ No proposal content is persisted after validation failure. Use the concise error
 source, conventions, model, paths, citations, links, and producer bounds, then start a fresh
 command. See [Ingest and review a source](#ingest-and-review-a-source) and
 [Review outcomes](#review-outcomes).
+
+### A wiki file is not a valid OKF document
+
+A Markdown file under `wiki/` without valid front matter, for example one that was edited by hand
+or copied in, is not a concept. Run `bundlewalker lint`; finding `OKF001` names the file and the
+problem. Fix the front matter, or move the file out of `wiki/`.
+
+Until then, reading still works: resource listings, search, and the web cockpit's Browse leave
+the file out, and the workspace status counts it. `ask`, `ingest`, saved answers, and refreshes
+stop before they call a model with `a wiki file is not a valid OKF document; run lint to find
+it`, because they cite or rewrite the wiki as a whole. On the command line the `Detail:` line
+names the file.
 
 ### Semantic lint displays `ERROR` but exits `0`
 

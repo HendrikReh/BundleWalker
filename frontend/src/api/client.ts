@@ -229,6 +229,7 @@ function parseWorkspace(value: unknown): WebWorkspaceResponse {
     config_version: requireNumber(record.config_version),
     concept_counts: counts as Readonly<Record<string, number>>,
     pending_review: pending as WebWorkspaceResponse["pending_review"],
+    invalid_documents: requireNumber(record.invalid_documents),
     csrf_token: requireString(record.csrf_token),
   };
 }

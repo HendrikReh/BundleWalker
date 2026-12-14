@@ -36,6 +36,7 @@ const workspace = {
     status: "pending",
     summary: "Integrate browser notes",
   },
+  invalid_documents: 0,
   csrf_token: "csrf-token",
 };
 

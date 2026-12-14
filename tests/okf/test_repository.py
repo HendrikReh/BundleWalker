@@ -10,7 +10,7 @@ import pytest
 from bundlewalker.domain import OkfDocument
 from bundlewalker.errors import OkfError
 from bundlewalker.okf import repository as repository_module
-from bundlewalker.okf.repository import OkfRepository
+from bundlewalker.okf.repository import OkfRepository, SkippedDocument
 
 
 def _write_concept(
@@ -138,3 +138,75 @@ def test_scan_rejects_case_folded_path_collisions(
 
     with pytest.raises(OkfError, match="case-folded concept path collision"):
         OkfRepository(root).scan()
+
+
+def test_scan_readable_agrees_with_scan_for_a_valid_bundle(wiki_root: Path) -> None:
+    repository = OkfRepository(wiki_root)
+
+    readable = repository.scan_readable()
+
+    assert readable.skipped == ()
+    assert list(readable.documents) == list(repository.scan())
+    assert readable.documents == repository.scan()
+
+
+def test_scan_readable_skips_and_names_each_invalid_document(wiki_root: Path) -> None:
+    (wiki_root / "topics" / "no-front-matter.md").write_text("# Notes\n", encoding="utf-8")
+    (wiki_root / "topics" / "nested" / "bad-yaml.md").write_text(
+        "---\ntype: [\n---\n",
+        encoding="utf-8",
+    )
+    (wiki_root / "binary.md").write_bytes(b"---\ntype: Topic\n---\n\xff")
+    repository = OkfRepository(wiki_root)
+
+    readable = repository.scan_readable()
+
+    assert list(readable.documents) == [
+        "topics/nested/tools",
+        "topics/python",
+        "topics/typed-agents",
+    ]
+    assert readable.skipped == (
+        SkippedDocument("binary.md", "document is not UTF-8"),
+        SkippedDocument("topics/nested/bad-yaml.md", "invalid frontmatter"),
+        SkippedDocument("topics/no-front-matter.md", "missing frontmatter"),
+    )
+    assert [skipped.concept_id for skipped in readable.skipped] == [
+        "binary",
+        "topics/nested/bad-yaml",
+        "topics/no-front-matter",
+    ]
+    with pytest.raises(OkfError):
+        repository.scan()
+
+
+def test_scan_readable_keeps_one_of_two_colliding_documents(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    root = tmp_path / "wiki"
+    _write_concept(root, "topics/first", title="Street", description="First spelling.")
+    _write_concept(root, "topics/second", title="Street duplicate", description="Second.")
+    real_parse_document = repository_module.parse_document
+
+    def parse_with_colliding_identity(path: Path, bundle_root: Path) -> OkfDocument:
+        document = real_parse_document(path, bundle_root)
+        concept_id = "topics/Straße" if document.concept_id.endswith("first") else "topics/STRASSE"
+        return document.model_copy(update={"concept_id": concept_id})
+
+    monkeypatch.setattr(repository_module, "parse_document", parse_with_colliding_identity)
+
+    readable = OkfRepository(root).scan_readable()
+
+    assert list(readable.documents) == ["topics/Straße"]
+    assert readable.skipped == (
+        SkippedDocument(
+            "topics/second.md",
+            "concept path differs only by case from topics/Straße",
+        ),
+    )
+
+
+def test_scan_readable_still_needs_a_bundle_directory(tmp_path: Path) -> None:
+    with pytest.raises(OkfError, match="bundle root is not a directory"):
+        OkfRepository(tmp_path / "missing").scan_readable()

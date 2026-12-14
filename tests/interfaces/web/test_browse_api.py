@@ -8,6 +8,8 @@ from urllib.parse import quote
 
 from httpx2 import Response
 
+from bundlewalker.application import WorkspaceApplication
+
 
 class AuthenticatedWebClient(Protocol):
     csrf_token: str
@@ -26,8 +28,56 @@ def test_workspace_endpoint_returns_status_and_csrf(
         "config_version": 1,
         "concept_counts": {"Entity": 1, "Topic": 1},
         "pending_review": None,
+        "invalid_documents": 0,
         "csrf_token": authenticated_client.csrf_token,
     }
+
+
+def test_one_invalid_wiki_file_does_not_take_the_cockpit_down(
+    application: WorkspaceApplication,
+    authenticated_client: AuthenticatedWebClient,
+) -> None:
+    broken = application.workspace.wiki_dir / "topics" / "broken.md"
+    broken.write_text("not front matter, but it mentions agents\n", encoding="utf-8")
+
+    workspace = authenticated_client.get("/api/v1/workspace")
+    page = authenticated_client.get("/api/v1/concepts")
+    search = authenticated_client.get("/api/v1/concepts/search?query=agents")
+    concept = authenticated_client.get("/api/v1/concepts/topics/agents")
+
+    assert workspace.status_code == 200
+    assert workspace.json()["invalid_documents"] == 1
+    assert workspace.json()["concept_counts"] == {"Entity": 1, "Topic": 1}
+    assert page.status_code == 200
+    assert [item["concept_id"] for item in page.json()["items"]] == [
+        "entities/tools",
+        "topics/agents",
+    ]
+    assert search.status_code == 200
+    assert search.json()["items"][0]["concept_id"] == "topics/agents"
+    assert concept.status_code == 200
+
+
+def test_reading_an_invalid_wiki_file_says_what_is_wrong_without_its_location(
+    application: WorkspaceApplication,
+    authenticated_client: AuthenticatedWebClient,
+) -> None:
+    broken = application.workspace.wiki_dir / "topics" / "broken.md"
+    broken.write_text("not front matter\n", encoding="utf-8")
+
+    response = authenticated_client.get("/api/v1/concepts/topics/broken")
+
+    assert response.status_code == 500
+    assert response.json() == {
+        "error": {
+            "code": "okf_error",
+            "message": "concept is not a valid OKF document; run lint for the reason",
+            "retryable": False,
+            "review_id": None,
+            "diagnostic_id": None,
+        }
+    }
+    assert str(application.workspace.root) not in response.text
 
 
 def test_hierarchical_concept_id_uses_path_converter(

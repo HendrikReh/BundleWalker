@@ -395,6 +395,45 @@ async def test_workspace_status_tool_returns_structured_and_text_content(
     assert str(application.workspace.root) not in result.content[0].text
 
 
+async def test_workspace_status_tool_does_not_mention_invalid_documents_when_there_are_none(
+    application: WorkspaceApplication,
+) -> None:
+    server = create_mcp_server(application)
+
+    async with create_connected_server_and_client_session(server) as session:
+        result = await session.call_tool("workspace_status", {})
+
+    assert result.structuredContent is not None
+    assert result.structuredContent["invalid_documents"] == 0
+    assert isinstance(result.content[0], types.TextContent)
+    assert "Invalid documents" not in result.content[0].text
+
+
+async def test_one_invalid_wiki_file_is_reported_and_does_not_stop_reading_tools(
+    application: WorkspaceApplication,
+) -> None:
+    broken = application.workspace.wiki_dir / "topics" / "broken.md"
+    broken.write_text("not front matter, but it mentions agents\n", encoding="utf-8")
+    server = create_mcp_server(application)
+
+    async with create_connected_server_and_client_session(server) as session:
+        status = await session.call_tool("workspace_status", {})
+        search = await session.call_tool("search_concepts", {"query": "agents"})
+
+    assert status.isError is False
+    assert status.structuredContent is not None
+    assert status.structuredContent["invalid_documents"] == 1
+    assert status.structuredContent["concept_counts"] == {"Topic": 1}
+    assert isinstance(status.content[0], types.TextContent)
+    assert status.content[0].text.splitlines()[-1] == (
+        "Invalid documents: 1 (left out of results; the lint tool names them)"
+    )
+    assert search.isError is False
+    assert search.structuredContent is not None
+    validated = ConceptSearchResult.model_validate(search.structuredContent)
+    assert [item.concept_id for item in validated.items] == ["topics/agents"]
+
+
 async def test_search_tool_returns_validated_results(application: WorkspaceApplication) -> None:
     server = create_mcp_server(application)
 

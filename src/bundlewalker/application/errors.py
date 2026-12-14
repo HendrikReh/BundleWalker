@@ -17,6 +17,7 @@ from bundlewalker.errors import (
     BundleWalkerError,
     ChangeSetError,
     ConfigurationError,
+    InvalidDocumentError,
     MigrationExecutionError,
     MigrationUnavailableError,
     ModelSetupProblem,
@@ -247,6 +248,11 @@ def _translate(error: BundleWalkerError) -> ApplicationError:
         return ApplicationError(
             ApplicationErrorCode.WORKSPACE_ERROR,
             "workspace operation failed",
+        )
+    if isinstance(error, InvalidDocumentError):
+        return ApplicationError(
+            ApplicationErrorCode.OKF_ERROR,
+            "a wiki file is not a valid OKF document; run lint to find it",
         )
     if isinstance(error, OkfError):
         return ApplicationError(

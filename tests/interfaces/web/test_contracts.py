@@ -107,10 +107,36 @@ def test_workspace_response_contains_safe_status_and_csrf() -> None:
         "config_version": 3,
         "concept_counts": {"Topic": 1},
         "pending_review": None,
+        "invalid_documents": 0,
         "csrf_token": "csrf",
     }
     assert "workspace_path" not in response.model_dump()
     assert "session_id" not in response.model_dump()
+
+
+def test_workspace_response_carries_the_number_of_invalid_documents() -> None:
+    status = WorkspaceStatus(
+        display_name="knowledge",
+        config_version=3,
+        concept_counts={"Topic": 1},
+        pending_review=None,
+        invalid_documents=2,
+    )
+
+    response = to_web_workspace(status, csrf_token="csrf")
+
+    assert response.invalid_documents == 2
+
+
+def test_the_number_of_invalid_documents_cannot_be_negative() -> None:
+    with pytest.raises(ValidationError):
+        WorkspaceStatus(
+            display_name="knowledge",
+            config_version=3,
+            concept_counts={},
+            pending_review=None,
+            invalid_documents=-1,
+        )
 
 
 TECHNICAL_TEXT = [

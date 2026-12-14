@@ -332,12 +332,7 @@ def _safe_relative_path(value: str) -> bool:
 
 def _source_identities(workspace: Workspace) -> dict[str, tuple[Path, str]]:
     identities: dict[str, tuple[Path, str]] = {}
-    try:
-        documents = OkfRepository(workspace.wiki_dir).scan().values()
-    except BundleWalkerError as exc:
-        raise WorkspaceError("could not inspect existing source identities") from exc
-
-    for document in documents:
+    for document in OkfRepository(workspace.wiki_dir).scan().values():
         if document.metadata.type != "Source":
             continue
         extra = document.metadata.model_extra or {}

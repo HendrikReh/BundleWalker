@@ -201,6 +201,8 @@ class WorkspaceStatus(BaseModel):
     config_version: int
     concept_counts: dict[str, int]
     pending_review: PendingReviewSummary | None
+    invalid_documents: int = Field(default=0, ge=0)
+    """How many wiki files are not valid OKF documents; reads leave them out, lint names them."""
 
 
 class ConceptSummaryResult(BaseModel):

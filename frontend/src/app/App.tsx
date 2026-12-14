@@ -7,6 +7,19 @@ import { Link, Outlet, useLocation } from "react-router";
 import { useWorkspace } from "../api/queries";
 import { PageRequestError, RequestError } from "../components/RequestError";
 
+function InvalidDocumentsNotice({ count }: { readonly count: number }) {
+  if (count <= 0) return null;
+  const one = count === 1;
+  return (
+    <p className="workspace-notice" role="status">
+      {one
+        ? "1 wiki file is not a valid OKF document and is left out."
+        : `${count} wiki files are not valid OKF documents and are left out.`}{" "}
+      <Link to="/lint">Run lint to find {one ? "it" : "them"}.</Link>
+    </p>
+  );
+}
+
 export function App() {
   const workspace = useWorkspace();
   const pendingReview = workspace.data?.pending_review;
@@ -54,6 +67,9 @@ export function App() {
           </header>
           {workspace.data && workspace.error ? (
             <RequestError error={workspace.error} />
+          ) : null}
+          {workspace.data ? (
+            <InvalidDocumentsNotice count={workspace.data.invalid_documents} />
           ) : null}
           <nav aria-label="Explorer">
             <Link to="/browse">Browse</Link>

@@ -7,6 +7,8 @@ from enum import StrEnum
 from typing import TYPE_CHECKING, ClassVar
 
 if TYPE_CHECKING:
+    from pathlib import Path
+
     from bundlewalker.backups import VerifiedBackup
 
 
@@ -89,6 +91,15 @@ class MigrationExecutionError(BundleWalkerError):
 
 class OkfError(BundleWalkerError):
     pass
+
+
+class InvalidDocumentError(OkfError):
+    """One file in the bundle is not a valid OKF document; the others may be fine."""
+
+    def __init__(self, problem: str, path: Path) -> None:
+        self.problem = problem
+        self.path = path
+        super().__init__(f"{problem}: {path}")
 
 
 class ChangeSetError(BundleWalkerError):

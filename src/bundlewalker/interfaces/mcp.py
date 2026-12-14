@@ -37,6 +37,7 @@ from bundlewalker.workspace import discover_workspace
 
 _CONCEPT_AUTHORITY = "concept"
 _INVALID_RESOURCE_URI = "bundlewalker://invalid/resource-uri"
+_MAX_RESOURCE_ERROR_MESSAGE_CHARACTERS = 200
 _PENDING_REVIEW_URI = "bundlewalker://review/pending"
 _REVIEW_AUTHORITY = "review"
 
@@ -261,7 +262,8 @@ def _render_pending_review(review: ReviewResult) -> str:
 
 
 def _resource_error(error: ApplicationError) -> ValueError:
-    return ValueError(f"BundleWalker resource error: {error.code.value}")
+    message = error.safe_message[:_MAX_RESOURCE_ERROR_MESSAGE_CHARACTERS]
+    return ValueError(f"BundleWalker resource error: {error.code.value}: {message}")
 
 
 if __name__ == "__main__":

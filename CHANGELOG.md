@@ -39,6 +39,13 @@ All notable BundleWalker releases are recorded here.
   `BUNDLEWALKER_DEBUG=1` writes the underlying failure and its traceback to standard error;
   the variable also works for `bundlewalker-mcp` and `bundlewalker-web`. The log never contains
   provider responses and does not turn on the logs of other libraries.
+- Fixed one wiki file without valid front matter making the MCP status, resource listing,
+  resource reads, and search, and the web cockpit as a whole, fail with "knowledge bundle
+  operation failed". Reads now leave such a file out; `workspace_status` and the web workspace
+  response count it in a new `invalid_documents` field, and the cockpit links to Lint. `ask`,
+  `ingest`, and the other model-backed commands now stop before the model call and say
+  `a wiki file is not a valid OKF document; run lint to find it`.
+- MCP resource errors now carry the bounded public message after the error code.
 
 ## [v0.5.0] - 2026-07-30
 

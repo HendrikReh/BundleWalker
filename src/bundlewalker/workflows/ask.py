@@ -102,6 +102,8 @@ async def answer_question(
 
     validate_repository_path(workspace)
     repository = OkfRepository(workspace.wiki_dir)
+    # An answer cites the wiki, so every document must be valid before a model is asked.
+    repository.scan()
     dependencies = _query_dependencies(workspace, repository)
     model = resolve_model(explicit_model, environment if environment is not None else os.environ)
     selected_runner = runner if runner is not None else run_query_agent

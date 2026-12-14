@@ -329,6 +329,11 @@ def _render_workspace_status(status: WorkspaceStatus) -> str:
                 f"{review.review_id} ({review.kind}, {review.status}) - {review.summary}"
             )
         )
+    if status.invalid_documents > 0:
+        lines.append(
+            f"Invalid documents: {status.invalid_documents} "
+            "(left out of results; the lint tool names them)"
+        )
     return "\n".join(lines)
 
 

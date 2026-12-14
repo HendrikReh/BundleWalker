@@ -10,7 +10,7 @@ from pathlib import Path
 import pytest
 
 from bundlewalker.domain import OkfMetadata
-from bundlewalker.errors import OkfError
+from bundlewalker.errors import InvalidDocumentError, OkfError
 from bundlewalker.okf.documents import (
     concept_path,
     document_digest,
@@ -181,3 +181,31 @@ def test_parse_document_rejects_malformed_utf8(tmp_path: Path) -> None:
 
     with pytest.raises(OkfError, match="document is not UTF-8"):
         parse_document(path, root)
+
+
+@pytest.mark.parametrize(
+    ("content", "problem"),
+    [
+        (b"# Missing\n", "missing frontmatter"),
+        (b"---\n- Topic\n---\n", "frontmatter must be a mapping"),
+        (b"---\ntype: ''\n---\n", "invalid frontmatter"),
+        (b"---\ntype: [\n---\n", "invalid frontmatter"),
+        (b"---\ntype: Topic\n---\n\xff", "document is not UTF-8"),
+    ],
+)
+def test_an_invalid_document_names_its_problem_and_its_file(
+    tmp_path: Path,
+    content: bytes,
+    problem: str,
+) -> None:
+    root = tmp_path / "wiki"
+    path = root / "topics" / "invalid.md"
+    path.parent.mkdir(parents=True)
+    path.write_bytes(content)
+
+    with pytest.raises(InvalidDocumentError) as caught:
+        parse_document(path, root)
+
+    assert caught.value.problem == problem
+    assert caught.value.path == path
+    assert str(caught.value) == f"{problem}: {path}"

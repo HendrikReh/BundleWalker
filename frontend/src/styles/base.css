@@ -43,6 +43,12 @@ aside {
   overflow-wrap: anywhere;
 }
 
+.workspace-notice {
+  padding: 0.75rem;
+  border: 2px solid #8a5a00;
+  overflow-wrap: anywhere;
+}
+
 nav {
   display: grid;
   gap: 0.75rem;

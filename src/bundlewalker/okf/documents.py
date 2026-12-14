@@ -13,7 +13,7 @@ from markdown_it.token import Token
 from pydantic import ValidationError
 
 from bundlewalker.domain import OkfDocument, OkfMetadata
-from bundlewalker.errors import OkfError
+from bundlewalker.errors import InvalidDocumentError, OkfError
 
 RESERVED_NAMES = frozenset({"index.md", "log.md"})
 
@@ -54,23 +54,23 @@ def parse_document(path: Path, root: Path) -> OkfDocument:
     try:
         content = path.read_bytes()
     except OSError as exc:
-        raise OkfError(f"cannot read document: {path}") from exc
+        raise InvalidDocumentError("cannot read document", path) from exc
     try:
         text = content.decode("utf-8")
     except UnicodeDecodeError as exc:
-        raise OkfError(f"document is not UTF-8: {path}") from exc
+        raise InvalidDocumentError("document is not UTF-8", path) from exc
 
     frontmatter, body = _split_frontmatter(text, path)
     try:
         raw_metadata: object = yaml.safe_load(frontmatter)
     except yaml.YAMLError as exc:
-        raise OkfError(f"invalid frontmatter: {path}") from exc
+        raise InvalidDocumentError("invalid frontmatter", path) from exc
     if not isinstance(raw_metadata, dict):
-        raise OkfError(f"frontmatter must be a mapping: {path}")
+        raise InvalidDocumentError("frontmatter must be a mapping", path)
     try:
         metadata = OkfMetadata.model_validate(raw_metadata)
     except ValidationError as exc:
-        raise OkfError(f"invalid frontmatter: {path}") from exc
+        raise InvalidDocumentError("invalid frontmatter", path) from exc
 
     return OkfDocument(
         concept_id=relative.with_suffix("").as_posix(),
@@ -97,23 +97,23 @@ def _relative_document_path(path: Path, root: Path) -> Path:
     try:
         relative = absolute_path.relative_to(absolute_root)
     except ValueError as exc:
-        raise OkfError(f"document escapes bundle: {path}") from exc
+        raise InvalidDocumentError("document escapes bundle", path) from exc
 
     resolved_path = path.resolve(strict=False)
     resolved_root = root.resolve(strict=False)
     if not resolved_path.is_relative_to(resolved_root):
-        raise OkfError(f"document escapes bundle: {path}")
+        raise InvalidDocumentError("document escapes bundle", path)
     return relative
 
 
 def _split_frontmatter(text: str, path: Path) -> tuple[str, str]:
     lines = text.splitlines(keepends=True)
     if not lines or lines[0].rstrip("\r\n") != "---":
-        raise OkfError(f"missing frontmatter: {path}")
+        raise InvalidDocumentError("missing frontmatter", path)
     for index, line in enumerate(lines[1:], start=1):
         if line.rstrip("\r\n") == "---":
             return "".join(lines[1:index]), "".join(lines[index + 1 :])
-    raise OkfError(f"missing frontmatter: {path}")
+    raise InvalidDocumentError("missing frontmatter", path)
 
 
 def _walk_tokens(tokens: Iterable[Token]) -> Iterator[Token]:
