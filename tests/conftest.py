@@ -8,6 +8,8 @@ from collections.abc import Generator
 
 import pytest
 
+from bundlewalker.okf.documents import clear_parse_cache
+
 
 @pytest.fixture(autouse=True)
 def diagnostic_log_is_off_unless_a_test_turns_it_on(
@@ -21,3 +23,9 @@ def diagnostic_log_is_off_unless_a_test_turns_it_on(
     logger.handlers[:] = handlers
     logger.setLevel(level)
     logger.propagate = propagate
+
+
+@pytest.fixture(autouse=True)
+def every_test_parses_its_own_documents() -> None:
+    """Start each test without what an earlier test left in the parse cache."""
+    clear_parse_cache()

@@ -53,6 +53,12 @@ All notable BundleWalker releases are recorded here.
 - Reading the wiki is about five times faster: a document's Markdown is parsed for links
   only by the commands that need the links (lint and the agent's read tool), no longer on
   every scan.
+- A process parses front matter and Markdown once per text instead of on every pass over
+  the wiki. Preparing, showing, and applying one ingestion on a 1,000-document wiki parsed
+  front matter about 13,000 times and Markdown about 3,000 times; now about 1,000 times
+  each. The MCP server and the web cockpit answer repeated reads and lints of unchanged
+  files from memory. What is remembered is found by content, never by path or modification
+  time, and is limited to about 100 MiB.
 
 ## [v0.5.0] - 2026-07-30
 
