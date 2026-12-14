@@ -10,13 +10,37 @@ from pathlib import Path, PurePosixPath
 from urllib.parse import quote
 
 from bundlewalker.domain import OkfDocument
+from bundlewalker.okf.provenance import OKF_VERSION
 from bundlewalker.okf.repository import OkfRepository
+
+# Bundle metadata that a newly initialized bundle declares in its root index (OKF v0.3 §8.1).
+BUNDLE_METADATA_SEED = f'---\nokf_version: "{OKF_VERSION}"\n---\n'
 
 _LOG_TITLE = "# Knowledge Update Log"
 _LOG_HEADING = re.compile(r"^## (?P<date>\d{4}-\d{2}-\d{2})$")
 
 
+def split_bundle_metadata(text: str) -> tuple[str, str]:
+    """Split a bundle-root index into its verbatim frontmatter block and the remaining text."""
+    lines = text.splitlines(keepends=True)
+    if not lines or lines[0].rstrip("\r\n") != "---":
+        return "", text
+    for index, line in enumerate(lines[1:], start=1):
+        if line.rstrip("\r\n") == "---":
+            return "".join(lines[: index + 1]), "".join(lines[index + 1 :])
+    return "", text
+
+
+def with_bundle_metadata(bundle_metadata: str, listing: str) -> str:
+    """Place a generated root listing below an existing bundle metadata block."""
+    if not bundle_metadata:
+        return listing
+    terminator = "" if bundle_metadata.endswith(("\n", "\r")) else "\n"
+    return f"{bundle_metadata}{terminator}\n{listing}"
+
+
 def regenerate_indexes(root: Path) -> None:
+    """Rewrite every generated index, keeping the bundle metadata of the root index."""
     root.mkdir(parents=True, exist_ok=True)
     documents = OkfRepository(root).scan()
     directories = {root}
@@ -38,15 +62,26 @@ def regenerate_indexes(root: Path) -> None:
             if PurePosixPath(document.concept_id).parent
             == PurePosixPath(relative_directory.as_posix())
         ]
-        (directory / "index.md").write_text(
-            render_index(
-                directory,
-                relative_directory,
-                child_directories,
-                child_documents,
-            ),
-            encoding="utf-8",
+        index_path = directory / "index.md"
+        listing = render_index(
+            directory,
+            relative_directory,
+            child_directories,
+            child_documents,
         )
+        if directory == root:
+            listing = with_bundle_metadata(_existing_bundle_metadata(index_path), listing)
+        index_path.write_text(listing, encoding="utf-8")
+
+
+def _existing_bundle_metadata(index_path: Path) -> str:
+    if index_path.is_symlink() or not index_path.is_file():
+        return ""
+    try:
+        existing = index_path.read_bytes().decode("utf-8")
+    except (OSError, UnicodeDecodeError):
+        return ""
+    return split_bundle_metadata(existing)[0]
 
 
 def prepend_log_entry(

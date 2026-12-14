@@ -68,6 +68,22 @@ def test_initialize_writes_exact_default_config_and_discovery_walks_upward(
     assert discovered.config.max_source_characters == 100_000
 
 
+def test_initialize_declares_the_okf_version_in_the_root_index(tmp_path: Path) -> None:
+    workspace = initialize_workspace(tmp_path / "knowledge")
+
+    assert (workspace.wiki_dir / "index.md").read_text(encoding="utf-8") == (
+        '---\nokf_version: "0.3"\n---\n\n'
+        "# Knowledge Index\n\n"
+        "## Directories\n\n"
+        "* [Entities](entities/index.md) - Browse Entities concepts.\n"
+        "* [Sources](sources/index.md) - Browse Sources concepts.\n"
+        "* [Syntheses](syntheses/index.md) - Browse Syntheses concepts.\n"
+        "* [Topics](topics/index.md) - Browse Topics concepts.\n"
+    )
+    assert (workspace.wiki_dir / "topics" / "index.md").read_text(encoding="utf-8") == "# Topics\n"
+    assert lint_bundle(workspace.wiki_dir, workspace.root) == []
+
+
 @pytest.mark.parametrize("style", list(ConventionsStyle))
 def test_initialize_writes_selected_conventions_and_remains_lint_clean(
     tmp_path: Path,

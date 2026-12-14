@@ -15,6 +15,8 @@ from itertools import pairwise
 from pathlib import Path, PurePosixPath
 from urllib.parse import unquote, urlsplit
 
+import yaml
+
 from bundlewalker.domain import (
     MAX_CITATION_LINE,
     MAX_CITATIONS,
@@ -27,7 +29,7 @@ from bundlewalker.domain import (
     Severity,
 )
 from bundlewalker.errors import OkfError
-from bundlewalker.okf.derived import render_index
+from bundlewalker.okf.derived import render_index, split_bundle_metadata, with_bundle_metadata
 from bundlewalker.okf.documents import RESERVED_NAMES, parse_document
 from bundlewalker.paths import normalize_workspace_config_path
 
@@ -286,6 +288,18 @@ def _lint_indexes(root: Path, documents: list[OkfDocument]) -> list[LintFinding]
                 )
             )
             continue
+        if directory == root:
+            bundle_metadata, _ = split_bundle_metadata(actual)
+            if bundle_metadata and not _is_yaml_mapping(bundle_metadata):
+                findings.append(
+                    _finding(
+                        Severity.ERROR,
+                        "INDEX001",
+                        "bundle metadata frontmatter must be a YAML mapping",
+                        relative_index,
+                    )
+                )
+            expected = with_bundle_metadata(bundle_metadata, expected)
         if actual != expected:
             findings.append(
                 _finding(
@@ -296,6 +310,15 @@ def _lint_indexes(root: Path, documents: list[OkfDocument]) -> list[LintFinding]
                 )
             )
     return findings
+
+
+def _is_yaml_mapping(frontmatter_block: str) -> bool:
+    lines = frontmatter_block.splitlines()
+    try:
+        parsed: object = yaml.safe_load("\n".join(lines[1:-1]))
+    except yaml.YAMLError:
+        return False
+    return isinstance(parsed, dict)
 
 
 def _lint_logs(root: Path) -> list[LintFinding]:

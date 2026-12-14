@@ -17,7 +17,7 @@ from typing import Literal, cast
 
 from bundlewalker.conventions import ConventionsStyle, load_conventions
 from bundlewalker.errors import BundleWalkerError, ConfigurationError, UsageError, WorkspaceError
-from bundlewalker.okf.derived import prepend_log_entry, regenerate_indexes
+from bundlewalker.okf.derived import BUNDLE_METADATA_SEED, prepend_log_entry, regenerate_indexes
 from bundlewalker.okf.lint import has_errors, lint_bundle
 from bundlewalker.okf.repository import OkfRepository
 from bundlewalker.paths import normalize_workspace_config_path
@@ -124,6 +124,8 @@ def initialize_workspace(
         for category in _SOURCE_CATEGORIES:
             (wiki_dir / category).mkdir(parents=True)
 
+        # Index regeneration keeps the root bundle metadata, so seeding it here is enough.
+        (wiki_dir / "index.md").write_text(BUNDLE_METADATA_SEED, encoding="utf-8")
         regenerate_indexes(wiki_dir)
         prepend_log_entry(
             wiki_dir,
