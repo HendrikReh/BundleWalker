@@ -19,6 +19,7 @@ from mcp.client.stdio import StdioServerParameters, stdio_client
 from pydantic import AnyUrl
 
 from bundlewalker.application import WorkspaceApplication
+from bundlewalker.coordination import prompt_thread_switches
 from bundlewalker.domain import Citation, CitedAnswer, OkfMetadata
 from bundlewalker.interfaces import mcp as mcp_module
 from bundlewalker.okf.derived import regenerate_indexes
@@ -264,6 +265,8 @@ def test_main_serves_with_prompt_thread_switches_and_puts_the_setting_back(
 ) -> None:
     workspace = _workspace(tmp_path)
     before = sys.getswitchinterval()
+    with prompt_thread_switches():
+        prompt = sys.getswitchinterval()
     while_serving: list[float] = []
 
     async def serve(_application: WorkspaceApplication) -> None:
@@ -274,7 +277,7 @@ def test_main_serves_with_prompt_thread_switches_and_puts_the_setting_back(
     mcp_module.main(["--workspace", str(workspace.root)])
 
     # The thread that answers requests must not wait long for a thread that is busy with a wiki.
-    assert while_serving == [pytest.approx(min(before, 0.001))]
+    assert while_serving == [prompt]
     assert sys.getswitchinterval() == pytest.approx(before)
 
 

@@ -13,6 +13,7 @@ import pytest
 from starlette.applications import Starlette
 
 from bundlewalker.application import ApplicationError, ApplicationErrorCode
+from bundlewalker.coordination import prompt_thread_switches
 from bundlewalker.interfaces.web import server as server_module
 from bundlewalker.interfaces.web.security import BrowserSessionStore
 from bundlewalker.interfaces.web.server import bind_loopback_socket, main, serve_web
@@ -228,6 +229,8 @@ def test_main_serves_with_prompt_thread_switches_and_puts_the_setting_back(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     before = sys.getswitchinterval()
+    with prompt_thread_switches():
+        prompt = sys.getswitchinterval()
     while_serving: list[float] = []
 
     async def serve(_workspace_path: Path | None = None, **_: object) -> None:
@@ -238,7 +241,7 @@ def test_main_serves_with_prompt_thread_switches_and_puts_the_setting_back(
     main(["--workspace", str(tmp_path)])
 
     # The thread that answers requests must not wait long for a thread that is busy with a wiki.
-    assert while_serving == [pytest.approx(min(before, 0.001))]
+    assert while_serving == [prompt]
     assert sys.getswitchinterval() == pytest.approx(before)
 
 

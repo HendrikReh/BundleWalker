@@ -67,8 +67,8 @@ All notable BundleWalker releases are recorded here.
   that is no marker. Documents that passed before still pass.
 - MCP resource errors carry the bounded public message after the error code.
 - The MCP server and the web cockpit keep answering while they work on a large wiki. A lint of 1,000
-  documents stopped every other request for 1.5 to 3 seconds; a ping sent during it is now answered
-  within about 60 ms.
+  to 4,000 documents stopped every other request for 1.5 to 4 seconds; a ping sent during it is now
+  answered within about 60 ms.
 - Commands that run no model start without the model library. `bundlewalker lint` in a new workspace
   takes 0.18 s where it took 0.69 s on the machine that measured it.
 - Work on a large wiki is faster. Front matter and Markdown are parsed once for each text, not on

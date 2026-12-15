@@ -48,7 +48,7 @@ _TURNS: WeakValueDictionary[str, threading.Lock] = WeakValueDictionary()
 _TURNS_GUARD = threading.Lock()
 _ON_THIS_THREAD: ContextVar[bool] = ContextVar("bundlewalker_blocking_work_on_this_thread")
 _PATIENCE: ContextVar[_Patience] = ContextVar("bundlewalker_patience_for_the_workspace")
-_SERVER_SWITCH_INTERVAL = 0.001
+_SERVER_SWITCH_INTERVAL = 0.00005
 
 
 async def off_event_loop[ResultT](workspace: Workspace, work: Callable[[], ResultT]) -> ResultT:
@@ -95,14 +95,19 @@ def blocking_work_on_this_thread() -> Generator[None]:
 
 @contextmanager
 def prompt_thread_switches() -> Generator[None]:
-    """Have Python pass the interpreter on after 1 ms instead of 5, while a server runs.
+    """Have Python pass the interpreter on after 0.05 ms instead of 5, while a server runs.
 
     A worker thread that is busy with a wiki keeps the interpreter. Python asks it to pass
     the interpreter on only once another thread has waited a whole switch interval without
-    being woken, and every short system call of the worker wakes the waiting thread just to
-    find the interpreter taken again. Wiki work makes thousands of such calls between
-    stretches of parsing, so with the default 5 ms the thread that answers requests waited
-    up to 1.3 seconds during a lint of 1,000 documents; with 1 ms it waited 25 to 60 ms.
+    being woken, and every short system call of the worker, and every hash of a longer text,
+    wakes the waiting thread just to find the interpreter taken again. A worker that makes
+    such a call more than once per interval passes the interpreter on only by chance.
+
+    Wiki work makes at least one such call for each page, and a page of ordinary length is
+    read in a few tenths of a millisecond. The interval has to be shorter than that. During
+    a lint of 2,000 such pages the thread that answers requests waited 2.4 seconds with the
+    default and 1.9 seconds with 1 ms; with 0.05 ms it waits 0.05 seconds. The work itself
+    takes no longer, because the interval only counts while another thread is waiting.
 
     This sets the whole interpreter, so it belongs to the program that owns the process and
     is put back when the server ends.

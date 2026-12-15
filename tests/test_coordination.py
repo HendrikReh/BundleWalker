@@ -131,13 +131,13 @@ def test_a_server_has_python_switch_threads_sooner_and_puts_the_setting_back() -
     with prompt_thread_switches():
         inside = sys.getswitchinterval()
 
-    assert inside == pytest.approx(0.001)
+    assert inside < longer
     assert sys.getswitchinterval() == longer
 
 
 @pytest.mark.usefixtures("restored_switch_interval")
 def test_a_switch_interval_that_is_already_shorter_is_left_alone() -> None:
-    sys.setswitchinterval(0.0002)
+    sys.setswitchinterval(0.00002)
     shorter = sys.getswitchinterval()
 
     with prompt_thread_switches():
@@ -145,6 +145,41 @@ def test_a_switch_interval_that_is_already_shorter_is_left_alone() -> None:
 
     assert inside == shorter
     assert sys.getswitchinterval() == shorter
+
+
+@pytest.mark.usefixtures("restored_switch_interval")
+@pytest.mark.parametrize("milliseconds_per_page", [0.3, 0.8])
+async def test_a_server_answers_while_a_worker_reads_page_after_page(
+    milliseconds_per_page: float,
+) -> None:
+    sys.setswitchinterval(0.005)
+    finished = threading.Event()
+    here = Path()
+
+    def read_pages() -> None:
+        while not finished.is_set():
+            page_ends = time.perf_counter() + milliseconds_per_page / 1_000
+            while time.perf_counter() < page_ends:
+                pass
+            # Like every short system call, this lets go of the interpreter and takes it back
+            # at once. A thread that waits for the interpreter starts to wait anew.
+            here.stat()
+
+    answers = 0
+    with prompt_thread_switches():
+        reading = asyncio.create_task(asyncio.to_thread(read_pages))
+        try:
+            ends = time.perf_counter() + 0.5
+            while time.perf_counter() < ends:
+                await asyncio.to_thread(threading.get_ident)
+                answers += 1
+        finally:
+            finished.set()
+            await reading
+
+    # Measured: 1 to 9 with an interval longer than a page takes, more than 1,600 with a
+    # shorter one, and still 80 when the machine gives the test almost no time.
+    assert answers >= 25
 
 
 def test_workspace_lock_creates_one_regular_private_lock(tmp_path: Path) -> None:
