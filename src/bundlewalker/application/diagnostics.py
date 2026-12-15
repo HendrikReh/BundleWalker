@@ -37,6 +37,7 @@ from bundlewalker.compatibility import (
     workspace_format_version,
 )
 from bundlewalker.errors import BundleWalkerError
+from bundlewalker.files import path_is_file, path_is_symlink
 from bundlewalker.transactions import (
     TransactionDiagnosticStatus,
     inspect_transaction_state,
@@ -457,7 +458,7 @@ def _find_nearest_workspace_config(
 
     try:
         candidate = candidate.resolve(strict=False)
-        search_root = candidate.parent if candidate.is_file() else candidate
+        search_root = candidate.parent if path_is_file(candidate) else candidate
     except OSError:
         return _WorkspaceConfigDiscoveryStatus.UNSAFE, None
     for directory in (search_root, *search_root.parents):
@@ -611,7 +612,7 @@ def _compatibility_failure(status: CompatibilityStatus) -> DiagnosticCheck:
 
 def _workspace_structure_valid(workspace: Workspace) -> bool:
     root_metadata = workspace.root.lstat()
-    if workspace.root.is_symlink() or not stat.S_ISDIR(root_metadata.st_mode):
+    if path_is_symlink(workspace.root) or not stat.S_ISDIR(root_metadata.st_mode):
         return False
 
     config_path = workspace.root / CONFIG_FILENAME
@@ -638,7 +639,7 @@ def _workspace_structure_valid(workspace: Workspace) -> bool:
 
 def _regular_unlinked_file(path: Path) -> bool:
     metadata = path.lstat()
-    return not path.is_symlink() and stat.S_ISREG(metadata.st_mode)
+    return not path_is_symlink(path) and stat.S_ISREG(metadata.st_mode)
 
 
 def _workspace_permissions_valid(

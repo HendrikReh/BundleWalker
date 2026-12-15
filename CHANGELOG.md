@@ -125,6 +125,10 @@ All notable BundleWalker releases are recorded here.
   that changed while a review was being prepared could fail the review with `SOURCE001`.
 - A document that begins with a byte-order mark is reported as that. Lint said `missing
   frontmatter`, although every editor shows the front matter and none shows the mark.
+- Fixed Python 3.14 taking a file or folder that may not be looked at for a missing one. A
+  document in a folder that may not be entered was left out of the wiki without a word, and a
+  raw folder that cannot be read let an ingestion go on to the model call. Every Python version
+  now reports these as on Python 3.13.
 
 #### Web cockpit
 

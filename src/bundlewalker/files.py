@@ -11,6 +11,7 @@ import errno
 import fcntl
 import os
 import shutil
+import stat
 from collections.abc import Callable, Generator
 from contextlib import contextmanager, suppress
 from pathlib import Path
@@ -23,6 +24,47 @@ _NO_DIRECTORY_FLUSH = frozenset({errno.EINVAL, errno.ENOTSUP, errno.EOPNOTSUPP})
 _NO_DIRECTORY = frozenset({errno.ELOOP, errno.ENOTDIR})
 # Only macOS has this request.
 _FULL_FLUSH: int | None = getattr(fcntl, "F_FULLFSYNC", None)
+# How the systems say that there is nothing at a path. Every other failure is a real one.
+_NOTHING_THERE = frozenset({errno.ENOENT, errno.ENOTDIR, errno.EBADF, errno.ELOOP})
+
+
+def path_exists(path: Path, *, follow_symlinks: bool = True) -> bool:
+    """Return whether something is at a path, and fail if the system will not say.
+
+    Python 3.14 answers no for a path it may not look at, as for one where nothing is. A
+    file in a directory that may not be entered would then pass for a missing one. These
+    four answer no only where nothing is, on every supported Python version.
+    """
+    return _mode(path, follow_symlinks=follow_symlinks) is not None
+
+
+def path_is_file(path: Path, *, follow_symlinks: bool = True) -> bool:
+    """Return whether a path is a regular file, and fail if the system will not say."""
+    mode = _mode(path, follow_symlinks=follow_symlinks)
+    return mode is not None and stat.S_ISREG(mode)
+
+
+def path_is_dir(path: Path, *, follow_symlinks: bool = True) -> bool:
+    """Return whether a path is a directory, and fail if the system will not say."""
+    mode = _mode(path, follow_symlinks=follow_symlinks)
+    return mode is not None and stat.S_ISDIR(mode)
+
+
+def path_is_symlink(path: Path) -> bool:
+    """Return whether a path is a symbolic link, and fail if the system will not say."""
+    mode = _mode(path, follow_symlinks=False)
+    return mode is not None and stat.S_ISLNK(mode)
+
+
+def _mode(path: Path, *, follow_symlinks: bool) -> int | None:
+    try:
+        return path.stat(follow_symlinks=follow_symlinks).st_mode
+    except OSError as exc:
+        if exc.errno in _NOTHING_THERE:
+            return None
+        raise
+    except ValueError:
+        return None
 
 
 @contextmanager
@@ -118,7 +160,7 @@ def remove_tree(root: Path) -> None:
     shutil.rmtree(root, ignore_errors=True)
     if not os.path.lexists(root):
         return
-    if not root.is_symlink():
+    if not path_is_symlink(root):
         for directory, directories, files in os.walk(root, topdown=False):
             for number, name in enumerate((*directories, *files)):
                 if not name.isascii():

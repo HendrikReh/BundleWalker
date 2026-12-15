@@ -14,6 +14,7 @@ from pathlib import Path
 
 from bundlewalker import files
 from bundlewalker.errors import TransactionError
+from bundlewalker.files import path_exists, path_is_dir, path_is_symlink
 from bundlewalker.paths import belongs_to_another_program, names_of_other_programs
 
 _CHUNK_BYTES = 256 * 1024
@@ -28,7 +29,7 @@ def copy_tree_materialized(source: Path, destination: Path) -> None:
 
     What another program keeps in the tree is not copied.
     """
-    if source.is_symlink() or not source.is_dir():
+    if path_is_symlink(source) or not path_is_dir(source):
         raise TransactionError(f"workspace tree is not a regular directory: {source}")
     resolved_source = source.resolve(strict=False)
     try:
@@ -45,7 +46,7 @@ def copy_tree_materialized(source: Path, destination: Path) -> None:
 
 def tree_digest(root: Path) -> str:
     """Return the identity of a wiki tree: every relative path in it and every file's bytes."""
-    if root.is_symlink() or not root.is_dir():
+    if path_is_symlink(root) or not path_is_dir(root):
         raise TransactionError(f"wiki tree is not a regular directory: {root}")
     digest = hashlib.sha256()
     try:
@@ -111,7 +112,7 @@ def materialized_tree_digest(source: Path, transaction_dir: Path) -> str:
         return tree_digest(source)
     except _TreeContainsSymlinkError:
         pass
-    scratch_parent = transaction_dir if transaction_dir.is_dir() else transaction_dir.parent
+    scratch_parent = transaction_dir if path_is_dir(transaction_dir) else transaction_dir.parent
     try:
         scratch = Path(
             tempfile.mkdtemp(
@@ -130,7 +131,7 @@ def materialized_tree_digest(source: Path, transaction_dir: Path) -> str:
 
 
 def sync_tree(root: Path) -> None:
-    if root.is_symlink() or not root.is_dir():
+    if path_is_symlink(root) or not path_is_dir(root):
         raise TransactionError(f"cannot sync non-directory tree: {root}")
     resolved_root = root.resolve(strict=False)
     directories = [root]
@@ -175,15 +176,15 @@ def file_digest(path: Path) -> str:
 
 
 def directory_exists(path: Path, label: str) -> bool:
-    if path.is_symlink() or (path.exists() and not path.is_dir()):
+    if path_is_symlink(path) or (path_exists(path) and not path_is_dir(path)):
         raise TransactionError(f"{label} is not a regular directory")
-    return path.is_dir()
+    return path_is_dir(path)
 
 
 def remove_tree(path: Path) -> None:
-    if path.is_symlink() or (path.exists() and not path.is_dir()):
+    if path_is_symlink(path) or (path_exists(path) and not path_is_dir(path)):
         raise TransactionError(f"refusing to remove non-directory transaction path: {path}")
-    if not path.exists():
+    if not path_exists(path):
         return
     try:
         files.remove_tree(path)
@@ -192,7 +193,7 @@ def remove_tree(path: Path) -> None:
 
 
 def _remove_tree_if_safe(path: Path) -> None:
-    if path.is_dir() and not path.is_symlink():
+    if path_is_dir(path) and not path_is_symlink(path):
         with suppress(OSError):
             files.remove_tree(path)
 

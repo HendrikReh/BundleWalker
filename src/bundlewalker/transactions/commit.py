@@ -9,6 +9,7 @@ from pathlib import Path
 
 from bundlewalker.domain import Severity
 from bundlewalker.errors import ReviewLintError, ReviewStaleError, TransactionError
+from bundlewalker.files import path_exists, path_is_dir, path_is_symlink
 from bundlewalker.okf.lint import lint_bundle
 from bundlewalker.transactions import (
     disk,
@@ -145,12 +146,12 @@ def resume_accepted_commit_locked(
 def _swap_has_not_begun(workspace: Workspace, prospective: Path, backup: Path) -> bool:
     """Whether the live wiki and the new one are both still where the commit found them."""
     return (
-        workspace.wiki_dir.is_dir()
-        and not workspace.wiki_dir.is_symlink()
-        and prospective.is_dir()
-        and not prospective.is_symlink()
-        and not backup.exists()
-        and not backup.is_symlink()
+        path_is_dir(workspace.wiki_dir)
+        and not path_is_symlink(workspace.wiki_dir)
+        and path_is_dir(prospective)
+        and not path_is_symlink(prospective)
+        and not path_exists(backup)
+        and not path_is_symlink(backup)
     )
 
 

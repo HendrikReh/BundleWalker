@@ -18,6 +18,7 @@ from bundlewalker.compatibility import (
     read_workspace_format_version,
 )
 from bundlewalker.errors import MigrationExecutionError, MigrationUnavailableError
+from bundlewalker.files import path_exists, path_is_symlink
 from bundlewalker.transactions import quiescent_workspace
 from bundlewalker.workspace import CONFIG_FILENAME, Workspace
 
@@ -91,7 +92,7 @@ def upgrade_workspace(
 def _available_backup_path(directory: Path, stem: str) -> Path:
     candidate = directory / f"{stem}.zip"
     collision = 2
-    while candidate.exists() or candidate.is_symlink():
+    while path_exists(candidate) or path_is_symlink(candidate):
         candidate = directory / f"{stem}-{collision}.zip"
         collision += 1
     return candidate

@@ -12,7 +12,14 @@ from pathlib import Path, PurePosixPath
 
 from bundlewalker.coordination import open_workspace_directory
 from bundlewalker.errors import TransactionError
-from bundlewalker.files import NO_HARD_LINKS, flush_directory
+from bundlewalker.files import (
+    NO_HARD_LINKS,
+    flush_directory,
+    path_exists,
+    path_is_dir,
+    path_is_file,
+    path_is_symlink,
+)
 from bundlewalker.transactions import disk, journal
 from bundlewalker.transactions.journal import Manifest
 from bundlewalker.transactions.plan import RawDestination
@@ -33,10 +40,10 @@ class _RawPersistenceAmbiguityError(TransactionError):
 def verify_pending_raw_payload(transaction_dir: Path, manifest: Manifest) -> None:
     payload = transaction_dir / journal.RAW_PAYLOAD_NAME
     if manifest.raw_sha256 is None:
-        if payload.exists() or payload.is_symlink():
+        if path_exists(payload) or path_is_symlink(payload):
             raise TransactionError("transaction raw payload has no manifest identity")
         return
-    if payload.is_symlink() or not payload.is_file():
+    if path_is_symlink(payload) or not path_is_file(payload):
         raise TransactionError("transaction raw payload is missing")
     if disk.file_digest(payload) != manifest.raw_sha256:
         raise TransactionError("transaction raw payload has a different digest")
@@ -349,9 +356,9 @@ def _configured_raw_root(workspace: Workspace) -> Path:
     current = workspace.root
     for part in configured.parts:
         current /= part
-        if current.is_symlink():
+        if path_is_symlink(current):
             raise TransactionError(f"configured raw path contains a symlink: {current}")
-        if not current.is_dir():
+        if not path_is_dir(current):
             raise TransactionError(f"configured raw path is not a directory: {current}")
     resolved_workspace = workspace.root.resolve(strict=False)
     resolved_raw = current.resolve(strict=False)

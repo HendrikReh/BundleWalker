@@ -13,6 +13,7 @@ from contextlib import suppress
 from pathlib import Path
 
 from bundlewalker.errors import TransactionError
+from bundlewalker.files import path_exists, path_is_symlink
 from bundlewalker.transactions import commit, disk, journal, raw_files, storage, swap
 from bundlewalker.transactions.commit import ReviewReopenedError
 from bundlewalker.transactions.journal import Identity, IncompleteManifestError, Manifest
@@ -121,7 +122,7 @@ def recover_transaction(
 
 def _has_review_artifact(transaction_dir: Path) -> bool:
     review_path = transaction_dir / journal.REVIEW_NAME
-    return review_path.exists() or review_path.is_symlink()
+    return path_exists(review_path) or path_is_symlink(review_path)
 
 
 def _has_durable_transaction_state(transaction_dir: Path) -> bool:
@@ -133,7 +134,7 @@ def _has_durable_transaction_state(transaction_dir: Path) -> bool:
         transaction_dir / journal.BACKUP_NAME,
         transaction_dir / journal.RAW_PAYLOAD_NAME,
     )
-    if any(path.exists() or path.is_symlink() for path in fixed_artifacts):
+    if any(path_exists(path) or path_is_symlink(path) for path in fixed_artifacts):
         return True
     try:
         return any(

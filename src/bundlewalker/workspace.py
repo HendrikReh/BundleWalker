@@ -17,6 +17,7 @@ from typing import Literal, cast
 
 from bundlewalker.conventions import ConventionsStyle, load_conventions
 from bundlewalker.errors import BundleWalkerError, ConfigurationError, UsageError, WorkspaceError
+from bundlewalker.files import path_exists, path_is_dir, path_is_file, path_is_symlink
 from bundlewalker.okf.derived import prepend_log_entry, regenerate_indexes
 from bundlewalker.okf.lint import has_errors, lint_bundle
 from bundlewalker.okf.repository import OkfRepository
@@ -89,11 +90,11 @@ def discover_workspace(start: Path | None = None) -> Workspace:
 
 def find_workspace_config(start: Path | None = None) -> Path:
     candidate = (start or Path.cwd()).expanduser().resolve(strict=False)
-    if candidate.is_file():
+    if path_is_file(candidate):
         candidate = candidate.parent
     for directory in (candidate, *candidate.parents):
         config_path = directory / CONFIG_FILENAME
-        if config_path.is_file() and not config_path.is_symlink():
+        if path_is_file(config_path) and not path_is_symlink(config_path):
             return config_path
     raise WorkspaceError(f"could not find {CONFIG_FILENAME} from {candidate}")
 
@@ -105,13 +106,13 @@ def initialize_workspace(
     occurred_at: datetime | None = None,
 ) -> Workspace:
     root = path.expanduser().resolve(strict=False)
-    created_root = not root.exists()
+    created_root = not path_exists(root)
     created_parents = _missing_parents(root.parent) if created_root else []
 
     # A link that leads to itself is all that is still a link after it was resolved.
-    if root.is_symlink() or (root.exists() and not root.is_dir()):
+    if path_is_symlink(root) or (path_exists(root) and not path_is_dir(root)):
         raise UsageError(f"workspace target must be a new or empty directory: {root}")
-    if root.exists():
+    if path_exists(root):
         try:
             if any(root.iterdir()):
                 raise UsageError(f"workspace target must be empty: {root}")
@@ -181,8 +182,10 @@ def stable_source_paths(
         absolute_path = workspace.root / stored_path
         concept_id = f"sources/{prefix}-{slug}"
         concept_path = workspace.wiki_dir / f"{concept_id}.md"
-        raw_available = not absolute_path.exists() or _file_matches_digest(absolute_path, sha256)
-        concept_available = not concept_path.exists() and not concept_path.is_symlink()
+        raw_available = not path_exists(absolute_path) or _file_matches_digest(
+            absolute_path, sha256
+        )
+        concept_available = not path_exists(concept_path) and not path_is_symlink(concept_path)
         if raw_available and concept_available:
             return stored_path, concept_id
         if prefix_length == len(sha256):
@@ -192,7 +195,7 @@ def stable_source_paths(
 
 def load_raw_source(path: Path, workspace: Workspace) -> RawSource:
     candidate = path.expanduser()
-    if candidate.is_symlink() or not candidate.is_file():
+    if path_is_symlink(candidate) or not path_is_file(candidate):
         raise WorkspaceError(f"source must be a regular file: {candidate}")
     if candidate.suffix not in {".md", ".txt"}:
         raise WorkspaceError("source extension must be .md or .txt")
@@ -371,7 +374,7 @@ def _source_identities(workspace: Workspace) -> dict[str, tuple[Path, str]]:
 
 
 def _file_matches_digest(path: Path, expected: str) -> bool:
-    if path.is_symlink() or not path.is_file():
+    if path_is_symlink(path) or not path_is_file(path):
         return False
     try:
         with path.open("rb") as file:
@@ -383,7 +386,7 @@ def _file_matches_digest(path: Path, expected: str) -> bool:
 def _missing_parents(path: Path) -> list[Path]:
     missing: list[Path] = []
     current = path
-    while not current.exists():
+    while not path_exists(current):
         missing.append(current)
         current = current.parent
     return missing
@@ -396,10 +399,10 @@ def _rollback_initialization(
 ) -> None:
     if created_root:
         shutil.rmtree(root, ignore_errors=True)
-    elif root.is_dir():
+    elif path_is_dir(root):
         for name in (CONFIG_FILENAME, "conventions.md", "raw", "wiki"):
             created_path = root / name
-            if created_path.is_dir() and not created_path.is_symlink():
+            if path_is_dir(created_path) and not path_is_symlink(created_path):
                 shutil.rmtree(created_path, ignore_errors=True)
             else:
                 created_path.unlink(missing_ok=True)

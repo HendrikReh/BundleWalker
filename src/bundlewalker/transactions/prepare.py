@@ -16,6 +16,7 @@ from pydantic import ValidationError
 from bundlewalker.changes import ChangeValidationContext, build_prospective_wiki
 from bundlewalker.domain import ChangeSet, ReviewKind
 from bundlewalker.errors import TransactionError
+from bundlewalker.files import path_exists, path_is_dir, path_is_file, path_is_symlink
 from bundlewalker.okf.derived import tree_diff
 from bundlewalker.transactions import disk, journal, live_wiki, raw_files, storage
 from bundlewalker.transactions.journal import DraftRecord, Identity, Manifest, ReviewRecord
@@ -56,7 +57,7 @@ def prepare_transaction_locked(
     transaction_dir = transactions_root / transaction_id
     prospective_wiki = transaction_dir / journal.PROSPECTIVE_NAME
     backup_wiki = transaction_dir / journal.BACKUP_NAME
-    if transaction_dir.exists() or transaction_dir.is_symlink():
+    if path_exists(transaction_dir) or path_is_symlink(transaction_dir):
         raise TransactionError(f"transaction ID is already in use: {transaction_id}")
 
     # Staging takes many steps and is not atomic, so it happens in scratch storage. The
@@ -154,7 +155,7 @@ def _stage_validation_workspace(
 ) -> None:
     validation_workspace.root.mkdir(parents=True)
     disk.copy_tree_materialized(workspace.wiki_dir, validation_workspace.wiki_dir)
-    if workspace.raw_dir.is_dir() and not workspace.raw_dir.is_symlink():
+    if path_is_dir(workspace.raw_dir) and not path_is_symlink(workspace.raw_dir):
         disk.copy_tree_materialized(workspace.raw_dir, validation_workspace.raw_dir)
     else:
         validation_workspace.raw_dir.mkdir(parents=True)
@@ -164,8 +165,8 @@ def _stage_validation_workspace(
     relative = raw_files.validated_raw_relative(workspace, raw_source.stored_relative_path)
     destination = validation_workspace.root.joinpath(*PurePosixPath(relative).parts)
     destination.parent.mkdir(parents=True, exist_ok=True)
-    if destination.exists():
-        if destination.is_symlink() or not destination.is_file():
+    if path_exists(destination):
+        if path_is_symlink(destination) or not path_is_file(destination):
             raise TransactionError(f"staged raw destination is occupied: {relative}")
         if disk.file_digest(destination) != raw_source.sha256:
             raise TransactionError(f"staged raw destination has a different digest: {relative}")

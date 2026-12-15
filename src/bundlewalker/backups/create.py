@@ -31,7 +31,7 @@ from bundlewalker.backups.manifest import (
 )
 from bundlewalker.compatibility import CURRENT_WORKSPACE_FORMAT
 from bundlewalker.errors import BackupError
-from bundlewalker.files import NO_HARD_LINKS, flush_drive
+from bundlewalker.files import NO_HARD_LINKS, flush_drive, path_exists, path_is_dir, path_is_symlink
 from bundlewalker.transactions import QuiescentWorkspace, quiescent_workspace
 from bundlewalker.workspace import CONFIG_FILENAME, Workspace
 
@@ -132,9 +132,9 @@ def _free_backup_output(output: Path, workspace_root: Path) -> Path:
         destination = requested.resolve()
         if destination.is_relative_to(workspace_root.resolve()):
             raise BackupError("backup output must be outside the workspace")
-        if requested.is_symlink() or destination.exists():
+        if path_is_symlink(requested) or path_exists(destination):
             raise BackupError("backup output already exists")
-        if not destination.parent.is_dir():
+        if not path_is_dir(destination.parent):
             raise BackupError("backup output parent must be a directory")
     except (OSError, RuntimeError, ValueError) as exc:
         raise BackupError(f"backup output could not be inspected: {exc}") from exc

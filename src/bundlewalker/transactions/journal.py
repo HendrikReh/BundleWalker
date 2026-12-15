@@ -41,6 +41,7 @@ from bundlewalker.domain import (
     is_concept_id,
 )
 from bundlewalker.errors import TransactionError
+from bundlewalker.files import path_is_symlink
 from bundlewalker.paths import relative_parts
 from bundlewalker.transactions import disk
 from bundlewalker.transactions.plan import Phase
@@ -191,7 +192,7 @@ def wiki_paths(transaction_dir: Path) -> tuple[Path, Path]:
     """Return where an entry stages the new wiki, and where it puts the old one."""
     prospective = transaction_dir / PROSPECTIVE_NAME
     backup = transaction_dir / BACKUP_NAME
-    if prospective.is_symlink() or backup.is_symlink():
+    if path_is_symlink(prospective) or path_is_symlink(backup):
         raise TransactionError("transaction wiki paths must not be symlinks")
     return prospective, backup
 

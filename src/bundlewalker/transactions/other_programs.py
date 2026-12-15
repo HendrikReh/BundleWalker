@@ -11,6 +11,7 @@ import stat
 from pathlib import Path
 
 from bundlewalker.errors import TransactionError
+from bundlewalker.files import path_is_dir, path_is_symlink
 from bundlewalker.paths import belongs_to_another_program
 from bundlewalker.transactions import disk
 from bundlewalker.workspace import Workspace
@@ -121,14 +122,14 @@ def replace_entries(live: Path, prospective: Path) -> None:
     """
     changed: set[Path] = set()
     for _, left_over in _other_programs_entries(prospective):
-        if left_over.is_dir() and not left_over.is_symlink():
+        if path_is_dir(left_over) and not path_is_symlink(left_over):
             shutil.rmtree(left_over)
         else:
             left_over.unlink()
         changed.add(left_over.parent)
     for relative, source in _other_programs_entries(live):
         destination = prospective.joinpath(*relative.split("/"))
-        if not destination.parent.is_dir():
+        if not path_is_dir(destination.parent):
             # The new wiki has no such directory, and so no place for what was kept in it.
             continue
         if _copy_other_programs_entry(source, destination):
@@ -163,7 +164,7 @@ def _copy_other_programs_entry(source: Path, destination: Path) -> bool:
         else:
             return False
     except FileNotFoundError:
-        if destination.is_dir() and not destination.is_symlink():
+        if path_is_dir(destination) and not path_is_symlink(destination):
             shutil.rmtree(destination)
         else:
             destination.unlink(missing_ok=True)

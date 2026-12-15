@@ -12,6 +12,7 @@ from pathlib import Path, PurePosixPath
 
 from bundlewalker.domain import OkfDocument
 from bundlewalker.errors import InvalidDocumentError, OkfError
+from bundlewalker.files import path_is_dir, path_is_file, path_is_symlink
 from bundlewalker.okf.documents import RESERVED_NAMES, concept_path, parse_document
 from bundlewalker.okf.tree import bundle_entries
 from bundlewalker.paths import belongs_to_another_program, can_name_a_file, relative_parts
@@ -140,7 +141,7 @@ class OkfRepository:
         return ReadableBundle(dict(sorted(documents.items())), tuple(skipped))
 
     def _document_paths(self, *, unlisted: Callable[[Path], None]) -> Iterator[Path]:
-        if not self.root.is_dir():
+        if not path_is_dir(self.root):
             raise OkfError(f"bundle root is not a directory: {self.root}")
 
         def report(directory: Path) -> None:
@@ -198,7 +199,7 @@ class OkfRepository:
         case or another Unicode form is a different ID. Like a scan, this does not look below
         a directory that is a symbolic link, nor at what another program keeps in the bundle.
         """
-        if not self.root.is_dir():
+        if not path_is_dir(self.root):
             raise OkfError(f"bundle root is not a directory: {self.root}")
         parts = relative_parts(concept_id)
         if parts is None or any(belongs_to_another_program(part) for part in parts):
@@ -217,7 +218,7 @@ class OkfRepository:
             if _differs_only_by_case(part, names):
                 return _Lookup.NEEDS_SCAN
             directory = directory / part
-            if directory.is_symlink() or not directory.is_dir():
+            if path_is_symlink(directory) or not path_is_dir(directory):
                 return None
 
         concepts = {
@@ -231,7 +232,7 @@ class OkfRepository:
         if len(files) > 1 or _differs_only_by_case(parts[-1], concepts.values()):
             return _Lookup.NEEDS_SCAN
         path = directory / files[0]
-        return path if path.is_file() else None
+        return path if path_is_file(path) else None
 
     def list(self, directory: str = "") -> list[ConceptSummary]:
         return list(self.children(directory).concepts)
@@ -261,7 +262,7 @@ def _may_be_a_file(path: Path) -> bool:
     A path that may not even be looked at counts, so that reading it says what is wrong.
     """
     try:
-        return path.is_file()
+        return path_is_file(path)
     except OSError:
         return True
 

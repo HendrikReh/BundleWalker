@@ -12,6 +12,7 @@ from pathlib import Path, PurePosixPath
 
 from bundlewalker.coordination import workspace_lock
 from bundlewalker.errors import TransactionError
+from bundlewalker.files import path_exists, path_is_dir, path_is_symlink
 from bundlewalker.transactions import disk, journal, live_wiki, recovery, storage
 from bundlewalker.workspace import PRIVATE_DIRECTORY, Workspace
 
@@ -53,7 +54,7 @@ def repair_transactions(
     displaced wiki; in any other case it refuses, because it would have to guess.
     """
     transactions_root = workspace.root.joinpath(*journal.TRANSACTIONS_PATH.parts)
-    if not transactions_root.exists() and not transactions_root.is_symlink():
+    if not path_exists(transactions_root) and not path_is_symlink(transactions_root):
         return TransactionRepair(quarantined=(), restored_wiki_from=None)
     with workspace_lock(workspace):
         storage.validate_transactions_root(workspace, transactions_root)
@@ -91,7 +92,7 @@ def _unrecoverable_entries(
     for entry in entries:
         if storage.is_os_metadata_file(entry):
             continue
-        if entry.is_symlink() or not entry.is_dir():
+        if path_is_symlink(entry) or not path_is_dir(entry):
             unrecoverable.append((entry, "entry is not a transaction directory"))
             continue
         try:
@@ -112,7 +113,7 @@ def _displaced_wiki(unrecoverable: list[tuple[Path, str]]) -> Path:
     """Return the one wiki tree that an interrupted swap moved out of the live location."""
     candidates: list[Path] = []
     for entry, _reason in unrecoverable:
-        if entry.is_symlink() or not entry.is_dir():
+        if path_is_symlink(entry) or not path_is_dir(entry):
             continue
         try:
             names = sorted(path.name for path in entry.iterdir())
@@ -122,7 +123,7 @@ def _displaced_wiki(unrecoverable: list[tuple[Path, str]]) -> Path:
             if name != journal.BACKUP_NAME and not name.startswith(storage.RETIRED_BACKUP_PREFIX):
                 continue
             candidate = entry / name
-            if candidate.is_dir() and not candidate.is_symlink():
+            if path_is_dir(candidate) and not path_is_symlink(candidate):
                 candidates.append(candidate)
     if len(candidates) != 1:
         raise TransactionError(
@@ -136,13 +137,13 @@ def _displaced_wiki(unrecoverable: list[tuple[Path, str]]) -> Path:
 def _ensure_quarantine_root(workspace: Workspace) -> Path:
     private_root = workspace.root / PRIVATE_DIRECTORY
     quarantine_root = workspace.root.joinpath(*_QUARANTINE_PATH.parts)
-    if quarantine_root.is_symlink():
+    if path_is_symlink(quarantine_root):
         raise TransactionError(f"transaction quarantine path is a symlink: {quarantine_root}")
     try:
-        if not quarantine_root.exists():
+        if not path_exists(quarantine_root):
             quarantine_root.mkdir(mode=0o700)
             disk.sync_directory(private_root)
-        elif not quarantine_root.is_dir():
+        elif not path_is_dir(quarantine_root):
             raise TransactionError("transaction quarantine storage is not a regular directory")
     except OSError as exc:
         raise TransactionError("could not create transaction quarantine storage") from exc
@@ -157,7 +158,7 @@ def _quarantine_entry(
 ) -> QuarantinedTransactionEntry:
     destination = quarantine_root / f"{stamp}-{entry.name}"
     collision = 2
-    while destination.exists() or destination.is_symlink():
+    while path_exists(destination) or path_is_symlink(destination):
         destination = quarantine_root / f"{stamp}-{entry.name}-{collision}"
         collision += 1
     try:

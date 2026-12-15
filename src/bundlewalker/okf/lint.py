@@ -27,6 +27,7 @@ from bundlewalker.domain import (
     Severity,
 )
 from bundlewalker.errors import OkfError
+from bundlewalker.files import path_is_dir, path_is_file, path_is_symlink
 from bundlewalker.okf.citations import parse_references, read_citations
 from bundlewalker.okf.derived import render_index
 from bundlewalker.okf.documents import RESERVED_NAMES, document_links, parse_document
@@ -207,8 +208,8 @@ def _parse_documents(root: Path) -> tuple[list[OkfDocument], list[LintFinding]]:
                 for path in bundle_entries(root)
                 if path.suffix.casefold() == ".md"
                 and path.name.casefold() not in RESERVED_NAMES
-                and not path.is_symlink()
-                and path.is_file()
+                and not path_is_symlink(path)
+                and path_is_file(path)
             ),
             key=lambda path: path.relative_to(root).as_posix(),
         )
@@ -249,7 +250,7 @@ def _lint_indexes(root: Path, documents: list[OkfDocument]) -> list[LintFinding]
     try:
         directories = {root}
         directories.update(
-            path for path in bundle_entries(root) if not path.is_symlink() and path.is_dir()
+            path for path in bundle_entries(root) if not path_is_symlink(path) and path_is_dir(path)
         )
     except OSError:
         return [_finding(Severity.ERROR, "INDEX001", "cannot scan bundle directories")]
@@ -290,7 +291,7 @@ def _lint_indexes(root: Path, documents: list[OkfDocument]) -> list[LintFinding]
 
 def _index_problem(path: Path, expected: str) -> str | None:
     try:
-        if not path.is_file() or path.is_symlink():
+        if not path_is_file(path) or path_is_symlink(path):
             return "missing generated index"
         actual = path.read_text(encoding="utf-8")
     except (OSError, UnicodeDecodeError):
@@ -305,7 +306,9 @@ def _lint_logs(root: Path) -> list[LintFinding]:
             (
                 path
                 for path in bundle_entries(root)
-                if path.name.casefold() == "log.md" and not path.is_symlink() and path.is_file()
+                if path.name.casefold() == "log.md"
+                and not path_is_symlink(path)
+                and path_is_file(path)
             ),
             key=lambda path: path.relative_to(root).as_posix(),
         )
@@ -314,7 +317,7 @@ def _lint_logs(root: Path) -> list[LintFinding]:
 
     for path in log_paths:
         relative_path = path.relative_to(root).as_posix()
-        if path.is_symlink() or not path.resolve(strict=False).is_relative_to(
+        if path_is_symlink(path) or not path.resolve(strict=False).is_relative_to(
             root.resolve(strict=False)
         ):
             findings.append(
@@ -515,7 +518,7 @@ def _lint_sources(
             )
             continue
         raw_path = staged_raw.get(raw_relative.as_posix(), raw_path)
-        if raw_path.is_symlink() or not raw_path.is_file():
+        if path_is_symlink(raw_path) or not path_is_file(raw_path):
             findings.append(
                 _finding(
                     Severity.ERROR,

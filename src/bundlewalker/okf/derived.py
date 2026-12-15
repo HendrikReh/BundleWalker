@@ -10,6 +10,7 @@ from pathlib import Path, PurePosixPath
 from urllib.parse import quote
 
 from bundlewalker.domain import OkfDocument
+from bundlewalker.files import path_exists, path_is_dir, path_is_file, path_is_symlink
 from bundlewalker.okf.repository import OkfRepository
 from bundlewalker.okf.tree import bundle_entries
 
@@ -22,7 +23,7 @@ def regenerate_indexes(root: Path) -> None:
     documents = OkfRepository(root).scan()
     directories = {root}
     directories.update(
-        path for path in bundle_entries(root) if path.is_dir() and not path.is_symlink()
+        path for path in bundle_entries(root) if path_is_dir(path) and not path_is_symlink(path)
     )
 
     for directory in sorted(directories, key=lambda path: path.relative_to(root).as_posix()):
@@ -66,7 +67,7 @@ def prepend_log_entry(
     """
     root.mkdir(parents=True, exist_ok=True)
     log_path = root / "log.md"
-    log = log_path.read_text(encoding="utf-8") if log_path.exists() else ""
+    log = log_path.read_text(encoding="utf-8") if path_exists(log_path) else ""
     introduction, *parts = _LOG_HEADING.split(log)
     sections = list(zip(parts[::2], parts[1::2], strict=True))
     today = date.date().isoformat()
@@ -165,10 +166,10 @@ def _one_line(value: str) -> str:
 
 def _read_text_tree(root: Path) -> dict[PurePosixPath, str]:
     files: dict[PurePosixPath, str] = {}
-    if not root.is_dir():
+    if not path_is_dir(root):
         return files
     for path in bundle_entries(root):
-        if not path.is_file() or path.is_symlink():
+        if not path_is_file(path) or path_is_symlink(path):
             continue
         try:
             text = path.read_text(encoding="utf-8")

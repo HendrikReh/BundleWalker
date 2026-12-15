@@ -23,6 +23,7 @@ from bundlewalker.domain import (
     OkfMetadata,
 )
 from bundlewalker.errors import ChangeSetError, OkfError
+from bundlewalker.files import path_exists, path_is_dir, path_is_symlink
 from bundlewalker.okf.citations import (
     MarkerProblem,
     read_citations,
@@ -179,7 +180,7 @@ def build_prospective_wiki(
         shutil.copytree(
             workspace.wiki_dir,
             destination,
-            dirs_exist_ok=destination.exists(),
+            dirs_exist_ok=path_exists(destination),
             symlinks=False,
             ignore=names_of_other_programs,
         )
@@ -381,9 +382,9 @@ def _render_citation(
 
 
 def _require_empty_destination(destination: Path) -> None:
-    if destination.is_symlink() or (destination.exists() and not destination.is_dir()):
+    if path_is_symlink(destination) or (path_exists(destination) and not path_is_dir(destination)):
         raise ChangeSetError(f"prospective destination must be an empty directory: {destination}")
-    if destination.is_dir():
+    if path_is_dir(destination):
         try:
             if any(destination.iterdir()):
                 raise ChangeSetError(f"prospective destination must be empty: {destination}")
@@ -407,7 +408,7 @@ def _validate_copy_symlinks(root: Path) -> None:
     resolved_root = root.resolve(strict=False)
     try:
         for path in bundle_entries(root):
-            if not path.is_symlink():
+            if not path_is_symlink(path):
                 continue
             try:
                 target = path.resolve(strict=True)

@@ -23,7 +23,14 @@ from bundlewalker.backups.manifest import (
     VerifiedBackup,
 )
 from bundlewalker.errors import BackupError, BackupVerificationError, RestoreTargetError
-from bundlewalker.files import flush_directory, flush_drive, remove_tree
+from bundlewalker.files import (
+    flush_directory,
+    flush_drive,
+    path_exists,
+    path_is_dir,
+    path_is_symlink,
+    remove_tree,
+)
 from bundlewalker.paths import is_os_metadata_name
 from bundlewalker.workspace import Workspace
 
@@ -75,10 +82,11 @@ def _free_restore_target(target: Path) -> Path:
     try:
         requested = target.expanduser().absolute()
         destination = requested.resolve()
-        if not destination.parent.is_dir():
+        if not path_is_dir(destination.parent):
             raise RestoreTargetError("restore target parent must be a directory")
-        if requested.is_symlink() or (
-            destination.exists() and (not destination.is_dir() or any(destination.iterdir()))
+        if path_is_symlink(requested) or (
+            path_exists(destination)
+            and (not path_is_dir(destination) or any(destination.iterdir()))
         ):
             raise RestoreTargetError("restore target must be a new or empty directory")
     except (OSError, RuntimeError, ValueError) as exc:
@@ -132,7 +140,7 @@ def _is_kept_by_the_system(record: BackupFileRecord) -> bool:
 def _require_restored(root: Path, manifest: BackupManifest) -> None:
     """Read back everything that was written, and fail unless it is what a manifest lists."""
     for relative in manifest.directories:
-        if not (root / relative).is_dir():
+        if not path_is_dir(root / relative):
             raise BackupVerificationError(f"restored workspace lacks a directory: {relative}")
     for record in manifest.files:
         if _is_kept_by_the_system(record):
@@ -145,7 +153,7 @@ def _require_restored(root: Path, manifest: BackupManifest) -> None:
 def _publish_restored(staging: Path, destination: Path) -> None:
     """Put a complete workspace in its place, where nothing or an empty directory is."""
     flush_drive(staging)
-    replaced = destination.stat().st_mode if destination.exists() else None
+    replaced = destination.stat().st_mode if path_exists(destination) else None
     try:
         os.rename(staging, destination)
     except OSError as exc:

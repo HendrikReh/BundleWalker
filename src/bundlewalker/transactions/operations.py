@@ -21,6 +21,7 @@ from bundlewalker.errors import (
     ReviewStaleError,
     TransactionError,
 )
+from bundlewalker.files import path_exists, path_is_symlink
 from bundlewalker.transactions import commit, journal, prepare, recovery, reviews, storage
 from bundlewalker.transactions.journal import IncompleteManifestError, Manifest
 from bundlewalker.transactions.prepare import PreparedTransaction
@@ -87,7 +88,7 @@ def discard_pending_review(workspace: Workspace, review_id: str) -> None:
 def recover_transactions(workspace: Workspace) -> None:
     """Recover every interrupted transaction in stable order; safe to call repeatedly."""
     transactions_root = workspace.root.joinpath(*journal.TRANSACTIONS_PATH.parts)
-    if not transactions_root.exists():
+    if not path_exists(transactions_root):
         return
     with workspace_lock(workspace):
         recovery.recover_transactions_locked(workspace, transactions_root)
@@ -96,7 +97,7 @@ def recover_transactions(workspace: Workspace) -> None:
 def get_pending_review(workspace: Workspace) -> TransactionReview | None:
     """Return the workspace's durable pending review, including live staleness."""
     transactions_root = workspace.root.joinpath(*journal.TRANSACTIONS_PATH.parts)
-    if not transactions_root.exists():
+    if not path_exists(transactions_root):
         return None
     with workspace_lock(workspace):
         recovery.recover_transactions_locked(workspace, transactions_root)
@@ -115,7 +116,7 @@ def quiescent_workspace(workspace: Workspace) -> Generator[QuiescentWorkspace]:
     """Recover and retain the workspace lock while no durable review remains."""
     transactions_root = workspace.root.joinpath(*journal.TRANSACTIONS_PATH.parts)
     with workspace_lock(workspace):
-        if transactions_root.exists() or transactions_root.is_symlink():
+        if path_exists(transactions_root) or path_is_symlink(transactions_root):
             recovery.recover_transactions_locked(workspace, transactions_root)
             pending = reviews.get_pending_review_locked(workspace, transactions_root)
             if pending is not None:
@@ -130,7 +131,7 @@ def _require_pending_manifest_locked(
     if not isinstance(review_id, str) or journal.REVIEW_ID.fullmatch(review_id) is None:
         raise ReviewMismatchError("review ID does not match the pending review")
     transactions_root = workspace.root.joinpath(*journal.TRANSACTIONS_PATH.parts)
-    if not transactions_root.exists():
+    if not path_exists(transactions_root):
         raise ReviewNotFoundError("workspace has no pending review")
     recovery.recover_transactions_locked(workspace, transactions_root)
 

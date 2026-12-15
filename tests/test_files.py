@@ -3,6 +3,7 @@
 
 from __future__ import annotations
 
+import ast
 import errno
 import fcntl
 import os
@@ -14,7 +15,16 @@ from typing import Any
 import pytest
 
 from bundlewalker.errors import WorkspaceError
-from bundlewalker.files import flush_directory, flush_drive, open_directory_below, remove_tree
+from bundlewalker.files import (
+    flush_directory,
+    flush_drive,
+    open_directory_below,
+    path_exists,
+    path_is_dir,
+    path_is_file,
+    path_is_symlink,
+    remove_tree,
+)
 
 FLUSHES: list[Callable[[Path], None]] = [flush_directory, flush_drive]
 
@@ -258,3 +268,78 @@ def test_a_full_disk_is_not_called_a_link(tmp_path: Path, monkeypatch: pytest.Mo
 def test_an_error_in_the_block_is_not_one_of_the_directory(tmp_path: Path) -> None:
     with pytest.raises(PermissionError), open_directory_below(tmp_path, (), _refuse):
         raise PermissionError(errno.EACCES, os.strerror(errno.EACCES))
+
+
+PATH_CHECKS: list[Callable[[Path], bool]] = [
+    path_exists,
+    path_is_dir,
+    path_is_file,
+    path_is_symlink,
+]
+needs_permissions = pytest.mark.skipif(
+    os.geteuid() == 0, reason="the superuser can enter every directory"
+)
+
+
+def test_a_path_check_tells_the_kinds_apart(tmp_path: Path) -> None:
+    (tmp_path / "file").write_text("x", encoding="utf-8")
+    (tmp_path / "directory").mkdir()
+    (tmp_path / "link").symlink_to("file")
+    (tmp_path / "dangling").symlink_to("missing")
+
+    answers = {
+        name: tuple(check(tmp_path / name) for check in PATH_CHECKS)
+        for name in ("file", "directory", "link", "dangling", "missing", "file/below")
+    }
+
+    assert answers == {
+        "file": (True, False, True, False),
+        "directory": (True, True, False, False),
+        "link": (True, False, True, True),
+        "dangling": (False, False, False, True),
+        "missing": (False, False, False, False),
+        "file/below": (False, False, False, False),
+    }
+    assert not path_is_file(tmp_path / "link", follow_symlinks=False)
+    assert path_exists(tmp_path / "dangling", follow_symlinks=False)
+    assert not path_is_file(tmp_path / "nul\x00name")
+
+
+@needs_permissions
+@pytest.mark.parametrize("check", PATH_CHECKS)
+def test_a_path_that_may_not_be_looked_at_is_no_missing_path(
+    tmp_path: Path,
+    check: Callable[[Path], bool],
+) -> None:
+    """Python 3.14 answers no here, as if nothing were there. These checks fail instead."""
+    closed = tmp_path / "closed"
+    closed.mkdir()
+    (closed / "file").write_text("x", encoding="utf-8")
+    closed.chmod(0o600)
+    try:
+        with pytest.raises(PermissionError):
+            check(closed / "file")
+    finally:
+        closed.chmod(0o700)
+
+
+def test_the_source_checks_paths_only_through_the_strict_checks() -> None:
+    """``Path.is_file()`` and its kind answer no on Python 3.14 where the system refuses.
+
+    Only an entry of a directory listing, of a ZIP archive or of the package resources may
+    still be asked directly: their checks do not hide a refusal.
+    """
+    source = Path(__file__).parents[1] / "src" / "bundlewalker"
+    allowed_receivers = {"entry", "info", "resource"}
+    direct = [
+        f"{module.relative_to(source)}:{node.lineno}"
+        for module in sorted(source.rglob("*.py"))
+        for node in ast.walk(ast.parse(module.read_text(encoding="utf-8")))
+        if isinstance(node, ast.Call)
+        and isinstance(node.func, ast.Attribute)
+        and node.func.attr in {"exists", "is_dir", "is_file", "is_symlink"}
+        and not node.args
+        and ast.unparse(node.func.value) not in allowed_receivers
+    ]
+
+    assert direct == []

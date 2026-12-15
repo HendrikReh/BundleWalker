@@ -11,6 +11,7 @@ from pathlib import Path
 
 from bundlewalker.domain import ChangeOperation, ReviewKind, ReviewStatus
 from bundlewalker.errors import OkfError, TransactionError
+from bundlewalker.files import path_is_dir, path_is_symlink
 from bundlewalker.okf.repository import OkfRepository
 from bundlewalker.transactions import disk, journal, raw_files, storage
 from bundlewalker.transactions.journal import (
@@ -174,7 +175,7 @@ def _draft_preconditions_match(
 
 
 def verify_prospective(path: Path, expected_digest: str) -> None:
-    if path.is_symlink() or not path.is_dir():
+    if path_is_symlink(path) or not path_is_dir(path):
         raise TransactionError(f"prospective wiki is missing: {path}")
     actual = disk.tree_digest(path)
     if actual != expected_digest:
