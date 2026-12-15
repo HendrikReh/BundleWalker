@@ -209,6 +209,8 @@ def test_a_damaged_proposal_is_stale_blocks_nothing_and_can_be_discarded(
     workspace = _workspace(tmp_path / "knowledge")
     live_wiki = _tree_bytes(workspace.wiki_dir)
     prepared = _prepare_ingestion(workspace)
+    proposed = get_pending_review(workspace)
+    assert proposed is not None
     damage(prepared)
 
     # Recovery runs before every operation, reads included, and must not be stopped.
@@ -220,7 +222,7 @@ def test_a_damaged_proposal_is_stale_blocks_nothing_and_can_be_discarded(
     assert review.status is ReviewStatus.STALE
     assert review.kind is ReviewKind.INGESTION
     assert review.summary == "Integrated notes."
-    assert review.changed_paths == tuple(draft.path for draft in prepared.change_set.drafts)
+    assert review.changed_paths == proposed.changed_paths
     with pytest.raises(ReviewStaleError):
         apply_pending_review(workspace, prepared.transaction_id)
     with pytest.raises(ReviewPendingError) as pending:

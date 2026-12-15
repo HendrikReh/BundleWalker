@@ -11,7 +11,7 @@ from httpx2 import Response
 
 from bundlewalker.application import WorkspaceApplication
 from bundlewalker.domain import Citation, CitedAnswer
-from bundlewalker.transactions import discard_transaction
+from bundlewalker.transactions import discard_pending_review
 from bundlewalker.workflows.ask import AnsweredQuestion, prepare_synthesis
 from tests.locks import workspace_held_elsewhere
 
@@ -55,7 +55,7 @@ def test_a_workspace_another_process_keeps_busy_is_a_retryable_503(
             read_ids=frozenset({"topics/agents"}),
         ),
     )
-    discard_transaction(prepared)
+    discard_pending_review(prepared.workspace, prepared.transaction_id)
 
     with workspace_held_elsewhere(application.workspace.root):
         response = authenticated_client.get("/api/v1/workspace")

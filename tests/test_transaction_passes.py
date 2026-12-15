@@ -34,7 +34,6 @@ from bundlewalker.okf.repository import OkfRepository
 from bundlewalker.transactions import (
     PreparedTransaction,
     apply_pending_review,
-    commit_transaction,
     get_pending_review,
     prepare_transaction,
 )
@@ -250,16 +249,3 @@ def test_an_edit_made_after_the_review_was_found_pending_is_still_caught(
     assert edited.is_file()
     assert _new_concepts(prepared.workspace) == ["topics/edited-meanwhile"]
     assert get_pending_review(prepared.workspace) is None
-
-
-def test_committing_through_a_handle_still_checks_everything_itself(
-    tmp_path: Path,
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    prepared = _prepare(tmp_path / "knowledge")
-    passes = _Passes(monkeypatch)
-
-    counts = passes.during(lambda: commit_transaction(prepared))
-
-    assert counts == {"digest": 7, "lint": 1, "scan": 1, "sync": 7}
-    assert "topics/grounding" in _new_concepts(prepared.workspace)

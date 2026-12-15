@@ -15,7 +15,7 @@ import tempfile
 import uuid
 from collections.abc import Generator, Sequence
 from contextlib import ExitStack, contextmanager, suppress
-from dataclasses import dataclass, field, replace
+from dataclasses import dataclass, replace
 from datetime import UTC, datetime
 from enum import StrEnum
 from pathlib import Path, PurePosixPath
@@ -89,28 +89,18 @@ _MAX_DIAGNOSTIC_QUARANTINE_NAME_ENTRIES = 64
 
 @dataclass(frozen=True, slots=True)
 class PreparedTransaction:
+    """Where a review that was just prepared is stored, and what it proposes.
+
+    To apply or discard it takes its workspace and its ID, nothing that only this object has.
+    """
+
     transaction_id: str
     workspace: Workspace
     transaction_dir: Path
     prospective_wiki: Path
     backup_wiki: Path
-    change_set: ChangeSet
-    raw_source: RawSource | None
     summary: str
     diff: str
-    _identity: _Identity = field(init=False, repr=False, compare=False)
-
-    @property
-    def prospective_digest(self) -> str:
-        return self._identity.prospective_digest
-
-    @property
-    def base_wiki_digest(self) -> str:
-        return self._identity.base_wiki_digest
-
-    @property
-    def review_digest(self) -> str | None:
-        return self._identity.review_digest
 
 
 @dataclass(frozen=True, slots=True)
@@ -625,32 +615,15 @@ def _prepare_transaction_locked(
             _remove_scratch_entry(staging_dir)
         raise
 
-    prepared = PreparedTransaction(
+    return PreparedTransaction(
         transaction_id=transaction_id,
         workspace=workspace,
         transaction_dir=transaction_dir,
         prospective_wiki=prospective_wiki,
         backup_wiki=backup_wiki,
-        change_set=change_set,
-        raw_source=raw_source,
         summary=change_set.summary,
         diff=diff,
     )
-    object.__setattr__(prepared, "_identity", identity)
-    return prepared
-
-
-def commit_transaction(prepared: PreparedTransaction) -> None:
-    """Apply a review through its validated legacy in-memory handle."""
-    with workspace_lock(prepared.workspace):
-        manifest = _load_manifest(prepared.workspace, prepared.transaction_dir)
-        prospective, backup = _manifest_paths(
-            prepared.workspace,
-            prepared.transaction_dir,
-            manifest,
-        )
-        _validate_prepared_handle(prepared, manifest, prospective, backup)
-        _accept_and_commit_locked(prepared.workspace, prepared.transaction_dir, manifest)
 
 
 def apply_pending_review(workspace: Workspace, review_id: str) -> None:
@@ -660,42 +633,30 @@ def apply_pending_review(workspace: Workspace, review_id: str) -> None:
         review = _load_transaction_review(workspace, transaction_dir, manifest)
         if review.status is ReviewStatus.STALE:
             raise ReviewStaleError(f"pending review is stale: {review_id}")
-        _accept_and_commit_locked(
-            workspace,
-            transaction_dir,
-            manifest,
-            content_is_current=True,
-        )
+        _accept_and_commit_locked(workspace, transaction_dir, manifest)
 
 
 def _accept_and_commit_locked(
     workspace: Workspace,
     transaction_dir: Path,
     manifest: _Manifest,
-    *,
-    content_is_current: bool = False,
 ) -> None:
     """Make the last checks on a pending review, accept it, and carry the commit out.
 
-    ``content_is_current`` says that the caller has just found the review pending: under the
-    lock it still holds, the staged proposal, the live wiki and the live concepts all matched
-    what was reviewed. They are then not read a second time before the review is accepted.
-    The commit reads the proposal again before the swap and the replaced wiki after it.
+    The caller has just found the review pending: under the lock it still holds, the staged
+    proposal, the live wiki and the live concepts all matched what was reviewed. They are not
+    read a second time before the review is accepted. The commit reads the proposal again
+    before the swap and the replaced wiki after it.
     """
-    if manifest.phase != "prepared":
-        raise TransactionError(f"transaction is not pending: {manifest.phase}")
+    prospective, _ = _manifest_paths(workspace, transaction_dir, manifest)
+    _validate_configured_wiki(workspace)
+    _require_lint(workspace, transaction_dir, manifest, prospective)
     try:
-        _verify_pending_transaction(
-            workspace,
-            transaction_dir,
-            manifest,
-            content_is_current=content_is_current,
-        )
+        _require_compatible_raw_destination(workspace, manifest)
     except _RawDestinationCompatibilityError as exc:
         raise ReviewStaleError(f"pending review is stale because {exc}") from exc
     # The commit carries over what other programs keep in the wiki right before the swap.
     # Doing it here as well shows whether it can be done while the review can still wait.
-    prospective, _ = _manifest_paths(workspace, transaction_dir, manifest)
     _carry_over_other_programs_entries(workspace, prospective)
     manifest = replace(manifest, phase="accepted")
     _write_manifest(transaction_dir, manifest)
@@ -790,23 +751,6 @@ def _swap_has_not_begun(workspace: Workspace, prospective: Path, backup: Path) -
         and not backup.exists()
         and not backup.is_symlink()
     )
-
-
-def discard_transaction(prepared: PreparedTransaction) -> None:
-    """Discard a review through its validated legacy in-memory handle."""
-    with workspace_lock(prepared.workspace):
-        manifest = _load_manifest(prepared.workspace, prepared.transaction_dir)
-        prospective, backup = _manifest_paths(
-            prepared.workspace,
-            prepared.transaction_dir,
-            manifest,
-        )
-        _validate_prepared_handle(prepared, manifest, prospective, backup)
-        _discard_pending_manifest_locked(
-            prepared.workspace,
-            prepared.transaction_dir,
-            manifest,
-        )
 
 
 def discard_pending_review(workspace: Workspace, review_id: str) -> None:
@@ -1293,39 +1237,6 @@ def _authenticated_review_records(
     if review is None:
         raise TransactionError("pending transaction does not contain a durable review")
     return identity, review
-
-
-def _verify_pending_transaction(
-    workspace: Workspace,
-    transaction_dir: Path,
-    manifest: _Manifest,
-    *,
-    content_is_current: bool = False,
-) -> None:
-    """Check what has to hold before a pending review is accepted.
-
-    The checks that read a whole tree are the ones a review's status is worked out from, so a
-    caller that has just found the review pending passes ``content_is_current`` to leave them
-    out. Where the trees are, whether lint passes, and whether the raw destination is still
-    free, is always checked.
-    """
-    if manifest.schema_version != _SCHEMA_VERSION or manifest.phase != "prepared":
-        raise TransactionError(f"transaction is not pending: {manifest.phase}")
-    identity = _load_authenticated_identity(transaction_dir, manifest)
-    prospective, backup = _manifest_paths(workspace, transaction_dir, manifest)
-    if not content_is_current:
-        _verify_pending_raw_payload(transaction_dir, manifest)
-    _validate_configured_wiki(workspace)
-    if not content_is_current:
-        _verify_prospective(prospective, identity.prospective_digest)
-        _revalidate_operations(workspace, manifest.drafts)
-        _verify_live_base(workspace, transaction_dir, manifest)
-    if backup.exists() or backup.is_symlink():
-        raise TransactionError(f"transaction backup already exists: {backup}")
-    if workspace.wiki_dir.is_symlink() or not workspace.wiki_dir.is_dir():
-        raise TransactionError("live wiki is not a regular directory")
-    _require_lint(workspace, transaction_dir, manifest, prospective)
-    _require_compatible_raw_destination(workspace, manifest)
 
 
 def _raw_destination_compatibility(
@@ -2409,58 +2320,6 @@ def _require_lint(
             f"pending review would leave lint errors: {errors[0].code} "
             f"{errors[0].path or 'wiki'}: {errors[0].message}{more}"
         )
-
-
-def _validate_prepared_handle(
-    prepared: PreparedTransaction,
-    manifest: _Manifest,
-    prospective: Path,
-    backup: Path,
-) -> None:
-    if prepared.transaction_id != manifest.transaction_id:
-        raise TransactionError("prepared transaction ID does not match its manifest")
-    if prepared.transaction_dir.resolve(strict=False) != (
-        prepared.workspace.root / ".bundlewalker" / "transactions" / manifest.transaction_id
-    ).resolve(strict=False):
-        raise TransactionError("prepared transaction directory is outside transaction storage")
-    if prepared.prospective_wiki.resolve(strict=False) != prospective.resolve(strict=False):
-        raise TransactionError("prepared prospective path does not match its manifest")
-    if prepared.backup_wiki.resolve(strict=False) != backup.resolve(strict=False):
-        raise TransactionError("prepared backup path does not match its manifest")
-    if prepared.summary != manifest.summary:
-        raise TransactionError("prepared summary does not match its manifest")
-    if prepared.change_set.summary != prepared.summary:
-        raise TransactionError("prepared change set summary does not match")
-    expected_drafts = tuple(
-        _DraftRecord(
-            path=_canonical_concept_id(draft.path),
-            operation=draft.operation,
-            base_digest=draft.base_digest,
-        )
-        for draft in prepared.change_set.drafts
-    )
-    if manifest.drafts != expected_drafts:
-        raise TransactionError("prepared change set does not match its manifest")
-    if manifest.prospective_digest != prepared.prospective_digest:
-        raise TransactionError("manifest does not match the reviewed prospective identity")
-    if manifest.base_wiki_digest != prepared.base_wiki_digest:
-        raise TransactionError("manifest does not match the reviewed base identity")
-    if prepared.raw_source is None:
-        if manifest.raw_path is not None or manifest.raw_sha256 is not None:
-            raise TransactionError("prepared transaction unexpectedly contains a raw path")
-    else:
-        expected_raw_path = _validated_raw_relative(
-            prepared.workspace,
-            prepared.raw_source.stored_relative_path,
-        )
-        if (
-            manifest.raw_path != expected_raw_path
-            or manifest.raw_sha256 != prepared.raw_source.sha256
-        ):
-            raise TransactionError("prepared raw path does not match its source")
-        if hashlib.sha256(prepared.raw_source.content).hexdigest() != prepared.raw_source.sha256:
-            raise TransactionError("raw source content does not match its SHA-256 digest")
-    _validate_manifest_review(prepared.transaction_dir, manifest)
 
 
 def _ensure_transactions_root(workspace: Workspace) -> Path:

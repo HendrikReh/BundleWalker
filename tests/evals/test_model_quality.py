@@ -17,7 +17,7 @@ from bundlewalker.okf.derived import regenerate_indexes
 from bundlewalker.okf.documents import render_document
 from bundlewalker.okf.lint import has_errors, lint_bundle
 from bundlewalker.okf.repository import OkfRepository
-from bundlewalker.transactions import commit_transaction
+from bundlewalker.transactions import apply_pending_review
 from bundlewalker.workflows.ask import (
     SynthesisAlreadyCurrent,
     answer_question,
@@ -209,7 +209,7 @@ async def _evaluate_ingestion_case(
             environment={},
         )
         assert isinstance(outcome, PreparedIngestion)
-        commit_transaction(outcome.transaction)
+        apply_pending_review(outcome.transaction.workspace, outcome.transaction.transaction_id)
 
     documents = OkfRepository(workspace.wiki_dir).scan()
     sources = {
@@ -308,7 +308,7 @@ async def _evaluate_refresh_case(
 
     outcome = prepare_synthesis_refresh(workspace, answered)
     assert not isinstance(outcome, SynthesisAlreadyCurrent)
-    commit_transaction(outcome)
+    apply_pending_review(outcome.workspace, outcome.transaction_id)
 
     refreshed = OkfRepository(workspace.wiki_dir).get(case.refresh_target)
     assert refreshed.path == target_path

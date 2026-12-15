@@ -26,7 +26,11 @@ from bundlewalker.domain import (
 )
 from bundlewalker.errors import ChangeSetError, ReviewPendingError, WorkspaceError
 from bundlewalker.okf.repository import OkfRepository
-from bundlewalker.transactions import commit_transaction, discard_transaction, get_pending_review
+from bundlewalker.transactions import (
+    apply_pending_review,
+    discard_pending_review,
+    get_pending_review,
+)
 from bundlewalker.workflows.ingest import (
     DuplicateIngestion,
     PreparedIngestion,
@@ -122,7 +126,7 @@ async def test_prepare_ingestion_returns_a_staged_review_without_live_mutation(
     assert _tree_bytes(workspace.wiki_dir) == before_wiki
     assert _tree_bytes(workspace.raw_dir) == before_raw
     assert outcome.transaction.transaction_dir.is_dir()
-    discard_transaction(outcome.transaction)
+    discard_pending_review(outcome.transaction.workspace, outcome.transaction.transaction_id)
 
 
 async def test_prepare_raw_ingestion_accepts_an_already_normalized_source(
@@ -200,7 +204,7 @@ async def test_duplicate_digest_is_a_typed_noop_before_model_resolution_or_runne
         occurred_at=NOW,
     )
     assert isinstance(first, PreparedIngestion)
-    commit_transaction(first.transaction)
+    apply_pending_review(first.transaction.workspace, first.transaction.transaction_id)
     calls = 0
 
     async def must_not_run(
@@ -242,7 +246,7 @@ async def test_duplicate_ignores_unused_invalid_protected_context(
         occurred_at=NOW,
     )
     assert isinstance(first, PreparedIngestion)
-    commit_transaction(first.transaction)
+    apply_pending_review(first.transaction.workspace, first.transaction.transaction_id)
 
     if invalid_context == "missing-conventions":
         workspace.conventions_file.unlink()
@@ -454,7 +458,7 @@ async def test_ingestion_accepts_legitimate_nested_configured_paths(tmp_path: Pa
     )
 
     assert isinstance(outcome, PreparedIngestion)
-    discard_transaction(outcome.transaction)
+    discard_pending_review(outcome.transaction.workspace, outcome.transaction.transaction_id)
 
 
 def test_fifo_context_is_rejected_promptly_without_invoking_the_runner(tmp_path: Path) -> None:

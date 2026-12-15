@@ -31,6 +31,7 @@ from bundlewalker.domain import (
     ReviewStatus,
 )
 from bundlewalker.errors import (
+    ReviewLintError,
     ReviewMismatchError,
     ReviewNotFoundError,
     ReviewPendingError,
@@ -43,9 +44,7 @@ from bundlewalker.okf.repository import OkfRepository
 from bundlewalker.transactions import (
     PreparedTransaction,
     apply_pending_review,
-    commit_transaction,
     discard_pending_review,
-    discard_transaction,
     ensure_no_pending_review,
     get_pending_review,
     prepare_transaction,
@@ -333,8 +332,6 @@ def test_prepare_stages_a_complete_review_without_live_writes(tmp_path: Path) ->
     assert "--- /dev/null" in prepared.diff
     assert f"+++ wiki/{source.concept_id}.md" in prepared.diff
     assert "+# Knowledge Update Log" not in prepared.diff
-    assert prepared.raw_source is source
-    assert prepared.change_set is change_set
     assert prepared.summary == change_set.summary
 
     values = _manifest(prepared)
@@ -358,13 +355,13 @@ def test_prepare_stages_a_complete_review_without_live_writes(tmp_path: Path) ->
 
 
 def test_prepare_persists_exact_review_record_and_identity(tmp_path: Path) -> None:
-    prepared, _source = _prepare(tmp_path)
+    prepared, source = _prepare(tmp_path)
     review_path = prepared.transaction_dir / "review.json"
     review = json.loads(review_path.read_text(encoding="utf-8"))
     identity = json.loads((prepared.transaction_dir / "identity.json").read_text(encoding="utf-8"))
 
     assert review == {
-        "changed_paths": [prepared.change_set.drafts[0].path],
+        "changed_paths": [source.concept_id],
         "created_at": NOW.isoformat(),
         "diff": prepared.diff,
         "kind": "ingestion",
@@ -435,7 +432,7 @@ def test_pending_review_becomes_stale_after_live_edit(tmp_path: Path) -> None:
     assert loaded.status is ReviewStatus.STALE
 
 
-def test_loaded_review_can_apply_without_original_handle(tmp_path: Path) -> None:
+def test_a_review_is_applied_by_its_id_alone(tmp_path: Path) -> None:
     prepared, source = _prepare(tmp_path)
     review_id = prepared.transaction_id
     workspace = prepared.workspace
@@ -674,7 +671,7 @@ def test_discard_removes_only_the_prepared_transaction(tmp_path: Path) -> None:
     live_wiki = _tree_bytes(prepared.workspace.wiki_dir)
     live_raw = _tree_bytes(prepared.workspace.raw_dir)
 
-    discard_transaction(prepared)
+    discard_pending_review(prepared.workspace, prepared.transaction_id)
 
     assert not prepared.transaction_dir.exists()
     assert _tree_bytes(prepared.workspace.wiki_dir) == live_wiki
@@ -685,7 +682,7 @@ def test_commit_persists_exact_raw_bytes_and_the_reviewed_wiki(tmp_path: Path) -
     prepared, source = _prepare(tmp_path)
     prospective = _tree_bytes(prepared.prospective_wiki)
 
-    commit_transaction(prepared)
+    apply_pending_review(prepared.workspace, prepared.transaction_id)
 
     assert (prepared.workspace.root / source.stored_relative_path).read_bytes() == source.content
     assert _tree_bytes(prepared.workspace.wiki_dir) == prospective
@@ -711,7 +708,7 @@ def test_commit_persists_accepted_before_raw_source(
 
     monkeypatch.setattr(transactions, "_persist_raw_source", observe_persist)
 
-    commit_transaction(prepared)
+    apply_pending_review(prepared.workspace, prepared.transaction_id)
 
     assert observed_phases == ["accepted"]
 
@@ -749,7 +746,7 @@ def test_transaction_without_a_raw_source_commits_a_synthesis(tmp_path: Path) ->
     assert values["raw_sha256"] is None
     assert not (prepared.transaction_dir / "raw-source").exists()
 
-    commit_transaction(prepared)
+    apply_pending_review(prepared.workspace, prepared.transaction_id)
 
     assert (workspace.wiki_dir / "syntheses/reviewed-answer.md").is_file()
     assert not has_errors(lint_bundle(workspace.wiki_dir, workspace))
@@ -799,7 +796,7 @@ def test_commit_rechecks_replacement_digest_before_any_persistence(tmp_path: Pat
     )
 
     with pytest.raises(TransactionError, match="stale"):
-        commit_transaction(prepared)
+        apply_pending_review(prepared.workspace, prepared.transaction_id)
 
     assert not (workspace.root / source.stored_relative_path).exists()
     assert "external edit" in topic_path.read_text(encoding="utf-8")
@@ -820,8 +817,8 @@ def test_commit_rejects_an_unrelated_live_edit_after_review(tmp_path: Path) -> N
     )
     regenerate_indexes(prepared.workspace.wiki_dir)
 
-    with pytest.raises(TransactionError, match="changed since preparation"):
-        commit_transaction(prepared)
+    with pytest.raises(ReviewStaleError):
+        apply_pending_review(prepared.workspace, prepared.transaction_id)
 
     assert unrelated.is_file()
     assert not (prepared.workspace.root / source.stored_relative_path).exists()
@@ -830,7 +827,7 @@ def test_commit_rejects_an_unrelated_live_edit_after_review(tmp_path: Path) -> N
 def test_commit_rejects_a_manifest_raw_path_that_differs_from_the_source(
     tmp_path: Path,
 ) -> None:
-    prepared, _ = _prepare(tmp_path)
+    prepared, source = _prepare(tmp_path)
     values = _manifest(prepared)
     values["raw_path"] = "raw/unreviewed.txt"
     (prepared.transaction_dir / "manifest.json").write_text(
@@ -838,10 +835,11 @@ def test_commit_rejects_a_manifest_raw_path_that_differs_from_the_source(
         encoding="utf-8",
     )
 
-    with pytest.raises(TransactionError, match="raw path"):
-        commit_transaction(prepared)
+    with pytest.raises(ReviewLintError, match=source.stored_relative_path.as_posix()):
+        apply_pending_review(prepared.workspace, prepared.transaction_id)
 
-    assert not (prepared.workspace.raw_dir / "unreviewed.txt").exists()
+    assert not any(prepared.workspace.raw_dir.iterdir())
+    assert _manifest(prepared)["phase"] == "prepared"
 
 
 def test_commit_does_not_enter_swapping_when_the_backup_path_is_occupied(
@@ -852,8 +850,8 @@ def test_commit_does_not_enter_swapping_when_the_backup_path_is_occupied(
     prepared.backup_wiki.mkdir()
     (prepared.backup_wiki / "unexpected.txt").write_text("occupied\n", encoding="utf-8")
 
-    with pytest.raises(TransactionError, match="backup already exists"):
-        commit_transaction(prepared)
+    with pytest.raises(TransactionError, match="unexpectedly contains a backup wiki"):
+        apply_pending_review(prepared.workspace, prepared.transaction_id)
 
     assert _manifest(prepared)["phase"] == "prepared"
     assert _tree_bytes(prepared.workspace.wiki_dir) == live_wiki
@@ -1138,8 +1136,8 @@ def test_commit_rejects_an_existing_raw_file_with_different_bytes(tmp_path: Path
     destination = prepared.workspace.root / source.stored_relative_path
     destination.write_bytes(b"different bytes\n")
 
-    with pytest.raises(TransactionError, match="different digest"):
-        commit_transaction(prepared)
+    with pytest.raises(ReviewStaleError):
+        apply_pending_review(prepared.workspace, prepared.transaction_id)
 
     assert destination.read_bytes() == b"different bytes\n"
     assert hashlib.sha256(destination.read_bytes()).hexdigest() != source.sha256
@@ -1534,7 +1532,7 @@ def test_manifest_update_does_not_follow_a_planted_fixed_temp_symlink(
     planted_temp = prepared.transaction_dir / "manifest.json.tmp"
     planted_temp.symlink_to(sentinel)
 
-    commit_transaction(prepared)
+    apply_pending_review(prepared.workspace, prepared.transaction_id)
 
     assert sentinel.read_text(encoding="utf-8") == "outside stays unchanged\n"
 
@@ -1640,7 +1638,7 @@ def test_commit_moves_the_new_wiki_in_right_after_it_moves_the_old_one_out(
     prepared, _ = _prepare(tmp_path)
     events = _record_swap_events(monkeypatch)
 
-    commit_transaction(prepared)
+    apply_pending_review(prepared.workspace, prepared.transaction_id)
 
     moved_out = events.index(("rename", "wiki -> backup-wiki"))
     moved_in = events.index(("rename", "prospective-wiki -> wiki"))
@@ -1682,7 +1680,7 @@ def test_an_edit_found_before_the_swap_moves_neither_wiki(
     monkeypatch.setattr(transactions, "_persist_raw_source", edit_then_persist)
 
     with pytest.raises(TransactionError, match="live wiki changed during swap"):
-        commit_transaction(prepared)
+        apply_pending_review(prepared.workspace, prepared.transaction_id)
 
     assert edited.is_file()
     assert not prepared.transaction_dir.exists()
@@ -1694,8 +1692,7 @@ def test_an_edit_found_before_the_swap_moves_neither_wiki(
 def test_commit_rejects_joint_manifest_and_prospective_tree_tampering(
     tmp_path: Path,
 ) -> None:
-    prepared, _ = _prepare(tmp_path)
-    reviewed_digest = prepared.prospective_digest
+    prepared, source = _prepare(tmp_path)
     source_concept = next(prepared.prospective_wiki.glob("sources/*.md"))
     source_concept.write_text(
         source_concept.read_text(encoding="utf-8") + "\nTampered after review.\n",
@@ -1708,12 +1705,10 @@ def test_commit_rejects_joint_manifest_and_prospective_tree_tampering(
         encoding="utf-8",
     )
 
-    with pytest.raises(TransactionError, match="reviewed prospective"):
-        commit_transaction(prepared)
+    with pytest.raises(ReviewStaleError):
+        apply_pending_review(prepared.workspace, prepared.transaction_id)
 
-    assert prepared.prospective_digest == reviewed_digest
-    assert prepared.raw_source is not None
-    assert not (prepared.workspace.wiki_dir / f"{prepared.raw_source.concept_id}.md").exists()
+    assert not (prepared.workspace.wiki_dir / f"{source.concept_id}.md").exists()
 
 
 @pytest.mark.parametrize("manifest_present", [True, False])
@@ -1789,7 +1784,7 @@ def test_concurrent_edit_after_live_rename_is_restored_and_commit_aborts(
     monkeypatch.setattr(os, "rename", rename_with_concurrent_edit)
 
     with pytest.raises(TransactionError, match="changed during swap"):
-        commit_transaction(prepared)
+        apply_pending_review(prepared.workspace, prepared.transaction_id)
 
     assert (prepared.workspace.wiki_dir / "topics/concurrent.md").is_file()
     assert not prepared.transaction_dir.exists()
@@ -1830,7 +1825,7 @@ def test_concurrent_edit_before_backup_deletion_is_restored_and_commit_aborts(
     monkeypatch.setattr(os, "rename", rename_with_late_concurrent_edit)
 
     with pytest.raises(TransactionError, match="changed during swap"):
-        commit_transaction(prepared)
+        apply_pending_review(prepared.workspace, prepared.transaction_id)
 
     assert injected
     assert (prepared.workspace.wiki_dir / "topics/late-concurrent.md").is_file()
@@ -1863,7 +1858,7 @@ def test_a_commit_that_cannot_move_the_old_wiki_out_fails_once_and_can_be_tried_
     with monkeypatch.context() as while_it_fails:
         while_it_fails.setattr(os, "rename", refuse_to_move_the_old_wiki_out)
         with pytest.raises(TransactionError) as raised:
-            commit_transaction(prepared)
+            apply_pending_review(prepared.workspace, prepared.transaction_id)
 
     # Nothing had moved, so there was nothing to recover: starting the same commit again
     # from inside its own failure would only fail the same way, again and again.
@@ -1906,7 +1901,7 @@ def test_a_failure_between_the_two_renames_puts_the_old_wiki_back(
     monkeypatch.setattr(os, "rename", fail_once_to_move_the_new_wiki_in)
 
     with pytest.raises(TransactionError, match="filesystem state was recovered") as raised:
-        commit_transaction(prepared)
+        apply_pending_review(prepared.workspace, prepared.transaction_id)
 
     assert failed
     assert "prospective-wiki" in str(raised.value)
@@ -1937,7 +1932,7 @@ def test_parent_fsync_failure_after_cleanup_recognizes_the_valid_live_tree(
     monkeypatch.setattr(transactions, "_sync_directory", fail_once_after_cleanup)
 
     with pytest.raises(TransactionError, match="filesystem state was recovered"):
-        commit_transaction(prepared)
+        apply_pending_review(prepared.workspace, prepared.transaction_id)
 
     assert failed
     assert _tree_bytes(prepared.workspace.wiki_dir) == new_tree
@@ -1970,8 +1965,8 @@ def test_commit_rejects_a_configured_raw_directory_symlink_inside_workspace(
     prepared.workspace.raw_dir.rmdir()
     prepared.workspace.raw_dir.symlink_to(redirect, target_is_directory=True)
 
-    with pytest.raises(TransactionError, match=r"raw.*symlink"):
-        commit_transaction(prepared)
+    with pytest.raises(ReviewStaleError):
+        apply_pending_review(prepared.workspace, prepared.transaction_id)
 
     assert not (redirect / source.stored_relative_path.name).exists()
 
@@ -2027,7 +2022,7 @@ def test_commit_rejects_a_linked_configured_wiki_ancestor_without_touching_outsi
     configured.symlink_to(outside, target_is_directory=True)
 
     with pytest.raises(TransactionError, match=r"wiki.*symlink|configured wiki"):
-        commit_transaction(prepared)
+        apply_pending_review(prepared.workspace, prepared.transaction_id)
 
     assert _tree_bytes(outside) == outside_before
     assert not (outside / "wiki" / f"{source.concept_id}.md").exists()
@@ -2115,7 +2110,7 @@ def test_raw_persistence_never_follows_an_intermediate_directory_swap(
     monkeypatch.setattr(os, "open", open_then_swap)
 
     with pytest.raises(TransactionError):
-        commit_transaction(prepared)
+        apply_pending_review(prepared.workspace, prepared.transaction_id)
 
     assert injected
     assert not (outside / "raw" / source.stored_relative_path.name).exists()
@@ -2151,7 +2146,7 @@ def test_backup_change_immediately_after_final_digest_is_preserved_and_aborts(
     monkeypatch.setattr(transactions, "_materialized_tree_digest", digest_then_change)
 
     with pytest.raises(TransactionError, match="changed during swap"):
-        commit_transaction(prepared)
+        apply_pending_review(prepared.workspace, prepared.transaction_id)
 
     assert injected
     assert (prepared.workspace.wiki_dir / "topics/after-final-digest.md").is_file()
@@ -2225,7 +2220,7 @@ def test_nested_wiki_commit_syncs_live_parent_after_the_swap(
     monkeypatch.setattr(os, "rename", recording_rename)
     monkeypatch.setattr(transactions, "_sync_directory", recording_sync)
 
-    commit_transaction(prepared)
+    apply_pending_review(prepared.workspace, prepared.transaction_id)
 
     old_rename = next(
         index
@@ -2261,8 +2256,6 @@ def test_prepared_transaction_constructor_has_only_the_planned_fields() -> None:
         "transaction_dir",
         "prospective_wiki",
         "backup_wiki",
-        "change_set",
-        "raw_source",
         "summary",
         "diff",
     )
@@ -2286,7 +2279,7 @@ def test_discard_syncs_the_transaction_parent_after_owned_cleanup(
 
     monkeypatch.setattr(transactions, "_sync_directory", recording_sync)
 
-    discard_transaction(prepared)
+    discard_pending_review(prepared.workspace, prepared.transaction_id)
 
     assert observations
     assert observations[-1] is False
