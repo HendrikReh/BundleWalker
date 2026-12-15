@@ -498,6 +498,24 @@ async def test_refresh_rejects_a_pending_review_before_invoking_the_model(
     assert current.review_id == pending.review_id
 
 
+async def test_an_empty_question_is_refused_before_a_model_is_looked_for(tmp_path: Path) -> None:
+    async def must_not_run(
+        _model: AgentModel,
+        _dependencies: AgentDependencies,
+        _question: str,
+    ) -> tuple[CitedAnswer, frozenset[str]]:
+        raise AssertionError("an empty question reached the model runner")
+
+    with pytest.raises(UsageError, match="question must not be empty"):
+        await answer_question(
+            _workspace(tmp_path),
+            " \n",
+            explicit_model=None,
+            environment={},
+            runner=must_not_run,
+        )
+
+
 async def test_refresh_empty_question_precedes_pending_review_preflight(
     tmp_path: Path,
 ) -> None:

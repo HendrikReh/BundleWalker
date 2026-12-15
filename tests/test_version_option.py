@@ -3,6 +3,8 @@
 
 from __future__ import annotations
 
+import subprocess
+import sys
 from pathlib import Path
 
 import pytest
@@ -24,6 +26,20 @@ def test_the_command_line_prints_its_version_without_a_workspace(
 
     assert result.exit_code == 0
     assert result.output == f"bundlewalker {__version__}\n"
+
+
+def test_the_command_line_can_be_started_as_a_module(tmp_path: Path) -> None:
+    result = subprocess.run(
+        [sys.executable, "-m", "bundlewalker", "--version"],
+        capture_output=True,
+        check=False,
+        cwd=tmp_path,
+        text=True,
+        timeout=60,
+    )
+
+    assert result.returncode == 0
+    assert result.stdout == f"bundlewalker {__version__}\n"
 
 
 @pytest.mark.parametrize(
