@@ -11,6 +11,7 @@ does not ship React Router DOM.
 
 | Package | Version | License |
 | --- | --- | --- |
+| `@remix-run/route-pattern` | `0.22.1` | MIT |
 | `@tanstack/query-core` | `5.101.4` | MIT |
 | `@tanstack/react-query` | `5.101.4` | MIT |
 | `@types/debug` | `4.1.13` | MIT |
@@ -20,6 +21,7 @@ does not ship React Router DOM.
 | `@types/mdast` | `4.0.4` | MIT |
 | `@types/ms` | `2.1.0` | MIT |
 | `@types/react` | `19.2.17` | MIT |
+| `@types/react-dom` | `19.2.3` | MIT |
 | `@types/unist` | `2.0.11` | MIT |
 | `@types/unist` | `3.0.3` | MIT |
 | `@ungap/structured-clone` | `1.3.3` | ISC |
@@ -99,7 +101,7 @@ does not ship React Router DOM.
 | `react` | `19.2.8` | MIT |
 | `react-dom` | `19.2.8` | MIT |
 | `react-markdown` | `10.1.0` | MIT |
-| `react-router` | `8.3.0` | MIT |
+| `react-router` | `8.5.3` | MIT |
 | `remark-gfm` | `4.0.1` | MIT |
 | `remark-parse` | `11.0.0` | MIT |
 | `remark-rehype` | `11.1.2` | MIT |
@@ -130,8 +132,13 @@ The production dependency archives contain these copyright notices:
 - Copyright (c) 2021 Andrea Giammarchi, @WebReflection.
 - Copyright (c) Titus Wormer, including dated notices from 2014 through 2023.
 - Copyright (c) Pooya Parsa.
+- Copyright (c) 2012-2014 Roman Shtylman.
+- Copyright (c) 2015 Douglas Christopher Wilson.
+- Copyright (c) 2015 Nathan Friedly.
 - Copyright (c) 2017-2018 Fredrik Nicol.
 - Copyright (c) 2014-2017 TJ Holowaychuk.
+- Copyright (c) 2018-2021 Josh Junon.
+- Copyright (c) 2017 Victor Felder.
 - Copyright (c) Luke Edwards.
 - Copyright (c) 2014 Stefan Thomas.
 - Copyright (c) 2012 TJ Holowaychuk.
@@ -140,6 +147,9 @@ The production dependency archives contain these copyright notices:
 - Copyright (c) Meta Platforms, Inc. and affiliates.
 - Copyright (c) Espen Hovlandsdal.
 - Copyright (c) React Training LLC 2015-2019.
+- Copyright (c) Remix Software Inc. 2020-2021.
+- Copyright (c) Shopify Inc. 2022-2023.
+- Copyright (c) 2025 Shopify Inc.
 - Copyright (c) Menglin "Mark" Xu.
 
 ## MIT License

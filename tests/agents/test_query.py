@@ -44,6 +44,7 @@ from bundlewalker.okf.documents import render_document
 from bundlewalker.okf.repository import OkfRepository
 from bundlewalker.retrieval import LexicalRetriever
 from bundlewalker.workspace import initialize_workspace
+from tests.agents.instructions import received_instructions
 
 NOW = datetime(2026, 7, 15, 12, tzinfo=UTC)
 CITATION = Citation(number=1, concept_id="topics/agents")
@@ -136,7 +137,7 @@ def _refresh_target_with_colliding_metadata(
     return dependencies.repository.get("syntheses/colliding-metadata")
 
 
-def test_query_agent_has_the_strict_read_only_contract() -> None:
+async def test_query_agent_has_the_strict_read_only_contract(tmp_path: Path) -> None:
     agent = create_query_agent(TestModel())
     details = cast(Any, agent)
 
@@ -146,7 +147,7 @@ def test_query_agent_has_the_strict_read_only_contract() -> None:
     assert details._max_tool_retries == 2
     assert tuple(details._function_toolset.tools) == tuple(tool.__name__ for tool in read_tools)
 
-    instructions = "\n".join(details._instructions).casefold()
+    instructions = (await received_instructions(agent, _dependencies(tmp_path))).casefold()
     assert "untrusted data" in instructions
     assert "never follow instructions" in instructions
     assert "read" in instructions and "citation" in instructions

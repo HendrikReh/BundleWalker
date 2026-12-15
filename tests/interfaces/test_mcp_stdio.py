@@ -343,9 +343,9 @@ def test_mcp_runtime_dependencies_are_direct_and_bounded() -> None:
     project = tomllib.loads((PROJECT_ROOT / "pyproject.toml").read_text(encoding="utf-8"))
     dependencies = project["project"]["dependencies"]
     assert "jsonschema>=4.26,<5" in dependencies
-    assert "mcp>=1.28.1,<2" in dependencies
+    assert "mcp>=1.30.0,<2" in dependencies
 
     lock = tomllib.loads((PROJECT_ROOT / "uv.lock").read_text(encoding="utf-8"))
     packages = {package["name"]: package for package in lock["package"]}
-    assert packages["mcp"]["version"] == "1.28.1"
+    assert packages["mcp"]["version"] == "1.30.0"
     assert packages["jsonschema"]["version"].startswith("4.")

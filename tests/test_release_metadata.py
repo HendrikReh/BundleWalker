@@ -251,7 +251,7 @@ def test_current_dependency_policy_declares_supported_floors() -> None:
 
     project = tomllib.loads((PROJECT_ROOT / "pyproject.toml").read_text(encoding="utf-8"))
     dependencies = project["project"]["dependencies"]
-    assert "pydantic-ai-slim[anthropic,google,openai]>=2.10.0" in dependencies
+    assert "pydantic-ai-slim[anthropic,google,openai]>=2.79.0" in dependencies
     assert "typer>=0.16.0" in dependencies
     assert "ruff>=0.12.0" in project["dependency-groups"]["dev"]
 

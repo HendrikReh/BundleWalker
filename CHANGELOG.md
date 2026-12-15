@@ -42,6 +42,10 @@ All notable BundleWalker releases are recorded here.
   provider packages for OpenAI, Anthropic, and Google models stay. 30 packages that BundleWalker
   never imported are gone, among them Logfire, the PydanticAI command line, and its MCP client. A
   program that relied on one of them arriving with BundleWalker must now install it itself.
+- The model library must be version 2.79 or later, and the MCP SDK 1.30 or later. This brings new
+  major versions of the OpenAI and Anthropic packages.
+- An answer of an Anthropic model may be as long as the model allows. The model library used to set
+  a limit of 4,096 tokens, which cut off a long proposal.
 - Windows is listed as not supported instead of experimental. BundleWalker does not start there,
   because its file locking needs a POSIX interface. The CI job that always failed is gone.
 - An operation waits at most 30 seconds for a workspace that another BundleWalker process is using.
@@ -149,6 +153,12 @@ All notable BundleWalker releases are recorded here.
 - Fixed a large file being read into memory as a whole. `ingest` refuses one before it reads it, and
   the files of a wiki are hashed in pieces.
 - Fixed `doctor` reporting `FAIL mcp.entrypoint` when BundleWalker was started by its absolute path.
+
+### Security
+
+- Updated the locked packages with known vulnerabilities: 12 for Python, among them `certifi`,
+  `mcp`, `pydantic-ai-slim`, and `pyjwt`, and the 7 for the frontend that were rated high or
+  critical. Of those 7, only React Router is part of the cockpit that is installed.
 
 ## [v0.5.0] - 2026-07-30
 
