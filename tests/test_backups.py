@@ -665,6 +665,9 @@ def test_restore_removes_the_deepest_staging_without_recursion(
     _assert_no_restore_temporary(target)
 
 
+WIKI_DIRECTORIES = ("wiki", "wiki/entities", "wiki/sources", "wiki/syntheses", "wiki/topics")
+
+
 def _valid_payload() -> dict[str, bytes]:
     return {
         "bundlewalker.toml": DEFAULT_CONFIG_TEXT.encode(),
@@ -686,16 +689,7 @@ def _write_archive(
     extra_members: tuple[tuple[str, bytes], ...] = (),
 ) -> None:
     files = payload or _valid_payload()
-    directories = sorted(
-        {
-            "raw",
-            "wiki",
-            "wiki/sources",
-            "wiki/topics",
-            "wiki/entities",
-            "wiki/syntheses",
-        }
-    )
+    directories = ["raw", *WIKI_DIRECTORIES]
     manifest: dict[str, object] = {
         "archive_format": ARCHIVE_FORMAT,
         "schema_version": ARCHIVE_SCHEMA_VERSION,
@@ -910,6 +904,10 @@ def test_verify_accepts_stored_empty_directory_member(tmp_path: Path) -> None:
     assert verified.file_count == len(_valid_payload())
 
 
+def _record(path: str) -> dict[str, object]:
+    return {"path": path, "size": 0, "sha256": hashlib.sha256(b"").hexdigest()}
+
+
 @pytest.mark.parametrize(
     "updates",
     [
@@ -918,6 +916,11 @@ def test_verify_accepts_stored_empty_directory_member(tmp_path: Path) -> None:
         {"workspace_format_version": 2},
         {"unknown": True},
         {"directories": ["wiki", "wiki"]},
+        {"directories": ["raw", "wiki/"]},
+        {"directories": ["raw", "wiki"], "files": [_record("raw/a.md"), _record("raw/a.md")]},
+        {"directories": ["raw", "wiki"], "files": [_record("wiki")]},
+        {"directories": ["raw", "wiki"], "files": [_record("wiki/./a.md")]},
+        {"directories": ["raw", "wiki"], "files": [_record("other/a.md")]},
     ],
 )
 def test_verify_rejects_invalid_manifest(
@@ -1196,6 +1199,61 @@ def test_verify_rejects_missing_configured_roots_without_extracting(tmp_path: Pa
     with pytest.raises(BackupVerificationError):
         verify_backup_archive(archive)
     assert list(tmp_path.iterdir()) == [archive]
+
+
+@pytest.mark.parametrize(
+    ("changes", "message"),
+    [
+        ({"bundlewalker.toml": None}, "backup does not contain bundlewalker.toml"),
+        (
+            {"bundlewalker.toml": b"#" * (MAX_WORKSPACE_CONFIG_BYTES + 1)},
+            "backup workspace configuration is too large",
+        ),
+        ({"bundlewalker.toml": b"version = "}, "backup workspace configuration is invalid"),
+        ({"bundlewalker.toml": b"# \xff\n"}, "backup workspace configuration is invalid"),
+        ({"conventions.md": None}, "backup is missing a configured managed path"),
+        ({"notes.md": b"# Notes\n"}, "backup contains an unmanaged file"),
+    ],
+    ids=[
+        "no configuration",
+        "large configuration",
+        "broken configuration",
+        "configuration that is no text",
+        "no conventions",
+        "other file",
+    ],
+)
+def test_verify_rejects_a_manifest_that_lists_no_workspace(
+    tmp_path: Path,
+    changes: dict[str, bytes | None],
+    message: str,
+) -> None:
+    archive = tmp_path / "no-workspace.zip"
+    payload = {
+        name: content
+        for name, content in (_valid_payload() | changes).items()
+        if content is not None
+    }
+    _write_archive(archive, payload=payload)
+
+    with pytest.raises(BackupVerificationError) as raised:
+        verify_backup_archive(archive)
+
+    assert str(raised.value) == message
+
+
+def test_verify_rejects_a_directory_that_is_none_of_the_workspace(tmp_path: Path) -> None:
+    archive = tmp_path / "other-directory.zip"
+    _write_archive(
+        archive,
+        manifest_updates={"directories": ["other", "raw", *WIKI_DIRECTORIES]},
+        extra_members=(("workspace/other/", b""),),
+    )
+
+    with pytest.raises(BackupVerificationError) as raised:
+        verify_backup_archive(archive)
+
+    assert str(raised.value) == "backup contains an unmanaged directory"
 
 
 def test_verify_rejects_configuration_larger_than_limit_without_extracting(
