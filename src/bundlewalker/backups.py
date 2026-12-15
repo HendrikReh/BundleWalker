@@ -1644,7 +1644,7 @@ def _managed_entries(workspace: Workspace) -> tuple[_ManagedEntry, ...]:
         raise BackupError("configured managed path overlaps reserved internal state")
     entries: dict[str, _ManagedEntry] = {}
 
-    def add(candidate: Path) -> None:
+    def add(candidate: Path) -> _ManagedEntry:
         relative = candidate.relative_to(workspace.root).as_posix()
         _canonical_relative_path(relative)
         metadata = candidate.lstat()
@@ -1662,16 +1662,28 @@ def _managed_entries(workspace: Workspace) -> tuple[_ManagedEntry, ...]:
         if existing is not None and existing.is_directory != incoming.is_directory:
             raise BackupError(f"managed path changes type: {relative}")
         entries[relative] = incoming
+        return incoming
 
     for relative_root in roots:
         for parent in reversed(relative_root.parents):
             if parent != PurePosixPath("."):
                 add(workspace.root.joinpath(*parent.parts))
-        absolute_root = workspace.root.joinpath(*relative_root.parts)
-        add(absolute_root)
-        for candidate in sorted(absolute_root.rglob("*")):
-            add(candidate)
+        pending = [workspace.root.joinpath(*relative_root.parts)]
+        while pending:
+            # The state of a directory is taken before its names are. A name that is added
+            # later changes that state, so the last comparison of all entries notices it.
+            entry = add(pending.pop())
+            if entry.is_directory:
+                pending.extend(_names_in_directory(entry))
     return tuple(entries[path] for path in sorted(entries))
+
+
+def _names_in_directory(entry: _ManagedEntry) -> list[Path]:
+    """List a directory, or fail: what cannot be listed must not be missing without a word."""
+    try:
+        return [entry.absolute / name for name in os.listdir(entry.absolute)]
+    except OSError as exc:
+        raise BackupError(f"managed directory cannot be listed: {entry.relative}") from exc
 
 
 def _stream_stable_file(

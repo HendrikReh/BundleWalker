@@ -3706,6 +3706,29 @@ def test_create_backup_rejects_managed_fifo(tmp_path: Path) -> None:
     _assert_failed_creation_is_atomic(workspace, output, before)
 
 
+@pytest.mark.skipif(os.geteuid() == 0, reason="the superuser can list every directory")
+@pytest.mark.parametrize("managed", ["raw", "raw/private", "wiki/topics", "wiki/topics/private"])
+def test_create_backup_refuses_a_directory_that_it_cannot_list(
+    tmp_path: Path,
+    managed: str,
+) -> None:
+    workspace = initialize_workspace(tmp_path / "knowledge", occurred_at=CREATED_AT)
+    locked = workspace.root / managed
+    locked.mkdir(exist_ok=True)
+    (locked / "notes.md").write_text("the only copy\n", encoding="utf-8")
+    output = tmp_path / "unlistable.zip"
+    before = _managed_tree_bytes(workspace)
+    readable = stat.S_IMODE(locked.stat().st_mode)
+    locked.chmod(0)
+    try:
+        with pytest.raises(BackupError, match=f"cannot be listed: {managed}$"):
+            create_workspace_backup(workspace, output)
+    finally:
+        locked.chmod(readable)
+
+    _assert_failed_creation_is_atomic(workspace, output, before)
+
+
 def test_create_backup_rejects_configured_internal_state_overlap(tmp_path: Path) -> None:
     workspace = initialize_workspace(tmp_path / "knowledge", occurred_at=CREATED_AT)
     (workspace.root / "bundlewalker.toml").write_text(

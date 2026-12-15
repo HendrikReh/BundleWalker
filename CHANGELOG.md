@@ -178,6 +178,8 @@ All notable BundleWalker releases are recorded here.
   aside.
 - When recovery refuses an interrupted apply, the `Detail:` line now says what does not fit,
   for example that the wiki has changed since or that the staged wiki is missing.
+- Fixed `workspace backup` leaving out, without a word, what is in a folder that it cannot read.
+  It reported success and the archive held the folder empty. It now stops and names the folder.
 
 ## [v0.5.0] - 2026-07-30
 
