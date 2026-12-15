@@ -129,6 +129,25 @@ the restore command's printed SHA-256 with the digest recorded at backup time. D
 is a separate health signal: archive verification preserves exact managed bytes even if manually
 edited OKF content has lint findings.
 
+## What backup and restore protect against
+
+Backup and restore are made for an archive that nobody vouches for, for other programs that work
+on the same files, and for an end at any moment:
+
+| What can happen | What BundleWalker does |
+| --- | --- |
+| The archive is damaged, or somebody made it to do harm. | Restore trusts nothing in it. Before it writes anything, it checks the structure of the ZIP, the name, type, and size of every member, and the SHA-256 of every file against the manifest. It then writes regular files and directories only, into a new private directory beside the target. Each file is checked again while it is written, and the whole tree is read back before it becomes the target. |
+| Another program changes the workspace during a backup. | A file has to be the same before and after it is read, and every entry the same at the end as at the start. Otherwise the backup fails, and there is no archive. |
+| Another program creates the output or fills the target in the meantime. | What it wrote stays, and the command fails. Nothing but an empty directory is ever replaced. |
+| The archive is replaced or changed during a restore. | Restore keeps to the file that it opened. It restores exactly the content that it verified and prints the SHA-256 of that, or it fails. |
+| The process ends, the disk is full, or the power fails. | The requested path holds the complete, verified result or what it held before, never a part of the result. |
+
+Not covered is a program that runs under your own account and works against BundleWalker on
+purpose. It can read and change the workspace, the archive, and the restored files before and after
+the command, so no check during the command would keep it out. The same holds for other users who
+may write to the directory of the output or of the target. Choose directories that only you can
+write to.
+
 ## Upgrade and rollback
 
 Check the workspace before requesting an upgrade:

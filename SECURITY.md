@@ -46,5 +46,11 @@ workflow context to the selected provider. The local MCP server is a foreground 
 bound to one workspace at startup. BundleWalker does not provide a hosted service, remote MCP
 transport, automatic telemetry, or remote crash reporting.
 
+Source files, model output, the files of a wiki, requests from a browser or an MCP host, and backup
+archives are untrusted input. A program that runs under the same user account and works against
+BundleWalker on purpose is outside of these boundaries: it can already read and change every file
+that BundleWalker can. What this means for archives is written down in
+[What backup and restore protect against](docs/workspace-compatibility.md#what-backup-and-restore-protect-against).
+
 Security reports and support bundles must not contain credentials, raw source content, generated
 knowledge content, or unnecessary absolute paths by default.
