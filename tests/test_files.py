@@ -9,10 +9,11 @@ import os
 import stat
 from collections.abc import Callable
 from pathlib import Path
+from typing import Any
 
 import pytest
 
-from bundlewalker.files import flush_directory, flush_drive
+from bundlewalker.files import flush_directory, flush_drive, remove_tree
 
 FLUSHES: list[Callable[[Path], None]] = [flush_directory, flush_drive]
 
@@ -115,3 +116,78 @@ def test_the_drive_is_asked_to_write_its_cache_down(
     flush_drive(tmp_path)
 
     assert requests == [getattr(fcntl, "F_FULLFSYNC", None)]
+
+
+def _lose_accented_names(monkeypatch: pytest.MonkeyPatch) -> list[str]:
+    """Answer as exFAT on macOS does: it lists such a name and cannot remove it by that."""
+    refused: list[str] = []
+
+    def losing(original: Callable[..., None]) -> Callable[..., None]:
+        def remove(path: str | Path, **kwargs: Any) -> None:
+            name = os.path.basename(path)
+            if not name.isascii():
+                refused.append(name)
+                raise FileNotFoundError(errno.ENOENT, os.strerror(errno.ENOENT), path)
+            original(path, **kwargs)
+
+        return remove
+
+    for name in ("rmdir", "unlink"):
+        monkeypatch.setattr(os, name, losing(getattr(os, name)))
+    return refused
+
+
+def _tree(tmp_path: Path) -> Path:
+    root = tmp_path / "tree"
+    for directory in ("plain/nested", "größen/höhen", "empty"):
+        (root / directory).mkdir(parents=True)
+    for name in ("a.txt", "plain/nested/b.txt", "größen/maß.txt", "größen/höhen/größe.txt"):
+        (root / name).write_text(name, encoding="utf-8")
+    (root / "plain" / "link").symlink_to(tmp_path, target_is_directory=True)
+    return root
+
+
+@pytest.mark.parametrize("lost_names", [False, True])
+def test_a_tree_is_removed_whatever_its_names_are(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    lost_names: bool,
+) -> None:
+    root = _tree(tmp_path)
+    (tmp_path / "outside.txt").write_text("keep", encoding="utf-8")
+    refused = _lose_accented_names(monkeypatch) if lost_names else []
+
+    remove_tree(root)
+
+    assert bool(refused) == lost_names
+    assert [path.name for path in tmp_path.iterdir()] == ["outside.txt"]
+
+
+@pytest.mark.skipif(os.geteuid() == 0, reason="the superuser can remove everything")
+def test_a_tree_that_cannot_be_removed_is_reported(tmp_path: Path) -> None:
+    root = _tree(tmp_path)
+    locked = root / "plain" / "nested"
+    locked.chmod(0o500)
+    try:
+        with pytest.raises(PermissionError):
+            remove_tree(root)
+    finally:
+        locked.chmod(0o700)
+
+    assert [path for path in root.rglob("*") if path.is_file()] == [locked / "b.txt"]
+
+
+def test_only_a_directory_is_removed_as_a_tree(tmp_path: Path) -> None:
+    (tmp_path / "file").write_text("keep", encoding="utf-8")
+    (tmp_path / "directory").mkdir()
+    (tmp_path / "directory" / "größe.txt").write_text("keep", encoding="utf-8")
+    (tmp_path / "link").symlink_to(tmp_path / "directory", target_is_directory=True)
+
+    remove_tree(tmp_path / "missing")
+    with pytest.raises(NotADirectoryError):
+        remove_tree(tmp_path / "file")
+    with pytest.raises(OSError, match="link"):
+        remove_tree(tmp_path / "link")
+
+    assert (tmp_path / "file").read_text(encoding="utf-8") == "keep"
+    assert (tmp_path / "link" / "größe.txt").read_text(encoding="utf-8") == "keep"

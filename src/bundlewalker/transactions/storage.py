@@ -12,12 +12,12 @@ from __future__ import annotations
 
 import os
 import secrets
-import shutil
 import stat
 from contextlib import suppress
 from pathlib import Path, PurePosixPath
 
 from bundlewalker.errors import TransactionError
+from bundlewalker.files import remove_tree
 from bundlewalker.paths import is_os_metadata_name
 from bundlewalker.transactions import disk, journal
 from bundlewalker.workspace import Workspace
@@ -173,7 +173,7 @@ def remove_scratch_entry(path: Path) -> None:
         if path.is_symlink() or not path.is_dir():
             path.unlink(missing_ok=True)
         else:
-            shutil.rmtree(path, ignore_errors=True)
+            remove_tree(path)
 
 
 def ensure_transactions_root(workspace: Workspace) -> Path:

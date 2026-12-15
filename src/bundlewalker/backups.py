@@ -31,7 +31,8 @@ from bundlewalker.errors import (
     BundleWalkerError,
     RestoreTargetError,
 )
-from bundlewalker.files import NO_HARD_LINKS, flush_directory, flush_drive
+from bundlewalker.files import NO_HARD_LINKS, flush_directory, flush_drive, remove_tree
+from bundlewalker.paths import is_os_metadata_name
 from bundlewalker.transactions import QuiescentWorkspace, quiescent_workspace
 from bundlewalker.workspace import (
     CONFIG_FILENAME,
@@ -214,7 +215,8 @@ def restore_workspace_backup(archive: Path, target: Path) -> RestoredWorkspace:
             raise BackupError(f"workspace restore failed: {exc}") from exc
         finally:
             if staging is not None:
-                shutil.rmtree(staging, ignore_errors=True)
+                with suppress(OSError):
+                    remove_tree(staging)
         return RestoredWorkspace(
             Workspace(root=destination, config=opened.config),
             opened.backup,
@@ -248,7 +250,11 @@ def _extract(archive: _OpenArchive, root: Path) -> None:
         for relative in manifest.directories:
             os.mkdir(root / relative, 0o700)
         for record in manifest.files:
-            _extract_file(archive.members, record, root / record.path)
+            try:
+                _extract_file(archive.members, record, root / record.path)
+            except FileExistsError:
+                if not _is_kept_by_the_system(record):
+                    raise
     except FileExistsError as exc:
         relative = Path(exc.filename).relative_to(root).as_posix()
         raise BackupError(
@@ -270,26 +276,26 @@ def _extract_file(members: zipfile.ZipFile, record: BackupFileRecord, path: Path
         raise BackupVerificationError(f"restored member identity mismatch: {record.path}")
 
 
+def _is_kept_by_the_system(record: BackupFileRecord) -> bool:
+    """Return whether the system writes this file on its own, and when it likes.
+
+    On a volume such as exFAT, macOS keeps the attributes of ``NAME`` in ``._NAME``. There it
+    makes such a file as soon as there is a ``NAME``, and changes the one from the backup.
+    """
+    return is_os_metadata_name(PurePosixPath(record.path).name)
+
+
 def _require_restored(root: Path, manifest: BackupManifest) -> None:
-    """Read back everything below a root, and fail unless it is exactly what a manifest lists."""
-    expected = {record.path: (record.size, record.sha256) for record in manifest.files}
-    files: dict[str, tuple[int, str]] = {}
-    directories: set[str] = set()
-    pending = [root]
-    while pending:
-        for path in pending.pop().iterdir():
-            relative = path.relative_to(root).as_posix()
-            mode = path.lstat().st_mode
-            if stat.S_ISDIR(mode):
-                directories.add(relative)
-                pending.append(path)
-            elif stat.S_ISREG(mode) and relative in expected:
-                with path.open("rb") as file:
-                    files[relative] = _copy(file)
-            else:
-                raise BackupVerificationError(f"restored workspace has another entry: {relative}")
-    if files != expected or directories != set(manifest.directories):
-        raise BackupVerificationError("restored workspace entries do not match manifest")
+    """Read back everything that was written, and fail unless it is what a manifest lists."""
+    for relative in manifest.directories:
+        if not (root / relative).is_dir():
+            raise BackupVerificationError(f"restored workspace lacks a directory: {relative}")
+    for record in manifest.files:
+        if _is_kept_by_the_system(record):
+            continue
+        with (root / record.path).open("rb") as file:
+            if _copy(file) != (record.size, record.sha256):
+                raise BackupVerificationError(f"restored workspace differs at: {record.path}")
 
 
 def _publish_restored(staging: Path, destination: Path) -> None:

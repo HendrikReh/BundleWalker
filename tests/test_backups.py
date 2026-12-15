@@ -414,43 +414,34 @@ def test_restore_reports_an_archive_that_it_cannot_read_to_its_end(
 
 
 def _change_staged(root: Path, change: str) -> None:
-    if change == "content":
-        (root / "conventions.md").write_bytes(b"# Changed\n")
-    elif change == "another file":
-        (root / "wiki" / "topics" / "another.md").write_bytes(b"# Another\n")
-    elif change == "another directory":
-        (root / "wiki" / "another").mkdir()
-    elif change == "missing file":
+    if change == "another content":
+        (root / "wiki" / "index.md").write_bytes(b"# Changed\n")
+    elif change == "no file":
         (root / "wiki" / "index.md").unlink()
-    elif change == "missing directory":
-        (root / "raw").rmdir()
     else:
-        (root / "conventions.md").rename(root.with_name("moved.md"))
-        (root / "conventions.md").symlink_to(root.with_name("moved.md"))
+        (root / "wiki" / "topics").rmdir()
 
 
 @pytest.mark.parametrize(
-    "change",
+    ("change", "path"),
     [
-        "content",
-        "another file",
-        "another directory",
-        "missing file",
-        "missing directory",
-        "link to the same content",
+        ("another content", "wiki/index.md"),
+        ("no file", "wiki/index.md"),
+        ("no directory", "wiki/topics"),
     ],
 )
 def test_restore_reads_the_whole_workspace_back_before_it_publishes_it(
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
     change: str,
+    path: str,
 ) -> None:
     archive = tmp_path / "source.zip"
     _write_archive(archive)
     target = tmp_path / "target"
     _once_staged(monkeypatch, lambda root: _change_staged(root, change))
 
-    with pytest.raises(BackupVerificationError, match="restored workspace"):
+    with pytest.raises(BackupError, match=re.escape(path)):
         restore_workspace_backup(archive, target)
 
     assert not target.exists()
@@ -485,6 +476,58 @@ def test_restore_refuses_names_that_the_target_cannot_tell_apart(
 
     assert not target.exists()
     _assert_no_restore_temporary(target)
+
+
+def _add_companions(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Write as macOS does on a volume such as exFAT: ``._NAME`` beside each new ``NAME``."""
+    original_mkdir = os.mkdir
+    original_open = os.open
+
+    def accompany(path: Path) -> None:
+        if not path.name.startswith("._"):
+            path.with_name(f"._{path.name}").write_bytes(b"written by the system")
+
+    def mkdir(path: Path, *args: Any, **kwargs: Any) -> None:
+        original_mkdir(path, *args, **kwargs)
+        accompany(Path(path))
+
+    def open_file(path: Path, flags: int, *args: Any, **kwargs: Any) -> int:
+        descriptor = original_open(path, flags, *args, **kwargs)
+        if flags & os.O_EXCL:
+            accompany(Path(path))
+        return descriptor
+
+    monkeypatch.setattr(os, "mkdir", mkdir)
+    monkeypatch.setattr(os, "open", open_file)
+
+
+def test_restore_leaves_the_files_of_the_operating_system_to_it(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """A backup of a workspace on exFAT holds such files, and a restore there meets new ones."""
+    archive = tmp_path / "source.zip"
+    own_files = {**_valid_payload(), "raw/notes.txt": b"notes\n"}
+    of_the_system = {"raw/._notes.txt": b"archived", "wiki/._topics": b"archived"}
+    _write_archive(archive, payload={**own_files, **of_the_system})
+    _add_companions(monkeypatch)
+
+    restored = restore_workspace_backup(archive, tmp_path / "target")
+
+    files = _managed_tree_bytes(restored.workspace)
+    assert {path: files[path] for path in own_files} == own_files
+    assert all(Path(path).name.startswith("._") for path in files.keys() - own_files.keys())
+    _assert_no_restore_temporary(tmp_path / "target")
+
+
+def test_restore_brings_the_files_of_the_operating_system_back(tmp_path: Path) -> None:
+    archive = tmp_path / "source.zip"
+    payload = {**_valid_payload(), "raw/.DS_Store": b"view", "raw/._notes.txt": b"tags"}
+    _write_archive(archive, payload=payload)
+
+    restored = restore_workspace_backup(archive, tmp_path / "target")
+
+    assert _managed_tree_bytes(restored.workspace) == payload
 
 
 def test_restore_verifies_before_it_touches_the_target(

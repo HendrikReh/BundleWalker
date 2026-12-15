@@ -1,7 +1,7 @@
 # Copyright (C) 2026 Hendrik Reh
 # SPDX-License-Identifier: GPL-3.0-or-later
 
-"""Making changes to files last, said once for every part that writes some.
+"""Making changes to files last and removing trees, said once for every part that does it.
 
 An error of the operating system leaves these functions as it is. The caller knows what the
 file is for, and says so.
@@ -10,6 +10,7 @@ file is for, and says so.
 import errno
 import fcntl
 import os
+import shutil
 from contextlib import suppress
 from pathlib import Path
 
@@ -57,3 +58,25 @@ def flush_drive(directory: Path) -> None:
                 fcntl.fcntl(descriptor, _FULL_FLUSH)
     finally:
         os.close(descriptor)
+
+
+def remove_tree(root: Path) -> None:
+    """Remove a directory, if there is one, with everything in it and following no link.
+
+    What can be removed is removed, also where something else cannot be and this fails.
+
+    On exFAT, macOS lists a name with an accent in another Unicode form than the file may
+    have been created with, and does not find the file by that form when it is to be removed.
+    It does when the file is to be renamed, so whatever is left of these gets a plain name.
+    """
+    shutil.rmtree(root, ignore_errors=True)
+    if not os.path.lexists(root):
+        return
+    if not root.is_symlink():
+        for directory, directories, files in os.walk(root, topdown=False):
+            for number, name in enumerate((*directories, *files)):
+                if not name.isascii():
+                    plain_name = os.path.join(directory, f".removed-{number}")
+                    with suppress(OSError):
+                        os.rename(os.path.join(directory, name), plain_name)
+    shutil.rmtree(root)

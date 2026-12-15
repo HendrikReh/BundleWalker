@@ -9,10 +9,11 @@ import hashlib
 import os
 import shutil
 import tempfile
+from contextlib import suppress
 from pathlib import Path
 
+from bundlewalker import files
 from bundlewalker.errors import TransactionError
-from bundlewalker.files import flush_directory, flush_drive
 from bundlewalker.paths import belongs_to_another_program, names_of_other_programs
 
 
@@ -178,19 +179,20 @@ def remove_tree(path: Path) -> None:
     if not path.exists():
         return
     try:
-        shutil.rmtree(path)
+        files.remove_tree(path)
     except OSError as exc:
         raise TransactionError(f"could not remove transaction path: {path}") from exc
 
 
 def _remove_tree_if_safe(path: Path) -> None:
     if path.is_dir() and not path.is_symlink():
-        shutil.rmtree(path, ignore_errors=True)
+        with suppress(OSError):
+            files.remove_tree(path)
 
 
 def sync_directory(path: Path) -> None:
     try:
-        flush_directory(path)
+        files.flush_directory(path)
     except OSError as exc:
         raise TransactionError(f"could not sync directory: {path}") from exc
 
@@ -198,6 +200,6 @@ def sync_directory(path: Path) -> None:
 def sync_drive(directory: Path) -> None:
     """Flush a directory, and have its drive write down all that it was handed before."""
     try:
-        flush_drive(directory)
+        files.flush_drive(directory)
     except OSError as exc:
         raise TransactionError(f"could not flush the drive of directory: {directory}") from exc

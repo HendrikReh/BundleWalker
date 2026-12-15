@@ -202,6 +202,10 @@ All notable BundleWalker releases are recorded here.
   backup, one that cannot be read, or one whose name no archive can hold, such as a name with a
   backslash. It accepts an output in a folder that is reached through a symbolic link, and takes
   about a third less time for a workspace of many small files. Archives are the same as before.
+- Fixed `workspace backup` and `workspace restore` failing on a volume without hard links, such as
+  an exFAT drive. The `._*` files that macOS keeps on such a volume no longer disturb a restore.
+- Fixed files with an accent in their name staying in `.bundlewalker/scratch/` after every review
+  of a workspace on an exFAT drive, since macOS does not find them by the name that it lists.
 
 ## [v0.5.0] - 2026-07-30
 
