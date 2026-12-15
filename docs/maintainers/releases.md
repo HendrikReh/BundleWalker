@@ -139,9 +139,9 @@ Production `0.6.0` is the prepared public-beta release identity. The [changelog]
 lists what it brings, among it pages in OKF v0.3 and `bundlewalker workspace repair`. It does not
 change the workspace format. macOS and Linux are supported; Windows is not.
 
-The tag rule of the GitHub environment `pypi` still names `v0.5.0*`. Replace it with `v0.6.0*`
-before the tag is pushed: GitHub refuses the deployment of a tag that no rule matches, and a failed
-publish job is never rerun.
+When this release was prepared, the tag rule of the GitHub environment `pypi` named `v0.5.0*`.
+Replace it with `v0.6.0*` before the tag is pushed: GitHub refuses the deployment of a tag that no
+rule matches, and a failed publish job is never rerun.
 
 Create annotated tag `v0.6.0` only at the exact reviewed release merge commit after:
 
