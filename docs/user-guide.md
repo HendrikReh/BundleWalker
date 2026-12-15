@@ -946,7 +946,7 @@ my-knowledge/
 | `raw/` | Exact accepted source bytes. |
 | `wiki/` | Portable OKF bundle and canonical compiled knowledge layer. |
 | `wiki/index.md` and category `index.md` files | Deterministically generated navigation. |
-| `wiki/log.md` | Newest-first record of accepted knowledge operations. |
+| `wiki/log.md` | Newest-first record of accepted knowledge operations. What you write below a date yourself stays there. |
 | `.bundlewalker/` | Coordination and temporary authenticated transaction state; exclude it from the portable bundle. |
 
 `wiki_dir`, `raw_dir`, and `conventions_file` are paths relative to the workspace, and you can

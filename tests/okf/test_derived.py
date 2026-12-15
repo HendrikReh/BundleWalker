@@ -166,6 +166,82 @@ def test_prepend_log_entry_inserts_same_day_entry_first(tmp_path: Path) -> None:
     )
 
 
+def test_prepend_log_entry_keeps_what_was_written_by_hand(tmp_path: Path) -> None:
+    """Only headings and lines that began with an asterisk were kept; all else was dropped."""
+    root = tmp_path / "wiki"
+    root.mkdir()
+    (root / "log.md").write_text(
+        "# What happened in this wiki\n\n"
+        "Kept by Dana and BundleWalker.\n\n"
+        "## 2026-07-15\n\n"
+        "Moved all meeting notes into one topic:\n\n"
+        "- weekly notes\n"
+        "- planning notes\n\n"
+        "* **Update**: Added agent notes\n"
+        "  from the second workshop.\n\n"
+        "## 2026-07-14\n"
+        "* **Initialization**: Initialized the workspace.\n\n"
+        "[workshop]: https://example.com/workshop\n",
+        encoding="utf-8",
+    )
+
+    prepend_log_entry(root, "Same day.", date=datetime(2026, 7, 15, tzinfo=UTC))
+    prepend_log_entry(root, "A day later.", date=datetime(2026, 7, 16, tzinfo=UTC))
+
+    assert (root / "log.md").read_text(encoding="utf-8") == (
+        "# What happened in this wiki\n\n"
+        "Kept by Dana and BundleWalker.\n\n"
+        "## 2026-07-16\n\n"
+        "* **Update**: A day later.\n\n"
+        "## 2026-07-15\n\n"
+        "* **Update**: Same day.\n\n"
+        "Moved all meeting notes into one topic:\n\n"
+        "- weekly notes\n"
+        "- planning notes\n\n"
+        "* **Update**: Added agent notes\n"
+        "  from the second workshop.\n\n"
+        "## 2026-07-14\n\n"
+        "* **Initialization**: Initialized the workspace.\n\n"
+        "[workshop]: https://example.com/workshop\n"
+    )
+
+
+def test_prepend_log_entry_keeps_a_log_without_dates(tmp_path: Path) -> None:
+    root = tmp_path / "wiki"
+    root.mkdir()
+    (root / "log.md").write_text("Started this wiki in spring.", encoding="utf-8")
+
+    prepend_log_entry(root, "Added notes.", date=datetime(2026, 7, 15, tzinfo=UTC))
+
+    assert (root / "log.md").read_text(encoding="utf-8") == (
+        "Started this wiki in spring.\n\n## 2026-07-15\n\n* **Update**: Added notes.\n"
+    )
+
+
+def test_prepend_log_entry_puts_dates_in_order_with_all_that_is_below_them(
+    tmp_path: Path,
+) -> None:
+    root = tmp_path / "wiki"
+    root.mkdir()
+    (root / "log.md").write_text(
+        "# Knowledge Update Log\n\n"
+        "## 2026-07-13\n\nOldest.\n\n"
+        "## 2026-07-16  \n\n"
+        "## 2026-07-14\n\nMiddle.\n",
+        encoding="utf-8",
+    )
+
+    prepend_log_entry(root, "Added notes.", date=datetime(2026, 7, 15, tzinfo=UTC))
+
+    assert (root / "log.md").read_text(encoding="utf-8") == (
+        "# Knowledge Update Log\n\n"
+        "## 2026-07-16\n\n"
+        "## 2026-07-15\n\n* **Update**: Added notes.\n\n"
+        "## 2026-07-14\n\nMiddle.\n\n"
+        "## 2026-07-13\n\nOldest.\n"
+    )
+
+
 def test_tree_diff_uses_wiki_paths_and_stable_file_order(tmp_path: Path) -> None:
     old = tmp_path / "old"
     new = tmp_path / "new"
