@@ -219,6 +219,8 @@ All notable BundleWalker releases are recorded here.
   on a command line that every account of the machine can read.
 - `ingest` refuses a file that is too large before it reads it, and the files of a wiki are hashed
   in pieces. A large file was read into memory as a whole, also an attachment in `wiki/`.
+- A document that begins with a byte-order mark is now reported as that. Lint said `missing
+  frontmatter`, although every editor shows the front matter and none shows the mark.
 - Lint follows a link between documents by its text and looks at the disk only for other files,
   once for each. A repeated lint of 1,000 documents with ten links each, as the MCP server and the
   cockpit run it, takes 0.15 s where it took 0.39 s.

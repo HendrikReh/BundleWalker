@@ -153,6 +153,9 @@ def _relative_document_path(path: Path, root: Path) -> Path:
 
 
 def _split_frontmatter(text: str, path: Path) -> tuple[str, str]:
+    if text.startswith("\N{BOM}"):
+        # No editor shows it, so it would not be found by looking for what is missing.
+        raise InvalidDocumentError("byte-order mark before the frontmatter", path)
     lines = text.splitlines(keepends=True)
     if not lines or lines[0].rstrip("\r\n") != "---":
         raise InvalidDocumentError("missing frontmatter", path)

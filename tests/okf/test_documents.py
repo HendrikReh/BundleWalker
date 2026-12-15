@@ -224,6 +224,7 @@ def test_parse_document_rejects_malformed_utf8(tmp_path: Path) -> None:
     ("content", "problem"),
     [
         (b"# Missing\n", "missing frontmatter"),
+        (b"\xef\xbb\xbf---\ntype: Topic\n---\n", "byte-order mark before the frontmatter"),
         (b"---\n- Topic\n---\n", "frontmatter must be a mapping"),
         (b"---\ntype: ''\n---\n", "invalid frontmatter"),
         (b"---\ntype: [\n---\n", "invalid frontmatter"),
@@ -237,6 +238,7 @@ def test_parse_document_rejects_malformed_utf8(tmp_path: Path) -> None:
     ],
     ids=[
         "no front matter",
+        "byte-order mark",
         "front matter is a list",
         "empty type",
         "unclosed list",
