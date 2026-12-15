@@ -1662,25 +1662,24 @@ def test_an_edit_found_before_the_swap_moves_neither_wiki(
     prepared, _ = _prepare(tmp_path)
     edited = prepared.workspace.wiki_dir / "topics" / "edited-meanwhile.md"
     events = _record_swap_events(monkeypatch)
-    verify_prospective = transactions._verify_prospective  # pyright: ignore[reportPrivateUsage]
+    persist_raw_source = transactions._persist_raw_source  # pyright: ignore[reportPrivateUsage]
 
-    def edit_then_verify(*args: Any, **kwargs: Any) -> None:
-        # The commit lints the new wiki only after it has accepted the review; this is an
-        # editor that saves a moment later.
-        if kwargs["lint"] and not edited.exists():
-            edited.write_text(
-                "---\n"
-                "type: Topic\n"
-                "title: Edited meanwhile\n"
-                "description: Written by an editor while the review was being applied.\n"
-                "tags: []\n"
-                "---\n\n"
-                "# Edited meanwhile\n",
-                encoding="utf-8",
-            )
-        verify_prospective(*args, **kwargs)
+    def edit_then_persist(*args: Any, **kwargs: Any) -> None:
+        # The commit stores the raw source only after it has accepted the review; this is an
+        # editor that saves at that moment.
+        edited.write_text(
+            "---\n"
+            "type: Topic\n"
+            "title: Edited meanwhile\n"
+            "description: Written by an editor while the review was being applied.\n"
+            "tags: []\n"
+            "---\n\n"
+            "# Edited meanwhile\n",
+            encoding="utf-8",
+        )
+        persist_raw_source(*args, **kwargs)
 
-    monkeypatch.setattr(transactions, "_verify_prospective", edit_then_verify)
+    monkeypatch.setattr(transactions, "_persist_raw_source", edit_then_persist)
 
     with pytest.raises(TransactionError, match="live wiki changed during swap"):
         commit_transaction(prepared)

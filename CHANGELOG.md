@@ -150,6 +150,14 @@ All notable BundleWalker releases are recorded here.
   invalid, the transaction entry can be set aside by `workspace repair`, and the model is told
   that the ID is unsafe. Concept IDs and relative paths are now checked by one rule in all
   interfaces and in transaction records.
+- Fixed an apply locking the workspace when the raw source of an earlier ingestion had been
+  deleted or edited while the review was pending. The proposal was checked against the raw
+  sources only after the review had been accepted, so every later command, `review discard`
+  included, failed with `prospective wiki failed deterministic lint` until a `workspace repair`.
+  The check now comes first: the apply fails, changes nothing, and leaves the review pending.
+  When a raw source was lost after an interrupted apply, recovery could also take a change that
+  was already applied out of the wiki again, without a word; it now completes the apply, and
+  lint reports the source. An apply lints the new wiki once, no longer twice.
 
 ## [v0.5.0] - 2026-07-30
 

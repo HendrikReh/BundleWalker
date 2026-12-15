@@ -679,6 +679,10 @@ ended before it resolved one. A wrong review ID never resolves the current revie
 changed after preparation, or the staged proposal itself was damaged, the review becomes stale: it
 remains inspectable but cannot apply; discard it explicitly and prepare a new review.
 
+`apply` also refuses, and changes nothing, when the wiki would not pass deterministic lint with the
+review applied, for example because the raw source of an earlier ingestion was deleted or edited.
+The review stays pending. Put right what `bundlewalker lint` names and apply it again, or discard it.
+
 ## Use BundleWalker through a local MCP host
 
 The MCP adapter is a local `stdio` server, not a hosted or remote service. It fixes one workspace

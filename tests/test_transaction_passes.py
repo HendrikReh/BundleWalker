@@ -204,10 +204,11 @@ def test_applying_a_review_checks_it_once_before_accepting_it(
     )
 
     assert counts == {
-        # Proposed tree: staleness, before the swap with lint, after the swap with lint.
+        # Proposed tree: staleness, before the swap, after the swap.
         # Reviewed base: staleness, right before the swap, after it, in quarantine.
         "digest": 7,
-        "lint": 2,
+        # The proposed tree with the raw sources as they are now, before it is accepted.
+        "lint": 1,
         "scan": 1,
         "sync": 7,
     }
@@ -260,5 +261,5 @@ def test_committing_through_a_handle_still_checks_everything_itself(
 
     counts = passes.during(lambda: commit_transaction(prepared))
 
-    assert counts == {"digest": 7, "lint": 2, "scan": 1, "sync": 7}
+    assert counts == {"digest": 7, "lint": 1, "scan": 1, "sync": 7}
     assert "topics/grounding" in _new_concepts(prepared.workspace)

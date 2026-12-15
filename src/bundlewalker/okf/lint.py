@@ -6,12 +6,13 @@ from __future__ import annotations
 import os
 import re
 import stat
-from collections.abc import Iterable
+from collections.abc import Iterable, Mapping
 from dataclasses import dataclass
 from datetime import date
 from hashlib import sha256
 from itertools import pairwise
 from pathlib import Path, PurePosixPath
+from types import MappingProxyType
 from typing import Protocol
 from urllib.parse import unquote, urlsplit
 
@@ -39,6 +40,7 @@ _SEVERITY_ORDER = {
 _LOG_HEADING = re.compile(r"^## (?P<date>.+)$")
 _SHA256 = re.compile(r"^[0-9a-f]{64}$")
 _SOURCE_RESOURCE = re.compile(r"^urn:bundlewalker:source:sha256:[0-9a-f]{64}$")
+_NOTHING_STAGED: Mapping[str, Path] = MappingProxyType({})
 
 
 @dataclass(frozen=True, slots=True)
@@ -60,12 +62,20 @@ class BundleWorkspace(Protocol):
         ...
 
 
-def lint_bundle(wiki_root: Path, workspace: BundleWorkspace | None = None) -> list[LintFinding]:
+def lint_bundle(
+    wiki_root: Path,
+    workspace: BundleWorkspace | None = None,
+    *,
+    staged_raw: Mapping[str, Path] = _NOTHING_STAGED,
+) -> list[LintFinding]:
     """Return all deterministic conformance and health findings for an OKF bundle.
 
     With a workspace, the Source documents and the citations are checked against the raw
     sources that the workspace keeps. Where it keeps them is what the workspace says: lint
     reads no configuration, so an operation works with the one reading that its caller made.
+
+    ``staged_raw`` gives the raw sources that are about to be added: for each raw path, as a
+    Source document names it, the file that has its content now.
     """
     try:
         root_mode = wiki_root.lstat().st_mode
@@ -102,6 +112,7 @@ def lint_bundle(wiki_root: Path, workspace: BundleWorkspace | None = None) -> li
             wiki_root,
             workspace,
             documents,
+            staged_raw,
         )
         findings.extend(source_findings)
         findings.extend(
@@ -427,6 +438,7 @@ def _lint_sources(
     wiki_root: Path,
     workspace: BundleWorkspace,
     documents: list[OkfDocument],
+    staged_raw: Mapping[str, Path],
 ) -> tuple[dict[str, _RawSource], list[LintFinding]]:
     sources: dict[str, _RawSource] = {}
     findings: list[LintFinding] = []
@@ -519,6 +531,7 @@ def _lint_sources(
                 )
             )
             continue
+        raw_path = staged_raw.get(raw_relative.as_posix(), raw_path)
         if raw_path.is_symlink() or not raw_path.is_file():
             findings.append(
                 _finding(

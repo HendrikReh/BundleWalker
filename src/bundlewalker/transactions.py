@@ -30,10 +30,12 @@ from bundlewalker.domain import (
     ChangeSet,
     ReviewKind,
     ReviewStatus,
+    Severity,
     is_concept_id,
 )
 from bundlewalker.errors import (
     OkfError,
+    ReviewLintError,
     ReviewMismatchError,
     ReviewNotFoundError,
     ReviewPendingError,
@@ -41,7 +43,7 @@ from bundlewalker.errors import (
     TransactionError,
 )
 from bundlewalker.okf.derived import tree_diff
-from bundlewalker.okf.lint import has_errors, lint_bundle
+from bundlewalker.okf.lint import lint_bundle
 from bundlewalker.okf.repository import OkfRepository
 from bundlewalker.paths import (
     belongs_to_another_program,
@@ -729,12 +731,7 @@ def _resume_accepted_commit_locked(
             manifest,
             require_existing=True,
         )
-    _verify_prospective(
-        prospective,
-        workspace,
-        identity.prospective_digest,
-        lint=True,
-    )
+    _verify_prospective(prospective, identity.prospective_digest)
     _sync_tree(prospective)
     # The last look at the live wiki comes before the swap and not in the middle of it:
     # whatever runs between the two renames runs while the workspace has no wiki directory.
@@ -757,12 +754,7 @@ def _resume_accepted_commit_locked(
         _sync_tree(workspace.wiki_dir)
         manifest = replace(manifest, phase="new-live")
         _write_manifest(transaction_dir, manifest)
-        _verify_prospective(
-            workspace.wiki_dir,
-            workspace,
-            identity.prospective_digest,
-            lint=True,
-        )
+        _verify_prospective(workspace.wiki_dir, identity.prospective_digest)
         _sync_tree(backup)
         final_base = _materialized_tree_digest(backup, transaction_dir)
         if final_base != identity.base_wiki_digest:
@@ -1255,7 +1247,7 @@ def _staged_proposal_is_intact(
     """
     try:
         _verify_pending_raw_payload(transaction_dir, manifest)
-        _verify_prospective(prospective, workspace, identity.prospective_digest, lint=False)
+        _verify_prospective(prospective, identity.prospective_digest)
     except TransactionError:
         return False
     return True
@@ -1314,7 +1306,8 @@ def _verify_pending_transaction(
 
     The checks that read a whole tree are the ones a review's status is worked out from, so a
     caller that has just found the review pending passes ``content_is_current`` to leave them
-    out. Where the trees are, and whether the raw destination is still free, is always checked.
+    out. Where the trees are, whether lint passes, and whether the raw destination is still
+    free, is always checked.
     """
     if manifest.schema_version != _SCHEMA_VERSION or manifest.phase != "prepared":
         raise TransactionError(f"transaction is not pending: {manifest.phase}")
@@ -1324,13 +1317,14 @@ def _verify_pending_transaction(
         _verify_pending_raw_payload(transaction_dir, manifest)
     _validate_configured_wiki(workspace)
     if not content_is_current:
-        _verify_prospective(prospective, workspace, identity.prospective_digest, lint=False)
+        _verify_prospective(prospective, identity.prospective_digest)
         _revalidate_operations(workspace, manifest.drafts)
         _verify_live_base(workspace, transaction_dir, manifest)
     if backup.exists() or backup.is_symlink():
         raise TransactionError(f"transaction backup already exists: {backup}")
     if workspace.wiki_dir.is_symlink() or not workspace.wiki_dir.is_dir():
         raise TransactionError("live wiki is not a regular directory")
+    _require_lint(workspace, transaction_dir, manifest, prospective)
     _require_compatible_raw_destination(workspace, manifest)
 
 
@@ -1554,7 +1548,7 @@ def _recover_accepted_transaction(
 
     backup = recovery_backup
     _verify_pending_raw_payload(transaction_dir, manifest)
-    _verify_prospective(prospective, workspace, identity.prospective_digest, lint=False)
+    _verify_prospective(prospective, identity.prospective_digest)
     if _directory_exists(backup, "transaction backup"):
         raise TransactionError("accepted transaction unexpectedly contains a backup wiki")
     if not _directory_exists(workspace.wiki_dir, "live wiki"):
@@ -1583,7 +1577,7 @@ def _recover_accepted_transaction(
             return
         _resume_accepted_commit_locked(workspace, transaction_dir, manifest)
         return
-    if live_identity == "new" and _new_tree_lints(workspace.wiki_dir, workspace):
+    if live_identity == "new":
         _persist_raw_source(workspace, transaction_dir, manifest)
         _cleanup_transaction(workspace, transaction_dir)
         return
@@ -1608,7 +1602,7 @@ def _restore_accepted_review_after_raw_conflict(
     prospective, backup = _manifest_paths(workspace, transaction_dir, manifest)
     backup = _recovery_backup_path(transaction_dir, backup)
     _verify_pending_raw_payload(transaction_dir, manifest)
-    _verify_prospective(prospective, workspace, identity.prospective_digest, lint=False)
+    _verify_prospective(prospective, identity.prospective_digest)
     if _directory_exists(backup, "transaction backup"):
         raise TransactionError("accepted transaction unexpectedly contains a backup wiki")
     _validate_configured_wiki(workspace)
@@ -1652,29 +1646,19 @@ def _recover_known_topology(
         if not live_exists:
             _restore_exact_backup(workspace, transaction_dir, backup, identity)
             return
-        if live_identity == "new" and _new_tree_lints(workspace.wiki_dir, workspace):
-            _cleanup_transaction(workspace, transaction_dir)
-            return
-        if live_identity == "base":
+        if live_identity in {"base", "new"}:
             _cleanup_transaction(workspace, transaction_dir)
             return
         _restore_exact_backup(workspace, transaction_dir, backup, identity)
         return
 
     if live_exists:
-        if live_identity == "base":
-            _cleanup_transaction(workspace, transaction_dir)
-            return
-        if live_identity == "new" and _new_tree_lints(workspace.wiki_dir, workspace):
+        if live_identity in {"base", "new"}:
             _cleanup_transaction(workspace, transaction_dir)
             return
         raise TransactionError("live wiki identity matches neither reviewed base nor new tree")
 
-    if (
-        phase in {"swapping", "new-live"}
-        and prospective_identity == "new"
-        and _new_tree_lints(prospective, workspace)
-    ):
+    if phase in {"swapping", "new-live"} and prospective_identity == "new":
         _sync_tree(prospective)
         _rename_workspace_entry(workspace, prospective, workspace.wiki_dir)
         _sync_tree(workspace.wiki_dir)
@@ -1722,10 +1706,6 @@ def _classify_tree(
     if digest == identity.prospective_digest:
         return "new"
     return "unknown"
-
-
-def _new_tree_lints(path: Path, workspace: Workspace) -> bool:
-    return not has_errors(lint_bundle(path, workspace))
 
 
 def _restore_exact_backup(
@@ -2390,20 +2370,45 @@ def _verify_live_base(
         raise TransactionError("live wiki changed since preparation")
 
 
-def _verify_prospective(
-    path: Path,
-    workspace: Workspace,
-    expected_digest: str,
-    *,
-    lint: bool,
-) -> None:
+def _verify_prospective(path: Path, expected_digest: str) -> None:
     if path.is_symlink() or not path.is_dir():
         raise TransactionError(f"prospective wiki is missing: {path}")
     actual = _tree_digest(path)
     if actual != expected_digest:
         raise TransactionError("prospective wiki no longer matches the reviewed tree")
-    if lint and has_errors(lint_bundle(path, workspace)):
-        raise TransactionError("prospective wiki failed deterministic lint")
+
+
+def _require_lint(
+    workspace: Workspace,
+    transaction_dir: Path,
+    manifest: _Manifest,
+    prospective: Path,
+) -> None:
+    """Refuse a review that would leave the wiki with lint errors.
+
+    The proposal itself is known to be the reviewed one, which passed lint. What can have
+    changed since are the raw sources that its Source documents name. That is for the moment
+    before a review is accepted. Once it is, the journal and the trees decide alone: a raw
+    source can be lost at any time, also right after a commit, and lint reports it then.
+    """
+    staged_raw = (
+        {}
+        if manifest.raw_path is None
+        else {manifest.raw_path: transaction_dir / _RAW_PAYLOAD_NAME}
+    )
+    errors = [
+        finding
+        for finding in lint_bundle(prospective, workspace, staged_raw=staged_raw)
+        if finding.severity is Severity.ERROR
+    ]
+    if errors:
+        # Every citation of a lost raw source fails as well; the source itself says why.
+        errors.sort(key=lambda finding: finding.code != "SOURCE001")
+        more = f" (and {len(errors) - 1} more)" if len(errors) > 1 else ""
+        raise ReviewLintError(
+            f"pending review would leave lint errors: {errors[0].code} "
+            f"{errors[0].path or 'wiki'}: {errors[0].message}{more}"
+        )
 
 
 def _validate_prepared_handle(

@@ -522,6 +522,25 @@ def test_valid_workspace_extensions_and_citations_have_no_findings(tmp_path: Pat
     assert lint_bundle(wiki, _Workspace(workspace)) == []
 
 
+def test_a_raw_source_that_is_still_staged_is_read_where_it_is(tmp_path: Path) -> None:
+    workspace, wiki, _ = _make_workspace_bundle(tmp_path)
+    staged = tmp_path / "raw-source"
+    (workspace / "raw" / "source.txt").rename(staged)
+
+    missing = lint_bundle(wiki, _Workspace(workspace))
+    found = lint_bundle(wiki, _Workspace(workspace), staged_raw={"raw/source.txt": staged})
+    staged.write_bytes(b"different bytes\n")
+    changed = lint_bundle(wiki, _Workspace(workspace), staged_raw={"raw/source.txt": staged})
+
+    assert [finding.message for finding in _findings_with_code(missing, "SOURCE001")] == [
+        "raw_path does not identify a regular file: raw/source.txt"
+    ]
+    assert found == []
+    assert [finding.message for finding in _findings_with_code(changed, "SOURCE001")] == [
+        "source_sha256 does not match raw bytes"
+    ]
+
+
 @pytest.mark.parametrize("field", ["resource", "source_sha256", "raw_path"])
 def test_source_extension_fields_are_required(
     tmp_path: Path,

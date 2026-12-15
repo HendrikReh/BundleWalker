@@ -58,6 +58,7 @@ from bundlewalker.errors import (
     ModelSetupProblem,
     OkfError,
     RestoreTargetError,
+    ReviewLintError,
     ReviewMismatchError,
     ReviewNotFoundError,
     ReviewPendingError,
@@ -453,6 +454,12 @@ def test_application_error_redacts_absolute_paths() -> None:
             ReviewStaleError("review stale"),
             ApplicationErrorCode.REVIEW_STALE,
             "review is stale",
+            False,
+        ),
+        (
+            ReviewLintError("pending review would leave lint errors: SOURCE001 sources/a.md"),
+            ApplicationErrorCode.CHANGE_INVALID,
+            "the wiki would not pass lint with this review applied; run lint to find the cause",
             False,
         ),
         (

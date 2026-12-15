@@ -23,6 +23,7 @@ from bundlewalker.errors import (
     ModelSetupProblem,
     OkfError,
     RestoreTargetError,
+    ReviewLintError,
     ReviewMismatchError,
     ReviewNotFoundError,
     ReviewPendingError,
@@ -197,6 +198,11 @@ def _translate(error: BundleWalkerError) -> ApplicationError:
         return ApplicationError(
             ApplicationErrorCode.REVIEW_STALE,
             "review is stale",
+        )
+    if isinstance(error, ReviewLintError):
+        return ApplicationError(
+            ApplicationErrorCode.CHANGE_INVALID,
+            "the wiki would not pass lint with this review applied; run lint to find the cause",
         )
     if isinstance(error, MigrationExecutionError):
         backup = error.backup

@@ -155,3 +155,12 @@ class ReviewMismatchError(TransactionError):
 
 class ReviewStaleError(TransactionError):
     pass
+
+
+class ReviewLintError(TransactionError):
+    """The wiki would not pass lint with the pending review applied to it.
+
+    The proposal passed lint when it was prepared, so something outside of it has changed
+    since, usually a raw source of an earlier review. Nothing was changed for the review. It
+    is still pending, and can be applied once lint passes again.
+    """
