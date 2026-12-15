@@ -11,8 +11,7 @@ rebuilding them.
   required CI checks are green.
 - [ ] Confirm `pyproject.toml`, installed metadata, `uv.lock`, README, changelog, and the intended
   tag all identify the same immutable version.
-- [ ] Confirm required macOS/Linux CI passes on Python 3.13 and 3.14 and review the visible,
-  experimental Windows results.
+- [ ] Confirm required macOS/Linux CI passes on Python 3.13 and 3.14.
 - [ ] Capture fresh local verification, artifact, dependency-audit, and workspace-lifecycle
   evidence before creating or pushing any production tag.
 - [ ] Verify the target GitHub environment and matching OIDC trusted publisher: `testpypi` for
@@ -84,9 +83,7 @@ fresh evidence for the authoritative [workspace compatibility policy](../workspa
   offline deterministic `bundlewalker lint` completes without errors from inside that target.
 - [ ] Abrupt-termination recovery evidence passes for prepared, accepted, raw-persisted, swapping,
   and new-live transaction phases, including idempotent second recovery.
-- [ ] Required CI is green on Ubuntu 24.04 and macOS 15 with both Python 3.13 and 3.14. Windows
-  2025 jobs for Python 3.13 and 3.14 remain experimental and `continue-on-error`; they provide
-  visibility and are not evidence of supported Windows behavior.
+- [ ] Required CI is green on Ubuntu 24.04 and macOS 15 with both Python 3.13 and 3.14.
 
 Production currently registers no migration and format `1` upgrade is a no-op. Synthetic migration
 tests prove backup-before-mutation and rollback orchestration without claiming a real format
@@ -289,7 +286,7 @@ gh workflow run rehearse-production-lifecycle.yml --ref master -f version=0.4.0r
 ```
 
 The release gate requires all four supported environments: Ubuntu 24.04 and macOS 15, each with
-Python 3.13 and Python 3.14. Windows remains experimental and is excluded from this certification
+Python 3.13 and Python 3.14. Windows is not supported and is not part of this certification
 matrix. The workflow artifact for each matrix job is named:
 
 ```text

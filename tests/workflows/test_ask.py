@@ -4,9 +4,10 @@
 from __future__ import annotations
 
 import json
-from collections.abc import Iterable
+from collections.abc import Iterable, Mapping
 from datetime import UTC, datetime
 from pathlib import Path
+from typing import Any
 
 import pytest
 
@@ -17,6 +18,7 @@ from bundlewalker.agents.query import AgentModel
 from bundlewalker.changes import ChangeValidationContext
 from bundlewalker.domain import (
     MAX_ANSWER_BODY_CHARACTERS,
+    ChangeSet,
     Citation,
     CitedAnswer,
     DraftConcept,
@@ -29,8 +31,8 @@ from bundlewalker.okf.documents import render_document
 from bundlewalker.okf.repository import OkfRepository
 from bundlewalker.transactions import (
     PreparedTransaction,
-    commit_transaction,
-    discard_transaction,
+    apply_pending_review,
+    discard_pending_review,
     get_pending_review,
 )
 from bundlewalker.workflows.ask import (
@@ -335,8 +337,28 @@ async def test_answer_workflow_rejects_injected_oversized_answer(tmp_path: Path)
         )
 
 
+@pytest.fixture
+def proposals(monkeypatch: pytest.MonkeyPatch) -> list[ChangeSet]:
+    """The change sets that the workflow hands over to be staged, in order."""
+    change_sets: list[ChangeSet] = []
+    prepare_transaction = ask_workflow.prepare_transaction
+
+    def record_then_prepare(
+        workspace: Workspace,
+        change_set: ChangeSet,
+        *args: Any,
+        **kwargs: Any,
+    ) -> PreparedTransaction:
+        change_sets.append(change_set)
+        return prepare_transaction(workspace, change_set, *args, **kwargs)
+
+    monkeypatch.setattr(ask_workflow, "prepare_transaction", record_then_prepare)
+    return change_sets
+
+
 def test_prepare_synthesis_builds_one_validated_create_without_model_call(
     tmp_path: Path,
+    proposals: list[ChangeSet],
 ) -> None:
     workspace = _workspace(tmp_path)
     answered = AnsweredQuestion(
@@ -346,7 +368,7 @@ def test_prepare_synthesis_builds_one_validated_create_without_model_call(
 
     transaction = prepare_synthesis(workspace, answered, occurred_at=NOW)
 
-    change_set = transaction.change_set
+    (change_set,) = proposals
     assert change_set.summary == "Saved synthesis: Résumé of Agent Design"
     assert change_set.source_sha256 is None
     assert len(change_set.drafts) == 1
@@ -364,10 +386,13 @@ def test_prepare_synthesis_builds_one_validated_create_without_model_call(
     )
     assert "Agents can use tools [1]." in rendered
     assert "[1] [Agents](/topics/agents.md)" in rendered
-    discard_transaction(transaction)
+    discard_pending_review(transaction.workspace, transaction.transaction_id)
 
 
-def test_synthesis_slug_avoids_case_folded_filesystem_collisions(tmp_path: Path) -> None:
+def test_synthesis_slug_avoids_case_folded_filesystem_collisions(
+    tmp_path: Path,
+    proposals: list[ChangeSet],
+) -> None:
     workspace = _workspace(tmp_path)
     occupied = workspace.wiki_dir / "syntheses" / "RESUME-OF-AGENT-DESIGN.md"
     occupied.write_text(
@@ -390,8 +415,9 @@ def test_synthesis_slug_avoids_case_folded_filesystem_collisions(tmp_path: Path)
 
     transaction = prepare_synthesis(workspace, answered, occurred_at=NOW)
 
-    assert transaction.change_set.drafts[0].path == "syntheses/resume-of-agent-design-2"
-    discard_transaction(transaction)
+    (change_set,) = proposals
+    assert change_set.drafts[0].path == "syntheses/resume-of-agent-design-2"
+    discard_pending_review(transaction.workspace, transaction.transaction_id)
 
 
 def test_invalid_synthesis_answer_does_not_leave_a_staged_transaction(tmp_path: Path) -> None:
@@ -476,6 +502,24 @@ async def test_refresh_rejects_a_pending_review_before_invoking_the_model(
     current = get_pending_review(workspace)
     assert current is not None
     assert current.review_id == pending.review_id
+
+
+async def test_an_empty_question_is_refused_before_a_model_is_looked_for(tmp_path: Path) -> None:
+    async def must_not_run(
+        _model: AgentModel,
+        _dependencies: AgentDependencies,
+        _question: str,
+    ) -> tuple[CitedAnswer, frozenset[str]]:
+        raise AssertionError("an empty question reached the model runner")
+
+    with pytest.raises(UsageError, match="question must not be empty"):
+        await answer_question(
+            _workspace(tmp_path),
+            " \n",
+            explicit_model=None,
+            environment={},
+            runner=must_not_run,
+        )
 
 
 async def test_refresh_empty_question_precedes_pending_review_preflight(
@@ -979,6 +1023,7 @@ async def test_answer_refresh_rejects_self_citation_from_injected_runner(
 
 async def test_prepare_refresh_builds_one_digest_protected_replace_without_second_model_call(
     tmp_path: Path,
+    proposals: list[ChangeSet],
 ) -> None:
     workspace = _workspace(tmp_path)
     target = _write_refresh_target(workspace)
@@ -1009,10 +1054,11 @@ async def test_prepare_refresh_builds_one_digest_protected_replace_without_secon
 
     assert calls == 1
     assert isinstance(transaction, PreparedTransaction)
-    assert transaction.change_set.summary == "Refreshed synthesis: Updated Agent Framework"
-    assert transaction.change_set.source_sha256 is None
-    assert len(transaction.change_set.drafts) == 1
-    draft = transaction.change_set.drafts[0]
+    (change_set,) = proposals
+    assert change_set.summary == "Refreshed synthesis: Updated Agent Framework"
+    assert change_set.source_sha256 is None
+    assert len(change_set.drafts) == 1
+    draft = change_set.drafts[0]
     assert draft.operation == "replace"
     assert draft.path == target.concept_id
     assert draft.type == "Synthesis"
@@ -1035,11 +1081,12 @@ async def test_prepare_refresh_builds_one_digest_protected_replace_without_secon
     log = (transaction.prospective_wiki / "log.md").read_text(encoding="utf-8")
     assert "## 2026-07-16" in log
     assert "Refreshed synthesis: Updated Agent Framework" in log
-    discard_transaction(transaction)
+    discard_pending_review(transaction.workspace, transaction.transaction_id)
 
 
 def test_prepare_refresh_uses_default_description_when_target_omits_it(
     tmp_path: Path,
+    proposals: list[ChangeSet],
 ) -> None:
     workspace = _workspace(tmp_path)
     target = _write_refresh_target(workspace, description=None)
@@ -1053,12 +1100,12 @@ def test_prepare_refresh_uses_default_description_when_target_omits_it(
     transaction = prepare_synthesis_refresh(workspace, answered, occurred_at=REFRESHED_AT)
 
     assert isinstance(transaction, PreparedTransaction)
-    draft = transaction.change_set.drafts[0]
-    assert draft.description == "A saved answer to a knowledge query."
+    (change_set,) = proposals
+    assert change_set.drafts[0].description == "A saved answer to a knowledge query."
     refreshed = OkfRepository(transaction.prospective_wiki).get(target.concept_id)
     assert refreshed.metadata.description == "A saved answer to a knowledge query."
     assert refreshed.metadata.model_extra == {**REFRESHED_PROVENANCE, "owner": "hendrik"}
-    discard_transaction(transaction)
+    discard_pending_review(transaction.workspace, transaction.transaction_id)
 
 
 def test_prepare_refresh_uses_occurred_at_when_target_omits_timestamp(
@@ -1079,7 +1126,7 @@ def test_prepare_refresh_uses_occurred_at_when_target_omits_timestamp(
     refreshed = OkfRepository(transaction.prospective_wiki).get(target.concept_id)
     assert refreshed.metadata.timestamp == REFRESHED_AT
     assert refreshed.metadata.model_extra == {**REFRESHED_PROVENANCE, "owner": "hendrik"}
-    discard_transaction(transaction)
+    discard_pending_review(transaction.workspace, transaction.transaction_id)
 
 
 def test_prepare_refresh_rejects_target_changed_since_answer_without_staging(
@@ -1142,7 +1189,7 @@ def _accept_refresh(workspace: Workspace, target: OkfDocument) -> OkfDocument:
         occurred_at=REFRESHED_AT,
     )
     assert isinstance(transaction, PreparedTransaction)
-    commit_transaction(transaction)
+    apply_pending_review(workspace, transaction.transaction_id)
     return OkfRepository(workspace.wiki_dir).get(target.concept_id)
 
 
@@ -1217,7 +1264,7 @@ def test_prepare_refresh_rewrites_a_malformed_generation_record(tmp_path: Path) 
         "sources": REFRESHED_PROVENANCE["sources"],
         "owner": "hendrik",
     }
-    discard_transaction(transaction)
+    discard_pending_review(transaction.workspace, transaction.transaction_id)
 
 
 def test_prepare_no_op_rechecks_live_target_after_canonical_render(
@@ -1243,6 +1290,7 @@ def test_prepare_no_op_rechecks_live_target_after_canonical_render(
         *,
         occurred_at: datetime,
         prospective_drafts: Iterable[DraftConcept] = (),
+        live_documents: Mapping[str, OkfDocument] | None = None,
         generated_by: str | None = None,
         legacy_shape: bool = False,
     ) -> str:
@@ -1251,6 +1299,7 @@ def test_prepare_no_op_rechecks_live_target_after_canonical_render(
             context,
             occurred_at=occurred_at,
             prospective_drafts=prospective_drafts,
+            live_documents=live_documents,
             generated_by=generated_by,
             legacy_shape=legacy_shape,
         )

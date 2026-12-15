@@ -18,8 +18,7 @@ from pydantic import (
 )
 
 from bundlewalker.compatibility import CompatibilityStatus
-from bundlewalker.domain import CitedAnswer, LintFinding
-from bundlewalker.transactions import ReviewKind, ReviewStatus
+from bundlewalker.domain import CitedAnswer, LintFinding, ReviewKind, ReviewStatus
 
 MAX_QUESTION_CHARACTERS = 20_000
 MAX_SEARCH_CHARACTERS = 2_000
@@ -201,6 +200,8 @@ class WorkspaceStatus(BaseModel):
     config_version: int
     concept_counts: dict[str, int]
     pending_review: PendingReviewSummary | None
+    invalid_documents: int = Field(default=0, ge=0)
+    """How many wiki files are not valid OKF documents; reads leave them out, lint names them."""
 
 
 class ConceptSummaryResult(BaseModel):
@@ -338,6 +339,27 @@ class RestoreResult(BaseModel):
     workspace_format: int
     file_count: int = Field(ge=0)
     byte_count: int = Field(ge=0)
+
+
+class QuarantinedEntryResult(BaseModel):
+    """One private transaction entry that a repair set aside without deleting it."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    name: str
+    quarantine_path: str
+    reason: str
+
+
+class RepairResult(BaseModel):
+    """What an explicit repair of private transaction storage changed."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    status: Literal["clean", "repaired"]
+    workspace_path: str
+    restored_wiki: bool
+    quarantined: tuple[QuarantinedEntryResult, ...]
 
 
 class UpgradeResult(BaseModel):

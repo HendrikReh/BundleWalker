@@ -226,7 +226,7 @@ def test_worker_rejects_same_size_lint_valid_fixture_mutation(tmp_path: Path) ->
     assert padding_index >= 0
     concept.write_bytes(original[:padding_index] + b"y" + original[padding_index + 1 :])
     assert concept.stat().st_size == len(original)
-    assert lint_bundle(fixture.workspace.wiki_dir, fixture.workspace.root) == []
+    assert lint_bundle(fixture.workspace.wiki_dir, fixture.workspace) == []
     output = tmp_path / "mutated-fixture.json"
 
     result = _run_worker(

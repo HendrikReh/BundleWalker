@@ -10,18 +10,17 @@ from collections.abc import Awaitable, Callable, Mapping
 from dataclasses import dataclass
 from datetime import UTC, datetime
 from pathlib import PurePosixPath
-from urllib.parse import quote
 
 from pydantic import ValidationError
 
-from bundlewalker.agents.common import AgentDependencies, resolve_model
+from bundlewalker.agents.common import AgentDependencies, AgentModel, resolve_model
 from bundlewalker.agents.query import (
-    AgentModel,
     run_query_agent,
     run_refresh_query_agent,
     validate_cited_answer,
 )
 from bundlewalker.changes import ChangeValidationContext, render_draft, validate_change_set
+from bundlewalker.coordination import off_event_loop
 from bundlewalker.domain import (
     ChangeOperation,
     ChangeSet,
@@ -29,21 +28,23 @@ from bundlewalker.domain import (
     ConceptType,
     DraftConcept,
     OkfDocument,
+    ReviewKind,
 )
 from bundlewalker.errors import (
+    AgentFailure,
     AgentRunError,
     ChangeSetError,
     OkfError,
     UsageError,
     WorkspaceError,
 )
+from bundlewalker.okf.citations import render_reference, with_references
 from bundlewalker.okf.documents import document_digest
 from bundlewalker.okf.provenance import GENERATED_FIELD, recorded_generator
 from bundlewalker.okf.repository import OkfRepository
 from bundlewalker.retrieval import LexicalRetriever
 from bundlewalker.transactions import (
     PreparedTransaction,
-    ReviewKind,
     ensure_no_pending_review,
     prepare_transaction,
     recover_transactions,
@@ -87,6 +88,15 @@ class SynthesisAlreadyCurrent:
     concept_id: str
 
 
+@dataclass(frozen=True, slots=True)
+class _ModelRun:
+    """What a model needs to answer from the wiki."""
+
+    repository: OkfRepository
+    model: AgentModel
+    dependencies: AgentDependencies
+
+
 async def answer_question(
     workspace: Workspace,
     question: str,
@@ -95,22 +105,40 @@ async def answer_question(
     environment: Mapping[str, str] | None = None,
     runner: QueryRunner | None = None,
 ) -> AnsweredQuestion:
-    """Recover interrupted persistence, then run and validate one cited query."""
-    recover_transactions(workspace)
-    if not question.strip():
-        raise UsageError("question must not be empty")
+    """Recover interrupted persistence, then run and validate one cited query.
 
-    validate_repository_path(workspace)
-    repository = OkfRepository(workspace.wiki_dir)
-    dependencies = _query_dependencies(workspace, repository)
-    model = resolve_model(explicit_model, environment if environment is not None else os.environ)
+    Only the model call runs on the event loop. What reads the workspace before and after it
+    runs on a worker thread.
+    """
+
+    def model_run() -> _ModelRun:
+        recover_transactions(workspace)
+        if not question.strip():
+            raise UsageError("question must not be empty")
+
+        validate_repository_path(workspace)
+        repository = OkfRepository(workspace.wiki_dir)
+        # An answer cites the wiki, so every document must be valid before a model is asked.
+        repository.scan()
+        dependencies = _query_dependencies(workspace, repository)
+        model = resolve_model(
+            explicit_model,
+            environment if environment is not None else os.environ,
+        )
+        return _ModelRun(repository=repository, model=model, dependencies=dependencies)
+
+    prepared = await off_event_loop(workspace, model_run)
     selected_runner = runner if runner is not None else run_query_agent
-    answer, reported_reads = await selected_runner(model, dependencies, question)
-    actual_reads = frozenset(dependencies.read_ids)
-    if reported_reads != actual_reads:
-        raise AgentRunError("query runner read history does not match the actual read ledger")
-    validate_cited_answer(answer, repository, actual_reads)
-    return AnsweredQuestion(answer=answer, read_ids=actual_reads)
+    answer, reported_reads = await selected_runner(prepared.model, prepared.dependencies, question)
+
+    def answered() -> AnsweredQuestion:
+        actual_reads = frozenset(prepared.dependencies.read_ids)
+        if reported_reads != actual_reads:
+            raise AgentRunError("query runner read history does not match the actual read ledger")
+        validate_cited_answer(answer, prepared.repository, actual_reads)
+        return AnsweredQuestion(answer=answer, read_ids=actual_reads)
+
+    return await off_event_loop(workspace, answered)
 
 
 async def answer_synthesis_refresh(
@@ -122,29 +150,54 @@ async def answer_synthesis_refresh(
     environment: Mapping[str, str] | None = None,
     runner: RefreshQueryRunner | None = None,
 ) -> AnsweredSynthesisRefresh:
-    """Recover, validate one refresh target, then run one cited revision query."""
-    recover_transactions(workspace)
-    if not question.strip():
-        raise UsageError("question must not be empty")
+    """Recover, validate one refresh target, then run one cited revision query.
 
-    validate_repository_path(workspace)
-    repository = OkfRepository(workspace.wiki_dir)
-    target = _load_refresh_target(repository, concept_id)
-    ensure_no_pending_review(workspace)
-    dependencies = _query_dependencies(workspace, repository)
-    model = resolve_model(explicit_model, environment if environment is not None else os.environ)
+    Only the model call runs on the event loop. What reads the workspace before and after it
+    runs on a worker thread.
+    """
+
+    def model_run() -> tuple[_ModelRun, OkfDocument]:
+        recover_transactions(workspace)
+        if not question.strip():
+            raise UsageError("question must not be empty")
+
+        validate_repository_path(workspace)
+        repository = OkfRepository(workspace.wiki_dir)
+        target = _load_refresh_target(repository, concept_id)
+        ensure_no_pending_review(workspace)
+        dependencies = _query_dependencies(workspace, repository)
+        model = resolve_model(
+            explicit_model,
+            environment if environment is not None else os.environ,
+        )
+        return _ModelRun(repository=repository, model=model, dependencies=dependencies), target
+
+    prepared, target = await off_event_loop(workspace, model_run)
     selected_runner = runner if runner is not None else run_refresh_query_agent
-    answer, reported_reads = await selected_runner(model, dependencies, question, target)
-    actual_reads = frozenset(dependencies.read_ids)
-    if reported_reads != actual_reads:
-        raise AgentRunError("query runner read history does not match the actual read ledger")
-    _validate_no_refresh_self_citation(answer, target.concept_id)
-    validate_cited_answer(answer, repository, actual_reads)
-    return AnsweredSynthesisRefresh(
-        answer=answer,
-        read_ids=actual_reads,
-        target=target,
+    answer, reported_reads = await selected_runner(
+        prepared.model,
+        prepared.dependencies,
+        question,
+        target,
     )
+
+    def answered() -> AnsweredSynthesisRefresh:
+        actual_reads = frozenset(prepared.dependencies.read_ids)
+        if reported_reads != actual_reads:
+            raise AgentRunError("query runner read history does not match the actual read ledger")
+        validate_cited_answer(
+            answer,
+            prepared.repository,
+            actual_reads,
+            refreshed=target.concept_id,
+        )
+        return AnsweredSynthesisRefresh(
+            answer=answer,
+            read_ids=actual_reads,
+            target=target,
+        )
+
+    return await off_event_loop(workspace, answered)
 
 
 def prepare_synthesis(
@@ -200,8 +253,12 @@ def prepare_synthesis_refresh(
     recover_transactions(workspace)
     validate_repository_path(workspace)
     repository = OkfRepository(workspace.wiki_dir)
-    validate_cited_answer(refresh.answer, repository, refresh.read_ids)
-    _validate_no_refresh_self_citation(refresh.answer, refresh.target.concept_id)
+    validate_cited_answer(
+        refresh.answer,
+        repository,
+        refresh.read_ids,
+        refreshed=refresh.target.concept_id,
+    )
     description = refresh.target.metadata.description
     draft = DraftConcept(
         operation=ChangeOperation.REPLACE,
@@ -223,7 +280,7 @@ def prepare_synthesis_refresh(
         repository=repository,
         readable_concepts=refresh.read_ids,
     )
-    validate_change_set(change_set, context)
+    live_documents = validate_change_set(change_set, context)
 
     actual_occurred_at = occurred_at or datetime.now(UTC)
     comparison_time = refresh.target.metadata.timestamp or actual_occurred_at
@@ -234,6 +291,7 @@ def prepare_synthesis_refresh(
         draft,
         context,
         occurred_at=comparison_time,
+        live_documents=live_documents,
         generated_by=recorded_generator(refresh.target.metadata),
         legacy_shape=GENERATED_FIELD not in (refresh.target.metadata.model_extra or {}),
     )
@@ -262,16 +320,13 @@ def render_cited_answer(answer: CitedAnswer, repository: OkfRepository) -> str:
     for citation in sorted(answer.citations, key=lambda item: item.number):
         document = documents.get(citation.concept_id)
         if document is None:
-            raise AgentRunError(f"query citation target does not exist: {citation.concept_id}")
+            raise AgentRunError(
+                f"query citation target does not exist: {citation.concept_id}",
+                reason=AgentFailure.OUTPUT_REJECTED,
+            )
         title = document.metadata.title or PurePosixPath(citation.concept_id).name
-        escaped_title = title.replace("\\", "\\\\").replace("[", r"\[").replace("]", r"\]")
-        target = quote(f"/{citation.concept_id}.md", safe="/")
-        reference = f"[{citation.number}] [{escaped_title}]({target})"
-        if citation.start_line is not None:
-            assert citation.end_line is not None
-            reference += f" — raw lines {citation.start_line}\u2013{citation.end_line}"
-        references.append(reference)
-    return f"{answer.body.rstrip()}\n\n# Citations\n\n" + "\n".join(references) + "\n"
+        references.append(render_reference(citation, title))
+    return with_references(answer.body, references) + "\n"
 
 
 def _available_synthesis_slug(workspace: Workspace, title: str) -> str:
@@ -363,12 +418,3 @@ def _require_current_refresh_target(
         current = None
     if current is None or current.digest != target.digest:
         raise ChangeSetError(f"replace target has a stale base digest: {target.concept_id}")
-
-
-def _validate_no_refresh_self_citation(answer: CitedAnswer, concept_id: str) -> None:
-    try:
-        cites_self = any(citation.concept_id == concept_id for citation in answer.citations)
-    except Exception:
-        raise AgentRunError("query citations could not be checked") from None
-    if cites_self:
-        raise AgentRunError(f"refreshed synthesis cannot cite itself: {concept_id}")

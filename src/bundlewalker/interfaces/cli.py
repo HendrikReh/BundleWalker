@@ -4,11 +4,16 @@
 from __future__ import annotations
 
 import asyncio
+import logging
+import os
+from collections.abc import Coroutine
 from pathlib import Path
-from typing import NoReturn
+from typing import Any, NoReturn
 
 import typer
+from typer.core import TyperGroup
 
+from bundlewalker import __version__
 from bundlewalker.application import (
     ApplicationError,
     ApplicationErrorCode,
@@ -18,6 +23,7 @@ from bundlewalker.application import (
     WorkspaceApplication,
 )
 from bundlewalker.conventions import ConventionsStyle
+from bundlewalker.coordination import blocking_work_on_this_thread
 from bundlewalker.errors import BundleWalkerError, UsageError
 from bundlewalker.interfaces.doctor import (
     SupportReportTargetError,
@@ -25,9 +31,33 @@ from bundlewalker.interfaces.doctor import (
     render_diagnostic_lines,
     write_support_report,
 )
+from bundlewalker.logs import DEBUG_VARIABLE, debug_requested, enable_debug_log
 from bundlewalker.workspace import Workspace, discover_workspace, initialize_workspace
 
+_LOGGER = logging.getLogger(__name__)
+
+
+class _Commands(TyperGroup):
+    """The commands, with an error message where the file system refuses something.
+
+    A missing permission, a full disk or a drive that was pulled out is nothing that a
+    traceback explains. ``--debug`` shows it all the same.
+    """
+
+    def invoke(self, ctx: Any) -> Any:
+        try:
+            return super().invoke(ctx)
+        except (ConnectionError, TimeoutError):
+            raise
+        except OSError as exc:
+            _LOGGER.debug("%s: %s", type(exc).__name__, exc, exc_info=exc)
+            typer.echo("Error: a file or folder could not be read or written", err=True)
+            typer.echo(f"Detail: {exc}", err=True)
+            raise typer.Exit(code=1) from exc
+
+
 app = typer.Typer(
+    cls=_Commands,
     add_completion=False,
     no_args_is_help=True,
     pretty_exceptions_enable=False,
@@ -38,9 +68,34 @@ app.add_typer(review_app, name="review")
 app.add_typer(workspace_app, name="workspace")
 
 
+def _print_version(requested: bool) -> None:
+    if requested:
+        typer.echo(f"bundlewalker {__version__}")
+        raise typer.Exit
+
+
 @app.callback()
-def main(context: typer.Context) -> None:
+def main(
+    context: typer.Context,
+    _version: bool = typer.Option(
+        False,
+        "--version",
+        callback=_print_version,
+        is_eager=True,
+        help="Print the version and exit.",
+    ),
+    debug: bool = typer.Option(
+        False,
+        "--debug",
+        help=(
+            "Print diagnostic details and tracebacks to standard error. "
+            f"Setting {DEBUG_VARIABLE}=1 does the same."
+        ),
+    ),
+) -> None:
     """Build and maintain a local, review-first OKF knowledge workspace."""
+    if debug or debug_requested(os.environ):
+        enable_debug_log()
     if context.invoked_subcommand in {None, "doctor", "init", "workspace"}:
         return
     try:
@@ -151,6 +206,25 @@ def workspace_restore(archive: Path, target: Path) -> None:
     typer.echo(f"Bytes: {result.byte_count}")
 
 
+@workspace_app.command("repair")
+def workspace_repair(path: Path | None = typer.Argument(None)) -> None:  # noqa: B008
+    """Set aside transaction state that recovery cannot handle; deletes nothing."""
+    try:
+        result = LifecycleApplication().repair(path)
+    except ApplicationError as exc:
+        _exit_for_application_error(exc, suggest_repair=False)
+    if result.status == "clean":
+        typer.echo("Transaction storage needs no repair.")
+        return
+    if result.restored_wiki:
+        typer.echo("Put back the wiki directory that an interrupted commit had moved aside.")
+    for entry in result.quarantined:
+        typer.echo(f"Set aside: {entry.name}")
+        typer.echo(f"  Reason: {entry.reason}")
+        typer.echo(f"  Kept at: {entry.quarantine_path}")
+    typer.echo("Nothing was deleted. Run `bundlewalker lint` to check the workspace.")
+
+
 @workspace_app.command("upgrade")
 def workspace_upgrade(
     path: Path | None = typer.Argument(None),  # noqa: B008
@@ -178,7 +252,7 @@ def ingest_command(
     """Propose and review knowledge changes from one Markdown or text source."""
     application = WorkspaceApplication(current_workspace(context))
     try:
-        outcome = asyncio.run(
+        outcome = _run(
             application.prepare_file_ingestion(
                 file,
                 explicit_model=model,
@@ -210,7 +284,7 @@ def ask_command(
     application = WorkspaceApplication(current_workspace(context))
     try:
         if refresh is not None:
-            outcome = asyncio.run(
+            outcome = _run(
                 application.prepare_refresh(
                     question,
                     refresh,
@@ -225,7 +299,7 @@ def ask_command(
                 raise RuntimeError("pending refresh returned without a review")
             review = outcome.review
         elif save:
-            outcome = asyncio.run(
+            outcome = _run(
                 application.prepare_synthesis(
                     question,
                     explicit_model=model,
@@ -234,7 +308,7 @@ def ask_command(
             typer.echo(outcome.answer.markdown)
             review = outcome.review
         else:
-            answer = asyncio.run(application.ask(question, explicit_model=model))
+            answer = _run(application.ask(question, explicit_model=model))
             typer.echo(answer.markdown)
             return
     except ApplicationError as exc:
@@ -252,7 +326,7 @@ def lint_command(
     """Check deterministic wiki health and optionally add semantic advisories."""
     application = WorkspaceApplication(current_workspace(context))
     try:
-        result = asyncio.run(application.lint(semantic=semantic, explicit_model=model))
+        result = _run(application.lint(semantic=semantic, explicit_model=model))
     except ApplicationError as exc:
         _exit_for_application_error(exc)
 
@@ -272,7 +346,7 @@ def lint_command(
 def review_show(context: typer.Context) -> None:
     application = WorkspaceApplication(current_workspace(context))
     try:
-        review = asyncio.run(application.get_pending_review())
+        review = _run(application.get_pending_review())
     except ApplicationError as exc:
         _exit_for_application_error(exc)
     if review is None:
@@ -285,7 +359,7 @@ def review_show(context: typer.Context) -> None:
 def review_apply(context: typer.Context, review_id: str) -> None:
     application = WorkspaceApplication(current_workspace(context))
     try:
-        asyncio.run(application.apply_review(review_id))
+        _run(application.apply_review(review_id))
     except ApplicationError as exc:
         _exit_for_application_error(exc)
     typer.echo("Changes applied.")
@@ -295,7 +369,7 @@ def review_apply(context: typer.Context, review_id: str) -> None:
 def review_discard(context: typer.Context, review_id: str) -> None:
     application = WorkspaceApplication(current_workspace(context))
     try:
-        asyncio.run(application.discard_review(review_id))
+        _run(application.discard_review(review_id))
     except ApplicationError as exc:
         _exit_for_application_error(exc)
     typer.echo("No changes applied.")
@@ -316,16 +390,22 @@ def _review_changes(application: WorkspaceApplication, review: ReviewResult) -> 
         try:
             accepted = confirm_changes()
         except typer.Exit:
-            asyncio.run(application.discard_review(review.review_id))
+            _run(application.discard_review(review.review_id))
             raise
         if not accepted:
-            asyncio.run(application.discard_review(review.review_id))
+            _run(application.discard_review(review.review_id))
             typer.echo("No changes applied.")
             return
-        asyncio.run(application.apply_review(review.review_id))
+        _run(application.apply_review(review.review_id))
     except ApplicationError as exc:
         _exit_for_application_error(exc)
     typer.echo("Changes applied.")
+
+
+def _run[ResultT](use_case: Coroutine[Any, Any, ResultT]) -> ResultT:
+    """Run one use case to its end on this thread, so that Ctrl-C reaches its work."""
+    with blocking_work_on_this_thread():
+        return asyncio.run(use_case)
 
 
 def current_workspace(context: typer.Context) -> Workspace:
@@ -347,14 +427,27 @@ def confirm_changes(prompt: str = "Apply these changes?") -> bool:
         raise typer.Exit(code=0) from None
 
 
-def _exit_for_application_error(error: ApplicationError) -> NoReturn:
+def _exit_for_application_error(
+    error: ApplicationError,
+    *,
+    suggest_repair: bool = True,
+) -> NoReturn:
     typer.echo(f"Error: {error.safe_message}", err=True)
+    if error.detail is not None:
+        typer.echo(f"Detail: {error.detail}", err=True)
     if error.code is ApplicationErrorCode.REVIEW_PENDING and error.review_id is not None:
         typer.echo(f"Pending review: {error.review_id}", err=True)
         typer.echo("Resolve it with one of:", err=True)
         typer.echo("  bundlewalker review show", err=True)
         typer.echo(f"  bundlewalker review apply {error.review_id}", err=True)
         typer.echo(f"  bundlewalker review discard {error.review_id}", err=True)
+    if suggest_repair and error.code is ApplicationErrorCode.TRANSACTION_FAILED:
+        typer.echo("If this keeps happening:", err=True)
+        typer.echo("  bundlewalker doctor            reports the transaction state", err=True)
+        typer.echo(
+            "  bundlewalker workspace repair  sets unrecoverable state aside; deletes nothing",
+            err=True,
+        )
     if (
         error.code is ApplicationErrorCode.MIGRATION_FAILED
         and error.backup_archive_path is not None
@@ -373,5 +466,6 @@ def _exit_for_application_error(error: ApplicationError) -> NoReturn:
 
 
 def _exit_for_error(error: BundleWalkerError) -> NoReturn:
+    _LOGGER.debug("%s: %s", type(error).__name__, error, exc_info=error)
     typer.echo(f"Error: {error}", err=True)
     raise typer.Exit(code=error.exit_code)

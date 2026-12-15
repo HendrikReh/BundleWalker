@@ -269,8 +269,53 @@ async def test_mcp_reports_a_bounded_error_for_a_missing_concept(
             await session.read_resource(AnyUrl("bundlewalker://concept/topics/missing"))
 
     message = str(raised.value)
-    assert "concept_not_found" in message
+    assert message == (
+        "BundleWalker resource error: concept_not_found: concept does not exist: topics/missing"
+    )
+    assert str(application.workspace.root) not in message
+
+
+async def test_a_resource_error_stays_short_for_a_very_long_concept_id(
+    application: WorkspaceApplication,
+) -> None:
+    server = create_mcp_server(application)
+    concept_id = "topics/" + "a" * 2_000
+
+    async with create_connected_server_and_client_session(server) as session:
+        with pytest.raises(McpError) as raised:
+            await session.read_resource(AnyUrl(f"bundlewalker://concept/{concept_id}"))
+
+    message = str(raised.value)
+    assert message.startswith(
+        "BundleWalker resource error: concept_not_found: concept does not exist: topics/aaa"
+    )
     assert len(message) < 256
+
+
+async def test_one_invalid_wiki_file_does_not_hide_the_other_resources(
+    application: WorkspaceApplication,
+) -> None:
+    broken = application.workspace.wiki_dir / "topics" / "broken.md"
+    broken.write_text("not front matter\n", encoding="utf-8")
+    server = create_mcp_server(application)
+
+    async with create_connected_server_and_client_session(server) as session:
+        listed = await session.list_resources()
+        read = await session.read_resource(AnyUrl("bundlewalker://concept/topics/agents"))
+        with pytest.raises(McpError) as raised:
+            await session.read_resource(AnyUrl("bundlewalker://concept/topics/broken"))
+
+    uris = {str(resource.uri) for resource in listed.resources}
+    assert "bundlewalker://concept/topics/agents" in uris
+    assert "bundlewalker://concept/topics/broken" not in uris
+    content = read.contents[0]
+    assert isinstance(content, types.TextResourceContents)
+    assert "# Agents" in content.text
+    message = str(raised.value)
+    assert message == (
+        "BundleWalker resource error: okf_error: "
+        "concept is not a valid OKF document; run lint for the reason"
+    )
     assert str(application.workspace.root) not in message
 
 

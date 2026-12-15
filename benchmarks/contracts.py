@@ -168,6 +168,17 @@ _READ_ONLY_SCENARIOS = frozenset(
 )
 
 
+def _require_fixture_of(profile: WorkspaceProfile, fixture: FixtureIdentity) -> None:
+    if fixture.document_count != profile.document_count:
+        raise ValueError("fixture document count must match its profile")
+    if fixture.exact_wiki_bytes != profile.target_wiki_bytes:
+        raise ValueError("fixture exact wiki bytes must match its profile")
+    if fixture.source_characters != profile.source_characters:
+        raise ValueError("fixture source characters must match its profile")
+    if fixture.profile_sha256 != profile_sha256(profile):
+        raise ValueError("fixture profile digest must match its profile")
+
+
 class EvidenceRecord(BaseModel):
     model_config = ConfigDict(extra="forbid", frozen=True, strict=True)
 
@@ -203,17 +214,8 @@ class EvidenceRecord(BaseModel):
         fixture_names = tuple(fixture.profile for fixture in self.fixtures)
         if fixture_names != profile_names:
             raise ValueError("fixtures must contain one ordered identity for every profile")
-        profiles_by_name = {profile.name: profile for profile in self.profiles}
-        for fixture in self.fixtures:
-            profile = profiles_by_name[fixture.profile]
-            if fixture.document_count != profile.document_count:
-                raise ValueError("fixture document count must match its profile")
-            if fixture.exact_wiki_bytes != profile.target_wiki_bytes:
-                raise ValueError("fixture exact wiki bytes must match its profile")
-            if fixture.source_characters != profile.source_characters:
-                raise ValueError("fixture source characters must match its profile")
-            if fixture.profile_sha256 != profile_sha256(profile):
-                raise ValueError("fixture profile digest must match its profile")
+        for fixture, profile in zip(self.fixtures, self.profiles, strict=True):
+            _require_fixture_of(profile, fixture)
 
         profile_name_set = set(profile_names)
         for scenario in self.scenarios:

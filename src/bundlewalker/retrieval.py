@@ -3,6 +3,7 @@
 
 from __future__ import annotations
 
+from collections.abc import Iterable
 from dataclasses import dataclass
 
 from bundlewalker.domain import OkfDocument
@@ -33,24 +34,41 @@ class LexicalRetriever:
         concept_type: str | None,
         limit: int,
     ) -> list[ConceptSummary]:
-        if not 1 <= limit <= 10:
-            raise UsageError("search limit must be between 1 and 10")
-        normalized_query = _normalize(query)
-        if not normalized_query:
+        _require_search_limit(limit)
+        if not _normalize(query):
             return []
-        query_tokens = normalized_query.split()
+        return search_documents(self.repository.scan().values(), query, concept_type, limit)
 
-        ranked: list[tuple[_Score, str, ConceptSummary]] = []
-        for document in self.repository.scan().values():
-            if concept_type is not None and document.metadata.type != concept_type:
-                continue
-            score = _score_document(document, normalized_query, query_tokens)
-            if score.phrase == 0 and score.tokens == 0:
-                continue
-            ranked.append((score, document.concept_id, ConceptSummary.from_document(document)))
 
-        ranked.sort(key=lambda item: (-item[0].phrase, -item[0].tokens, item[1]))
-        return [summary for _, _, summary in ranked[:limit]]
+def search_documents(
+    documents: Iterable[OkfDocument],
+    query: str,
+    concept_type: str | None,
+    limit: int,
+) -> list[ConceptSummary]:
+    """Rank ``documents`` against ``query`` and return the best ``limit`` of them."""
+    _require_search_limit(limit)
+    normalized_query = _normalize(query)
+    if not normalized_query:
+        return []
+    query_tokens = normalized_query.split()
+
+    ranked: list[tuple[_Score, str, ConceptSummary]] = []
+    for document in documents:
+        if concept_type is not None and document.metadata.type != concept_type:
+            continue
+        score = _score_document(document, normalized_query, query_tokens)
+        if score.phrase == 0 and score.tokens == 0:
+            continue
+        ranked.append((score, document.concept_id, ConceptSummary.from_document(document)))
+
+    ranked.sort(key=lambda item: (-item[0].phrase, -item[0].tokens, item[1]))
+    return [summary for _, _, summary in ranked[:limit]]
+
+
+def _require_search_limit(limit: int) -> None:
+    if not 1 <= limit <= 10:
+        raise UsageError("search limit must be between 1 and 10")
 
 
 def _score_document(

@@ -108,7 +108,7 @@ def generate_fixture(destination: Path, profile: WorkspaceProfile) -> GeneratedF
 
     discovered = discover_workspace(destination)
     documents = OkfRepository(discovered.wiki_dir).scan()
-    findings = lint_bundle(discovered.wiki_dir, discovered.root)
+    findings = lint_bundle(discovered.wiki_dir, discovered)
     if len(documents) != profile.document_count:
         raise ValueError("generated fixture document count does not match its profile")
     if findings:

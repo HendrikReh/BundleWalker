@@ -1,0 +1,332 @@
+// Copyright (C) 2026 Hendrik Reh
+// SPDX-License-Identifier: GPL-3.0-or-later
+
+// Written by scripts/generate_web_contracts.py from
+// src/bundlewalker/interfaces/web/contracts.py. Do not edit it here.
+
+import {
+  anyOf,
+  arrayOf,
+  isBoolean,
+  isNull,
+  isNumber,
+  isString,
+  objectOf,
+  oneOf,
+  recordOf,
+  type Check,
+} from "./check";
+
+export interface WebAskRequest {
+  readonly question: string;
+  readonly model?: string | null;
+}
+
+export interface WebIngestionRequest {
+  readonly source_name: string;
+  readonly content: string;
+  readonly model?: string | null;
+}
+
+export interface WebLintRequest {
+  readonly semantic?: boolean;
+  readonly model?: string | null;
+}
+
+export interface WebRefreshRequest {
+  readonly instruction: string;
+  readonly concept_id: string;
+  readonly model?: string | null;
+}
+
+export interface WebSynthesisRequest {
+  readonly question: string;
+  readonly model?: string | null;
+}
+
+export type FindingOrigin = "deterministic" | "semantic";
+
+export const isFindingOrigin: Check<FindingOrigin> = oneOf(
+  "deterministic",
+  "semantic",
+);
+
+export type ReviewKind = "ingestion" | "synthesis" | "refresh";
+
+export const isReviewKind: Check<ReviewKind> = oneOf(
+  "ingestion",
+  "synthesis",
+  "refresh",
+);
+
+export type ReviewStatus = "pending" | "stale";
+
+export const isReviewStatus: Check<ReviewStatus> = oneOf("pending", "stale");
+
+export type Severity = "error" | "warning" | "info";
+
+export const isSeverity: Check<Severity> = oneOf("error", "warning", "info");
+
+export interface WebCitation {
+  readonly number: number;
+  readonly concept_id: string;
+}
+
+export const isWebCitation: Check<WebCitation> = objectOf({
+  number: isNumber,
+  concept_id: isString,
+});
+
+export interface WebAnswerResponse {
+  readonly title: string;
+  readonly markdown: string;
+  readonly citations: readonly WebCitation[];
+}
+
+export const isWebAnswerResponse: Check<WebAnswerResponse> = objectOf({
+  title: isString,
+  markdown: isString,
+  citations: arrayOf(isWebCitation),
+});
+
+export interface WebConceptSummary {
+  readonly concept_id: string;
+  readonly type: string;
+  readonly title: string;
+  readonly description: string;
+  readonly tags: readonly string[];
+}
+
+export const isWebConceptSummary: Check<WebConceptSummary> = objectOf({
+  concept_id: isString,
+  type: isString,
+  title: isString,
+  description: isString,
+  tags: arrayOf(isString),
+});
+
+export interface WebConceptPageResponse {
+  readonly items: readonly WebConceptSummary[];
+  readonly next_cursor: string | null;
+}
+
+export const isWebConceptPageResponse: Check<WebConceptPageResponse> = objectOf(
+  { items: arrayOf(isWebConceptSummary), next_cursor: anyOf(isString, isNull) },
+);
+
+export interface WebConceptResponse {
+  readonly concept_id: string;
+  readonly type: string;
+  readonly title: string;
+  readonly description: string;
+  readonly tags: readonly string[];
+  readonly markdown: string;
+  readonly digest: string;
+}
+
+export const isWebConceptResponse: Check<WebConceptResponse> = objectOf({
+  concept_id: isString,
+  type: isString,
+  title: isString,
+  description: isString,
+  tags: arrayOf(isString),
+  markdown: isString,
+  digest: isString,
+});
+
+export interface WebCurrentRefreshResponse {
+  readonly status: "current";
+  readonly concept_id: string;
+  readonly answer: WebAnswerResponse;
+  readonly review: null;
+}
+
+export const isWebCurrentRefreshResponse: Check<WebCurrentRefreshResponse> =
+  objectOf({
+    status: oneOf("current"),
+    concept_id: isString,
+    answer: isWebAnswerResponse,
+    review: isNull,
+  });
+
+export interface WebDuplicateIngestionResponse {
+  readonly status: "duplicate";
+  readonly review: null;
+}
+
+export const isWebDuplicateIngestionResponse: Check<WebDuplicateIngestionResponse> =
+  objectOf({ status: oneOf("duplicate"), review: isNull });
+
+export interface WebErrorDetail {
+  readonly code: string;
+  readonly message: string;
+  readonly retryable: boolean;
+  readonly review_id: string | null;
+  readonly diagnostic_id: string | null;
+}
+
+export const isWebErrorDetail: Check<WebErrorDetail> = objectOf({
+  code: isString,
+  message: isString,
+  retryable: isBoolean,
+  review_id: anyOf(isString, isNull),
+  diagnostic_id: anyOf(isString, isNull),
+});
+
+export interface WebErrorResponse {
+  readonly error: WebErrorDetail;
+}
+
+export const isWebErrorResponse: Check<WebErrorResponse> = objectOf({
+  error: isWebErrorDetail,
+});
+
+export interface WebReviewResponse {
+  readonly review_id: string;
+  readonly kind: ReviewKind;
+  readonly status: ReviewStatus;
+  readonly summary: string;
+  readonly diff: string;
+  readonly changed_paths: readonly string[];
+  readonly created_at: string;
+}
+
+export const isWebReviewResponse: Check<WebReviewResponse> = objectOf({
+  review_id: isString,
+  kind: isReviewKind,
+  status: isReviewStatus,
+  summary: isString,
+  diff: isString,
+  changed_paths: arrayOf(isString),
+  created_at: isString,
+});
+
+export interface WebPendingIngestionResponse {
+  readonly status: "pending";
+  readonly review: WebReviewResponse;
+}
+
+export const isWebPendingIngestionResponse: Check<WebPendingIngestionResponse> =
+  objectOf({ status: oneOf("pending"), review: isWebReviewResponse });
+
+export type WebIngestionResponse =
+  WebDuplicateIngestionResponse | WebPendingIngestionResponse;
+
+export const isWebIngestionResponse: Check<WebIngestionResponse> = anyOf(
+  isWebDuplicateIngestionResponse,
+  isWebPendingIngestionResponse,
+);
+
+export interface WebLintFinding {
+  readonly origin: FindingOrigin;
+  readonly severity: Severity;
+  readonly code: string;
+  readonly message: string;
+  readonly path: string | null;
+  readonly evidence_paths: readonly string[];
+  readonly remediation: string | null;
+}
+
+export const isWebLintFinding: Check<WebLintFinding> = objectOf({
+  origin: isFindingOrigin,
+  severity: isSeverity,
+  code: isString,
+  message: isString,
+  path: anyOf(isString, isNull),
+  evidence_paths: arrayOf(isString),
+  remediation: anyOf(isString, isNull),
+});
+
+export interface WebLintResponse {
+  readonly findings: readonly WebLintFinding[];
+  readonly deterministic_has_errors: boolean;
+}
+
+export const isWebLintResponse: Check<WebLintResponse> = objectOf({
+  findings: arrayOf(isWebLintFinding),
+  deterministic_has_errors: isBoolean,
+});
+
+export interface WebMutationResponse {
+  readonly review_id: string;
+  readonly status: "applied" | "discarded";
+}
+
+export const isWebMutationResponse: Check<WebMutationResponse> = objectOf({
+  review_id: isString,
+  status: oneOf("applied", "discarded"),
+});
+
+export interface WebPendingRefreshResponse {
+  readonly status: "pending";
+  readonly concept_id: string;
+  readonly answer: WebAnswerResponse;
+  readonly review: WebReviewResponse;
+}
+
+export const isWebPendingRefreshResponse: Check<WebPendingRefreshResponse> =
+  objectOf({
+    status: oneOf("pending"),
+    concept_id: isString,
+    answer: isWebAnswerResponse,
+    review: isWebReviewResponse,
+  });
+
+export interface WebPendingReviewSummary {
+  readonly review_id: string;
+  readonly kind: ReviewKind;
+  readonly status: ReviewStatus;
+  readonly summary: string;
+}
+
+export const isWebPendingReviewSummary: Check<WebPendingReviewSummary> =
+  objectOf({
+    review_id: isString,
+    kind: isReviewKind,
+    status: isReviewStatus,
+    summary: isString,
+  });
+
+export type WebRefreshResponse =
+  WebCurrentRefreshResponse | WebPendingRefreshResponse;
+
+export const isWebRefreshResponse: Check<WebRefreshResponse> = anyOf(
+  isWebCurrentRefreshResponse,
+  isWebPendingRefreshResponse,
+);
+
+export interface WebSearchResponse {
+  readonly items: readonly WebConceptSummary[];
+}
+
+export const isWebSearchResponse: Check<WebSearchResponse> = objectOf({
+  items: arrayOf(isWebConceptSummary),
+});
+
+export interface WebSynthesisResponse {
+  readonly answer: WebAnswerResponse;
+  readonly review: WebReviewResponse;
+}
+
+export const isWebSynthesisResponse: Check<WebSynthesisResponse> = objectOf({
+  answer: isWebAnswerResponse,
+  review: isWebReviewResponse,
+});
+
+export interface WebWorkspaceResponse {
+  readonly display_name: string;
+  readonly config_version: number;
+  readonly concept_counts: Readonly<Record<string, number>>;
+  readonly pending_review: WebPendingReviewSummary | null;
+  readonly invalid_documents: number;
+  readonly csrf_token: string;
+}
+
+export const isWebWorkspaceResponse: Check<WebWorkspaceResponse> = objectOf({
+  display_name: isString,
+  config_version: isNumber,
+  concept_counts: recordOf(isNumber),
+  pending_review: anyOf(isWebPendingReviewSummary, isNull),
+  invalid_documents: isNumber,
+  csrf_token: isString,
+});

@@ -6,7 +6,7 @@ import { useState } from "react";
 import { Link } from "react-router";
 
 import { apiClient, queryKeys, usePrepareSynthesis } from "../../api/queries";
-import type { WebSynthesisResponse } from "../../api/types";
+import type { WebSynthesisResponse } from "../../api/contracts";
 import { MarkdownContent } from "../../components/MarkdownContent";
 import { OperationProgress } from "../../components/OperationProgress";
 import { RequestError } from "../../components/RequestError";

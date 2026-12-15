@@ -29,6 +29,7 @@ APPLICATION_ERROR_STATUS: Final[dict[ApplicationErrorCode, int]] = {
     ApplicationErrorCode.REVIEW_ID_MISMATCH: 409,
     ApplicationErrorCode.REVIEW_STALE: 409,
     ApplicationErrorCode.TRANSACTION_FAILED: 500,
+    ApplicationErrorCode.WORKSPACE_BUSY: 503,
     ApplicationErrorCode.WORKSPACE_INCOMPATIBLE: 409,
     ApplicationErrorCode.BACKUP_INVALID: 400,
     ApplicationErrorCode.BACKUP_FAILED: 500,

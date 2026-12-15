@@ -138,7 +138,7 @@ def _reconstruct_fixture(workspace_path: Path, profile: WorkspaceProfile) -> Gen
     exact_wiki_bytes = _regular_file_size(workspace.wiki_dir)
     if exact_wiki_bytes != profile.target_wiki_bytes:
         raise ValueError("generated fixture byte size does not match its profile")
-    if lint_bundle(workspace.wiki_dir, workspace.root):
+    if lint_bundle(workspace.wiki_dir, workspace):
         raise ValueError("generated fixture must pass deterministic lint")
     actual_tree_sha256 = tree_sha256(workspace.root)
     if actual_tree_sha256 != SUITE_V1_TREE_SHA256[profile.name]:
@@ -187,7 +187,7 @@ def run_worker(argv: Sequence[str] | None = None) -> int:
             output = _validate_output_path(output_path, fixture.workspace.root)
             observation = SCENARIOS[scenario](fixture)
         write_new_json(output, observation)
-    except Exception as error:
+    except Exception as error:  # noqa: BLE001 - the parent process reports any failure
         print(f"Benchmark worker failed: {type(error).__name__}", file=sys.stderr)
         return 1
     return 0

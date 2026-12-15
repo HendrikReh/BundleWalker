@@ -3,9 +3,12 @@
 
 from __future__ import annotations
 
+import os
 from datetime import UTC, datetime
 from pathlib import Path
 from urllib.parse import unquote
+
+import pytest
 
 from bundlewalker.okf.derived import (
     prepend_log_entry,
@@ -13,7 +16,8 @@ from bundlewalker.okf.derived import (
     split_bundle_metadata,
     tree_diff,
 )
-from bundlewalker.okf.documents import extract_links
+from bundlewalker.okf.markdown import extract_links
+from tests.other_programs import add_files_of_other_programs
 
 
 def _write_concept(
@@ -143,6 +147,24 @@ def test_regenerate_indexes_replaces_an_unterminated_root_block(tmp_path: Path) 
     assert (root / "index.md").read_text(encoding="utf-8") == "# Knowledge Index\n"
 
 
+@pytest.mark.skipif(os.geteuid() == 0, reason="the superuser can read every file")
+def test_regenerate_indexes_does_not_replace_a_root_index_that_it_cannot_read(
+    tmp_path: Path,
+) -> None:
+    root = tmp_path / "wiki"
+    root.mkdir()
+    index = root / "index.md"
+    index.write_text("---\nlicense: CC-BY-4.0\n---\n\n# Knowledge Index\n", encoding="utf-8")
+    before = index.read_bytes()
+    index.chmod(0o200)
+
+    with pytest.raises(PermissionError):
+        regenerate_indexes(root)
+
+    index.chmod(0o600)
+    assert index.read_bytes() == before
+
+
 def test_regenerate_indexes_never_keeps_frontmatter_below_the_bundle_root(
     tmp_path: Path,
 ) -> None:
@@ -254,6 +276,82 @@ def test_prepend_log_entry_inserts_same_day_entry_first(tmp_path: Path) -> None:
     )
 
 
+def test_prepend_log_entry_keeps_what_was_written_by_hand(tmp_path: Path) -> None:
+    """Only headings and lines that began with an asterisk were kept; all else was dropped."""
+    root = tmp_path / "wiki"
+    root.mkdir()
+    (root / "log.md").write_text(
+        "# What happened in this wiki\n\n"
+        "Kept by Dana and BundleWalker.\n\n"
+        "## 2026-07-15\n\n"
+        "Moved all meeting notes into one topic:\n\n"
+        "- weekly notes\n"
+        "- planning notes\n\n"
+        "* **Update**: Added agent notes\n"
+        "  from the second workshop.\n\n"
+        "## 2026-07-14\n"
+        "* **Initialization**: Initialized the workspace.\n\n"
+        "[workshop]: https://example.com/workshop\n",
+        encoding="utf-8",
+    )
+
+    prepend_log_entry(root, "Same day.", date=datetime(2026, 7, 15, tzinfo=UTC))
+    prepend_log_entry(root, "A day later.", date=datetime(2026, 7, 16, tzinfo=UTC))
+
+    assert (root / "log.md").read_text(encoding="utf-8") == (
+        "# What happened in this wiki\n\n"
+        "Kept by Dana and BundleWalker.\n\n"
+        "## 2026-07-16\n\n"
+        "* **Update**: A day later.\n\n"
+        "## 2026-07-15\n\n"
+        "* **Update**: Same day.\n\n"
+        "Moved all meeting notes into one topic:\n\n"
+        "- weekly notes\n"
+        "- planning notes\n\n"
+        "* **Update**: Added agent notes\n"
+        "  from the second workshop.\n\n"
+        "## 2026-07-14\n\n"
+        "* **Initialization**: Initialized the workspace.\n\n"
+        "[workshop]: https://example.com/workshop\n"
+    )
+
+
+def test_prepend_log_entry_keeps_a_log_without_dates(tmp_path: Path) -> None:
+    root = tmp_path / "wiki"
+    root.mkdir()
+    (root / "log.md").write_text("Started this wiki in spring.", encoding="utf-8")
+
+    prepend_log_entry(root, "Added notes.", date=datetime(2026, 7, 15, tzinfo=UTC))
+
+    assert (root / "log.md").read_text(encoding="utf-8") == (
+        "Started this wiki in spring.\n\n## 2026-07-15\n\n* **Update**: Added notes.\n"
+    )
+
+
+def test_prepend_log_entry_puts_dates_in_order_with_all_that_is_below_them(
+    tmp_path: Path,
+) -> None:
+    root = tmp_path / "wiki"
+    root.mkdir()
+    (root / "log.md").write_text(
+        "# Knowledge Update Log\n\n"
+        "## 2026-07-13\n\nOldest.\n\n"
+        "## 2026-07-16  \n\n"
+        "## 2026-07-14\n\nMiddle.\n",
+        encoding="utf-8",
+    )
+
+    prepend_log_entry(root, "Added notes.", date=datetime(2026, 7, 15, tzinfo=UTC))
+
+    assert (root / "log.md").read_text(encoding="utf-8") == (
+        "# Knowledge Update Log\n\n"
+        "## 2026-07-16\n\n"
+        "## 2026-07-15\n\n* **Update**: Added notes.\n\n"
+        "## 2026-07-14\n\nMiddle.\n\n"
+        "## 2026-07-13\n\nOldest.\n"
+    )
+
+
 def test_tree_diff_uses_wiki_paths_and_stable_file_order(tmp_path: Path) -> None:
     old = tmp_path / "old"
     new = tmp_path / "new"
@@ -324,3 +422,40 @@ def test_tree_diff_reports_removing_only_the_final_newline(tmp_path: Path) -> No
     diff = tree_diff(old, new)
 
     assert "-same\n+same\n\\ No newline at end of file\n" in diff
+
+
+def test_regenerate_indexes_leaves_the_directories_of_other_programs_alone(
+    tmp_path: Path,
+) -> None:
+    root = tmp_path / "wiki"
+    _write_concept(root, "topics/agents", title="Agents", description="Tool-using systems.")
+    added = add_files_of_other_programs(root)
+
+    regenerate_indexes(root)
+
+    assert sorted(path.relative_to(root).as_posix() for path in root.rglob("index.md")) == [
+        "index.md",
+        "topics/index.md",
+    ]
+    assert (root / "index.md").read_text(encoding="utf-8") == (
+        "# Knowledge Index\n\n## Directories\n\n"
+        "* [Topics](topics/index.md) - Browse Topics concepts.\n"
+    )
+    assert (root / "topics" / "index.md").read_text(encoding="utf-8") == (
+        "# Topics\n\n## Concepts\n\n* [Agents](agents.md) - Tool-using systems.\n"
+    )
+    for relative, content in added.items():
+        assert (root / relative).read_bytes() == content
+
+
+def test_tree_diff_passes_over_what_other_programs_keep_in_a_wiki(tmp_path: Path) -> None:
+    old = tmp_path / "old"
+    new = tmp_path / "new"
+    _write_concept(old, "topics/agents", title="Agents", description="Tool-using systems.")
+    _write_concept(new, "topics/agents", title="Agents", description="Tool-using systems.")
+    add_files_of_other_programs(old)
+    (old / ".gitignore").write_text("*.tmp\n", encoding="utf-8")
+    (new / ".obsidian").mkdir()
+    (new / ".obsidian" / "app.json").write_text("{}\n", encoding="utf-8")
+
+    assert tree_diff(old, new) == ""

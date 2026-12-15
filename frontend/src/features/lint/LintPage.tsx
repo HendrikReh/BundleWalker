@@ -5,7 +5,11 @@ import { useState } from "react";
 import type { FormEvent } from "react";
 
 import { useLint } from "../../api/queries";
-import type { FindingOrigin, Severity, WebLintFinding } from "../../api/types";
+import type {
+  FindingOrigin,
+  Severity,
+  WebLintFinding,
+} from "../../api/contracts";
 import { OperationProgress } from "../../components/OperationProgress";
 import { RequestError } from "../../components/RequestError";
 

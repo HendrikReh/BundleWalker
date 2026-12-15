@@ -16,10 +16,11 @@ from typer.testing import CliRunner
 import bundlewalker.workflows.ask as ask_workflow
 import bundlewalker.workflows.ingest as ingest_workflow
 import bundlewalker.workflows.lint as lint_workflow
-from bundlewalker.agents.common import AgentDependencies, read_concept
+from bundlewalker.agents.common import AgentDependencies
 from bundlewalker.agents.ingest import AgentModel as IngestionModel
 from bundlewalker.agents.query import AgentModel as QueryModel
 from bundlewalker.agents.semantic_lint import AgentModel as SemanticLintModel
+from bundlewalker.agents.tools import read_concept
 from bundlewalker.changes import ChangeValidationContext
 from bundlewalker.cli import app
 from bundlewalker.domain import (
@@ -32,16 +33,12 @@ from bundlewalker.domain import (
     FindingOrigin,
     LintFinding,
     OkfDocument,
+    ReviewKind,
     Severity,
 )
 from bundlewalker.okf.lint import has_errors, lint_bundle
 from bundlewalker.okf.repository import OkfRepository
-from bundlewalker.transactions import (
-    PreparedTransaction,
-    ReviewKind,
-    prepare_transaction,
-    recover_transactions,
-)
+from bundlewalker.transactions import PreparedTransaction, prepare_transaction, recover_transactions
 from bundlewalker.workflows.ask import AnsweredQuestion, prepare_synthesis
 from bundlewalker.workspace import (
     RawSource,
@@ -274,7 +271,7 @@ def test_complete_offline_review_first_workflow_and_recovery(
     assert "Integrated review-first knowledge." in (root / "wiki" / "log.md").read_text(
         encoding="utf-8"
     )
-    assert not has_errors(lint_bundle(root / "wiki", root))
+    assert not has_errors(lint_bundle(root / "wiki", discover_workspace(root)))
 
     duplicate = runner.invoke(
         app,
@@ -404,7 +401,7 @@ def test_complete_offline_review_first_workflow_and_recovery(
     assert "Refreshed synthesis: Why review knowledge changes now?" in (
         root / "wiki" / "log.md"
     ).read_text(encoding="utf-8")
-    assert not has_errors(lint_bundle(root / "wiki", root))
+    assert not has_errors(lint_bundle(root / "wiki", discover_workspace(root)))
 
     semantic_calls: list[str] = []
 

@@ -17,7 +17,7 @@ from bundlewalker.okf.derived import regenerate_indexes
 from bundlewalker.okf.documents import render_document
 from bundlewalker.okf.lint import has_errors, lint_bundle
 from bundlewalker.okf.repository import OkfRepository
-from bundlewalker.transactions import commit_transaction
+from bundlewalker.transactions import apply_pending_review
 from bundlewalker.workflows.ask import (
     SynthesisAlreadyCurrent,
     answer_question,
@@ -209,7 +209,7 @@ async def _evaluate_ingestion_case(
             environment={},
         )
         assert isinstance(outcome, PreparedIngestion)
-        commit_transaction(outcome.transaction)
+        apply_pending_review(outcome.transaction.workspace, outcome.transaction.transaction_id)
 
     documents = OkfRepository(workspace.wiki_dir).scan()
     sources = {
@@ -218,7 +218,7 @@ async def _evaluate_ingestion_case(
         if document.metadata.type == "Source"
     }
     assert len(sources) == len(case.sources)
-    assert not has_errors(lint_bundle(workspace.wiki_dir, workspace.root))
+    assert not has_errors(lint_bundle(workspace.wiki_dir, workspace))
 
     shared_documents = [
         document
@@ -254,7 +254,7 @@ async def _evaluate_query_case(
     cited_ids = {citation.concept_id for citation in answered.answer.citations}
     assert cited_ids.issubset(answered.read_ids)
     assert set(case.required_citations).issubset(cited_ids)
-    assert not has_errors(lint_bundle(workspace.wiki_dir, workspace.root))
+    assert not has_errors(lint_bundle(workspace.wiki_dir, workspace))
     answer_text = answered.answer.body.casefold()
     for phrase in case.expected_phrases:
         assert phrase.casefold() in answer_text
@@ -308,14 +308,14 @@ async def _evaluate_refresh_case(
 
     outcome = prepare_synthesis_refresh(workspace, answered)
     assert not isinstance(outcome, SynthesisAlreadyCurrent)
-    commit_transaction(outcome)
+    apply_pending_review(outcome.workspace, outcome.transaction_id)
 
     refreshed = OkfRepository(workspace.wiki_dir).get(case.refresh_target)
     assert refreshed.path == target_path
     assert refreshed.digest != target_digest
     assert refreshed.metadata.type == "Synthesis"
     assert answered.answer.body in refreshed.body
-    assert not has_errors(lint_bundle(workspace.wiki_dir, workspace.root))
+    assert not has_errors(lint_bundle(workspace.wiki_dir, workspace))
 
 
 def assert_refresh_answer_quality(

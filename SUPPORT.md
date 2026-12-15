@@ -5,10 +5,9 @@ Support is community-based and has no guaranteed response time or service-level 
 
 ## Supported scope
 
-- macOS and Linux are the officially supported operating systems.
+- macOS and Linux are the only supported operating systems. Windows is not supported:
+  BundleWalker does not start there, because its file locking needs a POSIX interface.
 - Python 3.13 and 3.14 are supported when their required CI jobs pass.
-- Windows is experimental and may fail because some filesystem and locking behavior is
-  POSIX-specific.
 - The supported product surface is the local CLI, workspace-bound MCP `stdio` server, and
   explicitly launched local web review cockpit.
 - One web process serves one workspace on an ephemeral `127.0.0.1` port. Browse, Ask, lint,

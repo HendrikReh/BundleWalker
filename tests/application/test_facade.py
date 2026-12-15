@@ -3,7 +3,8 @@
 
 from __future__ import annotations
 
-from base64 import urlsafe_b64decode
+import shutil
+from base64 import urlsafe_b64decode, urlsafe_b64encode
 from datetime import UTC, datetime
 from pathlib import Path
 
@@ -32,7 +33,7 @@ from bundlewalker.domain import (
 )
 from bundlewalker.okf.derived import regenerate_indexes
 from bundlewalker.okf.documents import render_document
-from bundlewalker.okf.repository import OkfRepository
+from bundlewalker.okf.repository import OkfRepository, ReadableBundle
 from bundlewalker.transactions import get_pending_review
 from bundlewalker.workflows.ask import AnsweredQuestion, prepare_synthesis
 from bundlewalker.workspace import RawSource, Workspace, initialize_workspace, load_inline_source
@@ -227,7 +228,19 @@ async def test_list_concepts_uses_opaque_cursor_without_duplicates(
     assert "/" not in first.next_cursor
 
 
-@pytest.mark.parametrize("cursor", ["not base64!", "dG9waWNzLy4u", "_w"])
+async def test_a_cursor_behind_the_last_concept_gives_an_empty_last_page(
+    application: WorkspaceApplication,
+) -> None:
+    """The concept that a cursor names, and all after it, can be gone at the next request."""
+    cursor = urlsafe_b64encode(b"topics/zebras").decode("ascii").rstrip("=")
+
+    page = await application.list_concepts(cursor=cursor)
+
+    assert page.items == ()
+    assert page.next_cursor is None
+
+
+@pytest.mark.parametrize("cursor", ["", "not base64!", "dG9waWNzLy4u", "_w"])
 async def test_list_concepts_rejects_tampered_cursor(
     application: WorkspaceApplication,
     cursor: str,
@@ -280,6 +293,22 @@ async def test_read_concept_returns_markdown_and_safe_metadata(
     assert str(application.workspace.root) not in result.model_dump_json()
 
 
+async def test_read_concept_reads_one_document_without_scanning_the_wiki(
+    application: WorkspaceApplication,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    def unexpected_scan(_self: OkfRepository) -> object:
+        raise AssertionError("reading one concept must not scan the wiki")
+
+    monkeypatch.setattr(OkfRepository, "scan", unexpected_scan)
+    monkeypatch.setattr(OkfRepository, "scan_readable", unexpected_scan)
+
+    result = await application.read_concept("topics/agents")
+
+    assert result.concept_id == "topics/agents"
+    assert result.title == "Agents"
+
+
 async def test_read_concept_translates_missing_concept(application: WorkspaceApplication) -> None:
     with pytest.raises(ApplicationError) as raised:
         await application.read_concept("topics/missing")
@@ -309,15 +338,19 @@ async def test_search_concepts_scans_once_and_preserves_summary_contract(
         ),
         encoding="utf-8",
     )
-    original_scan = OkfRepository.scan
+    original_scan = OkfRepository.scan_readable
     scan_calls = 0
 
-    def counted_scan(repository: OkfRepository) -> dict[str, OkfDocument]:
+    def counted_scan(repository: OkfRepository) -> ReadableBundle:
         nonlocal scan_calls
         scan_calls += 1
         return original_scan(repository)
 
-    monkeypatch.setattr(OkfRepository, "scan", counted_scan)
+    def unexpected_scan(_repository: OkfRepository) -> dict[str, OkfDocument]:
+        raise AssertionError("a search reads the bundle once, tolerantly")
+
+    monkeypatch.setattr(OkfRepository, "scan_readable", counted_scan)
+    monkeypatch.setattr(OkfRepository, "scan", unexpected_scan)
 
     result = await application.search_concepts("tools", concept_type="Entity", limit=2)
 
@@ -363,10 +396,7 @@ async def test_search_concepts_translates_invalid_limit(
 async def test_search_concepts_translates_repository_failure(
     application: WorkspaceApplication,
 ) -> None:
-    (application.workspace.wiki_dir / "topics" / "broken.md").write_text(
-        "not frontmatter\n",
-        encoding="utf-8",
-    )
+    shutil.rmtree(application.workspace.wiki_dir)
 
     with pytest.raises(ApplicationError) as raised:
         await application.search_concepts("agents")
@@ -375,11 +405,93 @@ async def test_search_concepts_translates_repository_failure(
     assert raised.value.safe_message == "knowledge bundle operation failed"
 
 
+def _break_one_document(application: WorkspaceApplication) -> Path:
+    broken = application.workspace.wiki_dir / "topics" / "broken.md"
+    broken.write_text("not frontmatter, but it mentions agents\n", encoding="utf-8")
+    return broken
+
+
+async def test_status_counts_the_valid_documents_and_reports_the_invalid_ones(
+    application: WorkspaceApplication,
+) -> None:
+    healthy = await application.status()
+    _break_one_document(application)
+
+    status = await application.status()
+
+    assert healthy.invalid_documents == 0
+    assert status.invalid_documents == 1
+    assert status.concept_counts == {"Entity": 1, "Topic": 1}
+
+
+async def test_one_invalid_document_does_not_hide_the_others_from_browsing(
+    application: WorkspaceApplication,
+) -> None:
+    _break_one_document(application)
+
+    page = await application.list_concepts()
+    found = await application.search_concepts("agents")
+    concept = await application.read_concept("topics/agents")
+
+    assert [item.concept_id for item in page.items] == ["entities/tools", "topics/agents"]
+    assert [item.concept_id for item in found.items] == ["topics/agents"]
+    assert concept.title == "Agents"
+
+
+async def test_reading_an_invalid_document_says_so_and_keeps_the_reason_local(
+    application: WorkspaceApplication,
+) -> None:
+    broken = _break_one_document(application)
+
+    with pytest.raises(ApplicationError) as raised:
+        await application.read_concept("topics/broken")
+
+    assert raised.value.code is ApplicationErrorCode.OKF_ERROR
+    assert raised.value.safe_message == (
+        "concept is not a valid OKF document; run lint for the reason"
+    )
+    assert raised.value.detail == f"missing frontmatter: {broken}"
+
+
+async def test_work_that_cites_the_wiki_refuses_an_invalid_document_and_says_what_to_do(
+    application: WorkspaceApplication,
+) -> None:
+    broken = _break_one_document(application)
+    before = _live_tree_bytes(application.workspace)
+
+    with pytest.raises(ApplicationError) as asked:
+        await application.ask("What do agents use?", explicit_model="test:model")
+    with pytest.raises(ApplicationError) as ingested:
+        await application.prepare_ingestion(
+            InlineSource(source_name="notes.md", content="# Notes\n\nAgents use tools.\n"),
+            explicit_model="test:model",
+        )
+
+    for raised in (asked, ingested):
+        assert raised.value.code is ApplicationErrorCode.OKF_ERROR
+        assert raised.value.safe_message == (
+            "a wiki file is not a valid OKF document; run lint to find it"
+        )
+        assert raised.value.detail == f"missing frontmatter: {broken}"
+    assert _live_tree_bytes(application.workspace) == before
+
+
 async def test_ask_uses_injected_offline_runner(application: WorkspaceApplication) -> None:
     result = await application.ask("What do agents use?", explicit_model="test:model")
 
     assert result.answer == _answer()
     assert result.markdown.startswith("# Answer")
+
+
+async def test_a_question_over_the_limit_never_reaches_a_model(
+    application: WorkspaceApplication,
+) -> None:
+    """The limit counts for everybody who asks, whether their adapter checks it or not."""
+    with pytest.raises(ApplicationError) as raised:
+        await application.ask("x" * (MAX_QUESTION_CHARACTERS + 1), explicit_model="test:model")
+
+    assert raised.value.code is ApplicationErrorCode.INVALID_INPUT
+    assert raised.value.safe_message == "question exceeds the supported limit"
 
 
 async def test_lint_runs_deterministically(application: WorkspaceApplication) -> None:

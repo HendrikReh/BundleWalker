@@ -4,6 +4,7 @@
 from __future__ import annotations
 
 import importlib.util
+import logging
 import os
 import platform
 import re
@@ -36,6 +37,7 @@ from bundlewalker.compatibility import (
     workspace_format_version,
 )
 from bundlewalker.errors import BundleWalkerError
+from bundlewalker.files import path_is_file, path_is_symlink
 from bundlewalker.transactions import (
     TransactionDiagnosticStatus,
     inspect_transaction_state,
@@ -51,6 +53,8 @@ from bundlewalker.workspace import (
     WorkspaceConfig,
     workspace_config_from_mapping,
 )
+
+_LOGGER = logging.getLogger(__name__)
 
 ONE_GIB = 1024**3
 MAX_MODEL_PREFIX_CHARACTERS = 128
@@ -98,6 +102,16 @@ def _console_script_targets(name: str) -> tuple[str, ...]:
     )
 
 
+def _find_command(name: str) -> str | None:
+    """Return the path of an installed command, first of the one that belongs to this program.
+
+    It lies beside the interpreter. That directory is not on the search path of a program that
+    was started by its absolute path, as tools in an environment of their own are.
+    """
+    beside = shutil.which(name, path=os.path.dirname(sys.executable or ""))
+    return beside or shutil.which(name)
+
+
 def _disk_free(path: Path) -> int:
     return shutil.disk_usage(path).free
 
@@ -116,7 +130,7 @@ class DiagnosticsDependencies:
     module_available: Callable[[str], bool] = _module_available
     distribution_available: Callable[[str], bool] = _distribution_available
     console_script_targets: Callable[[str], tuple[str, ...]] = _console_script_targets
-    executable_lookup: Callable[[str], str | None] = shutil.which
+    executable_lookup: Callable[[str], str | None] = _find_command
     permission_check: Callable[[Path, int], bool] = os.access
     disk_free: Callable[[Path], int] = _disk_free
     transaction_inspector: Callable[[Workspace], TransactionDiagnosticStatus] = (
@@ -246,8 +260,8 @@ def _platform_check(name: str) -> DiagnosticCheck:
         "runtime.platform",
         DiagnosticCategory.RUNTIME,
         DiagnosticSeverity.WARNING,
-        "The active operating system is experimental or unsupported.",
-        "Use macOS or Linux for the supported platform contract.",
+        "The active operating system is not supported.",
+        "Use macOS or Linux.",
     )
 
 
@@ -444,7 +458,7 @@ def _find_nearest_workspace_config(
 
     try:
         candidate = candidate.resolve(strict=False)
-        search_root = candidate.parent if candidate.is_file() else candidate
+        search_root = candidate.parent if path_is_file(candidate) else candidate
     except OSError:
         return _WorkspaceConfigDiscoveryStatus.UNSAFE, None
     for directory in (search_root, *search_root.parents):
@@ -524,7 +538,7 @@ def _read_selected_workspace_config(config_path: Path) -> _WorkspaceConfigSnapsh
 
 
 def _workspace_root_matches_snapshot(snapshot: _WorkspaceConfigSnapshot) -> bool:
-    metadata = os.stat(snapshot.root, follow_symlinks=False)
+    metadata = snapshot.root.lstat()
     return stat.S_ISDIR(metadata.st_mode) and (
         metadata.st_dev,
         metadata.st_ino,
@@ -598,7 +612,7 @@ def _compatibility_failure(status: CompatibilityStatus) -> DiagnosticCheck:
 
 def _workspace_structure_valid(workspace: Workspace) -> bool:
     root_metadata = workspace.root.lstat()
-    if workspace.root.is_symlink() or not stat.S_ISDIR(root_metadata.st_mode):
+    if path_is_symlink(workspace.root) or not stat.S_ISDIR(root_metadata.st_mode):
         return False
 
     config_path = workspace.root / CONFIG_FILENAME
@@ -625,7 +639,7 @@ def _workspace_structure_valid(workspace: Workspace) -> bool:
 
 def _regular_unlinked_file(path: Path) -> bool:
     metadata = path.lstat()
-    return not path.is_symlink() and stat.S_ISREG(metadata.st_mode)
+    return not path_is_symlink(path) and stat.S_ISREG(metadata.st_mode)
 
 
 def _workspace_permissions_valid(
@@ -767,6 +781,8 @@ def _transaction_check(
             DiagnosticSeverity.FAILURE,
             "Interrupted transaction state requires recovery.",
             "Run a normal BundleWalker workspace command to trigger recovery.",
+            "If recovery keeps failing, run `bundlewalker workspace repair PATH`; it sets the "
+            "state aside without deleting it.",
         )
     if state is TransactionDiagnosticStatus.MALFORMED:
         return _check(
@@ -774,7 +790,10 @@ def _transaction_check(
             DiagnosticCategory.TRANSACTIONS,
             DiagnosticSeverity.FAILURE,
             "Transaction state is malformed or ambiguous.",
-            "Inspect the workspace with `bundlewalker workspace status PATH`.",
+            "Run `bundlewalker review show`; a damaged pending review is reported as stale "
+            "and can be discarded.",
+            "If commands keep failing, run `bundlewalker workspace repair PATH`; it sets the "
+            "state aside without deleting it.",
         )
     raise TypeError("transaction inspector returned an invalid status")
 
@@ -880,6 +899,7 @@ class DiagnosticsApplication:
         except ApplicationError:
             raise
         except Exception as exc:
+            _LOGGER.debug("diagnostic run failed", exc_info=exc)
             raise ApplicationError(
                 ApplicationErrorCode.DIAGNOSTIC_FAILED,
                 "diagnostic operation failed",
@@ -920,6 +940,7 @@ class DiagnosticsApplication:
         try:
             return SupportReport(generated_at=self.dependencies.clock(), result=result)
         except Exception as exc:
+            _LOGGER.debug("support report could not be built", exc_info=exc)
             raise ApplicationError(
                 ApplicationErrorCode.DIAGNOSTIC_FAILED,
                 "diagnostic operation failed",

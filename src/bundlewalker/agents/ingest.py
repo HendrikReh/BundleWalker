@@ -4,35 +4,35 @@
 from __future__ import annotations
 
 from importlib import resources
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
-from pydantic_ai import Agent, ModelRetry, RunContext
-from pydantic_ai.models import KnownModelName, Model
-
-from bundlewalker.agents.common import AgentDependencies, frame_untrusted_data, read_tools
+from bundlewalker.agents.common import (
+    AgentDependencies,
+    AgentModel,
+    frame_untrusted_data,
+    import_model_library,
+)
 from bundlewalker.changes import ChangeValidationContext, validate_change_set
 from bundlewalker.domain import ChangeSet
-from bundlewalker.errors import AgentRunError, ChangeSetError
+from bundlewalker.errors import ChangeSetError
 from bundlewalker.workspace import RawSource
 
-type AgentModel = Model | KnownModelName | str
+if TYPE_CHECKING:
+    # At run time the model library is reached through bundlewalker.agents.runtime, which
+    # the functions below import when they are called: see that module.
+    from pydantic_ai import Agent, RunContext
 
 
 def create_ingestion_agent(model: AgentModel) -> Agent[AgentDependencies, ChangeSet]:
     """Create the provider-neutral ingestion agent with read-only knowledge tools."""
+    from bundlewalker.agents.runtime import create_agent
+
     instructions = (
         resources.files("bundlewalker.agents.prompts")
         .joinpath("ingest.md")
         .read_text(encoding="utf-8")
     )
-    return Agent(
-        model,
-        deps_type=AgentDependencies,
-        output_type=ChangeSet,
-        tools=read_tools,
-        retries=2,
-        instructions=instructions,
-    )
+    return create_agent(model, ChangeSet, instructions)
 
 
 async def run_ingestion_agent(
@@ -41,6 +41,9 @@ async def run_ingestion_agent(
     source: RawSource,
 ) -> tuple[ChangeSet, frozenset[str]]:
     """Run one ingestion proposal and return its read-history snapshot."""
+    await import_model_library()
+    from bundlewalker.agents.runtime import retry_with, run_agent
+
     numbered_source = "\n".join(
         f"{number:06d} | {line}" for number, line in enumerate(source.text.splitlines(), start=1)
     )
@@ -77,13 +80,14 @@ async def run_ingestion_agent(
         try:
             validate_change_set(output, context)
         except ChangeSetError as exc:
-            raise ModelRetry(str(exc)) from None
+            raise retry_with(str(exc)) from None
         return output
 
-    try:
-        result = await agent.run(prompt, deps=dependencies)
-    except Exception:
-        pass
-    else:
-        return result.output, frozenset(dependencies.read_ids)
-    raise AgentRunError("ingestion agent could not produce a proposal") from None
+    change_set = await run_agent(
+        agent,
+        prompt,
+        dependencies,
+        model=model,
+        failure="ingestion agent could not produce a proposal",
+    )
+    return change_set, frozenset(dependencies.read_ids)

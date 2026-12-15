@@ -7,7 +7,7 @@ import type { DragEvent, FormEvent } from "react";
 import { Link, useNavigate } from "react-router";
 
 import { apiClient, queryKeys, usePrepareIngestion } from "../../api/queries";
-import type { WebIngestionResponse } from "../../api/types";
+import type { WebIngestionResponse } from "../../api/contracts";
 import { OperationProgress } from "../../components/OperationProgress";
 import { RequestError } from "../../components/RequestError";
 

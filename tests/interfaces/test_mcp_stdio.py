@@ -18,7 +18,10 @@ from mcp import ClientSession, types
 from mcp.client.stdio import StdioServerParameters, stdio_client
 from pydantic import AnyUrl
 
+from bundlewalker.application import WorkspaceApplication
+from bundlewalker.coordination import prompt_thread_switches
 from bundlewalker.domain import Citation, CitedAnswer, OkfMetadata
+from bundlewalker.interfaces import mcp as mcp_module
 from bundlewalker.okf.derived import regenerate_indexes
 from bundlewalker.okf.documents import render_document
 from bundlewalker.transactions import discard_pending_review, get_pending_review
@@ -76,6 +79,8 @@ def _console_parameters(workspace: Workspace) -> StdioServerParameters:
         command="uv",
         args=[
             "run",
+            # uv tells what it does when the project has changed since it was last installed.
+            "--quiet",
             "--project",
             str(PROJECT_ROOT),
             "bundlewalker-mcp",
@@ -254,6 +259,28 @@ def test_module_help_and_argparse_errors_use_standard_streams() -> None:
     assert "unrecognized arguments: --unknown" in invalid.stderr
 
 
+def test_main_serves_with_prompt_thread_switches_and_puts_the_setting_back(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    workspace = _workspace(tmp_path)
+    before = sys.getswitchinterval()
+    with prompt_thread_switches():
+        prompt = sys.getswitchinterval()
+    while_serving: list[float] = []
+
+    async def serve(_application: WorkspaceApplication) -> None:
+        while_serving.append(sys.getswitchinterval())
+
+    monkeypatch.setattr(mcp_module, "serve_stdio", serve)
+
+    mcp_module.main(["--workspace", str(workspace.root)])
+
+    # The thread that answers requests must not wait long for a thread that is busy with a wiki.
+    assert while_serving == [prompt]
+    assert sys.getswitchinterval() == pytest.approx(before)
+
+
 def test_startup_workspace_failure_is_bounded_and_uses_domain_exit_code(
     tmp_path: Path,
 ) -> None:
@@ -279,6 +306,36 @@ def test_startup_workspace_failure_is_bounded_and_uses_domain_exit_code(
     assert str(tmp_path) not in result.stderr
 
 
+def test_startup_failure_adds_the_diagnostic_log_only_when_asked(
+    tmp_path: Path,
+) -> None:
+    missing = tmp_path / "private" / "missing"
+
+    result = subprocess.run(
+        [
+            sys.executable,
+            "-m",
+            "bundlewalker.interfaces.mcp",
+            "--workspace",
+            str(missing),
+        ],
+        check=False,
+        capture_output=True,
+        text=True,
+        cwd=PROJECT_ROOT,
+        env={**os.environ, "BUNDLEWALKER_DEBUG": "1"},
+    )
+
+    assert result.returncode == 1
+    assert result.stdout == ""
+    lines = result.stderr.splitlines()
+    assert lines[0].startswith(
+        "DEBUG bundlewalker.application.errors: WorkspaceError: could not find bundlewalker.toml"
+    )
+    assert lines[1] == "Traceback (most recent call last):"
+    assert lines[-1] == "Error: workspace operation failed"
+
+
 def test_console_script_is_registered() -> None:
     project = tomllib.loads((PROJECT_ROOT / "pyproject.toml").read_text(encoding="utf-8"))
 
@@ -289,9 +346,9 @@ def test_mcp_runtime_dependencies_are_direct_and_bounded() -> None:
     project = tomllib.loads((PROJECT_ROOT / "pyproject.toml").read_text(encoding="utf-8"))
     dependencies = project["project"]["dependencies"]
     assert "jsonschema>=4.26,<5" in dependencies
-    assert "mcp>=1.28.1,<2" in dependencies
+    assert "mcp>=1.30.0,<2" in dependencies
 
     lock = tomllib.loads((PROJECT_ROOT / "uv.lock").read_text(encoding="utf-8"))
     packages = {package["name"]: package for package in lock["package"]}
-    assert packages["mcp"]["version"] == "1.28.1"
+    assert packages["mcp"]["version"] == "1.30.0"
     assert packages["jsonschema"]["version"].startswith("4.")

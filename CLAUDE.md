@@ -28,8 +28,10 @@ git diff --check
 ```
 
 Frontend or web-adapter changes also need the `frontend/` checks listed in CONTRIBUTING.md
-(`npm ci`, `format:check`, `lint`, `test`, `test:a11y`, `build`) and a clean
-`git diff --exit-code -- src/bundlewalker/interfaces/web/static`. Never hand-edit that directory.
+(`npm ci`, `format:check`, `lint`, `test`, `test:a11y`, `build`). Never hand-edit what is
+generated: `npm run build` writes `src/bundlewalker/interfaces/web/static`, and
+`uv run python scripts/generate_web_contracts.py` writes `frontend/src/api/contracts.ts` and its
+fixtures from `src/bundlewalker/interfaces/web/contracts.py`.
 
 `pytest -m eval` calls a real model provider and may cost money. Run it only when asked.
 
@@ -38,7 +40,7 @@ Frontend or web-adapter changes also need the `frontend/` checks listed in CONTR
 `interfaces/` (CLI, MCP, web) call the async `application/` facade, which runs `workflows/`.
 Workflows call `agents/` (PydanticAI prompts with read-only tools and typed output) and hand the
 typed proposal to `changes.py`, which validates it and renders a complete prospective wiki.
-`transactions.py` stages that tree as one durable pending review and applies or discards it.
+`transactions/` stages that tree as one durable pending review and applies or discards it.
 `okf/` owns document parsing and rendering, the repository scan, generated indexes and logs, and
 deterministic lint. `domain.py` holds the bounded Pydantic models.
 
@@ -81,9 +83,6 @@ deterministic lint. `domain.py` holds the bounded Pydantic models.
   reformat them; add a new fixture instead.
 - Benchmark suite v1 pins the complete-tree digest of every generated fixture in
   `benchmarks/worker.py`. A generator change that alters those digests needs a new suite version.
-- The web review response refuses diffs that contain absolute paths
-  (`src/bundlewalker/interfaces/web/contracts.py`). New rendered content that looks like a path
-  needs an explicit, tested allowance there, never a general relaxation.
 - Validate documented commands against live `--help` output, and check local Markdown links and
   anchors after any documentation edit.
 - Do not tag, publish, or bump the package version from a feature branch. Releases follow

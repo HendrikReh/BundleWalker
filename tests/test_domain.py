@@ -8,6 +8,7 @@ from bundlewalker.domain import (
     MAX_ANSWER_BODY_CHARACTERS,
     MAX_CHANGESET_DRAFTS,
     MAX_CITATIONS,
+    MAX_CONCEPT_ID_CHARACTERS,
     MAX_DESCRIPTION_CHARACTERS,
     MAX_DRAFT_BODY_CHARACTERS,
     MAX_DRAFT_PATH_CHARACTERS,
@@ -26,6 +27,7 @@ from bundlewalker.domain import (
     LintFinding,
     OkfMetadata,
     Severity,
+    is_concept_id,
 )
 
 
@@ -174,3 +176,50 @@ def test_answer_and_lint_finding_reject_values_above_documented_limits() -> None
             code="SEM-GAP",
             message="m" * (MAX_LINT_MESSAGE_CHARACTERS + 1),
         )
+
+
+@pytest.mark.parametrize(
+    "value",
+    [
+        "a",
+        "topics/agents",
+        "sources/0123456789ab-notes",
+        "a/b/c/d/e",
+        "a b",
+        "\u00e4",
+        "a/.b",
+        "C:a",
+        "x" * MAX_CONCEPT_ID_CHARACTERS,
+    ],
+)
+def test_a_relative_path_in_its_normal_form_is_a_concept_id(value: str) -> None:
+    assert is_concept_id(value)
+
+
+@pytest.mark.parametrize(
+    "value",
+    [
+        "",
+        ".",
+        "..",
+        "/a",
+        "//a",
+        "a/",
+        "a//b",
+        "a/./b",
+        "./a",
+        "a/..",
+        "../a",
+        "a/../b",
+        "a\\b",
+        "a\x00b",
+        "a\nb",
+        "a\tb",
+        "a\x7fb",
+        "a\x85b",
+        "\ud800/a",
+        "x" * (MAX_CONCEPT_ID_CHARACTERS + 1),
+    ],
+)
+def test_anything_else_is_no_concept_id(value: str) -> None:
+    assert not is_concept_id(value)

@@ -22,14 +22,21 @@ from typing import cast
 
 import pytest
 
-from bundlewalker import transactions
-from bundlewalker.domain import Citation, CitedAnswer, OkfMetadata
+from bundlewalker.domain import Citation, CitedAnswer, OkfMetadata, ReviewStatus
+from bundlewalker.errors import ReviewStaleError, TransactionError
 from bundlewalker.okf.derived import regenerate_indexes
 from bundlewalker.okf.documents import render_document
 from bundlewalker.transactions import (
     TransactionDiagnosticStatus,
+    apply_pending_review,
+    get_pending_review,
     inspect_transaction_state,
+    journal,
+    operations,
     recover_transactions,
+    recovery,
+    repair,
+    storage,
 )
 from bundlewalker.workflows.ask import AnsweredQuestion, prepare_synthesis
 from bundlewalker.workspace import Workspace, initialize_workspace
@@ -85,6 +92,21 @@ def _tree_snapshot(root: Path) -> dict[str, tuple[str, int, bytes | str]]:
 
 def _transaction_dir(workspace: Workspace) -> Path:
     return next((workspace.root / ".bundlewalker/transactions").iterdir())
+
+
+def _assert_damaged_pending_review_is_inert_and_stale(
+    workspace: Workspace,
+    before: dict[str, tuple[str, int, bytes | str]],
+) -> None:
+    """A damaged proposal blocks nothing: recovery leaves it alone and it can only go."""
+    recover_transactions(workspace)
+    assert _tree_snapshot(workspace.root) == before
+    review = get_pending_review(workspace)
+    assert review is not None
+    assert review.status is ReviewStatus.STALE
+    with pytest.raises(ReviewStaleError):
+        apply_pending_review(workspace, review.review_id)
+    assert _tree_snapshot(workspace.root) == before
 
 
 def _manifest_values(transaction_dir: Path) -> dict[str, object]:
@@ -275,8 +297,11 @@ def test_diagnostics_and_recovery_require_manifest_digest_identity(
     assert inspect_transaction_state(workspace) is TransactionDiagnosticStatus.MALFORMED
     assert _tree_snapshot(workspace.root) == before
 
+    if (schema_version, phase) == (2, "prepared"):
+        _assert_damaged_pending_review_is_inert_and_stale(workspace, before)
+        return
     with pytest.raises(
-        transactions.TransactionError,
+        TransactionError,
         match=r"manifest identities do not match transaction(?: review)? identity",
     ):
         recover_transactions(workspace)
@@ -301,13 +326,7 @@ def test_transaction_diagnostics_authenticates_identity_against_manifest(
 
     assert inspect_transaction_state(workspace) is TransactionDiagnosticStatus.MALFORMED
     assert _tree_snapshot(workspace.root) == before
-
-    with pytest.raises(
-        transactions.TransactionError,
-        match=r"manifest identities do not match transaction(?: review)? identity",
-    ):
-        recover_transactions(workspace)
-    assert _tree_snapshot(workspace.root) == before
+    _assert_damaged_pending_review_is_inert_and_stale(workspace, before)
 
 
 @pytest.mark.parametrize(
@@ -348,7 +367,10 @@ def test_transaction_diagnostics_enforces_schema_identity_rules_in_every_phase(
 
     assert inspect_transaction_state(workspace) is TransactionDiagnosticStatus.MALFORMED
     assert _tree_snapshot(workspace.root) == before
-    with pytest.raises(transactions.TransactionError):
+    if (schema_version, phase) == (2, "prepared"):
+        _assert_damaged_pending_review_is_inert_and_stale(workspace, before)
+        return
+    with pytest.raises(TransactionError):
         recover_transactions(workspace)
     assert _tree_snapshot(workspace.root) == before
 
@@ -380,7 +402,10 @@ def test_schema_v2_identity_requires_a_non_null_sha256_review_digest_in_every_ph
 
     assert inspect_transaction_state(workspace) is TransactionDiagnosticStatus.MALFORMED, mutation
     assert _tree_snapshot(workspace.root) == before
-    with pytest.raises(transactions.TransactionError):
+    if phase == "prepared":
+        _assert_damaged_pending_review_is_inert_and_stale(workspace, before)
+        return
+    with pytest.raises(TransactionError):
         recover_transactions(workspace)
     assert _tree_snapshot(workspace.root) == before
 
@@ -1115,7 +1140,7 @@ def test_transaction_diagnostics_rejects_oversized_manifest_without_parsing(
         pytest.fail("oversized manifest was parsed")
 
     with monkeypatch.context() as guarded:
-        guarded.setattr(transactions, "_parse_manifest_bytes", unexpected_parse)
+        guarded.setattr(journal, "parse_manifest", unexpected_parse)
         result = inspect_transaction_state(workspace)
 
     assert result is TransactionDiagnosticStatus.MALFORMED
@@ -1168,7 +1193,7 @@ def test_transaction_diagnostics_contains_bounded_json_parser_exhaustion(
     assert inspect_transaction_state(workspace) is TransactionDiagnosticStatus.MALFORMED
 
 
-def test_legacy_recovery_propagates_oversized_integer_before_mutation(
+def test_legacy_recovery_takes_a_manifest_with_an_oversized_integer_for_none(
     tmp_path: Path,
 ) -> None:
     workspace = _workspace_with_review(tmp_path)
@@ -1182,13 +1207,16 @@ def test_legacy_recovery_propagates_oversized_integer_before_mutation(
     assert len(content) < 1_048_576
     manifest_path.write_bytes(content)
     before = _tree_snapshot(workspace.root)
+    live_wiki = _tree_snapshot(workspace.wiki_dir)
 
-    with pytest.raises(ValueError, match="integer string conversion"):
-        recover_transactions(workspace)
-
-    assert _tree_snapshot(workspace.root) == before
     assert inspect_transaction_state(workspace) is TransactionDiagnosticStatus.MALFORMED
     assert _tree_snapshot(workspace.root) == before
+
+    # The digests in the identity say that nothing was moved, so the entry is done with.
+    recover_transactions(workspace)
+
+    assert not any((workspace.root / ".bundlewalker/transactions").iterdir())
+    assert _tree_snapshot(workspace.wiki_dir) == live_wiki
 
 
 def test_transaction_diagnostics_accepts_manifest_at_exact_size_limit(
@@ -1310,14 +1338,15 @@ def test_transaction_diagnostics_never_enters_recovery_or_mutation_paths(
         pytest.fail("transaction diagnostics entered a recovery or mutation path")
 
     with monkeypatch.context() as guarded:
-        for name in (
-            "workspace_lock",
-            "recover_transactions",
-            "_recover_transactions_locked",
-            "_recover_transaction",
-            "_ensure_transactions_root",
+        for module, name in (
+            (operations, "workspace_lock"),
+            (repair, "workspace_lock"),
+            (operations, "recover_transactions"),
+            (recovery, "recover_transactions_locked"),
+            (recovery, "recover_transaction"),
+            (storage, "ensure_transactions_root"),
         ):
-            guarded.setattr(transactions, name, forbidden_call)
+            guarded.setattr(module, name, forbidden_call)
         result = inspect_transaction_state(workspace)
 
     assert result is TransactionDiagnosticStatus.PENDING
@@ -1329,7 +1358,7 @@ def test_transaction_diagnostics_holds_shared_lock_while_reading_manifest(
 ) -> None:
     workspace = _workspace_with_review(tmp_path)
     lock_path = workspace.root / ".bundlewalker" / "transaction.lock"
-    original_parse_manifest = transactions._parse_manifest_bytes  # pyright: ignore[reportPrivateUsage]
+    original_parse_manifest = journal.parse_manifest
     writer_acquired = False
 
     def competing_parse_manifest(content: bytes) -> object:
@@ -1348,7 +1377,7 @@ def test_transaction_diagnostics_holds_shared_lock_while_reading_manifest(
         return original_parse_manifest(content)
 
     with monkeypatch.context() as guarded:
-        guarded.setattr(transactions, "_parse_manifest_bytes", competing_parse_manifest)
+        guarded.setattr(journal, "parse_manifest", competing_parse_manifest)
         result = inspect_transaction_state(workspace)
 
     assert result is TransactionDiagnosticStatus.PENDING

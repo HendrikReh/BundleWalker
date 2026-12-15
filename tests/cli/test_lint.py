@@ -4,6 +4,7 @@
 from __future__ import annotations
 
 import json
+import threading
 from datetime import UTC, datetime
 from pathlib import Path
 
@@ -15,8 +16,9 @@ from pydantic_ai.usage import RunUsage
 from typer.testing import CliRunner
 
 import bundlewalker.workflows.lint as lint_workflow
-from bundlewalker.agents.common import AgentDependencies, read_concept
+from bundlewalker.agents.common import AgentDependencies
 from bundlewalker.agents.semantic_lint import AgentModel
+from bundlewalker.agents.tools import read_concept
 from bundlewalker.cli import app
 from bundlewalker.domain import (
     Citation,
@@ -28,6 +30,7 @@ from bundlewalker.domain import (
 )
 from bundlewalker.okf.derived import regenerate_indexes
 from bundlewalker.okf.documents import render_document
+from bundlewalker.okf.lint import BundleWorkspace
 from bundlewalker.workflows.ask import AnsweredQuestion, prepare_synthesis
 from bundlewalker.workspace import discover_workspace, initialize_workspace
 
@@ -70,6 +73,31 @@ def test_lint_help_does_not_require_a_workspace() -> None:
     assert result.exit_code == 0, result.output
     assert "--semantic" in output
     assert "--model" in output
+
+
+def test_a_command_works_on_the_main_thread_where_ctrl_c_reaches_it(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    _workspace(tmp_path, monkeypatch, regenerate=True)
+    lint_bundle = lint_workflow.lint_bundle
+    threads: list[threading.Thread] = []
+
+    def observed_lint(
+        wiki_root: Path,
+        workspace: BundleWorkspace | None = None,
+    ) -> list[LintFinding]:
+        threads.append(threading.current_thread())
+        return lint_bundle(wiki_root, workspace)
+
+    monkeypatch.setattr(lint_workflow, "lint_bundle", observed_lint)
+
+    result = runner.invoke(app, ["lint"])
+
+    assert result.exit_code == 0, result.output
+    # A command runs one use case and exits: there is no other request to keep a loop free
+    # for, and only the main thread is told about Ctrl-C.
+    assert threads == [threading.main_thread()]
 
 
 def test_plain_lint_reports_sorted_findings_and_exits_on_deterministic_errors(

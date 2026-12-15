@@ -3,7 +3,7 @@
 
 """Security boundary tests for the local web interface."""
 
-from collections.abc import Mapping
+from collections.abc import Iterable, Iterator, Mapping
 from importlib.resources import files
 from typing import NoReturn, Protocol
 
@@ -34,8 +34,8 @@ class AuthenticatedClient(Protocol):
         self,
         path: str,
         *,
-        headers: Mapping[str, str] | None = None,
-        content: bytes | str | None = None,
+        headers: Mapping[str, str] | Mapping[bytes, bytes] | None = None,
+        content: bytes | str | Iterable[bytes] | None = None,
     ) -> Response: ...
 
     def post_json(self, path: str, body: object) -> Response: ...
@@ -195,15 +195,76 @@ def test_mutation_rejects_excessive_request_body(
     assert response.status_code == 413
 
 
-async def test_mutation_disconnect_does_not_dispatch_downstream() -> None:
+def test_mutation_without_a_declared_length_is_bounded_as_well(
+    authenticated_client: AuthenticatedClient,
+) -> None:
+    def content(size: int) -> Iterator[bytes]:
+        yield b"x" * (size - 1)
+        yield b"x"
+
+    headers = {
+        "Origin": authenticated_client.expected_origin,
+        "X-BundleWalker-CSRF": authenticated_client.csrf_token,
+        "Content-Type": "application/json",
+    }
+
+    largest, too_large = (
+        authenticated_client.post("/api/v1/workspace", headers=headers, content=content(size))
+        for size in (MAX_WEB_REQUEST_BYTES, MAX_WEB_REQUEST_BYTES + 1)
+    )
+
+    assert "content-length" not in largest.request.headers
+    assert largest.status_code == 405
+    assert too_large.status_code == 413
+
+
+def test_mutation_rejects_a_length_that_is_no_number(
+    authenticated_client: AuthenticatedClient,
+) -> None:
+    response = authenticated_client.post(
+        "/api/v1/workspace",
+        headers={
+            "Origin": authenticated_client.expected_origin,
+            "X-BundleWalker-CSRF": authenticated_client.csrf_token,
+            "Content-Type": "application/json",
+            "Content-Length": "two",
+        },
+        content=b"{}",
+    )
+
+    assert response.status_code == 400
+
+
+def test_a_csrf_token_of_any_characters_is_compared(
+    authenticated_client: AuthenticatedClient,
+) -> None:
+    response = authenticated_client.post(
+        "/api/v1/workspace",
+        headers={
+            b"Origin": authenticated_client.expected_origin.encode(),
+            b"X-BundleWalker-CSRF": b"t\xf6ken",
+            b"Content-Type": b"application/json",
+        },
+        content=b"{}",
+    )
+
+    assert response.status_code == 403
+
+
+async def _bodies_passed_on(incoming: list[Message]) -> tuple[list[bytes], list[Message]]:
+    """Give the parts of one request to the middleware.
+
+    Returns the bodies that the application behind it read, and what was sent back.
+    """
     sessions = BrowserSessionStore("correct-secret")
     session = sessions.exchange("correct-secret")
     assert session is not None
-    downstream_called = False
+    bodies: list[bytes] = []
 
-    async def downstream(_: Scope, __: Receive, ___: Send) -> None:
-        nonlocal downstream_called
-        downstream_called = True
+    async def downstream(scope: Scope, receive: Receive, _: Send) -> None:
+        request = Request(scope, receive)
+        bodies.append(await request.body())
+        assert await receive() == {"type": "http.disconnect"}
 
     middleware = WebSecurityMiddleware(
         downstream,
@@ -232,10 +293,6 @@ async def test_mutation_disconnect_does_not_dispatch_downstream() -> None:
         ],
         "state": {},
     }
-    incoming: list[Message] = [
-        {"type": "http.request", "body": b"{", "more_body": True},
-        {"type": "http.disconnect"},
-    ]
     sent: list[Message] = []
 
     async def receive() -> Message:
@@ -245,8 +302,30 @@ async def test_mutation_disconnect_does_not_dispatch_downstream() -> None:
         sent.append(message)
 
     await middleware(scope, receive, send)
+    return bodies, sent
 
-    assert downstream_called is False
+
+async def test_the_parts_of_a_mutation_are_passed_on_as_one() -> None:
+    bodies, _ = await _bodies_passed_on(
+        [
+            {"type": "http.request", "body": b"{", "more_body": True},
+            {"type": "http.request", "more_body": True},
+            {"type": "http.request", "body": b"}"},
+        ]
+    )
+
+    assert bodies == [b"{}"]
+
+
+async def test_mutation_disconnect_does_not_dispatch_downstream() -> None:
+    bodies, sent = await _bodies_passed_on(
+        [
+            {"type": "http.request", "body": b"{", "more_body": True},
+            {"type": "http.disconnect"},
+        ]
+    )
+
+    assert bodies == []
     assert sent == []
 
 

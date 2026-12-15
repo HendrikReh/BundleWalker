@@ -5,17 +5,15 @@ from __future__ import annotations
 
 import re
 import shutil
-from collections.abc import Iterable
+from collections.abc import Iterable, Mapping
 from dataclasses import dataclass
 from datetime import datetime
 from pathlib import Path, PurePosixPath
 from typing import Literal
-from urllib.parse import quote
 
 from pydantic import ValidationError
 
 from bundlewalker.domain import (
-    MAX_CITATIONS,
     ChangeOperation,
     ChangeSet,
     Citation,
@@ -25,6 +23,14 @@ from bundlewalker.domain import (
     OkfMetadata,
 )
 from bundlewalker.errors import ChangeSetError, OkfError
+from bundlewalker.files import path_exists, path_is_dir, path_is_symlink
+from bundlewalker.okf.citations import (
+    MarkerProblem,
+    read_citations,
+    reference_target,
+    render_reference,
+    with_references,
+)
 from bundlewalker.okf.derived import prepend_log_entry, regenerate_indexes
 from bundlewalker.okf.documents import concept_path, render_document
 from bundlewalker.okf.lint import has_errors, lint_bundle
@@ -37,10 +43,10 @@ from bundlewalker.okf.provenance import (
     producer_actor,
 )
 from bundlewalker.okf.repository import OkfRepository
+from bundlewalker.okf.tree import bundle_entries
+from bundlewalker.paths import names_of_other_programs
 from bundlewalker.workspace import RawSource, Workspace
 
-_CITATION_MARKER = re.compile(r"\[(\d+)]")
-_CITATION_HEADING = re.compile(r"^# Citations[ \t]*$", re.MULTILINE)
 _CATEGORY_BY_TYPE = {
     ConceptType.SOURCE: "sources",
     ConceptType.TOPIC: "topics",
@@ -51,8 +57,6 @@ _SOURCE_EXTENSION_FIELDS = frozenset({"source_sha256", "raw_path"})
 _CANONICAL_DRAFT_PATH = re.compile(
     r"^(?:sources|topics|entities|syntheses)/[a-z0-9]+(?:-[a-z0-9]+)*$"
 )
-_MAX_CITATION_DIGITS = len(str(MAX_CITATIONS))
-_MAX_CITATION_MARKERS = 1_000
 
 
 @dataclass(frozen=True, slots=True)
@@ -66,8 +70,12 @@ class ChangeValidationContext:
 def validate_change_set(
     change_set: ChangeSet,
     context: ChangeValidationContext,
-) -> None:
-    """Validate a model-produced proposal against live and prospective concepts."""
+) -> dict[str, OkfDocument]:
+    """Validate a model-produced proposal against live and prospective concepts.
+
+    Returns the live documents that the proposal was validated against, so that a caller
+    which goes on to render the drafts does so from the same reading of the wiki.
+    """
     try:
         change_set = ChangeSet.model_validate(change_set.model_dump(mode="python"))
     except ValidationError as exc:
@@ -97,6 +105,7 @@ def validate_change_set(
 
     _validate_mode(change_set, context, normalized_drafts, live_documents)
     _validate_citations(context, normalized_drafts, live_documents)
+    return live_documents
 
 
 def render_draft(
@@ -105,17 +114,22 @@ def render_draft(
     *,
     occurred_at: datetime,
     prospective_drafts: Iterable[DraftConcept] = (),
+    live_documents: Mapping[str, OkfDocument] | None = None,
     generated_by: str | None = None,
     legacy_shape: bool = False,
 ) -> str:
     """Render one validated draft as deterministic OKF Markdown.
+
+    ``live_documents`` are the documents the draft was validated against. Without them the
+    live wiki is read here, once for every draft that is rendered.
 
     ``generated_by`` replaces the recorded producer actor, and ``legacy_shape`` reproduces the
     rendering that predates OKF provenance. Both exist so a refresh can compare its canonical
     replacement with the page it would replace; accepted writes use neither.
     """
     concept_id = _normalized_draft_path(draft.path)
-    live_documents = context.repository.scan()
+    if live_documents is None:
+        live_documents = context.repository.scan()
     existing = live_documents.get(concept_id)
     prospective_by_id = {
         _normalized_draft_path(candidate.path): candidate for candidate in prospective_drafts
@@ -166,17 +180,19 @@ def render_draft(
     metadata_values.update(source_fields)
 
     metadata = OkfMetadata.model_validate(metadata_values)
-    body = _claims_body(draft.body).rstrip()
+    body = read_citations(draft.body).claims.rstrip()
     if citations:
-        references = [
-            _render_citation(
-                citation,
-                live_documents=live_documents,
-                prospective_drafts=prospective_by_id,
-            )
-            for citation in citations
-        ]
-        body = f"{body}\n\n# Citations\n\n" + "\n".join(references)
+        body = with_references(
+            body,
+            (
+                _render_citation(
+                    citation,
+                    live_documents=live_documents,
+                    prospective_drafts=prospective_by_id,
+                )
+                for citation in citations
+            ),
+        )
     return render_document(metadata, f"{body}\n")
 
 
@@ -187,8 +203,11 @@ def build_prospective_wiki(
     destination: Path,
     occurred_at: datetime,
 ) -> None:
-    """Build and lint the complete wiki tree that a proposal would produce."""
-    validate_change_set(change_set, context)
+    """Build and lint the complete wiki tree that a proposal would produce.
+
+    What other programs keep in the live wiki is no part of a proposal and is not copied.
+    """
+    live_documents = validate_change_set(change_set, context)
     _validate_destination_location(workspace.root, destination)
     _require_empty_destination(destination)
     _validate_copy_symlinks(workspace.wiki_dir)
@@ -196,8 +215,9 @@ def build_prospective_wiki(
         shutil.copytree(
             workspace.wiki_dir,
             destination,
-            dirs_exist_ok=destination.exists(),
+            dirs_exist_ok=path_exists(destination),
             symlinks=False,
+            ignore=names_of_other_programs,
         )
         for draft in change_set.drafts:
             target = concept_path(destination, _normalized_draft_path(draft.path))
@@ -208,6 +228,7 @@ def build_prospective_wiki(
                     context,
                     occurred_at=occurred_at,
                     prospective_drafts=change_set.drafts,
+                    live_documents=live_documents,
                 ),
                 encoding="utf-8",
             )
@@ -216,7 +237,7 @@ def build_prospective_wiki(
     except (OSError, OkfError) as exc:
         raise ChangeSetError(f"could not build prospective wiki: {exc}") from exc
 
-    findings = lint_bundle(destination, workspace.root)
+    findings = lint_bundle(destination, workspace)
     if has_errors(findings):
         codes = ", ".join(sorted({item.code for item in findings if item.severity == "error"}))
         raise ChangeSetError(f"prospective wiki failed deterministic lint: {codes}")
@@ -320,10 +341,9 @@ def _validate_citations(
     }
 
     for concept_id, draft in normalized_drafts.items():
-        claims = _claims_body(draft.body)
-        markers = _bounded_marker_numbers(claims, concept_id)
-        marker_order = list(dict.fromkeys(markers))
         citation_numbers = [citation.number for citation in draft.citations]
+        markers = _claim_markers(draft.body, concept_id, frozenset(citation_numbers))
+        marker_order = list(dict.fromkeys(markers))
         all_numbers = sorted(set(markers) | set(citation_numbers))
         expected = list(range(1, max(all_numbers) + 1)) if all_numbers else []
         if all_numbers != expected or (marker_order and marker_order != expected):
@@ -370,30 +390,19 @@ def _validate_citations(
                     )
 
 
-def _claims_body(body: str) -> str:
-    heading = _CITATION_HEADING.search(body)
-    return body if heading is None else body[: heading.start()]
-
-
-def _bounded_marker_numbers(body: str, concept_id: str) -> list[int]:
-    numbers: list[int] = []
-    for count, match in enumerate(_CITATION_MARKER.finditer(body), start=1):
-        if count > _MAX_CITATION_MARKERS:
-            raise ChangeSetError(f"too many citation markers: {concept_id}")
-        digits = match.group(1)
-        if len(digits) > _MAX_CITATION_DIGITS:
-            raise ChangeSetError(f"citation number exceeds supported limits: {concept_id}")
-        number = int(digits)
-        if number < 1 or number > MAX_CITATIONS:
-            raise ChangeSetError(f"citation number exceeds supported limits: {concept_id}")
-        numbers.append(number)
-    return numbers
+def _claim_markers(body: str, concept_id: str, cited: frozenset[int]) -> tuple[int, ...]:
+    scan = read_citations(body).claim_markers(cited)
+    if scan.problem is MarkerProblem.TOO_MANY:
+        raise ChangeSetError(f"too many citation markers: {concept_id}")
+    if scan.problem is not None:
+        raise ChangeSetError(f"citation number exceeds supported limits: {concept_id}")
+    return scan.numbers
 
 
 def _citation_title(
     citation: Citation,
     *,
-    live_documents: dict[str, OkfDocument],
+    live_documents: Mapping[str, OkfDocument],
     prospective_drafts: dict[str, DraftConcept],
 ) -> str:
     prospective = prospective_drafts.get(citation.concept_id)
@@ -409,7 +418,7 @@ def _source_entry(
     citation: Citation,
     *,
     own_source_urn: str | None,
-    live_documents: dict[str, OkfDocument],
+    live_documents: Mapping[str, OkfDocument],
     prospective_drafts: dict[str, DraftConcept],
 ) -> dict[str, object]:
     """Project one citation into an OKF ``sources`` entry keyed by its citation number.
@@ -419,7 +428,7 @@ def _source_entry(
     """
     entry: dict[str, object] = {
         "id": str(citation.number),
-        "resource": own_source_urn or quote(f"/{citation.concept_id}.md", safe="/"),
+        "resource": own_source_urn or reference_target(citation),
         "title": _citation_title(
             citation,
             live_documents=live_documents,
@@ -435,7 +444,7 @@ def _source_entry(
 def _render_citation(
     citation: Citation,
     *,
-    live_documents: dict[str, OkfDocument],
+    live_documents: Mapping[str, OkfDocument],
     prospective_drafts: dict[str, DraftConcept],
 ) -> str:
     title = _citation_title(
@@ -443,19 +452,13 @@ def _render_citation(
         live_documents=live_documents,
         prospective_drafts=prospective_drafts,
     )
-    escaped_title = title.replace("\\", "\\\\").replace("[", r"\[").replace("]", r"\]")
-    target = quote(f"/{citation.concept_id}.md", safe="/")
-    rendered = f"[{citation.number}] [{escaped_title}]({target})"
-    if citation.start_line is not None:
-        assert citation.end_line is not None
-        rendered += f" — raw lines {citation.start_line}\u2013{citation.end_line}"
-    return rendered
+    return render_reference(citation, title)
 
 
 def _require_empty_destination(destination: Path) -> None:
-    if destination.is_symlink() or (destination.exists() and not destination.is_dir()):
+    if path_is_symlink(destination) or (path_exists(destination) and not path_is_dir(destination)):
         raise ChangeSetError(f"prospective destination must be an empty directory: {destination}")
-    if destination.is_dir():
+    if path_is_dir(destination):
         try:
             if any(destination.iterdir()):
                 raise ChangeSetError(f"prospective destination must be empty: {destination}")
@@ -478,9 +481,8 @@ def _validate_destination_location(workspace_root: Path, destination: Path) -> N
 def _validate_copy_symlinks(root: Path) -> None:
     resolved_root = root.resolve(strict=False)
     try:
-        paths = root.rglob("*")
-        for path in paths:
-            if not path.is_symlink():
+        for path in bundle_entries(root):
+            if not path_is_symlink(path):
                 continue
             try:
                 target = path.resolve(strict=True)

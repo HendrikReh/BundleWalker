@@ -18,9 +18,10 @@ from pydantic_ai import RunContext
 from pydantic_ai.models.test import TestModel
 from pydantic_ai.usage import RunUsage
 
-from bundlewalker.agents.common import AgentDependencies, read_concept
+from bundlewalker.agents.common import AgentDependencies
 from bundlewalker.agents.query import AgentModel as QueryAgentModel
 from bundlewalker.agents.semantic_lint import AgentModel as LintAgentModel
+from bundlewalker.agents.tools import read_concept
 from bundlewalker.application import (
     MAX_QUESTION_CHARACTERS,
     AnswerResult,
@@ -70,6 +71,7 @@ from bundlewalker.okf.derived import regenerate_indexes
 from bundlewalker.okf.documents import render_document
 from bundlewalker.workflows.ask import AnsweredQuestion, prepare_synthesis
 from bundlewalker.workspace import RawSource, Workspace, initialize_workspace, load_inline_source
+from tests.locks import workspace_held_elsewhere
 
 NOW = datetime(2026, 7, 17, 12, tzinfo=UTC)
 
@@ -395,6 +397,69 @@ async def test_workspace_status_tool_returns_structured_and_text_content(
     assert str(application.workspace.root) not in result.content[0].text
 
 
+@pytest.mark.usefixtures("impatient_for_the_workspace")
+async def test_a_workspace_another_process_keeps_busy_is_a_retryable_tool_error(
+    application_with_pending_review: WorkspaceApplication,
+) -> None:
+    application = application_with_pending_review
+    server = create_mcp_server(application)
+
+    async with create_connected_server_and_client_session(server) as session:
+        with workspace_held_elsewhere(application.workspace.root):
+            busy = await session.call_tool("workspace_status", {})
+        afterwards = await session.call_tool("workspace_status", {})
+
+    assert busy.isError is True
+    assert busy.structuredContent == {
+        "error": {
+            "code": "workspace_busy",
+            "message": "workspace is busy; try again",
+            "retryable": True,
+            "review_id": None,
+        }
+    }
+    assert afterwards.isError is False
+
+
+async def test_workspace_status_tool_does_not_mention_invalid_documents_when_there_are_none(
+    application: WorkspaceApplication,
+) -> None:
+    server = create_mcp_server(application)
+
+    async with create_connected_server_and_client_session(server) as session:
+        result = await session.call_tool("workspace_status", {})
+
+    assert result.structuredContent is not None
+    assert result.structuredContent["invalid_documents"] == 0
+    assert isinstance(result.content[0], types.TextContent)
+    assert "Invalid documents" not in result.content[0].text
+
+
+async def test_one_invalid_wiki_file_is_reported_and_does_not_stop_reading_tools(
+    application: WorkspaceApplication,
+) -> None:
+    broken = application.workspace.wiki_dir / "topics" / "broken.md"
+    broken.write_text("not front matter, but it mentions agents\n", encoding="utf-8")
+    server = create_mcp_server(application)
+
+    async with create_connected_server_and_client_session(server) as session:
+        status = await session.call_tool("workspace_status", {})
+        search = await session.call_tool("search_concepts", {"query": "agents"})
+
+    assert status.isError is False
+    assert status.structuredContent is not None
+    assert status.structuredContent["invalid_documents"] == 1
+    assert status.structuredContent["concept_counts"] == {"Topic": 1}
+    assert isinstance(status.content[0], types.TextContent)
+    assert status.content[0].text.splitlines()[-1] == (
+        "Invalid documents: 1 (left out of results; the lint tool names them)"
+    )
+    assert search.isError is False
+    assert search.structuredContent is not None
+    validated = ConceptSearchResult.model_validate(search.structuredContent)
+    assert [item.concept_id for item in validated.items] == ["topics/agents"]
+
+
 async def test_search_tool_returns_validated_results(application: WorkspaceApplication) -> None:
     server = create_mcp_server(application)
 
@@ -410,6 +475,43 @@ async def test_search_tool_returns_validated_results(application: WorkspaceAppli
     assert [item.concept_id for item in validated.items] == ["topics/agents"]
     assert isinstance(result.content[0], types.TextContent)
     assert "topics/agents" in result.content[0].text
+
+
+def _text(result: types.CallToolResult) -> str:
+    assert result.isError is False
+    (content,) = result.content
+    assert isinstance(content, types.TextContent)
+    return content.text
+
+
+async def test_tools_that_find_nothing_say_so(tmp_path: Path) -> None:
+    workspace = initialize_workspace(tmp_path / "knowledge", occurred_at=NOW)
+    server = create_mcp_server(WorkspaceApplication(workspace))
+
+    async with create_connected_server_and_client_session(server) as session:
+        search = await session.call_tool("search_concepts", {"query": "agents"})
+        lint = await session.call_tool("lint", {})
+        pending = await session.call_tool("get_pending_review", {})
+
+    assert _text(search) == "No matching concepts."
+    assert _text(lint) == "No lint findings."
+    assert _text(pending) == "No pending review."
+
+
+async def test_each_line_of_a_result_is_bounded(tmp_path: Path) -> None:
+    workspace = _workspace(tmp_path)
+    path = workspace.wiki_dir / "topics" / "agents.md"
+    path.write_text(
+        path.read_text(encoding="utf-8").replace("title: Agents", f"title: Agents {'x' * 2_000}"),
+        encoding="utf-8",
+    )
+    server = create_mcp_server(WorkspaceApplication(workspace))
+
+    async with create_connected_server_and_client_session(server) as session:
+        result = await session.call_tool("search_concepts", {"query": "agents"})
+
+    assert _text(result) == f"topics/agents - Agents {'x' * 1_000}…"
+    assert len(_text(result)) == 1_024
 
 
 async def test_ask_tool_uses_fake_runner_and_returns_rendered_citations(
@@ -523,6 +625,24 @@ async def test_prepare_then_apply_uses_two_explicit_tool_calls(
         status="applied",
     )
     assert _tree_bytes(application.workspace.raw_dir)
+
+
+async def test_a_source_that_is_present_already_makes_no_review(
+    application: WorkspaceApplication,
+) -> None:
+    arguments = {"source_name": "notes.txt", "content": "evidence\n", "model": "test:model"}
+    server = create_mcp_server(application)
+
+    async with create_connected_server_and_client_session(server) as session:
+        await session.call_tool("prepare_ingestion", arguments)
+        review = await application.get_pending_review()
+        assert review is not None
+        await session.call_tool("apply_review", {"review_id": review.review_id})
+        repeated = await session.call_tool("prepare_ingestion", arguments)
+
+    assert _text(repeated) == "Source is already present; no review was created."
+    assert repeated.structuredContent == {"status": "duplicate", "review": None}
+    assert await application.get_pending_review() is None
 
 
 async def test_mcp_ingestion_has_no_path_argument(application: WorkspaceApplication) -> None:
@@ -756,6 +876,42 @@ async def test_prepare_refresh_reports_unchanged_without_a_review(tmp_path: Path
     assert validated.status == "current"
     assert validated.review is None
     assert await application.get_pending_review() is None
+
+
+async def test_prepare_refresh_shows_the_review_of_a_changed_answer(tmp_path: Path) -> None:
+    async def runner(
+        _model: QueryAgentModel,
+        dependencies: AgentDependencies,
+        _instruction: str,
+        _target: OkfDocument,
+    ) -> tuple[CitedAnswer, frozenset[str]]:
+        dependencies.read_ids.add("topics/agents")
+        return _answer(), frozenset({"topics/agents"})
+
+    workspace = _workspace(tmp_path)
+    _write_refresh_target(workspace)
+    application = WorkspaceApplication(
+        workspace,
+        ApplicationDependencies(environment={}, refresh_runner=runner, clock=lambda: NOW),
+    )
+    server = create_mcp_server(application)
+
+    async with create_connected_server_and_client_session(server) as session:
+        result = await session.call_tool(
+            "prepare_refresh",
+            {
+                "instruction": "Refresh this answer",
+                "concept_id": "syntheses/current-agent-framework",
+                "model": "test:model",
+            },
+        )
+
+    review = await application.get_pending_review()
+    assert review is not None
+    assert _text(result).startswith(
+        f"# Refresh Review\n\n- Review ID: `{review.review_id}`\n- Summary: {review.summary}\n"
+    )
+    assert _text(result).endswith(f"## Diff\n\n{review.diff}")
 
 
 async def test_pending_review_gate_runs_before_provider_invocation(
@@ -1228,6 +1384,76 @@ async def test_unknown_tool_returns_a_bounded_execution_error(
     assert "/tmp/private" not in result.content[0].text
 
 
+@pytest.mark.parametrize(
+    ("tool", "arguments"),
+    [
+        pytest.param("ask", {"question": "What do agents use?"}, id="ask"),
+        pytest.param("lint", {"semantic": True}, id="lint"),
+        pytest.param(
+            "prepare_ingestion",
+            {"source_name": "notes.txt", "content": "Agents can use tools.\n"},
+            id="prepare-ingestion",
+        ),
+        pytest.param(
+            "prepare_synthesis",
+            {"question": "What do agents use?"},
+            id="prepare-synthesis",
+        ),
+        pytest.param(
+            "prepare_refresh",
+            {
+                "instruction": "Refresh this answer",
+                "concept_id": "syntheses/current-agent-framework",
+            },
+            id="prepare-refresh",
+        ),
+    ],
+)
+@pytest.mark.parametrize(
+    ("model", "message"),
+    [
+        pytest.param(
+            "openai:gpt-4o",
+            "the agent model needs the OPENAI_API_KEY environment variable",
+            id="missing-key",
+        ),
+        pytest.param(
+            "nonsense:model",
+            "the agent model name is not known; check --model or BUNDLEWALKER_MODEL",
+            id="unknown-provider",
+        ),
+    ],
+)
+async def test_a_model_that_cannot_be_set_up_is_a_bounded_configuration_error(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    tool: str,
+    arguments: dict[str, object],
+    model: str,
+    message: str,
+) -> None:
+    for name in ("OPENAI_API_KEY", "OPENAI_BASE_URL"):
+        monkeypatch.delenv(name, raising=False)
+    workspace = _workspace(tmp_path)
+    _write_refresh_target(workspace)
+    application = WorkspaceApplication(workspace, ApplicationDependencies(environment={}))
+    server = create_mcp_server(application)
+
+    async with create_connected_server_and_client_session(server) as session:
+        result = await session.call_tool(tool, {**arguments, "model": model})
+
+    assert result.isError is True
+    assert result.structuredContent is not None
+    assert result.structuredContent["error"] == {
+        "code": "configuration_error",
+        "message": message,
+        "retryable": False,
+        "review_id": None,
+    }
+    assert result.content == [types.TextContent(type="text", text=message)]
+    assert await application.get_pending_review() is None
+
+
 async def test_application_error_is_returned_as_a_tool_execution_error(
     application: WorkspaceApplication,
     monkeypatch: pytest.MonkeyPatch,
@@ -1250,6 +1476,35 @@ async def test_application_error_is_returned_as_a_tool_execution_error(
     assert result.content == [
         types.TextContent(type="text", text="workspace configuration is invalid")
     ]
+
+
+async def test_the_local_detail_of_an_application_error_never_reaches_the_host(
+    application: WorkspaceApplication,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    async def fail_status() -> WorkspaceStatus:
+        raise ApplicationError(
+            ApplicationErrorCode.OKF_ERROR,
+            "knowledge bundle operation failed",
+            detail="missing frontmatter: /Users/private/knowledge/wiki/topics/broken.md",
+        )
+
+    monkeypatch.setattr(application, "status", fail_status)
+    server = create_mcp_server(application)
+
+    async with create_connected_server_and_client_session(server) as session:
+        result = await session.call_tool("workspace_status", {})
+
+    assert result.isError is True
+    assert result.structuredContent == {
+        "error": {
+            "code": "okf_error",
+            "message": "knowledge bundle operation failed",
+            "retryable": False,
+            "review_id": None,
+        }
+    }
+    assert "private" not in result.model_dump_json()
 
 
 async def test_facade_validation_error_is_logged_as_unexpected_and_redacted(

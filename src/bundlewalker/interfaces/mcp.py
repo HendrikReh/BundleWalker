@@ -5,11 +5,11 @@
 
 import argparse
 import asyncio
+import os
 import sys
-import unicodedata
 from collections.abc import AsyncGenerator, Sequence
 from contextlib import asynccontextmanager
-from pathlib import Path, PurePosixPath
+from pathlib import Path
 from urllib.parse import unquote, urlsplit
 
 import anyio
@@ -22,19 +22,23 @@ from mcp.server.models import InitializationOptions
 from mcp.shared.message import SessionMessage
 from pydantic import AnyUrl
 
+from bundlewalker import __version__
 from bundlewalker.application import (
     ApplicationError,
     ReviewResult,
     WorkspaceApplication,
     translate_error,
 )
-from bundlewalker.domain import MAX_CONCEPT_ID_CHARACTERS
+from bundlewalker.coordination import prompt_thread_switches
+from bundlewalker.domain import is_concept_id
 from bundlewalker.errors import BundleWalkerError
 from bundlewalker.interfaces.mcp_tools import register_mcp_tools
+from bundlewalker.logs import debug_requested, enable_debug_log
 from bundlewalker.workspace import discover_workspace
 
 _CONCEPT_AUTHORITY = "concept"
 _INVALID_RESOURCE_URI = "bundlewalker://invalid/resource-uri"
+_MAX_RESOURCE_ERROR_MESSAGE_CHARACTERS = 200
 _PENDING_REVIEW_URI = "bundlewalker://review/pending"
 _REVIEW_AUTHORITY = "review"
 
@@ -123,7 +127,7 @@ def create_mcp_server(application: WorkspaceApplication) -> Server[None]:
                 concept_id = unquote(parsed.path.removeprefix("/"), errors="strict")
             except UnicodeDecodeError as error:
                 raise ValueError("invalid resource URI") from error
-            if not _is_safe_concept_id(concept_id):
+            if not is_concept_id(concept_id):
                 raise ValueError("invalid resource URI")
             try:
                 concept = await application.read_concept(concept_id)
@@ -174,14 +178,18 @@ async def serve_stdio(application: WorkspaceApplication) -> None:
 def main(argv: Sequence[str] | None = None) -> None:
     """Run one MCP stdio server bound to one discovered workspace."""
     parser = argparse.ArgumentParser(prog="bundlewalker-mcp")
+    parser.add_argument("--version", action="version", version=f"%(prog)s {__version__}")
     parser.add_argument("--workspace", type=Path)
     arguments = parser.parse_args(argv)
+    if debug_requested(os.environ):
+        enable_debug_log()
     try:
         workspace = discover_workspace(arguments.workspace)
     except BundleWalkerError as error:
         print(f"Error: {translate_error(error).safe_message}", file=sys.stderr)
         raise SystemExit(error.exit_code) from None
-    asyncio.run(serve_stdio(WorkspaceApplication(workspace)))
+    with prompt_thread_switches():
+        asyncio.run(serve_stdio(WorkspaceApplication(workspace)))
 
 
 async def _forward_validated_messages(
@@ -232,19 +240,6 @@ def _pending_review_resource() -> types.Resource:
     )
 
 
-def _is_safe_concept_id(concept_id: str) -> bool:
-    path = PurePosixPath(concept_id)
-    return (
-        1 <= len(concept_id) <= MAX_CONCEPT_ID_CHARACTERS
-        and "\\" not in concept_id
-        and not any(unicodedata.category(character) == "Cc" for character in concept_id)
-        and not path.is_absolute()
-        and path != PurePosixPath(".")
-        and not any(part in {".", ".."} for part in path.parts)
-        and path.as_posix() == concept_id
-    )
-
-
 def _render_pending_review(review: ReviewResult) -> str:
     return (
         "# Pending Review\n\n"
@@ -257,7 +252,8 @@ def _render_pending_review(review: ReviewResult) -> str:
 
 
 def _resource_error(error: ApplicationError) -> ValueError:
-    return ValueError(f"BundleWalker resource error: {error.code.value}")
+    message = error.safe_message[:_MAX_RESOURCE_ERROR_MESSAGE_CHARACTERS]
+    return ValueError(f"BundleWalker resource error: {error.code.value}: {message}")
 
 
 if __name__ == "__main__":

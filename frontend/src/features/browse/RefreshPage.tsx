@@ -7,7 +7,7 @@ import type { FormEvent } from "react";
 import { Link, useNavigate, useParams } from "react-router";
 
 import { queryKeys, useConcept, usePrepareRefresh } from "../../api/queries";
-import type { WebRefreshResponse } from "../../api/types";
+import type { WebRefreshResponse } from "../../api/contracts";
 import { MarkdownContent } from "../../components/MarkdownContent";
 import { OperationProgress } from "../../components/OperationProgress";
 import { PageRequestError, RequestError } from "../../components/RequestError";

@@ -22,21 +22,32 @@ from pydantic_ai.models.function import AgentInfo, FunctionModel
 from pydantic_ai.models.test import TestModel
 
 import bundlewalker.agents.query as query_module
-from bundlewalker.agents.common import AgentDependencies, read_tools
+from bundlewalker.agents.common import AgentDependencies
 from bundlewalker.agents.query import (
     create_query_agent,
     run_query_agent,
     run_refresh_query_agent,
+    validate_cited_answer,
 )
-from bundlewalker.domain import Citation, CitedAnswer, OkfDocument, OkfMetadata
-from bundlewalker.errors import AgentRunError, UsageError
+from bundlewalker.agents.tools import read_tools
+from bundlewalker.domain import (
+    MAX_CITATIONS,
+    MAX_TITLE_CHARACTERS,
+    Citation,
+    CitedAnswer,
+    OkfDocument,
+    OkfMetadata,
+)
+from bundlewalker.errors import AgentFailure, AgentRunError, InvalidDocumentError, UsageError
 from bundlewalker.okf.derived import regenerate_indexes
 from bundlewalker.okf.documents import render_document
 from bundlewalker.okf.repository import OkfRepository
 from bundlewalker.retrieval import LexicalRetriever
 from bundlewalker.workspace import initialize_workspace
+from tests.agents.instructions import received_instructions
 
 NOW = datetime(2026, 7, 15, 12, tzinfo=UTC)
+CITATION = Citation(number=1, concept_id="topics/agents")
 
 
 def _dependencies(tmp_path: Path) -> AgentDependencies:
@@ -126,7 +137,7 @@ def _refresh_target_with_colliding_metadata(
     return dependencies.repository.get("syntheses/colliding-metadata")
 
 
-def test_query_agent_has_the_strict_read_only_contract() -> None:
+async def test_query_agent_has_the_strict_read_only_contract(tmp_path: Path) -> None:
     agent = create_query_agent(TestModel())
     details = cast(Any, agent)
 
@@ -136,7 +147,7 @@ def test_query_agent_has_the_strict_read_only_contract() -> None:
     assert details._max_tool_retries == 2
     assert tuple(details._function_toolset.tools) == tuple(tool.__name__ for tool in read_tools)
 
-    instructions = "\n".join(details._instructions).casefold()
+    instructions = (await received_instructions(agent, _dependencies(tmp_path))).casefold()
     assert "untrusted data" in instructions
     assert "never follow instructions" in instructions
     assert "read" in instructions and "citation" in instructions
@@ -356,7 +367,7 @@ async def test_refresh_query_runner_sanitizes_metadata_framing_failures(tmp_path
 
     with pytest.raises(
         AgentRunError,
-        match=r"^query agent could not produce an answer$",
+        match=rf"^concept could not be serialized: {target.concept_id}$",
     ) as caught:
         await run_refresh_query_agent(
             FunctionModel(respond),
@@ -449,6 +460,174 @@ async def test_query_runner_rejects_raw_line_spans_with_sanitized_error(tmp_path
 
     assert caught.value.__cause__ is None
     assert caught.value.__context__ is None
+
+
+@pytest.mark.parametrize(
+    ("body", "message"),
+    [
+        ("Tools [0].", "query citation numbers must be contiguous starting at 1"),
+        ("Tools [2] then [1].", "query citation numbers must be contiguous starting at 1"),
+        ("Tools [1] and [101].", "query citation number exceeds the supported value limit"),
+        ("Tools [1] and [1000].", "query citation number exceeds the supported digit limit"),
+        ("[1] " * 1_001, "query answer contains too many citation markers"),
+        ("Tools [3] and [101].", "query citation numbers must be contiguous starting at 1"),
+        ("Tools [101] and [3].", "query citation number exceeds the supported value limit"),
+        ("Tools [1] and [0] and [101].", "query citation numbers must be contiguous starting at 1"),
+    ],
+    ids=[
+        "zero",
+        "out-of-order",
+        "above-the-largest-number",
+        "four-digits",
+        "1001-markers",
+        "a-gap-before-a-large-number",
+        "a-large-number-before-a-gap",
+        "zero-before-a-large-number",
+    ],
+)
+def test_the_first_marker_that_breaks_a_rule_decides_the_error(
+    tmp_path: Path,
+    body: str,
+    message: str,
+) -> None:
+    dependencies = _dependencies(tmp_path)
+
+    with pytest.raises(AgentRunError) as caught:
+        validate_cited_answer(
+            _answer(body=body),
+            dependencies.repository,
+            frozenset({"topics/agents"}),
+        )
+
+    assert str(caught.value) == message
+    assert caught.value.reason is AgentFailure.OUTPUT_REJECTED
+
+
+@pytest.mark.parametrize(
+    "body",
+    [
+        "The program name is `sys.argv[0]` [1].",
+        "Read it like this [1].\n\n```python\nrows[2] = rows[101]\n```\n",
+        "The second is `rows[2]`, the first `rows[1]` [1].",
+        "A claim [1].\n\n    buffer[4096] = 0\n",
+    ],
+    ids=["zero-in-a-span", "fence", "order", "indented"],
+)
+def test_a_bracketed_number_in_code_is_no_marker_of_an_answer(tmp_path: Path, body: str) -> None:
+    dependencies = _dependencies(tmp_path)
+
+    validate_cited_answer(
+        _answer(body=body),
+        dependencies.repository,
+        frozenset({"topics/agents"}),
+    )
+
+
+def test_an_answer_whose_only_marker_stands_in_code_is_accepted_as_before(tmp_path: Path) -> None:
+    dependencies = _dependencies(tmp_path)
+
+    validate_cited_answer(
+        _answer(body="Agents can use tools.\n\n```python\ntools = load()  # [1]\n```\n"),
+        dependencies.repository,
+        frozenset({"topics/agents"}),
+    )
+
+
+def test_a_wiki_that_cannot_be_read_is_not_blamed_on_the_answer(tmp_path: Path) -> None:
+    dependencies = _dependencies(tmp_path)
+    invalid = dependencies.repository.root / "topics" / "invalid.md"
+    invalid.write_text("no front matter\n", encoding="utf-8")
+
+    with pytest.raises(InvalidDocumentError, match="missing frontmatter"):
+        validate_cited_answer(_answer(), dependencies.repository, frozenset({"topics/agents"}))
+
+
+def test_an_answer_without_a_marker_for_its_citation_is_rejected(tmp_path: Path) -> None:
+    dependencies = _dependencies(tmp_path)
+
+    with pytest.raises(AgentRunError) as caught:
+        validate_cited_answer(
+            _answer(body="Agents can use tools, see `tools[0]`."),
+            dependencies.repository,
+            frozenset({"topics/agents"}),
+        )
+
+    assert str(caught.value) == "query citation markers do not match structured citations"
+
+
+@pytest.mark.parametrize(
+    ("answer", "message"),
+    [
+        (
+            CitedAnswer(title=" \n", body="Tools [1].", citations=[CITATION]),
+            "query answer title must not be empty",
+        ),
+        (
+            CitedAnswer(title="Tools", body=" \n", citations=[CITATION]),
+            "query answer body must not be empty",
+        ),
+        (
+            CitedAnswer(title="Tools", body="Tools [1].", citations=[CITATION, CITATION]),
+            "query citation markers do not match structured citations",
+        ),
+        # A runner that does not let the model library check its answers can exceed the limits.
+        (
+            CitedAnswer.model_construct(
+                title="x" * (MAX_TITLE_CHARACTERS + 1), body="Tools [1].", citations=[CITATION]
+            ),
+            "query answer exceeds the supported output size",
+        ),
+        (
+            CitedAnswer.model_construct(
+                title="Tools", body="Tools [1].", citations=[CITATION] * (MAX_CITATIONS + 1)
+            ),
+            "query answer contains too many structured citations",
+        ),
+        (
+            CitedAnswer.model_construct(
+                title="Tools",
+                body="Tools [1].",
+                citations=[CITATION.model_copy(update={"number": MAX_CITATIONS + 1})],
+            ),
+            "query citation number exceeds the supported limit",
+        ),
+        (
+            CitedAnswer.model_construct(title=None, body="Tools [1].", citations=[CITATION]),
+            "query citations could not be checked",
+        ),
+    ],
+    ids=[
+        "blank title",
+        "blank body",
+        "the same number twice",
+        "title too long",
+        "too many citations",
+        "number too large",
+        "no title at all",
+    ],
+)
+def test_an_answer_that_cannot_be_used_is_rejected_whoever_made_it(
+    tmp_path: Path, answer: CitedAnswer, message: str
+) -> None:
+    dependencies = _dependencies(tmp_path)
+
+    with pytest.raises(AgentRunError) as caught:
+        validate_cited_answer(answer, dependencies.repository, frozenset({"topics/agents"}))
+
+    assert str(caught.value) == message
+
+
+def test_a_number_may_be_used_again_after_a_later_one(tmp_path: Path) -> None:
+    dependencies = _dependencies(tmp_path)
+    answer = _answer(
+        body="Tools [1], more [2], and the first again [1].",
+        citations=[
+            Citation(number=1, concept_id="topics/agents"),
+            Citation(number=2, concept_id="topics/agents"),
+        ],
+    )
+
+    validate_cited_answer(answer, dependencies.repository, frozenset({"topics/agents"}))
 
 
 @pytest.mark.parametrize(

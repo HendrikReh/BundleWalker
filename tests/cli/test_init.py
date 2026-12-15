@@ -15,6 +15,7 @@ from bundlewalker.cli import app
 from bundlewalker.conventions import ConventionsStyle, load_conventions
 from bundlewalker.interfaces.cli import confirm_changes
 from bundlewalker.okf.lint import has_errors, lint_bundle
+from bundlewalker.workspace import discover_workspace
 
 runner = CliRunner()
 
@@ -35,7 +36,8 @@ def test_init_creates_a_lint_clean_workspace(tmp_path: Path) -> None:
     assert (root / "wiki" / "index.md").is_file()
     log = (root / "wiki" / "log.md").read_text(encoding="utf-8")
     assert log.count("**Initialization**") == 1
-    assert not has_errors(lint_bundle(root / "wiki", root))
+    workspace = discover_workspace(root)
+    assert not has_errors(lint_bundle(workspace.wiki_dir, workspace))
 
 
 @pytest.mark.parametrize("style", list(ConventionsStyle))
@@ -53,7 +55,8 @@ def test_init_selects_the_requested_conventions_style(
     assert result.exit_code == 0, result.output
     assert result.output == f"Initialized BundleWalker workspace at {root.resolve()}\n"
     assert (root / "conventions.md").read_text(encoding="utf-8") == load_conventions(style)
-    assert not has_errors(lint_bundle(root / "wiki", root))
+    workspace = discover_workspace(root)
+    assert not has_errors(lint_bundle(workspace.wiki_dir, workspace))
 
 
 def test_init_help_lists_all_conventions_styles() -> None:

@@ -38,7 +38,7 @@ def test_fixture_is_deterministic_valid_and_exactly_sized(tmp_path: Path) -> Non
     assert len(first.concept_ids) == 50
     assert len(first.ingestion_content) == 10_000
     assert first.ingestion_content.isascii()
-    assert lint_bundle(first.workspace.wiki_dir, first.workspace.root) == []
+    assert lint_bundle(first.workspace.wiki_dir, first.workspace) == []
 
 
 def test_profile_growth_changes_only_scale(tmp_path: Path) -> None:
