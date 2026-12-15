@@ -184,6 +184,9 @@ All notable BundleWalker releases are recorded here.
   in a traceback and being passed over by everything else, as if its documents did not exist.
   Lint now reports it, the model-backed commands stop before the model call, and browsing
   counts it among the invalid documents.
+- Fixed the command line ending in a traceback where the file system refuses something: a folder
+  without permission, a full disk, a drive that was pulled out. It now prints an error, and the
+  `Detail:` line names the file.
 
 ## [v0.5.0] - 2026-07-30
 

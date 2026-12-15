@@ -11,6 +11,7 @@ from pathlib import Path
 from typing import Any, NoReturn
 
 import typer
+from typer.core import TyperGroup
 
 from bundlewalker.application import (
     ApplicationError,
@@ -34,7 +35,28 @@ from bundlewalker.workspace import Workspace, discover_workspace, initialize_wor
 
 _LOGGER = logging.getLogger(__name__)
 
+
+class _Commands(TyperGroup):
+    """The commands, with an error message where the file system refuses something.
+
+    A missing permission, a full disk or a drive that was pulled out is nothing that a
+    traceback explains. ``--debug`` shows it all the same.
+    """
+
+    def invoke(self, ctx: Any) -> Any:
+        try:
+            return super().invoke(ctx)
+        except (ConnectionError, TimeoutError):
+            raise
+        except OSError as exc:
+            _LOGGER.debug("%s: %s", type(exc).__name__, exc, exc_info=exc)
+            typer.echo("Error: a file or folder could not be read or written", err=True)
+            typer.echo(f"Detail: {exc}", err=True)
+            raise typer.Exit(code=1) from exc
+
+
 app = typer.Typer(
+    cls=_Commands,
     add_completion=False,
     no_args_is_help=True,
     pretty_exceptions_enable=False,
