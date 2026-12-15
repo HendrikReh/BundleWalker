@@ -1275,7 +1275,7 @@ def test_diagnostics_run_preserves_bytes_modes_node_kinds_and_symlink_targets(
     workspace = initialize_workspace(tmp_path / "knowledge", occurred_at=NOW)
     marker = workspace.root / "diagnostic-link"
     marker.symlink_to("raw")
-    os.chmod(workspace.conventions_file, 0o640)
+    workspace.conventions_file.chmod(0o640)
     before = _tree_snapshot(workspace.root)
 
     DiagnosticsApplication(_dependencies()).run(workspace.root)

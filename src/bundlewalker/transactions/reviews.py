@@ -69,7 +69,6 @@ def pending_review_from_manifest(
         return _unreadable_review(transaction_dir, manifest)
     prospective, _backup = journal.wiki_paths(transaction_dir)
     staged_proposal_intact = _staged_proposal_is_intact(
-        workspace,
         transaction_dir,
         manifest,
         prospective,
@@ -136,7 +135,6 @@ def _unreadable_review(transaction_dir: Path, manifest: Manifest) -> Transaction
 
 
 def _staged_proposal_is_intact(
-    workspace: Workspace,
     transaction_dir: Path,
     manifest: Manifest,
     prospective: Path,

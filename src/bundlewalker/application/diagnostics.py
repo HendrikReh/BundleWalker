@@ -537,7 +537,7 @@ def _read_selected_workspace_config(config_path: Path) -> _WorkspaceConfigSnapsh
 
 
 def _workspace_root_matches_snapshot(snapshot: _WorkspaceConfigSnapshot) -> bool:
-    metadata = os.stat(snapshot.root, follow_symlinks=False)
+    metadata = snapshot.root.lstat()
     return stat.S_ISDIR(metadata.st_mode) and (
         metadata.st_dev,
         metadata.st_ino,

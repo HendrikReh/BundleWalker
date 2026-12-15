@@ -128,7 +128,21 @@ line-length = 100
 target-version = "py313"
 
 [tool.ruff.lint]
-select = ["B", "BLE", "C90", "E", "F", "I", "RUF", "S110", "SIM", "UP"]
+select = [
+    "B", "BLE", "C4", "C90", "E", "F", "I", "PERF", "PTH", "RUF", "S110", "SIM", "UP",
+    # Of the rules about imports for annotations, those that find mistakes. The others would hide
+    # imports that Typer and Pydantic need at run time, and no program starts faster for it.
+    "TC004", "TC005", "TC010",
+]
+ignore = [
+    # os.path.abspath() and os.readlink() leave a path as it is written. Path.resolve() follows
+    # links, and Path.readlink() tidies up the text of one.
+    "PTH100", "PTH115",
+    # Where names are enough, a path object for every file of a wiki is what takes the time.
+    "PTH118", "PTH120", "PTH123", "PTH208",
+    # The steps that make a change crash-safe go by the names of their system calls.
+    "PTH104", "PTH105",
+]
 
 [tool.ruff.lint.mccabe]
 # Above the default of 10, which a plain list of checks reaches while it is still easy to read.

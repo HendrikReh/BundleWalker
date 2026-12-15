@@ -139,12 +139,10 @@ def test_diagnostic_result_rejects_inconsistent_summary(
 def test_diagnostic_result_rejects_missing_reordered_and_wrong_category_checks() -> None:
     checks = list(_diagnostic_checks())
     missing = tuple(checks[:-1])
-    reordered = tuple([checks[1], checks[0], *checks[2:]])
-    wrong_category = tuple(
-        [
-            checks[0].model_copy(update={"category": DiagnosticCategory.STORAGE}),
-            *checks[1:],
-        ]
+    reordered = (checks[1], checks[0], *checks[2:])
+    wrong_category = (
+        checks[0].model_copy(update={"category": DiagnosticCategory.STORAGE}),
+        *checks[1:],
     )
 
     for candidate in (missing, reordered, wrong_category):

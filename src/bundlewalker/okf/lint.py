@@ -580,15 +580,15 @@ def _lint_citations(
         markers = layout.claim_markers(cited=frozenset(reference_numbers))
         marker_numbers = markers.numbers
 
-        for number in malformed_numbers:
-            findings.append(
-                _finding(
-                    Severity.ERROR,
-                    "CITATION001",
-                    f"citation reference {number} is malformed",
-                    relative_path,
-                )
+        findings.extend(
+            _finding(
+                Severity.ERROR,
+                "CITATION001",
+                f"citation reference {number} is malformed",
+                relative_path,
             )
+            for number in malformed_numbers
+        )
 
         if markers.problem is not None:
             findings.append(

@@ -126,7 +126,7 @@ def render_index(
 ) -> str:
     title = (
         "Knowledge Index"
-        if relative_directory == Path(".")
+        if relative_directory == Path()
         else _directory_title(relative_directory.name)
     )
     sections = [f"# {title}"]

@@ -87,7 +87,7 @@ def _authenticated_raw_payload_stat(
     verify_pending_raw_payload(transaction_dir, manifest)
     payload = transaction_dir / journal.RAW_PAYLOAD_NAME
     try:
-        metadata = os.stat(payload, follow_symlinks=False)
+        metadata = payload.lstat()
     except OSError as exc:
         raise TransactionError("transaction raw payload could not be authenticated") from exc
     if not stat.S_ISREG(metadata.st_mode):

@@ -124,7 +124,7 @@ def _lose_accented_names(monkeypatch: pytest.MonkeyPatch) -> list[str]:
 
     def losing(original: Callable[..., None]) -> Callable[..., None]:
         def remove(path: str | Path, **kwargs: Any) -> None:
-            name = os.path.basename(path)
+            name = Path(path).name
             if not name.isascii():
                 refused.append(name)
                 raise FileNotFoundError(errno.ENOENT, os.strerror(errno.ENOENT), path)

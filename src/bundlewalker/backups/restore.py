@@ -92,7 +92,7 @@ def _extract(archive: OpenArchive, root: Path) -> None:
     try:
         # The manifest is sorted, so a directory comes before everything that is in it.
         for relative in manifest.directories:
-            os.mkdir(root / relative, 0o700)
+            (root / relative).mkdir(0o700)
         for record in manifest.files:
             try:
                 _extract_file(archive.members, record, root / record.path)

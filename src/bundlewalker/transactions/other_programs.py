@@ -146,7 +146,7 @@ def _copy_other_programs_entry(source: Path, destination: Path) -> bool:
     try:
         status = source.lstat()
         if stat.S_ISLNK(status.st_mode):
-            os.symlink(os.readlink(source), destination)
+            destination.symlink_to(os.readlink(source))
         elif stat.S_ISDIR(status.st_mode):
             destination.mkdir()
             with os.scandir(source) as entries:

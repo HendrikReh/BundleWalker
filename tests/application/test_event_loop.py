@@ -97,7 +97,7 @@ class _FileAccessOnThread:
             return
         # Absolute paths elsewhere are the interpreter's own, such as a module it imports.
         # A relative path is opened below a directory descriptor, which only BundleWalker does.
-        if os.path.isabs(path) and not path.startswith(self._roots):
+        if path.startswith("/") and not path.startswith(self._roots):
             return
         self.calls.append(f"{event} {path}")
 
