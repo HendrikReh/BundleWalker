@@ -27,12 +27,21 @@ from bundlewalker.files import path_exists, path_is_dir, path_is_symlink
 from bundlewalker.okf.citations import (
     MarkerProblem,
     read_citations,
+    reference_target,
     render_reference,
     with_references,
 )
 from bundlewalker.okf.derived import prepend_log_entry, regenerate_indexes
 from bundlewalker.okf.documents import concept_path, render_document
 from bundlewalker.okf.lint import has_errors, lint_bundle
+from bundlewalker.okf.provenance import (
+    GENERATED_FIELD,
+    PRODUCER_OWNED_FIELDS,
+    RAW_LINES_FIELD,
+    SOURCES_FIELD,
+    generated_record,
+    producer_actor,
+)
 from bundlewalker.okf.repository import OkfRepository
 from bundlewalker.okf.tree import bundle_entries
 from bundlewalker.paths import names_of_other_programs
@@ -106,11 +115,17 @@ def render_draft(
     occurred_at: datetime,
     prospective_drafts: Iterable[DraftConcept] = (),
     live_documents: Mapping[str, OkfDocument] | None = None,
+    generated_by: str | None = None,
+    legacy_shape: bool = False,
 ) -> str:
     """Render one validated draft as deterministic OKF Markdown.
 
     ``live_documents`` are the documents the draft was validated against. Without them the
     live wiki is read here, once for every draft that is rendered.
+
+    ``generated_by`` replaces the recorded producer actor, and ``legacy_shape`` reproduces the
+    rendering that predates OKF provenance. Both exist so a refresh can compare its canonical
+    replacement with the page it would replace; accepted writes use neither.
     """
     concept_id = _normalized_draft_path(draft.path)
     if live_documents is None:
@@ -119,34 +134,54 @@ def render_draft(
     prospective_by_id = {
         _normalized_draft_path(candidate.path): candidate for candidate in prospective_drafts
     }
+    source_urn: str | None = None
+    source_fields: dict[str, object] = {}
+    if draft.type is ConceptType.SOURCE:
+        source = context.source
+        if source is None or concept_id != source.concept_id:
+            raise ChangeSetError("Source drafts require their matching raw source")
+        source_urn = f"urn:bundlewalker:source:sha256:{source.sha256}"
+        source_fields = {
+            "resource": source_urn,
+            "source_sha256": source.sha256,
+            "raw_path": source.stored_relative_path.as_posix(),
+        }
+    citations = sorted(draft.citations, key=lambda item: item.number)
 
     extras = dict(existing.metadata.model_extra or {}) if existing is not None else {}
     for field in _SOURCE_EXTENSION_FIELDS:
         extras.pop(field, None)
 
     metadata_values: dict[str, object] = {
-        **extras,
         "type": draft.type.value,
         "title": draft.title,
         "description": draft.description,
         "tags": draft.tags,
         "timestamp": occurred_at,
     }
-    if draft.type is ConceptType.SOURCE:
-        source = context.source
-        if source is None or concept_id != source.concept_id:
-            raise ChangeSetError("Source drafts require their matching raw source")
-        metadata_values.update(
-            {
-                "resource": f"urn:bundlewalker:source:sha256:{source.sha256}",
-                "source_sha256": source.sha256,
-                "raw_path": source.stored_relative_path.as_posix(),
-            }
+    if not legacy_shape:
+        for field in PRODUCER_OWNED_FIELDS:
+            extras.pop(field, None)
+        metadata_values[GENERATED_FIELD] = generated_record(
+            by=generated_by or producer_actor(),
+            at=occurred_at,
         )
+        if citations:
+            metadata_values[SOURCES_FIELD] = [
+                _source_entry(
+                    citation,
+                    own_source_urn=source_urn if citation.concept_id == concept_id else None,
+                    live_documents=live_documents,
+                    prospective_drafts=prospective_by_id,
+                )
+                for citation in citations
+            ]
+    metadata_values.update(extras)
+    metadata_values.update(source_fields)
 
     metadata = OkfMetadata.model_validate(metadata_values)
     body = read_citations(draft.body).claims.rstrip()
-    if draft.citations:
+    if citations:
         body = with_references(
             body,
             (
@@ -155,7 +190,7 @@ def render_draft(
                     live_documents=live_documents,
                     prospective_drafts=prospective_by_id,
                 )
-                for citation in sorted(draft.citations, key=lambda item: item.number)
+                for citation in citations
             ),
         )
     return render_document(metadata, f"{body}\n")
@@ -364,7 +399,7 @@ def _claim_markers(body: str, concept_id: str, cited: frozenset[int]) -> tuple[i
     return scan.numbers
 
 
-def _render_citation(
+def _citation_title(
     citation: Citation,
     *,
     live_documents: Mapping[str, OkfDocument],
@@ -373,11 +408,50 @@ def _render_citation(
     prospective = prospective_drafts.get(citation.concept_id)
     existing = live_documents.get(citation.concept_id)
     if prospective is not None:
-        title = prospective.title
-    elif existing is not None:
-        title = existing.metadata.title or PurePosixPath(citation.concept_id).name
-    else:
-        raise ChangeSetError(f"citation target does not exist: {citation.concept_id}")
+        return prospective.title
+    if existing is not None:
+        return existing.metadata.title or PurePosixPath(citation.concept_id).name
+    raise ChangeSetError(f"citation target does not exist: {citation.concept_id}")
+
+
+def _source_entry(
+    citation: Citation,
+    *,
+    own_source_urn: str | None,
+    live_documents: Mapping[str, OkfDocument],
+    prospective_drafts: dict[str, DraftConcept],
+) -> dict[str, object]:
+    """Project one citation into an OKF ``sources`` entry keyed by its citation number.
+
+    A Source concept derives from its raw bytes, so a citation of itself names their URN rather
+    than adding a path that would point back at the concept.
+    """
+    entry: dict[str, object] = {
+        "id": str(citation.number),
+        "resource": own_source_urn or reference_target(citation),
+        "title": _citation_title(
+            citation,
+            live_documents=live_documents,
+            prospective_drafts=prospective_drafts,
+        ),
+    }
+    if citation.start_line is not None:
+        assert citation.end_line is not None
+        entry[RAW_LINES_FIELD] = {"start": citation.start_line, "end": citation.end_line}
+    return entry
+
+
+def _render_citation(
+    citation: Citation,
+    *,
+    live_documents: Mapping[str, OkfDocument],
+    prospective_drafts: dict[str, DraftConcept],
+) -> str:
+    title = _citation_title(
+        citation,
+        live_documents=live_documents,
+        prospective_drafts=prospective_drafts,
+    )
     return render_reference(citation, title)
 
 

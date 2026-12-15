@@ -144,6 +144,73 @@ def test_stale_and_missing_indexes_are_errors(
     assert message in findings[0].message
 
 
+def test_root_index_bundle_metadata_is_accepted(tmp_path: Path) -> None:
+    root = _copy_fixture(tmp_path)
+    index_path = root / "index.md"
+    listing = index_path.read_text(encoding="utf-8")
+    index_path.write_text(
+        f'---\nokf_version: "0.3"\ntitle: Fixture bundle\nx-acme-owner: data\n---\n\n{listing}',
+        encoding="utf-8",
+    )
+
+    assert lint_bundle(root) == []
+
+
+def test_stale_listing_below_bundle_metadata_is_an_error(tmp_path: Path) -> None:
+    root = _copy_fixture(tmp_path)
+    (root / "index.md").write_text(
+        '---\nokf_version: "0.3"\n---\n\n# Stale\n',
+        encoding="utf-8",
+    )
+
+    findings = _findings_with_code(lint_bundle(root), "INDEX001")
+
+    assert [(finding.path, finding.message) for finding in findings] == [
+        ("index.md", "stale generated index")
+    ]
+
+
+@pytest.mark.parametrize(
+    "bundle_metadata",
+    [
+        "---\n- not\n- a mapping\n---\n",
+        "---\ntitle: [unclosed\n---\n",
+        "---\n---\n",
+        # PyYAML fails on these with errors that are not its own.
+        pytest.param("---\nreviewed: 2026-02-30\n---\n", id="impossible-date"),
+        pytest.param(f"---\nsize: {'9' * 5_000}\n---\n", id="integer-too-long"),
+        pytest.param(f"---\nnested: {'[' * 5_000}\n---\n", id="nested-too-deeply"),
+    ],
+)
+def test_root_index_bundle_metadata_must_be_a_yaml_mapping(
+    tmp_path: Path,
+    bundle_metadata: str,
+) -> None:
+    root = _copy_fixture(tmp_path)
+    index_path = root / "index.md"
+    listing = index_path.read_text(encoding="utf-8")
+    index_path.write_text(f"{bundle_metadata}\n{listing}", encoding="utf-8")
+
+    findings = _findings_with_code(lint_bundle(root), "INDEX001")
+
+    assert [(finding.severity, finding.path, finding.message) for finding in findings] == [
+        (Severity.ERROR, "index.md", "bundle metadata frontmatter must be a YAML mapping")
+    ]
+
+
+def test_subdirectory_index_frontmatter_is_a_stale_index(tmp_path: Path) -> None:
+    root = _copy_fixture(tmp_path)
+    index_path = root / "topics" / "index.md"
+    listing = index_path.read_text(encoding="utf-8")
+    index_path.write_text(f"---\ntitle: Topics\n---\n\n{listing}", encoding="utf-8")
+
+    findings = _findings_with_code(lint_bundle(root), "INDEX001")
+
+    assert [(finding.path, finding.message) for finding in findings] == [
+        ("topics/index.md", "stale generated index")
+    ]
+
+
 def test_a_bundle_that_is_not_there_is_one_finding(tmp_path: Path) -> None:
     findings = lint_bundle(tmp_path / "wiki")
 

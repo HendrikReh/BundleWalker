@@ -23,6 +23,18 @@ All notable BundleWalker releases are recorded here.
 
 ### Changed
 
+- Moved the produced Open Knowledge Format from v0.1 to v0.3 as an additive step. Every page that
+  BundleWalker writes now records `generated` (`by: bundlewalker/<version>`, `at`) and, when it
+  has citations, a `sources` list derived from them. The `timestamp` key and the numbered
+  `# Citations` list are still written.
+- `wiki/index.md` may now start with a bundle metadata frontmatter block. Index regeneration keeps
+  it byte for byte, deterministic lint accepts it, and newly initialized workspaces declare
+  `okf_version: "0.3"` there.
+- Kept workspace format `1` with no migration. Existing workspaces and pages stay valid and are not
+  rewritten; a page gains the new fields at its next accepted write, and an equivalent Synthesis
+  refresh remains a no-op for pages written by any release.
+- Documented the downgrade effects for release `0.5.0` and earlier in the workspace compatibility
+  policy, and pointed active documentation at the specification's current repository.
 - What other programs keep in `wiki/` is no longer part of the wiki: every entry whose name starts
   with a dot, at any depth, and the files that operating systems add, such as `.DS_Store` and
   `Thumbs.db`. It is not read, searched, linted, or indexed, a link into it is not checked, a

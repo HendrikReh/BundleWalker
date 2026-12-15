@@ -374,6 +374,36 @@ def test_review_mapper_passes_summary_and_diff_text_through_unchanged(
     assert getattr(response, field) == value
 
 
+def test_review_mapper_preserves_okf_provenance_frontmatter_in_exact_diff() -> None:
+    diff = (
+        "diff --git a/topics/agents.md b/topics/agents.md\n"
+        "--- a/topics/agents.md\n"
+        "+++ b/topics/agents.md\n"
+        "@@ -5,3 +5,17 @@\n"
+        " timestamp: 2026-07-15 12:00:00+00:00\n"
+        "+generated:\n"
+        "+  by: bundlewalker/0.5.0\n"
+        "+  at: '2026-07-15T12:00:00Z'\n"
+        "+sources:\n"
+        "+- id: '1'\n"
+        "+  resource: /sources/source-evidence.md\n"
+        "+  title: Source evidence\n"
+        "+  x-bundlewalker-raw-lines:\n"
+        "+    start: 1\n"
+        "+    end: 2\n"
+        "+- id: '2'\n"
+        "+  resource: urn:bundlewalker:source:sha256:" + "a" * 64 + "\n"
+        "+  title: Raw evidence\n"
+        " ---\n"
+        "+Claim supported by source [1].\n"
+    )
+    review = _review().model_copy(update={"diff": diff})
+
+    response = to_web_review(review)
+
+    assert response.diff == diff
+
+
 @pytest.mark.parametrize(
     "changed_path",
     [

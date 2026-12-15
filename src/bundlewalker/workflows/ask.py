@@ -40,6 +40,7 @@ from bundlewalker.errors import (
 )
 from bundlewalker.okf.citations import render_reference, with_references
 from bundlewalker.okf.documents import document_digest
+from bundlewalker.okf.provenance import GENERATED_FIELD, recorded_generator
 from bundlewalker.okf.repository import OkfRepository
 from bundlewalker.retrieval import LexicalRetriever
 from bundlewalker.transactions import (
@@ -283,11 +284,16 @@ def prepare_synthesis_refresh(
 
     actual_occurred_at = occurred_at or datetime.now(UTC)
     comparison_time = refresh.target.metadata.timestamp or actual_occurred_at
+    # The no-op question is whether the answer changes the page, not which release wrote it. A page
+    # from before OKF provenance is compared in that earlier shape, and a page with a generation
+    # record is compared under its recorded generator.
     canonical = render_draft(
         draft,
         context,
         occurred_at=comparison_time,
         live_documents=live_documents,
+        generated_by=recorded_generator(refresh.target.metadata),
+        legacy_shape=GENERATED_FIELD not in (refresh.target.metadata.model_extra or {}),
     )
     if document_digest(canonical.encode("utf-8")) == refresh.target.digest:
         _require_current_refresh_target(repository, refresh.target)

@@ -139,12 +139,16 @@ def with_references(claims: str, references: Iterable[str]) -> str:
 def render_reference(citation: Citation, title: str) -> str:
     """Render the line that stands below the heading for one citation."""
     escaped_title = title.replace("\\", "\\\\").replace("[", r"\[").replace("]", r"\]")
-    target = quote(f"/{citation.concept_id}.md", safe="/")
-    rendered = f"[{citation.number}] [{escaped_title}]({target})"
+    rendered = f"[{citation.number}] [{escaped_title}]({reference_target(citation)})"
     if citation.start_line is not None:
         assert citation.end_line is not None
         rendered += f" — raw lines {citation.start_line}\u2013{citation.end_line}"
     return rendered
+
+
+def reference_target(citation: Citation) -> str:
+    """Return the path of the cited concept from the root of the bundle, as a link has it."""
+    return quote(f"/{citation.concept_id}.md", safe="/")
 
 
 def parse_references(text: str) -> tuple[list[Reference], list[str]]:

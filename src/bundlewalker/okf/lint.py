@@ -6,7 +6,7 @@ from __future__ import annotations
 import os
 import re
 import stat
-from collections.abc import Iterable, Mapping
+from collections.abc import Iterable, Iterator, Mapping
 from dataclasses import dataclass
 from datetime import date
 from functools import cache, partial
@@ -16,6 +16,8 @@ from pathlib import Path, PurePosixPath
 from types import MappingProxyType
 from typing import Protocol
 from urllib.parse import unquote, urlsplit
+
+import yaml
 
 from bundlewalker.domain import (
     MAX_LINT_MESSAGE_CHARACTERS,
@@ -29,7 +31,7 @@ from bundlewalker.domain import (
 from bundlewalker.errors import OkfError
 from bundlewalker.files import path_is_dir, path_is_file, path_is_symlink
 from bundlewalker.okf.citations import parse_references, read_citations
-from bundlewalker.okf.derived import render_index
+from bundlewalker.okf.derived import render_index, split_bundle_metadata, with_bundle_metadata
 from bundlewalker.okf.documents import RESERVED_NAMES, document_links, parse_document
 from bundlewalker.okf.tree import bundle_entries
 from bundlewalker.paths import belongs_to_another_program, relative_parts
@@ -283,20 +285,38 @@ def _lint_indexes(root: Path, documents: list[OkfDocument]) -> list[LintFinding]
             child_directories,
             child_documents,
         )
-        problem = _index_problem(index_path, expected)
-        if problem is not None:
-            findings.append(_finding(Severity.ERROR, "INDEX001", problem, relative_index))
+        findings.extend(
+            _finding(Severity.ERROR, "INDEX001", problem, relative_index)
+            for problem in _index_problems(index_path, expected, is_root=directory == root)
+        )
     return findings
 
 
-def _index_problem(path: Path, expected: str) -> str | None:
+def _index_problems(path: Path, listing: str, *, is_root: bool) -> Iterator[str]:
+    """Compare an index with its listing, which may follow bundle metadata in the root."""
     try:
         if not path_is_file(path) or path_is_symlink(path):
-            return "missing generated index"
+            yield "missing generated index"
+            return
         actual = path.read_text(encoding="utf-8")
     except (OSError, UnicodeDecodeError):
-        return "generated index is not readable UTF-8"
-    return None if actual == expected else "stale generated index"
+        yield "generated index is not readable UTF-8"
+        return
+    bundle_metadata = split_bundle_metadata(actual)[0] if is_root else ""
+    if bundle_metadata and not _is_yaml_mapping(bundle_metadata):
+        yield "bundle metadata frontmatter must be a YAML mapping"
+    if actual != with_bundle_metadata(bundle_metadata, listing):
+        yield "stale generated index"
+
+
+def _is_yaml_mapping(frontmatter_block: str) -> bool:
+    lines = frontmatter_block.splitlines()
+    try:
+        parsed: object = yaml.safe_load("\n".join(lines[1:-1]))
+    except (yaml.YAMLError, ValueError, OverflowError, RecursionError):
+        # As for a document: PyYAML does not fail with its own errors only.
+        return False
+    return isinstance(parsed, dict)
 
 
 def _lint_logs(root: Path) -> list[LintFinding]:

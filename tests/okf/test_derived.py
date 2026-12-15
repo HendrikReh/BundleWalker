@@ -3,13 +3,17 @@
 
 from __future__ import annotations
 
+import os
 from datetime import UTC, datetime
 from pathlib import Path
 from urllib.parse import unquote
 
+import pytest
+
 from bundlewalker.okf.derived import (
     prepend_log_entry,
     regenerate_indexes,
+    split_bundle_metadata,
     tree_diff,
 )
 from bundlewalker.okf.markdown import extract_links
@@ -84,6 +88,122 @@ def test_regenerate_indexes_creates_stable_okf_navigation(tmp_path: Path) -> Non
     )
     assert (root / "entities" / "index.md").read_text(encoding="utf-8") == ("# Entities\n")
     assert "---" not in (root / "index.md").read_text(encoding="utf-8")
+
+
+def test_regenerate_indexes_keeps_bundle_metadata_byte_for_byte(tmp_path: Path) -> None:
+    root = tmp_path / "wiki"
+    _write_concept(
+        root,
+        "root-note",
+        title="Root Note",
+        description="A top-level concept.",
+    )
+    bundle_metadata = (
+        "---\n"
+        'okf_version: "0.3"\n'
+        "title:   Acme retail analytics\n"
+        "license: CC-BY-4.0   # reviewed by legal\n"
+        "x-acme-owner: [data, platform]\n"
+        "---\n"
+    )
+    (root / "index.md").write_text(f"{bundle_metadata}\n# Stale listing\n", encoding="utf-8")
+    expected = (
+        f"{bundle_metadata}\n"
+        "# Knowledge Index\n\n"
+        "## Concepts\n\n"
+        "* [Root Note](root-note.md) - A top-level concept.\n"
+    )
+
+    regenerate_indexes(root)
+
+    assert (root / "index.md").read_text(encoding="utf-8") == expected
+
+    regenerate_indexes(root)
+
+    assert (root / "index.md").read_text(encoding="utf-8") == expected
+
+
+def test_regenerate_indexes_terminates_a_final_bundle_metadata_delimiter(
+    tmp_path: Path,
+) -> None:
+    root = tmp_path / "wiki"
+    root.mkdir()
+    (root / "index.md").write_text('---\nokf_version: "0.3"\n---', encoding="utf-8")
+
+    regenerate_indexes(root)
+
+    assert (root / "index.md").read_text(encoding="utf-8") == (
+        '---\nokf_version: "0.3"\n---\n\n# Knowledge Index\n'
+    )
+
+
+def test_regenerate_indexes_replaces_an_unterminated_root_block(tmp_path: Path) -> None:
+    root = tmp_path / "wiki"
+    root.mkdir()
+    (root / "index.md").write_text("---\ntitle: never closed\n", encoding="utf-8")
+
+    regenerate_indexes(root)
+
+    assert (root / "index.md").read_text(encoding="utf-8") == "# Knowledge Index\n"
+
+
+def test_regenerate_indexes_replaces_a_root_index_that_is_not_text(tmp_path: Path) -> None:
+    root = tmp_path / "wiki"
+    root.mkdir()
+    (root / "index.md").write_bytes(b"---\ntitle: \xff\n---\n\n# Knowledge Index\n")
+
+    regenerate_indexes(root)
+
+    assert (root / "index.md").read_text(encoding="utf-8") == "# Knowledge Index\n"
+
+
+@pytest.mark.skipif(os.geteuid() == 0, reason="the superuser can read every file")
+def test_regenerate_indexes_does_not_replace_a_root_index_that_it_cannot_read(
+    tmp_path: Path,
+) -> None:
+    root = tmp_path / "wiki"
+    root.mkdir()
+    index = root / "index.md"
+    index.write_text("---\nlicense: CC-BY-4.0\n---\n\n# Knowledge Index\n", encoding="utf-8")
+    before = index.read_bytes()
+    index.chmod(0o200)
+
+    with pytest.raises(PermissionError):
+        regenerate_indexes(root)
+
+    index.chmod(0o600)
+    assert index.read_bytes() == before
+
+
+def test_regenerate_indexes_never_keeps_frontmatter_below_the_bundle_root(
+    tmp_path: Path,
+) -> None:
+    root = tmp_path / "wiki"
+    _write_concept(
+        root,
+        "topics/alpha",
+        title="Alpha",
+        description="A nested concept.",
+    )
+    (root / "topics" / "index.md").write_text(
+        "---\ntitle: Not bundle metadata\n---\n\n# Topics\n",
+        encoding="utf-8",
+    )
+
+    regenerate_indexes(root)
+
+    assert (root / "topics" / "index.md").read_text(encoding="utf-8") == (
+        "# Topics\n\n## Concepts\n\n* [Alpha](alpha.md) - A nested concept.\n"
+    )
+
+
+def test_split_bundle_metadata_returns_the_verbatim_block_and_the_rest() -> None:
+    assert split_bundle_metadata('---\r\nokf_version: "0.3"\r\n---\r\n\r\n# Index\r\n') == (
+        '---\r\nokf_version: "0.3"\r\n---\r\n',
+        "\r\n# Index\r\n",
+    )
+    assert split_bundle_metadata("# Index\n\n---\n") == ("", "# Index\n\n---\n")
+    assert split_bundle_metadata("") == ("", "")
 
 
 def test_regenerate_indexes_preserves_and_encodes_real_targets(tmp_path: Path) -> None:

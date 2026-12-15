@@ -24,7 +24,7 @@ Durable workspace data and temporary transaction data are versioned independentl
 | `bundlewalker.toml` | Workspace format `1` | Format `1` is readable, writable, backup-capable, and restorable. It is the only supported workspace format. |
 | Transaction manifest | Schema `2` | Authenticated schema-1 transaction states can be recovered where their phase permits, but a schema-1 proposal cannot continue as a durable pending review. |
 | Durable review record | Schema `1` | Schema `1` remains readable with its authenticated identity digest. |
-| OKF Markdown | Current bounded producer | Reads are permissive but bounded: representable unknown metadata and non-empty unknown concept types are preserved. |
+| OKF Markdown | OKF v0.3, bounded producer | Reads are permissive but bounded: representable unknown metadata and non-empty unknown concept types are preserved. Pages and bundles written as OKF v0.1 by earlier releases stay valid. |
 
 Every released `v1`, `v2`, and `v3` durable workspace used workspace format `1`. Portable backups
 exclude transaction manifests and durable review records because `.bundlewalker/` is temporary,
@@ -52,6 +52,37 @@ Only an explicit `bundlewalker workspace upgrade` invocation may run a registere
 Production currently registers none, so workspace format `1` is current and upgrade is an exact
 no-op that creates no backup. A future format and its recoverable migration require a separate
 reviewed design.
+
+## OKF version of the bundle
+
+The OKF version that BundleWalker produces is independent of the workspace format. Moving from
+OKF v0.1 to OKF v0.3 kept workspace format `1`, registered no migration, and rewrites no existing
+file:
+
+- A workspace created by `0.5.0` or earlier stays valid as it is. Its pages gain the `generated`
+  and `sources` frontmatter one at a time, each at its next accepted write.
+- Only a newly initialized workspace declares `okf_version` in `wiki/index.md`. BundleWalker never
+  adds that block to an existing workspace; add it by hand if you want it.
+- The `timestamp` key and the numbered `# Citations` list are still written, so an OKF v0.1 reader
+  keeps working.
+
+Going back to `0.5.0` or earlier with a workspace that a newer release has written is possible
+but has these effects:
+
+- Apply or discard a pending review before you go back. While `wiki/index.md` has a frontmatter
+  block, release `0.5.0` fails to apply a review that the newer release prepared, and then refuses
+  every other command on that workspace. Nothing is lost: the next command of the newer release
+  finishes the change.
+- Deterministic lint in the older release reports `INDEX001` while `wiki/index.md` has a
+  frontmatter block, and the next accepted write of that release removes the block.
+- The older release treats `generated` and `sources` as unknown metadata and carries them forward
+  unchanged when it replaces a page, so they can describe content the page no longer has.
+
+Avoid using one workspace from both sides of this change; restore a backup taken before the newer
+release wrote to it if you need the earlier state.
+
+The [user guide](user-guide.md#okf-version-bundle-metadata-and-page-provenance) describes the
+fields.
 
 ## Production-installed rehearsal boundary
 

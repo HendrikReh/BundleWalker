@@ -230,6 +230,8 @@ Each document has one primary job:
 - `docs/user-guide.md` is authoritative for detailed user tasks, CLI behavior, and
   troubleshooting.
 - `CONTRIBUTING.md` is authoritative for architecture, development, and verification practice.
+- `CLAUDE.md` is the short working map for AI coding agents. It summarizes this file and the
+  user guide and defers to them; keep it in step when a rule it repeats changes.
 
 Validate documented commands against live `bundlewalker --help` output and the help for every
 affected subcommand. Also check all local Markdown links whenever a document moves, gains a
@@ -285,6 +287,12 @@ Preserve digest preconditions for replacements and prepared transactions, permis
 for extension metadata and unknown consumer types, and strict producer types for BundleWalker
 output. Transaction commit, discard, and authenticated recovery must remain intact across
 interruption and concurrency.
+
+BundleWalker produces [OKF v0.3](https://github.com/open-knowledge-format/open-knowledge-format). The
+[OKF v0.3 adoption design](docs/superpowers/specs/2026-12-14-okf-v0.3-adoption-design.md) records
+what is written, what stays from v0.1, and the deviations that remain. Index regeneration must
+keep the frontmatter block of `wiki/index.md` byte for byte, and a change to the produced OKF
+shape must leave every existing workspace valid without rewriting it.
 
 Never weaken any of these boundaries merely to accept a model response; reject or retry invalid
 output before persistence instead.

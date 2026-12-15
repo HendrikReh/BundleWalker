@@ -70,6 +70,7 @@ PYTHON_HEADER = "# Copyright (C) 2026 Hendrik Reh\n# SPDX-License-Identifier: GP
 ACTIVE_DOCUMENTATION = (
     Path("README.md"),
     Path("CHANGELOG.md"),
+    Path("CLAUDE.md"),
     Path("CONTRIBUTING.md"),
     Path("LICENSE-SCOPE.md"),
     Path("SECURITY.md"),

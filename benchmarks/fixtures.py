@@ -68,6 +68,9 @@ class GeneratedFixture:
 
 def generate_fixture(destination: Path, profile: WorkspaceProfile) -> GeneratedFixture:
     workspace = initialize_workspace(destination, occurred_at=_NOW)
+    # Suite v1 was frozen before new workspaces declared OKF bundle metadata in the root index.
+    # Its identities describe a root index without that block, so the generator removes it.
+    (workspace.wiki_dir / "index.md").write_bytes(b"")
     concept_ids = tuple(_concept_id(index) for index in range(profile.document_count))
     document_paths: list[Path] = []
     latest_source_id = ""

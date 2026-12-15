@@ -12,6 +12,7 @@ from click import unstyle
 from typer.testing import CliRunner
 
 import bundlewalker.workflows.ask as ask_workflow
+from bundlewalker import __version__
 from bundlewalker.agents.common import AgentDependencies
 from bundlewalker.agents.query import AgentModel
 from bundlewalker.application import MAX_QUESTION_CHARACTERS
@@ -20,6 +21,7 @@ from bundlewalker.domain import Citation, CitedAnswer, OkfDocument, OkfMetadata
 from bundlewalker.errors import AgentFailure, AgentRunError
 from bundlewalker.okf.derived import regenerate_indexes
 from bundlewalker.okf.documents import render_document
+from bundlewalker.okf.provenance import format_timestamp
 from bundlewalker.okf.repository import OkfRepository
 from bundlewalker.transactions import get_pending_review
 from bundlewalker.workflows.ask import AnsweredQuestion, prepare_synthesis
@@ -451,7 +453,15 @@ def test_ask_refresh_accepts_in_place_and_preserves_metadata_extensions(
     assert refreshed.metadata.title == "Updated Agent Framework"
     assert refreshed.metadata.description == "A maintained decision framework."
     assert refreshed.metadata.tags == ["agents", "decision-framework"]
-    assert refreshed.metadata.model_extra == {"owner": "hendrik"}
+    assert refreshed.metadata.timestamp is not None
+    assert refreshed.metadata.model_extra == {
+        "generated": {
+            "by": f"bundlewalker/{__version__}",
+            "at": format_timestamp(refreshed.metadata.timestamp),
+        },
+        "sources": [{"id": "1", "resource": "/topics/agents.md", "title": "Agents"}],
+        "owner": "hendrik",
+    }
     assert "Current evidence supports tool use [1]." in refreshed.body
     assert "[1] [Agents](/topics/agents.md)" in refreshed.body
     assert "Refreshed synthesis: Updated Agent Framework" in (

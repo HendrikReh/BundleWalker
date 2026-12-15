@@ -184,7 +184,9 @@ async def test_semantic_lint_runs_after_deterministic_lint_and_stays_advisory(
         deterministic_findings: tuple[LintFinding, ...],
     ) -> tuple[list[LintFinding], frozenset[str]]:
         calls.append((str(model), tuple(finding.code for finding in deterministic_findings)))
-        assert dependencies.root_index.startswith("# Knowledge Index")
+        assert dependencies.root_index.startswith(
+            '---\nokf_version: "0.3"\n---\n\n# Knowledge Index\n'
+        )
         _read(dependencies, "topics/agents")
         return (
             [
