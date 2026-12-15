@@ -20,11 +20,11 @@ from bundlewalker.errors import TransactionError
 from bundlewalker.files import remove_tree
 from bundlewalker.paths import is_os_metadata_name
 from bundlewalker.transactions import disk, journal
-from bundlewalker.workspace import Workspace
+from bundlewalker.workspace import PRIVATE_DIRECTORY, Workspace
 
 # Scratch storage holds only disposable work: a review that is still being staged and
 # finished transactions on their way to deletion. Nothing in it is ever authoritative.
-_SCRATCH_PATH = PurePosixPath(".bundlewalker/scratch")
+_SCRATCH_PATH = PurePosixPath(PRIVATE_DIRECTORY, "scratch")
 STAGING_PREFIX = "staging-"
 _RETIRED_PREFIX = "retired-"
 RETIRED_BACKUP_PREFIX = ".retired-backup-"
@@ -138,7 +138,7 @@ def publish_staged_transaction(staging_dir: Path, transaction_dir: Path) -> None
 
 
 def ensure_scratch_root(workspace: Workspace) -> Path:
-    private_root = workspace.root / ".bundlewalker"
+    private_root = workspace.root / PRIVATE_DIRECTORY
     scratch_root = workspace.root.joinpath(*_SCRATCH_PATH.parts)
     if scratch_root.is_symlink():
         raise TransactionError(f"transaction scratch path is a symlink: {scratch_root}")
@@ -178,7 +178,7 @@ def remove_scratch_entry(path: Path) -> None:
 
 def ensure_transactions_root(workspace: Workspace) -> Path:
     root = workspace.root.resolve(strict=False)
-    bundlewalker_root = workspace.root / ".bundlewalker"
+    bundlewalker_root = workspace.root / PRIVATE_DIRECTORY
     transactions_root = workspace.root.joinpath(*journal.TRANSACTIONS_PATH.parts)
     for existing in (bundlewalker_root, transactions_root):
         if existing.is_symlink():

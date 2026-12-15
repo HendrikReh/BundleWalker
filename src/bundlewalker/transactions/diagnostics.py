@@ -16,7 +16,7 @@ from bundlewalker.errors import TransactionError
 from bundlewalker.paths import is_os_metadata_name
 from bundlewalker.transactions import journal, storage
 from bundlewalker.transactions.journal import IncompleteManifestError, Manifest
-from bundlewalker.workspace import Workspace
+from bundlewalker.workspace import PRIVATE_DIRECTORY, Workspace
 
 _MAX_DIAGNOSTIC_MANIFEST_BYTES = 1_048_576
 # identity.json contains only three SHA-256 values; 4 KiB leaves ample format headroom.
@@ -53,7 +53,7 @@ def _inspect_transaction_state(workspace: Workspace) -> TransactionDiagnosticSta
         if not stat.S_ISDIR(os.fstat(root_descriptor).st_mode):
             return TransactionDiagnosticStatus.MALFORMED
         private_descriptor = _open_optional_diagnostic_node(
-            ".bundlewalker",
+            PRIVATE_DIRECTORY,
             directory_flags,
             dir_fd=root_descriptor,
         )

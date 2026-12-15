@@ -18,7 +18,7 @@ from weakref import WeakValueDictionary
 
 from bundlewalker.errors import TransactionError, WorkspaceBusyError
 from bundlewalker.files import flush_directory
-from bundlewalker.workspace import Workspace
+from bundlewalker.workspace import PRIVATE_DIRECTORY, Workspace
 
 LOCK_NAME = "transaction.lock"
 LOCK_WAIT_SECONDS = 30.0
@@ -206,7 +206,7 @@ def workspace_lock(workspace: Workspace) -> Generator[None]:
     flags = os.O_RDWR | getattr(os, "O_NOFOLLOW", 0)
     with open_workspace_directory(
         workspace,
-        (".bundlewalker",),
+        (PRIVATE_DIRECTORY,),
         label="transaction lock parent",
         create_from=0,
     ) as parent_descriptor:

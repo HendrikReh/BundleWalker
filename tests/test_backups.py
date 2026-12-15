@@ -2167,26 +2167,6 @@ def test_create_backup_refuses_a_directory_that_it_cannot_list(
     _assert_failed_creation_is_atomic(workspace, output, before)
 
 
-def test_create_backup_rejects_configured_internal_state_overlap(tmp_path: Path) -> None:
-    workspace = initialize_workspace(tmp_path / "knowledge", occurred_at=CREATED_AT)
-    (workspace.root / "bundlewalker.toml").write_text(
-        "version = 1\n"
-        'wiki_dir = "wiki"\n'
-        'raw_dir = "raw"\n'
-        'conventions_file = ".bundlewalker/conventions.md"\n'
-        "max_source_characters = 100000\n",
-        encoding="utf-8",
-    )
-    workspace = discover_workspace(workspace.root)
-    output = tmp_path / "internal.zip"
-    before = _managed_tree_bytes(workspace)
-
-    with pytest.raises(BackupError, match="reserved internal state"):
-        create_workspace_backup(workspace, output)
-
-    _assert_failed_creation_is_atomic(workspace, output, before)
-
-
 def _change_managed_file(path: Path, change: str) -> None:
     if change == "replaced":
         path.with_name("replacement").write_bytes(path.read_bytes())

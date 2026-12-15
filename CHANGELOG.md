@@ -204,6 +204,10 @@ All notable BundleWalker releases are recorded here.
   about a third less time for a workspace of many small files. Archives are the same as before.
 - Fixed `workspace backup` and `workspace restore` failing on a volume without hard links, such as
   an exFAT drive. The `._*` files that macOS keeps on such a volume no longer disturb a restore.
+- A configuration whose directories get in each other's way is now refused when it is loaded:
+  `raw_dir` in or equal to `wiki_dir` or the other way round, `conventions_file` in `wiki_dir`, or
+  any of them in `.bundlewalker/`. Such a workspace was accepted, and then its reviews failed
+  after the model had run, or its backups.
 - Fixed files with an accent in their name staying in `.bundlewalker/scratch/` after every review
   of a workspace on an exFAT drive, since macOS does not find them by the name that it lists.
 

@@ -27,7 +27,6 @@ from bundlewalker.backups.manifest import (
     BackupManifest,
     VerifiedBackup,
     canonical_relative_path,
-    portable_path_component,
 )
 from bundlewalker.backups.zip_directory import preflight_archive
 from bundlewalker.errors import BackupVerificationError, BundleWalkerError
@@ -199,18 +198,11 @@ def _validate_managed_payload(manifest: BackupManifest, config: WorkspaceConfig)
     required_directories = {config.raw_dir, config.wiki_dir}
     if not required_files <= files or not required_directories <= directories:
         raise BackupVerificationError("backup is missing a configured managed path")
-    reserved = PurePosixPath(".bundlewalker")
     managed_roots = (
         PurePosixPath(config.conventions_file),
         PurePosixPath(config.raw_dir),
         PurePosixPath(config.wiki_dir),
     )
-    reserved_key = portable_path_component(reserved.name)
-    if any(
-        root.parts and portable_path_component(root.parts[0]) == reserved_key
-        for root in managed_roots
-    ):
-        raise BackupVerificationError("backup configuration overlaps reserved internal state")
     for value in files:
         path = PurePosixPath(value)
         if path == PurePosixPath(CONFIG_FILENAME) or path == managed_roots[0]:

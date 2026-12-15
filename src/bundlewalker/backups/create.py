@@ -28,7 +28,6 @@ from bundlewalker.backups.manifest import (
     BackupManifest,
     VerifiedBackup,
     canonical_relative_path,
-    portable_path_component,
 )
 from bundlewalker.compatibility import CURRENT_WORKSPACE_FORMAT
 from bundlewalker.errors import BackupError
@@ -153,9 +152,6 @@ def _managed_entries(workspace: Workspace) -> list[_ManagedEntry]:
         PurePosixPath(path)
         for path in (CONFIG_FILENAME, config.conventions_file, config.raw_dir, config.wiki_dir)
     ]
-    reserved = portable_path_component(".bundlewalker")
-    if any(portable_path_component(root.parts[0]) == reserved for root in roots):
-        raise BackupError("configured managed path overlaps reserved internal state")
     entries: dict[str, _ManagedEntry] = {}
 
     def add(path: Path) -> _ManagedEntry:

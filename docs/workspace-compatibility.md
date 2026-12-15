@@ -73,9 +73,9 @@ A portable backup contains exactly:
 - the configured wiki directory and every descendant.
 
 Empty configured directories are preserved. `.bundlewalker/`, `.git/`, unrelated workspace-root
-files, editor files, and existing or prior backup archives are excluded. Backup refuses configured
-paths that overlap `.bundlewalker/`, never follows links, first performs authenticated recovery,
-and refuses to proceed while a pending review or stale review remains. The archive therefore
+files, editor files, and existing or prior backup archives are excluded. Backup never follows
+links, first performs authenticated recovery, and refuses to proceed while a pending review or
+stale review remains. The archive therefore
 captures accepted, quiescent durable state, not a private proposal.
 
 The ZIP archive is **unencrypted** and may contain exact raw source bytes, including private,

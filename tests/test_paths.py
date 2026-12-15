@@ -10,6 +10,7 @@ from bundlewalker.paths import (
     can_name_a_file,
     is_os_metadata_name,
     normalize_workspace_config_path,
+    paths_overlap,
     relative_parts,
 )
 
@@ -136,3 +137,27 @@ def test_a_configured_path_is_brought_into_its_normal_form(value: str, normalize
 @pytest.mark.parametrize("value", ["", ".", "/wiki", "../wiki", "store/../../wiki", 7, None])
 def test_a_configured_path_that_could_leave_the_workspace_is_refused(value: object) -> None:
     assert normalize_workspace_config_path(value) is None
+
+
+@pytest.mark.parametrize(
+    ("first", "second"),
+    [
+        ("wiki", "wiki"),
+        ("wiki", "wiki/raw"),
+        ("a/b", "a/b/c/d"),
+        ("Wiki", "wiki/raw"),
+        ("gr\u00f6\u00dfe", "GRO\u0308SSE"),
+    ],
+)
+def test_paths_overlap_where_one_is_or_holds_the_other(first: str, second: str) -> None:
+    assert paths_overlap(first, second)
+    assert paths_overlap(second, first)
+
+
+@pytest.mark.parametrize(
+    ("first", "second"),
+    [("wiki", "raw"), ("wiki", "wiki-raw"), ("a/wiki", "a/raw"), ("wiki", "raw/wiki")],
+)
+def test_paths_beside_each_other_do_not_overlap(first: str, second: str) -> None:
+    assert not paths_overlap(first, second)
+    assert not paths_overlap(second, first)

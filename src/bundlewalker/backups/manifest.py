@@ -5,7 +5,6 @@
 
 from __future__ import annotations
 
-import unicodedata
 from dataclasses import dataclass
 from datetime import datetime, timedelta
 from pathlib import Path, PurePosixPath
@@ -118,7 +117,3 @@ def canonical_relative_path(value: str) -> str:
     ):
         raise ValueError("backup path is unsafe")
     return value
-
-
-def portable_path_component(value: str) -> str:
-    return unicodedata.normalize("NFKC", value).casefold()

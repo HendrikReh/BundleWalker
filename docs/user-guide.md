@@ -946,6 +946,11 @@ my-knowledge/
 | `wiki/log.md` | Newest-first record of accepted knowledge operations. |
 | `.bundlewalker/` | Coordination and temporary authenticated transaction state; exclude it from the portable bundle. |
 
+`wiki_dir`, `raw_dir`, and `conventions_file` are paths relative to the workspace, and you can
+change them. Neither of the directories can be the other one or lie in it, the conventions file
+cannot be in the wiki directory, and nothing can be in `.bundlewalker/`. Names that differ only in
+case count as the same. BundleWalker refuses a configuration that breaks one of these rules.
+
 ### Files of other programs in `wiki/`
 
 A file manager, an editor, a note-taking app, or a synchronizer may keep files of its own next to

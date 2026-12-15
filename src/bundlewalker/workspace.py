@@ -20,9 +20,11 @@ from bundlewalker.errors import BundleWalkerError, ConfigurationError, UsageErro
 from bundlewalker.okf.derived import prepend_log_entry, regenerate_indexes
 from bundlewalker.okf.lint import has_errors, lint_bundle
 from bundlewalker.okf.repository import OkfRepository
-from bundlewalker.paths import normalize_workspace_config_path, relative_parts
+from bundlewalker.paths import normalize_workspace_config_path, paths_overlap, relative_parts
 
 CONFIG_FILENAME = "bundlewalker.toml"
+# What BundleWalker keeps for itself in a workspace: pending reviews, its lock, leftovers.
+PRIVATE_DIRECTORY = ".bundlewalker"
 MAX_WORKSPACE_CONFIG_BYTES = 1_048_576
 DEFAULT_CONFIG_TEXT = (
     "version = 1\n"
@@ -295,6 +297,7 @@ def workspace_config_from_mapping(
         if normalized is None:
             raise ConfigurationError(f"{key} must be a safe workspace-relative path")
         path_values[key] = normalized
+    _require_paths_apart(path_values)
 
     return WorkspaceConfig(
         version=version,
@@ -303,6 +306,25 @@ def workspace_config_from_mapping(
         conventions_file=path_values["conventions_file"],
         max_source_characters=max_characters,
     )
+
+
+def _require_paths_apart(paths: Mapping[str, str]) -> None:
+    """Fail where configured paths get in the way of each other or of what BundleWalker keeps.
+
+    A review replaces the wiki directory as a whole, and everything in it is a document. So
+    neither the raw sources nor the conventions can be in there, nor can it be among the raw
+    sources, which no review changes. The conventions may be.
+    """
+    for key, path in paths.items():
+        for own in (PRIVATE_DIRECTORY, CONFIG_FILENAME):
+            if paths_overlap(path, own):
+                raise ConfigurationError(f"{key} must not be or be in {own}: {path}")
+    for key in ("raw_dir", "conventions_file"):
+        if paths_overlap(paths["wiki_dir"], paths[key]):
+            raise ConfigurationError(
+                f"wiki_dir and {key} must be apart, neither in the other: "
+                f"{paths['wiki_dir']} and {paths[key]}"
+            )
 
 
 def load_workspace_config(path: Path) -> WorkspaceConfig:

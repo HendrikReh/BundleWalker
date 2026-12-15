@@ -44,11 +44,11 @@ from bundlewalker.errors import TransactionError
 from bundlewalker.paths import relative_parts
 from bundlewalker.transactions import disk
 from bundlewalker.transactions.plan import Phase
-from bundlewalker.workspace import Workspace
+from bundlewalker.workspace import PRIVATE_DIRECTORY, Workspace
 
 SCHEMA_VERSION = 2
 REVIEW_SCHEMA_VERSION = 1
-TRANSACTIONS_PATH = PurePosixPath(".bundlewalker/transactions")
+TRANSACTIONS_PATH = PurePosixPath(PRIVATE_DIRECTORY, "transactions")
 MANIFEST_NAME = "manifest.json"
 IDENTITY_NAME = "identity.json"
 REVIEW_NAME = "review.json"

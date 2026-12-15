@@ -16,6 +16,7 @@ rule again.
 """
 
 import os
+import unicodedata
 from pathlib import PurePosixPath
 
 # Files that operating systems and file managers drop into any directory they display. They
@@ -107,3 +108,18 @@ def normalize_workspace_config_path(value: object) -> str | None:
         return None
     normalized = relative.as_posix()
     return normalized if relative_parts(normalized) is not None else None
+
+
+def paths_overlap(first: str, second: str) -> bool:
+    """Return whether one of two relative paths is the other one or lies in it.
+
+    Names that differ in case or in their Unicode form only count as the same. They are to
+    some volumes, the usual ones of macOS among them, and a workspace can be moved to such a
+    volume at any time.
+    """
+    one, other = (
+        [unicodedata.normalize("NFKC", part).casefold() for part in path.split("/")]
+        for path in (first, second)
+    )
+    shorter = min(len(one), len(other))
+    return one[:shorter] == other[:shorter]

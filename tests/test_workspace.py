@@ -15,6 +15,7 @@ from bundlewalker.okf.derived import regenerate_indexes
 from bundlewalker.okf.lint import has_errors, lint_bundle
 from bundlewalker.workspace import (
     DEFAULT_CONFIG_TEXT,
+    Workspace,
     discover_workspace,
     initialize_workspace,
     load_inline_source,
@@ -406,3 +407,69 @@ def test_a_configured_path_that_no_file_system_takes_is_refused_when_it_is_loade
 
     with pytest.raises(ConfigurationError):
         discover_workspace(workspace.root)
+
+
+def _configure(workspace: Workspace, **paths: str) -> None:
+    """Write a configuration with other paths, whatever is at these."""
+    text = DEFAULT_CONFIG_TEXT
+    for key, default in (
+        ("wiki_dir", "wiki"),
+        ("raw_dir", "raw"),
+        ("conventions_file", "conventions.md"),
+    ):
+        text = text.replace(f'{key} = "{default}"', f'{key} = "{paths.get(key, default)}"')
+    (workspace.root / "bundlewalker.toml").write_text(text, encoding="utf-8")
+
+
+@pytest.mark.parametrize(
+    ("paths", "named"),
+    [
+        ({"wiki_dir": "knowledge", "raw_dir": "knowledge"}, ("wiki_dir", "raw_dir")),
+        ({"raw_dir": "wiki/raw"}, ("wiki_dir", "raw_dir")),
+        ({"wiki_dir": "raw/deeply/nested/wiki"}, ("wiki_dir", "raw_dir")),
+        ({"raw_dir": "Wiki"}, ("wiki_dir", "raw_dir")),
+        ({"wiki_dir": "Gr\u00f6\u00dfe", "raw_dir": "gro\u0308sse/raw"}, ("wiki_dir", "raw_dir")),
+        ({"conventions_file": "wiki/conventions.md"}, ("wiki_dir", "conventions_file")),
+        ({"wiki_dir": "conventions.md/wiki"}, ("wiki_dir", "conventions_file")),
+        ({"wiki_dir": ".bundlewalker"}, ("wiki_dir", ".bundlewalker")),
+        ({"raw_dir": ".bundlewalker/scratch"}, ("raw_dir", ".bundlewalker")),
+        ({"conventions_file": ".BundleWalker/rules.md"}, ("conventions_file", ".bundlewalker")),
+        ({"conventions_file": "bundlewalker.toml"}, ("conventions_file", "bundlewalker.toml")),
+    ],
+)
+def test_configured_paths_that_get_in_each_others_way_are_refused_when_they_are_loaded(
+    tmp_path: Path,
+    paths: dict[str, str],
+    named: tuple[str, str],
+) -> None:
+    """Such a workspace was loaded, and then its reviews failed, or its backups."""
+    workspace = initialize_workspace(tmp_path / "knowledge")
+    _configure(workspace, **paths)
+
+    with pytest.raises(ConfigurationError) as raised:
+        discover_workspace(workspace.root)
+
+    for name in named:
+        assert name in str(raised.value)
+
+
+@pytest.mark.parametrize(
+    "paths",
+    [
+        {"wiki_dir": "knowledge/wiki", "raw_dir": "knowledge/raw"},
+        {"wiki_dir": "wiki", "raw_dir": "wiki-raw"},
+        {"wiki_dir": "notes", "raw_dir": "raw/notes", "conventions_file": "raw/rules/style.md"},
+        {"conventions_file": "raw/conventions.md"},
+        {"wiki_dir": ".knowledge", "raw_dir": ".bundlewalker-raw"},
+    ],
+)
+def test_configured_paths_that_keep_apart_are_loaded(
+    tmp_path: Path,
+    paths: dict[str, str],
+) -> None:
+    workspace = initialize_workspace(tmp_path / "knowledge")
+    _configure(workspace, **paths)
+
+    config = discover_workspace(workspace.root).config
+
+    assert {key: getattr(config, key) for key in paths} == paths

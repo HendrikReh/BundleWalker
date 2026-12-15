@@ -13,10 +13,10 @@ from pathlib import Path, PurePosixPath
 from bundlewalker.coordination import workspace_lock
 from bundlewalker.errors import TransactionError
 from bundlewalker.transactions import disk, journal, live_wiki, recovery, storage
-from bundlewalker.workspace import Workspace
+from bundlewalker.workspace import PRIVATE_DIRECTORY, Workspace
 
 # Quarantine storage keeps what an explicit repair set aside. BundleWalker never deletes it.
-_QUARANTINE_PATH = PurePosixPath(".bundlewalker/quarantine")
+_QUARANTINE_PATH = PurePosixPath(PRIVATE_DIRECTORY, "quarantine")
 
 
 @dataclass(frozen=True, slots=True)
@@ -134,7 +134,7 @@ def _displaced_wiki(unrecoverable: list[tuple[Path, str]]) -> Path:
 
 
 def _ensure_quarantine_root(workspace: Workspace) -> Path:
-    private_root = workspace.root / ".bundlewalker"
+    private_root = workspace.root / PRIVATE_DIRECTORY
     quarantine_root = workspace.root.joinpath(*_QUARANTINE_PATH.parts)
     if quarantine_root.is_symlink():
         raise TransactionError(f"transaction quarantine path is a symlink: {quarantine_root}")
