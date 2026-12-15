@@ -3,7 +3,7 @@
 
 """Security boundary tests for the local web interface."""
 
-from collections.abc import Mapping
+from collections.abc import Iterable, Mapping
 from importlib.resources import files
 from typing import NoReturn, Protocol
 
@@ -34,8 +34,8 @@ class AuthenticatedClient(Protocol):
         self,
         path: str,
         *,
-        headers: Mapping[str, str] | None = None,
-        content: bytes | str | None = None,
+        headers: Mapping[str, str] | Mapping[bytes, bytes] | None = None,
+        content: bytes | str | Iterable[bytes] | None = None,
     ) -> Response: ...
 
     def post_json(self, path: str, body: object) -> Response: ...
@@ -193,6 +193,22 @@ def test_mutation_rejects_excessive_request_body(
     )
 
     assert response.status_code == 413
+
+
+def test_a_csrf_token_of_any_characters_is_compared(
+    authenticated_client: AuthenticatedClient,
+) -> None:
+    response = authenticated_client.post(
+        "/api/v1/workspace",
+        headers={
+            b"Origin": authenticated_client.expected_origin.encode(),
+            b"X-BundleWalker-CSRF": b"t\xf6ken",
+            b"Content-Type": b"application/json",
+        },
+        content=b"{}",
+    )
+
+    assert response.status_code == 403
 
 
 async def test_mutation_disconnect_does_not_dispatch_downstream() -> None:

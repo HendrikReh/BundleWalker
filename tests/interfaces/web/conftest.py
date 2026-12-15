@@ -3,7 +3,7 @@
 
 """Shared fixtures for the local web interface."""
 
-from collections.abc import Generator, Mapping
+from collections.abc import Generator, Iterable, Mapping
 from datetime import UTC, datetime
 from pathlib import Path
 
@@ -53,8 +53,8 @@ class AuthenticatedWebClient:
         self,
         path: str,
         *,
-        headers: Mapping[str, str] | None = None,
-        content: bytes | str | None = None,
+        headers: Mapping[str, str] | Mapping[bytes, bytes] | None = None,
+        content: bytes | str | Iterable[bytes] | None = None,
     ) -> Response:
         return self._client.post(path, headers=headers, content=content)
 
