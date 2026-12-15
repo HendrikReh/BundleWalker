@@ -417,6 +417,10 @@ would lose the one, keeping the new wiki would hide the other. It changes nothin
 wiki has changed since. Repair then keeps the wiki as it is, and the entry that it sets aside holds
 the wiki from before the apply, in `backup-wiki/` or in `.retired-backup-<ID>/`.
 
+Another is the raw source of an apply that was interrupted before it replaced the wiki. If you
+delete or edit it then, recovery does not complete the apply. Repair leaves the wiki and `raw/` as
+they are, without the change. Remove an edited copy from `raw/` and ingest the source again.
+
 `workspace repair` first lets normal recovery finish everything it can. Each entry that recovery
 still refuses is then moved, unchanged, to `.bundlewalker/quarantine/<UTC time>-<entry>`, and the
 command prints the entry, the reason, and where it is kept. It deletes nothing, leaves valid
@@ -1242,6 +1246,23 @@ changed during the operation, start again from current content. See
 Run `ingest`, `ask`, or `lint` again to invoke authenticated recovery. Preserve
 `.bundlewalker/` and do not edit transaction manifests or staged trees by hand. See
 [Maintain and recover the bundle](#maintain-and-recover-the-bundle).
+
+### An apply failed
+
+Run `bundlewalker review show`. It completes or undoes whatever the apply left unfinished, and then
+shows the review if it is still pending. On the command line, the `Detail:` line of the error says
+what had happened by then:
+
+| `Detail:` begins with | What it means |
+| --- | --- |
+| `the change is applied, but a step of the apply failed` | The new wiki is in place. Do not prepare the change again. |
+| `the apply failed and was undone; prepare the change again` | The wiki is as it was before, and the review is gone. |
+| `the raw source could not be stored, and the review is still pending` | The wiki is as it was before. Apply the same review again. |
+| `live wiki changed during swap` | Somebody edited the wiki at that moment. It is as they left it, and the review is gone. Prepare the change again. |
+
+Where the line names a reason, such as `No space left on device`, remove that cause first. After any
+other detail, `review show` tells whether the review is still pending, and `wiki/log.md` has an
+entry for every change that was applied.
 
 ### The workspace is busy
 

@@ -207,6 +207,15 @@ uv run coverage report
 CI puts this report into the summary of its run and fails below the `fail_under` in
 `pyproject.toml`. That is a floor, not a goal: look at what is missing, not at the number.
 
+`tests/test_review_sequences.py` has Hypothesis make up sequences of reviews, edits by hand, crashes
+and full disks, and checks after each that nothing is lost. An ordinary run tries the same hundred
+every time. After a change to `src/bundlewalker/transactions/`, search further, which takes about a
+minute for every thousand:
+
+```bash
+BUNDLEWALKER_TEST_SEQUENCES=5000 uv run pytest tests/test_review_sequences.py
+```
+
 Live quality evaluation is optional. Running
 `BUNDLEWALKER_EVAL_MODEL='<pydantic-ai-model-string>' uv run pytest -m eval -v` uses the named
 provider and may cost money. It complements the offline suite; it never replaces deterministic,
