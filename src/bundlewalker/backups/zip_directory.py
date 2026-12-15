@@ -104,7 +104,13 @@ def _read_zip64_directory_metadata(
         "<4sIQI",
         locator,
     )
-    if signature != _ZIP64_LOCATOR_SIGNATURE or directory_disk != 0 or disk_count != 1:
+    if (
+        signature != _ZIP64_LOCATOR_SIGNATURE
+        or directory_disk != 0
+        or disk_count != 1
+        # Compared before it is used: the field has room for an offset that no file can have.
+        or zip64_offset + _ZIP64_EOCD_SIZE != locator_offset
+    ):
         raise BackupVerificationError("backup ZIP64 metadata is invalid")
     source.seek(zip64_offset)
     record = _read_exact(source, _ZIP64_EOCD_SIZE)
@@ -126,7 +132,6 @@ def _read_zip64_directory_metadata(
         or disk_number != 0
         or central_directory_disk != 0
         or disk_entries != total_entries
-        or zip64_offset + _ZIP64_EOCD_SIZE != locator_offset
     ):
         raise BackupVerificationError("backup ZIP64 metadata is invalid")
     return disk_entries, total_entries, directory_size, directory_offset, zip64_offset
