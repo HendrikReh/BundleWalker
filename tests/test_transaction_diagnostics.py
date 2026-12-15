@@ -34,6 +34,7 @@ from bundlewalker.transactions import (
     inspect_transaction_state,
     journal,
     recover_transactions,
+    recovery,
     storage,
 )
 from bundlewalker.workflows.ask import AnsweredQuestion, prepare_synthesis
@@ -1336,8 +1337,8 @@ def test_transaction_diagnostics_never_enters_recovery_or_mutation_paths(
         for module, name in (
             (transactions, "workspace_lock"),
             (transactions, "recover_transactions"),
-            (transactions, "_recover_transactions_locked"),
-            (transactions, "_recover_transaction"),
+            (recovery, "recover_transactions_locked"),
+            (recovery, "recover_transaction"),
             (storage, "ensure_transactions_root"),
         ):
             guarded.setattr(module, name, forbidden_call)

@@ -1,0 +1,183 @@
+# Copyright (C) 2026 Hendrik Reh
+# SPDX-License-Identifier: GPL-3.0-or-later
+
+"""The pending review: what it shows, and whether it can still be applied."""
+
+from __future__ import annotations
+
+from dataclasses import dataclass
+from datetime import UTC, datetime
+from pathlib import Path
+
+from bundlewalker.domain import ChangeOperation, ReviewKind, ReviewStatus
+from bundlewalker.errors import OkfError, TransactionError
+from bundlewalker.okf.repository import OkfRepository
+from bundlewalker.transactions import disk, journal, raw_files, storage
+from bundlewalker.transactions.journal import (
+    DraftRecord,
+    Identity,
+    IncompleteManifestError,
+    Manifest,
+)
+from bundlewalker.transactions.plan import RawDestination
+from bundlewalker.workspace import Workspace
+
+_UNREADABLE_REVIEW_DIFF = (
+    "The stored records of this review are damaged, so its changes can be neither shown nor "
+    "applied. Discard the review and prepare the change again.\n"
+)
+
+
+@dataclass(frozen=True, slots=True)
+class TransactionReview:
+    review_id: str
+    kind: ReviewKind
+    status: ReviewStatus
+    summary: str
+    diff: str
+    changed_paths: tuple[str, ...]
+    created_at: datetime
+
+
+def get_pending_review_locked(
+    workspace: Workspace,
+    transactions_root: Path,
+) -> TransactionReview | None:
+    pending: TransactionReview | None = None
+    for transaction_dir in storage.transaction_directories(transactions_root):
+        try:
+            manifest = journal.load_manifest(workspace, transaction_dir)
+        except IncompleteManifestError as exc:
+            raise TransactionError("pending transaction manifest is unavailable") from exc
+        if manifest.schema_version != journal.SCHEMA_VERSION or manifest.phase != "prepared":
+            continue
+        loaded = pending_review_from_manifest(workspace, transaction_dir, manifest)
+        if pending is not None:
+            raise TransactionError("workspace contains more than one pending review")
+        pending = loaded
+    return pending
+
+
+def pending_review_from_manifest(
+    workspace: Workspace,
+    transaction_dir: Path,
+    manifest: Manifest,
+) -> TransactionReview:
+    try:
+        identity, review = journal.authenticated_review_records(transaction_dir, manifest)
+    except TransactionError:
+        return _unreadable_review(transaction_dir, manifest)
+    prospective, _backup = journal.manifest_paths(workspace, transaction_dir, manifest)
+    staged_proposal_intact = _staged_proposal_is_intact(
+        workspace,
+        transaction_dir,
+        manifest,
+        prospective,
+        identity,
+    )
+    raw_destination_compatible = (
+        raw_files.raw_destination(workspace, manifest) is not RawDestination.TAKEN
+    )
+
+    live_matches_base = disk.directory_exists(workspace.wiki_dir, "live wiki") and (
+        disk.materialized_tree_digest(workspace.wiki_dir, transaction_dir)
+        == identity.base_wiki_digest
+    )
+    preconditions_match = live_matches_base and _draft_preconditions_match(
+        workspace,
+        manifest.drafts,
+    )
+    return TransactionReview(
+        review_id=review.transaction_id,
+        kind=review.kind,
+        status=(
+            ReviewStatus.PENDING
+            if (
+                staged_proposal_intact
+                and live_matches_base
+                and preconditions_match
+                and raw_destination_compatible
+            )
+            else ReviewStatus.STALE
+        ),
+        summary=review.summary,
+        diff=review.diff,
+        changed_paths=review.changed_paths,
+        created_at=review.created_at,
+    )
+
+
+def _unreadable_review(transaction_dir: Path, manifest: Manifest) -> TransactionReview:
+    """Describe a pending review whose own records no longer vouch for each other.
+
+    Its stored diff and metadata cannot be trusted, so none of them is shown. The review is
+    reported from the manifest alone and as stale, which is what it is to the user: a
+    proposal that cannot be applied any more and has to be discarded.
+    """
+    try:
+        written_at = (transaction_dir / journal.MANIFEST_NAME).stat().st_mtime
+    except OSError as exc:
+        raise TransactionError("could not inspect pending transaction manifest") from exc
+    if manifest.raw_path is not None:
+        kind = ReviewKind.INGESTION
+    elif any(draft.operation is ChangeOperation.REPLACE for draft in manifest.drafts):
+        kind = ReviewKind.REFRESH
+    else:
+        kind = ReviewKind.SYNTHESIS
+    return TransactionReview(
+        review_id=manifest.transaction_id,
+        kind=kind,
+        status=ReviewStatus.STALE,
+        summary=manifest.summary,
+        diff=_UNREADABLE_REVIEW_DIFF,
+        changed_paths=tuple(draft.path for draft in manifest.drafts),
+        created_at=datetime.fromtimestamp(written_at, tz=UTC),
+    )
+
+
+def _staged_proposal_is_intact(
+    workspace: Workspace,
+    transaction_dir: Path,
+    manifest: Manifest,
+    prospective: Path,
+    identity: Identity,
+) -> bool:
+    """Return whether the staged raw payload and wiki tree still match the reviewed bytes.
+
+    Damage to staged content makes a review impossible to apply, exactly like a live edit
+    does, so it is reported as a stale review that stays inspectable and discardable instead
+    of an error that blocks every operation on the workspace.
+    """
+    try:
+        raw_files.verify_pending_raw_payload(transaction_dir, manifest)
+        verify_prospective(prospective, identity.prospective_digest)
+    except TransactionError:
+        return False
+    return True
+
+
+def _draft_preconditions_match(
+    workspace: Workspace,
+    drafts: tuple[DraftRecord, ...],
+) -> bool:
+    try:
+        live_documents = OkfRepository(workspace.wiki_dir).scan()
+    except OkfError:
+        return False
+    folded_live = {concept_id.casefold(): concept_id for concept_id in live_documents}
+    for draft in drafts:
+        if draft.operation is ChangeOperation.REPLACE:
+            existing = live_documents.get(draft.path)
+            if existing is None or existing.digest != draft.base_digest:
+                return False
+        elif draft.path.casefold() in folded_live:
+            return False
+    return True
+
+
+def verify_prospective(path: Path, expected_digest: str) -> None:
+    if path.is_symlink() or not path.is_dir():
+        raise TransactionError(f"prospective wiki is missing: {path}")
+    actual = disk.tree_digest(path)
+    if actual != expected_digest:
+        raise TransactionError("prospective wiki no longer matches the reviewed tree")

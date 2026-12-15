@@ -18,7 +18,7 @@ from typing import Any
 
 import pytest
 
-from bundlewalker import changes, transactions
+from bundlewalker import changes
 from bundlewalker.changes import ChangeValidationContext
 from bundlewalker.domain import (
     ChangeOperation,
@@ -36,8 +36,10 @@ from bundlewalker.okf.repository import OkfRepository
 from bundlewalker.transactions import (
     PreparedTransaction,
     apply_pending_review,
+    commit,
     disk,
     get_pending_review,
+    prepare,
     prepare_transaction,
 )
 from bundlewalker.workspace import (
@@ -60,10 +62,10 @@ class _Passes:
         self._count(disk, "tree_digest", "digest")
         self._count(disk, "copy_tree_materialized", "copy")
         self._count(disk, "sync_tree", "sync")
-        self._count(transactions, "lint_bundle", "lint")
+        self._count(commit, "lint_bundle", "lint")
         self._count(changes, "lint_bundle", "lint")
         self._count(changes, "regenerate_indexes", "index")
-        self._count(transactions, "tree_diff", "diff")
+        self._count(prepare, "tree_diff", "diff")
 
     def _count(self, owner: object, name: str, label: str) -> None:
         original: Callable[..., Any] = getattr(owner, name)
@@ -244,7 +246,7 @@ def test_an_edit_made_after_the_review_was_found_pending_is_still_caught(
         )
         return lint_bundle(wiki_root, workspace, staged_raw=staged_raw)
 
-    monkeypatch.setattr(transactions, "lint_bundle", edit_then_lint)
+    monkeypatch.setattr(commit, "lint_bundle", edit_then_lint)
 
     with pytest.raises(TransactionError, match="live wiki changed during swap"):
         apply_pending_review(prepared.workspace, prepared.transaction_id)

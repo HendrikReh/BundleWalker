@@ -45,11 +45,13 @@ from bundlewalker.okf.repository import OkfRepository
 from bundlewalker.transactions import (
     PreparedTransaction,
     apply_pending_review,
+    commit,
     discard_pending_review,
     disk,
     ensure_no_pending_review,
     get_pending_review,
     journal,
+    prepare,
     prepare_transaction,
     raw_files,
     recover_transactions,
@@ -596,7 +598,7 @@ def test_simultaneous_public_preparations_create_exactly_one_review(
 def test_recovery_rejects_more_than_one_valid_pending_review(tmp_path: Path) -> None:
     first, _source = _prepare(tmp_path)
     source, change_set, context = _ingestion_in_workspace(tmp_path, first.workspace)
-    transactions._prepare_transaction_locked(  # pyright: ignore[reportPrivateUsage]
+    prepare.prepare_transaction_locked(
         first.workspace,
         change_set,
         context,
@@ -1270,7 +1272,7 @@ def test_a_raw_conflict_after_the_review_was_found_pending_is_found_before_it_is
         destination.write_bytes(b"boundary conflicting bytes\n")
         return lint_bundle(wiki_root, workspace, staged_raw=staged_raw)
 
-    monkeypatch.setattr(transactions, "lint_bundle", take_the_raw_destination_during_lint)
+    monkeypatch.setattr(commit, "lint_bundle", take_the_raw_destination_during_lint)
 
     with pytest.raises(ReviewStaleError, match="raw destination"):
         apply_pending_review(prepared.workspace, prepared.transaction_id)
