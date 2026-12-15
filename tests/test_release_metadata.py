@@ -247,12 +247,25 @@ def test_release_versions_are_consistent() -> None:
 def test_current_dependency_policy_declares_supported_floors() -> None:
     locked = tomllib.loads((PROJECT_ROOT / "uv.lock").read_text(encoding="utf-8"))
     locked_names = {package["name"] for package in locked["package"]}
-    assert {"pydantic-ai", "typer", "ruff"} <= locked_names
+    assert {"pydantic-ai-slim", "typer", "ruff"} <= locked_names
 
     project = tomllib.loads((PROJECT_ROOT / "pyproject.toml").read_text(encoding="utf-8"))
-    assert "pydantic-ai>=2.10.0" in project["project"]["dependencies"]
-    assert "typer>=0.16.0" in project["project"]["dependencies"]
+    dependencies = project["project"]["dependencies"]
+    assert "pydantic-ai-slim[anthropic,google,openai]>=2.10.0" in dependencies
+    assert "typer>=0.16.0" in dependencies
     assert "ruff>=0.12.0" in project["dependency-groups"]["dev"]
+
+
+def test_the_model_library_comes_with_its_providers_and_without_what_is_never_imported() -> None:
+    locked = tomllib.loads((PROJECT_ROOT / "uv.lock").read_text(encoding="utf-8"))
+    locked_names = {package["name"] for package in locked["package"]}
+
+    # The provider packages that an installation had when it depended on the full package.
+    assert {"anthropic", "google-genai", "openai"} <= locked_names
+    # The full package adds a command line, evaluation tools, an MCP client and Logfire.
+    # BundleWalker imports none of them, and Logfire registers a Pydantic plugin that every
+    # process loads with its first model class, whether a model runs or not.
+    assert locked_names.isdisjoint({"pydantic-ai", "pydantic-evals", "fastmcp-slim", "logfire"})
 
 
 def test_active_documentation_local_links_and_anchors_resolve() -> None:

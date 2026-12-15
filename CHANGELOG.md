@@ -127,10 +127,18 @@ All notable BundleWalker releases are recorded here.
   citation whose only marker stands in code counts as marked, and citations below a code block
   that was never closed are read as they were.
 - Changed commands that run no model to start without the model library, whose import took
-  more than half of every start, `--help` included. Where it was measured, `bundlewalker lint` in
-  a new workspace took 0.69 s and takes 0.30 s. The MCP and web servers start as much sooner;
-  they import the library on a worker thread ahead of their first model run, so that the import
-  keeps no other request waiting.
+  more than half of every start, `--help` included. The MCP and web servers start as much
+  sooner; they import the library on a worker thread ahead of their first model run, so that
+  the import keeps no other request waiting.
+- Changed the dependency on the model library from `pydantic-ai` to
+  `pydantic-ai-slim[anthropic,google,openai]`. An installation keeps the provider packages that
+  it had, for OpenAI, Anthropic, and Google models, and loses 30 packages that BundleWalker
+  never imported: Logfire and its OpenTelemetry exporters, the PydanticAI command line, its
+  evaluation tools, and its MCP client. Logfire also registered a Pydantic plugin that every
+  process loaded, whether a model ran or not. With both changes, `bundlewalker lint` in a new
+  workspace takes 0.18 s where it took 0.69 s on the machine that measured it, and a
+  model-backed command starts 0.3 s sooner. Another program that relied on one of those
+  packages arriving with BundleWalker must now install it itself.
 
 ## [v0.5.0] - 2026-07-30
 

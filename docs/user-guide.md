@@ -119,6 +119,18 @@ See the current [PydanticAI model documentation](https://ai.pydantic.dev/models/
 prefixes and credential variables. BundleWalker does not store model identifiers or credentials
 in the workspace.
 
+BundleWalker installs the provider packages for OpenAI, Anthropic, and Google models. The OpenAI
+package also serves providers that speak its protocol, such as OpenRouter, DeepSeek, and Ollama.
+Any other PydanticAI provider needs its package in the environment that runs BundleWalker. A
+model-backed command that lacks one says so, and its `Detail:` line names the extra of
+`pydantic-ai-slim` to install. For Groq, for example:
+
+```bash
+uv tool install bundlewalker --with "pydantic-ai-slim[groq]"
+```
+
+In a conventional environment, run `pip install "pydantic-ai-slim[groq]"` there instead.
+
 ### OpenAI example
 
 This is a labelled example, not a default or an availability claim. Choose a current model ID
@@ -1108,7 +1120,7 @@ configuration error: the command exits with code `2`, changes nothing, and says 
 | --- | --- |
 | `the agent model needs the NAME environment variable` | Export the named provider variable in the shell, MCP host, or terminal that starts BundleWalker. |
 | `the agent model name is not known; check --model or BUNDLEWALKER_MODEL` | Use a `provider:model` string that your installed PydanticAI version supports. |
-| `the provider package for the agent model is not installed` | Install that provider's Python package into the environment that runs BundleWalker. |
+| `the provider package for the agent model is not installed` | Install that provider's Python package into the environment that runs BundleWalker. The `Detail:` line names it; see [Model and provider setup](#model-and-provider-setup). |
 | `the agent model cannot be used; check the model name and the provider credentials` | Check both. `bundlewalker doctor` reports the local model configuration. |
 
 ### A model call fails

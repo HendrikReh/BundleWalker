@@ -5,6 +5,7 @@
 
 from __future__ import annotations
 
+import importlib.util
 import traceback
 from collections.abc import Awaitable, Callable
 from datetime import UTC, datetime
@@ -25,7 +26,11 @@ from pydantic_ai.models.test import TestModel
 
 from bundlewalker.agents.common import AgentDependencies
 from bundlewalker.agents.ingest import run_ingestion_agent
-from bundlewalker.agents.query import run_query_agent, run_refresh_query_agent
+from bundlewalker.agents.query import (
+    create_query_agent,
+    run_query_agent,
+    run_refresh_query_agent,
+)
 from bundlewalker.agents.runtime import build_agent
 from bundlewalker.agents.semantic_lint import run_semantic_lint_agent
 from bundlewalker.domain import OkfMetadata
@@ -177,6 +182,43 @@ def test_a_missing_variable_is_named_without_the_library_wording() -> None:
         "agent model 'example:model' cannot be used: "
         "the EXAMPLE_API_KEY environment variable is not set"
     )
+
+
+@pytest.mark.parametrize(
+    ("model", "variable"),
+    [
+        ("openai:example-model", "OPENAI_API_KEY"),
+        ("anthropic:example-model", "ANTHROPIC_API_KEY"),
+        ("google:example-model", "GOOGLE_API_KEY"),
+        ("openrouter:example/model", "OPENROUTER_API_KEY"),
+    ],
+)
+def test_the_providers_of_a_plain_installation_can_be_set_up(
+    monkeypatch: pytest.MonkeyPatch,
+    model: str,
+    variable: str,
+) -> None:
+    """Setting a model up sends nothing, so a made-up key and model name are enough."""
+    monkeypatch.delenv("GOOGLE_GENAI_USE_VERTEXAI", raising=False)
+    monkeypatch.setenv(variable, "a-key-that-is-never-sent")
+
+    agent = create_query_agent(model)
+
+    assert agent.deps_type is AgentDependencies
+
+
+def test_a_provider_outside_a_plain_installation_names_the_package_to_add(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    if importlib.util.find_spec("groq") is not None:
+        pytest.skip("the groq package is installed in this environment")
+    monkeypatch.setenv("GROQ_API_KEY", "a-key-that-is-never-sent")
+
+    with pytest.raises(AgentConfigurationError) as caught:
+        create_query_agent("groq:example-model")
+
+    assert caught.value.problem is ModelSetupProblem.MISSING_PACKAGE
+    assert 'pip install "pydantic-ai-slim[groq]"' in str(caught.value)
 
 
 def test_a_missing_provider_package_keeps_the_install_hint() -> None:
