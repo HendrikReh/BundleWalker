@@ -79,6 +79,9 @@ exclude = [".superpowers/**", "benchmarks/**"]
 [tool.hatch.build.targets.sdist.force-include]
 "src/bundlewalker/interfaces/web/static" = "src/bundlewalker/interfaces/web/static"
 "tests/fixtures/historical/empty-directories.json" = "tests/fixtures/historical/empty-directories.json"
+# .gitignore hides every .bundlewalker folder, from Hatch as well. Those of the fixtures are listed
+# file by file, since Hatch would pack whatever else lies in a listed folder and Git would not show
+# it. Tests keep the list complete.
 "tests/fixtures/historical/v1-schema1-swapping/.bundlewalker/transactions/ab193d2b8bff42d198ad4611b7feb5c4/backup-wiki/entities/index.md" = "tests/fixtures/historical/v1-schema1-swapping/.bundlewalker/transactions/ab193d2b8bff42d198ad4611b7feb5c4/backup-wiki/entities/index.md"
 "tests/fixtures/historical/v1-schema1-swapping/.bundlewalker/transactions/ab193d2b8bff42d198ad4611b7feb5c4/backup-wiki/index.md" = "tests/fixtures/historical/v1-schema1-swapping/.bundlewalker/transactions/ab193d2b8bff42d198ad4611b7feb5c4/backup-wiki/index.md"
 "tests/fixtures/historical/v1-schema1-swapping/.bundlewalker/transactions/ab193d2b8bff42d198ad4611b7feb5c4/backup-wiki/log.md" = "tests/fixtures/historical/v1-schema1-swapping/.bundlewalker/transactions/ab193d2b8bff42d198ad4611b7feb5c4/backup-wiki/log.md"
