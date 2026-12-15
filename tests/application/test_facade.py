@@ -4,7 +4,7 @@
 from __future__ import annotations
 
 import shutil
-from base64 import urlsafe_b64decode
+from base64 import urlsafe_b64decode, urlsafe_b64encode
 from datetime import UTC, datetime
 from pathlib import Path
 
@@ -228,7 +228,19 @@ async def test_list_concepts_uses_opaque_cursor_without_duplicates(
     assert "/" not in first.next_cursor
 
 
-@pytest.mark.parametrize("cursor", ["not base64!", "dG9waWNzLy4u", "_w"])
+async def test_a_cursor_behind_the_last_concept_gives_an_empty_last_page(
+    application: WorkspaceApplication,
+) -> None:
+    """The concept that a cursor names, and all after it, can be gone at the next request."""
+    cursor = urlsafe_b64encode(b"topics/zebras").decode("ascii").rstrip("=")
+
+    page = await application.list_concepts(cursor=cursor)
+
+    assert page.items == ()
+    assert page.next_cursor is None
+
+
+@pytest.mark.parametrize("cursor", ["", "not base64!", "dG9waWNzLy4u", "_w"])
 async def test_list_concepts_rejects_tampered_cursor(
     application: WorkspaceApplication,
     cursor: str,
@@ -469,6 +481,17 @@ async def test_ask_uses_injected_offline_runner(application: WorkspaceApplicatio
 
     assert result.answer == _answer()
     assert result.markdown.startswith("# Answer")
+
+
+async def test_a_question_over_the_limit_never_reaches_a_model(
+    application: WorkspaceApplication,
+) -> None:
+    """The limit counts for everybody who asks, whether their adapter checks it or not."""
+    with pytest.raises(ApplicationError) as raised:
+        await application.ask("x" * (MAX_QUESTION_CHARACTERS + 1), explicit_model="test:model")
+
+    assert raised.value.code is ApplicationErrorCode.INVALID_INPUT
+    assert raised.value.safe_message == "question exceeds the supported limit"
 
 
 async def test_lint_runs_deterministically(application: WorkspaceApplication) -> None:

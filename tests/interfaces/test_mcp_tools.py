@@ -477,6 +477,43 @@ async def test_search_tool_returns_validated_results(application: WorkspaceAppli
     assert "topics/agents" in result.content[0].text
 
 
+def _text(result: types.CallToolResult) -> str:
+    assert result.isError is False
+    (content,) = result.content
+    assert isinstance(content, types.TextContent)
+    return content.text
+
+
+async def test_tools_that_find_nothing_say_so(tmp_path: Path) -> None:
+    workspace = initialize_workspace(tmp_path / "knowledge", occurred_at=NOW)
+    server = create_mcp_server(WorkspaceApplication(workspace))
+
+    async with create_connected_server_and_client_session(server) as session:
+        search = await session.call_tool("search_concepts", {"query": "agents"})
+        lint = await session.call_tool("lint", {})
+        pending = await session.call_tool("get_pending_review", {})
+
+    assert _text(search) == "No matching concepts."
+    assert _text(lint) == "No lint findings."
+    assert _text(pending) == "No pending review."
+
+
+async def test_each_line_of_a_result_is_bounded(tmp_path: Path) -> None:
+    workspace = _workspace(tmp_path)
+    path = workspace.wiki_dir / "topics" / "agents.md"
+    path.write_text(
+        path.read_text(encoding="utf-8").replace("title: Agents", f"title: Agents {'x' * 2_000}"),
+        encoding="utf-8",
+    )
+    server = create_mcp_server(WorkspaceApplication(workspace))
+
+    async with create_connected_server_and_client_session(server) as session:
+        result = await session.call_tool("search_concepts", {"query": "agents"})
+
+    assert _text(result) == f"topics/agents - Agents {'x' * 1_000}…"
+    assert len(_text(result)) == 1_024
+
+
 async def test_ask_tool_uses_fake_runner_and_returns_rendered_citations(
     application: WorkspaceApplication,
 ) -> None:
@@ -588,6 +625,24 @@ async def test_prepare_then_apply_uses_two_explicit_tool_calls(
         status="applied",
     )
     assert _tree_bytes(application.workspace.raw_dir)
+
+
+async def test_a_source_that_is_present_already_makes_no_review(
+    application: WorkspaceApplication,
+) -> None:
+    arguments = {"source_name": "notes.txt", "content": "evidence\n", "model": "test:model"}
+    server = create_mcp_server(application)
+
+    async with create_connected_server_and_client_session(server) as session:
+        await session.call_tool("prepare_ingestion", arguments)
+        review = await application.get_pending_review()
+        assert review is not None
+        await session.call_tool("apply_review", {"review_id": review.review_id})
+        repeated = await session.call_tool("prepare_ingestion", arguments)
+
+    assert _text(repeated) == "Source is already present; no review was created."
+    assert repeated.structuredContent == {"status": "duplicate", "review": None}
+    assert await application.get_pending_review() is None
 
 
 async def test_mcp_ingestion_has_no_path_argument(application: WorkspaceApplication) -> None:
@@ -821,6 +876,42 @@ async def test_prepare_refresh_reports_unchanged_without_a_review(tmp_path: Path
     assert validated.status == "current"
     assert validated.review is None
     assert await application.get_pending_review() is None
+
+
+async def test_prepare_refresh_shows_the_review_of_a_changed_answer(tmp_path: Path) -> None:
+    async def runner(
+        _model: QueryAgentModel,
+        dependencies: AgentDependencies,
+        _instruction: str,
+        _target: OkfDocument,
+    ) -> tuple[CitedAnswer, frozenset[str]]:
+        dependencies.read_ids.add("topics/agents")
+        return _answer(), frozenset({"topics/agents"})
+
+    workspace = _workspace(tmp_path)
+    _write_refresh_target(workspace)
+    application = WorkspaceApplication(
+        workspace,
+        ApplicationDependencies(environment={}, refresh_runner=runner, clock=lambda: NOW),
+    )
+    server = create_mcp_server(application)
+
+    async with create_connected_server_and_client_session(server) as session:
+        result = await session.call_tool(
+            "prepare_refresh",
+            {
+                "instruction": "Refresh this answer",
+                "concept_id": "syntheses/current-agent-framework",
+                "model": "test:model",
+            },
+        )
+
+    review = await application.get_pending_review()
+    assert review is not None
+    assert _text(result).startswith(
+        f"# Refresh Review\n\n- Review ID: `{review.review_id}`\n- Summary: {review.summary}\n"
+    )
+    assert _text(result).endswith(f"## Diff\n\n{review.diff}")
 
 
 async def test_pending_review_gate_runs_before_provider_invocation(

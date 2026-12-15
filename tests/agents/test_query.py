@@ -30,7 +30,14 @@ from bundlewalker.agents.query import (
     validate_cited_answer,
 )
 from bundlewalker.agents.tools import read_tools
-from bundlewalker.domain import Citation, CitedAnswer, OkfDocument, OkfMetadata
+from bundlewalker.domain import (
+    MAX_CITATIONS,
+    MAX_TITLE_CHARACTERS,
+    Citation,
+    CitedAnswer,
+    OkfDocument,
+    OkfMetadata,
+)
 from bundlewalker.errors import AgentFailure, AgentRunError, InvalidDocumentError, UsageError
 from bundlewalker.okf.derived import regenerate_indexes
 from bundlewalker.okf.documents import render_document
@@ -39,6 +46,7 @@ from bundlewalker.retrieval import LexicalRetriever
 from bundlewalker.workspace import initialize_workspace
 
 NOW = datetime(2026, 7, 15, 12, tzinfo=UTC)
+CITATION = Citation(number=1, concept_id="topics/agents")
 
 
 def _dependencies(tmp_path: Path) -> AgentDependencies:
@@ -544,6 +552,68 @@ def test_an_answer_without_a_marker_for_its_citation_is_rejected(tmp_path: Path)
         )
 
     assert str(caught.value) == "query citation markers do not match structured citations"
+
+
+@pytest.mark.parametrize(
+    ("answer", "message"),
+    [
+        (
+            CitedAnswer(title=" \n", body="Tools [1].", citations=[CITATION]),
+            "query answer title must not be empty",
+        ),
+        (
+            CitedAnswer(title="Tools", body=" \n", citations=[CITATION]),
+            "query answer body must not be empty",
+        ),
+        (
+            CitedAnswer(title="Tools", body="Tools [1].", citations=[CITATION, CITATION]),
+            "query citation markers do not match structured citations",
+        ),
+        # A runner that does not let the model library check its answers can exceed the limits.
+        (
+            CitedAnswer.model_construct(
+                title="x" * (MAX_TITLE_CHARACTERS + 1), body="Tools [1].", citations=[CITATION]
+            ),
+            "query answer exceeds the supported output size",
+        ),
+        (
+            CitedAnswer.model_construct(
+                title="Tools", body="Tools [1].", citations=[CITATION] * (MAX_CITATIONS + 1)
+            ),
+            "query answer contains too many structured citations",
+        ),
+        (
+            CitedAnswer.model_construct(
+                title="Tools",
+                body="Tools [1].",
+                citations=[CITATION.model_copy(update={"number": MAX_CITATIONS + 1})],
+            ),
+            "query citation number exceeds the supported limit",
+        ),
+        (
+            CitedAnswer.model_construct(title=None, body="Tools [1].", citations=[CITATION]),
+            "query citations could not be checked",
+        ),
+    ],
+    ids=[
+        "blank title",
+        "blank body",
+        "the same number twice",
+        "title too long",
+        "too many citations",
+        "number too large",
+        "no title at all",
+    ],
+)
+def test_an_answer_that_cannot_be_used_is_rejected_whoever_made_it(
+    tmp_path: Path, answer: CitedAnswer, message: str
+) -> None:
+    dependencies = _dependencies(tmp_path)
+
+    with pytest.raises(AgentRunError) as caught:
+        validate_cited_answer(answer, dependencies.repository, frozenset({"topics/agents"}))
+
+    assert str(caught.value) == message
 
 
 def test_a_number_may_be_used_again_after_a_later_one(tmp_path: Path) -> None:
