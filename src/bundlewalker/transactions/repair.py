@@ -52,7 +52,7 @@ def repair_transactions(
     entry. Repair puts it back, provided exactly one unrecoverable entry holds exactly one
     displaced wiki; in any other case it refuses, because it would have to guess.
     """
-    transactions_root = workspace.root.joinpath(*storage.TRANSACTIONS_PATH.parts)
+    transactions_root = workspace.root.joinpath(*journal.TRANSACTIONS_PATH.parts)
     if not transactions_root.exists() and not transactions_root.is_symlink():
         return TransactionRepair(quarantined=(), restored_wiki_from=None)
     with workspace_lock(workspace):

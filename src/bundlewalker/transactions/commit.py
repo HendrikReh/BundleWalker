@@ -5,7 +5,6 @@
 
 from __future__ import annotations
 
-from dataclasses import replace
 from pathlib import Path
 
 from bundlewalker.domain import Severity
@@ -44,7 +43,7 @@ def accept_and_commit_locked(
     read a second time before the review is accepted. The commit reads the proposal again
     before the swap and the replaced wiki after it.
     """
-    prospective, _ = journal.manifest_paths(workspace, transaction_dir, manifest)
+    prospective, _backup = journal.wiki_paths(transaction_dir)
     live_wiki.validate_configured_wiki(workspace)
     _require_lint(workspace, transaction_dir, manifest, prospective)
     try:
@@ -54,7 +53,7 @@ def accept_and_commit_locked(
     # The commit carries over what other programs keep in the wiki right before the swap.
     # Doing it here as well shows whether it can be done while the review can still wait.
     other_programs.carry_over(workspace, prospective)
-    manifest = replace(manifest, phase="accepted")
+    manifest = manifest.in_phase("accepted")
     journal.write_manifest(transaction_dir, manifest)
     try:
         resume_accepted_commit_locked(workspace, transaction_dir, manifest)
@@ -73,8 +72,8 @@ def resume_accepted_commit_locked(
 ) -> None:
     if manifest.phase not in {"accepted", "raw-persisted", "swapping"}:
         raise TransactionError(f"transaction decision cannot resume from phase: {manifest.phase}")
-    identity = journal.load_authenticated_identity(transaction_dir, manifest)
-    prospective, backup = journal.manifest_paths(workspace, transaction_dir, manifest)
+    identity, _review = journal.authenticated_review_records(transaction_dir, manifest)
+    prospective, backup = journal.wiki_paths(transaction_dir)
 
     if manifest.phase == "accepted":
         try:
@@ -82,7 +81,7 @@ def resume_accepted_commit_locked(
         except RawDestinationCompatibilityError as exc:
             reopen_review(transaction_dir, manifest)
             raise ReviewReopenedError(str(exc)) from exc
-        manifest = replace(manifest, phase="raw-persisted")
+        manifest = manifest.in_phase("raw-persisted")
         journal.write_manifest(transaction_dir, manifest)
     else:
         raw_files.persist_raw_source(
@@ -104,7 +103,7 @@ def resume_accepted_commit_locked(
         raise TransactionError("live wiki changed during swap")
 
     if manifest.phase != "swapping":
-        manifest = replace(manifest, phase="swapping")
+        manifest = manifest.in_phase("swapping")
         journal.write_manifest(transaction_dir, manifest)
     try:
         # The swap replaces the whole directory. Last of all before it, the new wiki gets
@@ -115,7 +114,7 @@ def resume_accepted_commit_locked(
             ((workspace.wiki_dir, backup), (prospective, workspace.wiki_dir)),
         )
         disk.sync_tree(workspace.wiki_dir)
-        manifest = replace(manifest, phase="new-live")
+        manifest = manifest.in_phase("new-live")
         journal.write_manifest(transaction_dir, manifest)
         reviews.verify_prospective(workspace.wiki_dir, identity.prospective_digest)
         disk.sync_tree(backup)
@@ -163,7 +162,7 @@ def reopen_review(transaction_dir: Path, manifest: Manifest) -> None:
     whether it is stale is found out where it is used.
     """
     raw_files.require_authenticated_raw_payload_links(transaction_dir, manifest, expected_links=1)
-    journal.write_manifest(transaction_dir, replace(manifest, phase="prepared"))
+    journal.write_manifest(transaction_dir, manifest.in_phase("prepared"))
 
 
 def _require_lint(

@@ -96,7 +96,7 @@ def _discard_pending_manifest_locked(
 
 def recover_transactions(workspace: Workspace) -> None:
     """Recover every interrupted transaction in stable order; safe to call repeatedly."""
-    transactions_root = workspace.root.joinpath(*storage.TRANSACTIONS_PATH.parts)
+    transactions_root = workspace.root.joinpath(*journal.TRANSACTIONS_PATH.parts)
     if not transactions_root.exists():
         return
     with workspace_lock(workspace):
@@ -105,7 +105,7 @@ def recover_transactions(workspace: Workspace) -> None:
 
 def get_pending_review(workspace: Workspace) -> TransactionReview | None:
     """Return the workspace's durable pending review, including live staleness."""
-    transactions_root = workspace.root.joinpath(*storage.TRANSACTIONS_PATH.parts)
+    transactions_root = workspace.root.joinpath(*journal.TRANSACTIONS_PATH.parts)
     if not transactions_root.exists():
         return None
     with workspace_lock(workspace):
@@ -123,7 +123,7 @@ def ensure_no_pending_review(workspace: Workspace) -> None:
 @contextmanager
 def quiescent_workspace(workspace: Workspace) -> Generator[QuiescentWorkspace]:
     """Recover and retain the workspace lock while no durable review remains."""
-    transactions_root = workspace.root.joinpath(*storage.TRANSACTIONS_PATH.parts)
+    transactions_root = workspace.root.joinpath(*journal.TRANSACTIONS_PATH.parts)
     with workspace_lock(workspace):
         if transactions_root.exists() or transactions_root.is_symlink():
             recovery.recover_transactions_locked(workspace, transactions_root)
@@ -139,7 +139,7 @@ def _require_pending_manifest_locked(
 ) -> tuple[Path, Manifest]:
     if not isinstance(review_id, str) or journal.REVIEW_ID.fullmatch(review_id) is None:
         raise ReviewMismatchError("review ID does not match the pending review")
-    transactions_root = workspace.root.joinpath(*storage.TRANSACTIONS_PATH.parts)
+    transactions_root = workspace.root.joinpath(*journal.TRANSACTIONS_PATH.parts)
     if not transactions_root.exists():
         raise ReviewNotFoundError("workspace has no pending review")
     recovery.recover_transactions_locked(workspace, transactions_root)

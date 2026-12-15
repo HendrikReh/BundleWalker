@@ -111,7 +111,7 @@ def recover_transaction(
         ):
             raise TransactionError("manifest identities do not match transaction identity")
         if manifest.schema_version == journal.SCHEMA_VERSION:
-            journal.validate_manifest_review(transaction_dir, manifest)
+            journal.load_matching_review(transaction_dir, manifest, identity)
             _recover_accepted_transaction(workspace, transaction_dir, manifest, identity)
             return
         phase = manifest.phase

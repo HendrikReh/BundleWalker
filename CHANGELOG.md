@@ -172,6 +172,10 @@ All notable BundleWalker releases are recorded here.
 - Fixed an apply that cannot store its raw source, because the disk is full or `raw/` is not
   writable, making every later command fail until `workspace repair`. The review now stays
   pending, and the `Detail:` line gives the reason.
+- Fixed every command, `workspace repair` included, ending in an unexpected error when the
+  manifest of a review is damaged in certain ways, for example when it lacks the operation of a
+  draft. Such an entry is now refused like any other damaged one, and `workspace repair` sets it
+  aside.
 - When recovery refuses an interrupted apply, the `Detail:` line now says what does not fit,
   for example that the wiki has changed since or that the staged wiki is missing.
 

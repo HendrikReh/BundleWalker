@@ -6,18 +6,16 @@
 from __future__ import annotations
 
 import fcntl
-import json
 import os
 import stat
 from enum import StrEnum
-from pathlib import Path, PurePosixPath
-from typing import cast
+from pathlib import PurePosixPath
 
 from bundlewalker.coordination import LOCK_NAME
 from bundlewalker.errors import TransactionError
 from bundlewalker.paths import is_os_metadata_name
 from bundlewalker.transactions import journal, storage
-from bundlewalker.transactions.journal import Identity, IncompleteManifestError, Manifest
+from bundlewalker.transactions.journal import IncompleteManifestError, Manifest
 from bundlewalker.workspace import Workspace
 
 _MAX_DIAGNOSTIC_MANIFEST_BYTES = 1_048_576
@@ -175,7 +173,7 @@ def _inspect_transaction_entries(
                     transaction_name,
                     transaction_descriptor,
                 )
-                _load_diagnostic_identity(transaction_descriptor, manifest)
+                _check_diagnostic_identity(transaction_descriptor, manifest)
                 live_kind = _diagnostic_workspace_node_kind(
                     root_descriptor,
                     PurePosixPath(workspace.config.wiki_dir).parts,
@@ -321,124 +319,50 @@ def _load_diagnostic_manifest(
     transaction_name: str,
     transaction_descriptor: int,
 ) -> Manifest:
-    descriptor: int | None = None
-    try:
-        descriptor = os.open(
+    manifest = journal.parse_manifest(
+        _read_diagnostic_record(
+            transaction_descriptor,
             journal.MANIFEST_NAME,
-            os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0) | getattr(os, "O_NONBLOCK", 0),
-            dir_fd=transaction_descriptor,
+            _MAX_DIAGNOSTIC_MANIFEST_BYTES,
         )
-        metadata = os.fstat(descriptor)
-        if not stat.S_ISREG(metadata.st_mode):
-            raise IncompleteManifestError
-        if metadata.st_size > _MAX_DIAGNOSTIC_MANIFEST_BYTES:
-            raise IncompleteManifestError
-
-        content = bytearray()
-        remaining = _MAX_DIAGNOSTIC_MANIFEST_BYTES + 1
-        while remaining:
-            chunk = os.read(descriptor, min(65_536, remaining))
-            if not chunk:
-                break
-            content.extend(chunk)
-            remaining -= len(chunk)
-        if len(content) > _MAX_DIAGNOSTIC_MANIFEST_BYTES:
-            raise IncompleteManifestError
-    except OSError as exc:
-        raise IncompleteManifestError from exc
-    finally:
-        if descriptor is not None:
-            os.close(descriptor)
-    try:
-        manifest = journal.parse_manifest_bytes(bytes(content))
-    except (RecursionError, ValueError) as exc:
-        raise IncompleteManifestError from exc
+    )
     if manifest.base_wiki_digest is None or manifest.prospective_digest is None:
         raise IncompleteManifestError
-    _validate_diagnostic_manifest_relationships(workspace, transaction_name, manifest)
+    journal.require_own_manifest(workspace, transaction_name, manifest)
     return manifest
 
 
-def _validate_diagnostic_manifest_relationships(
-    workspace: Workspace,
-    transaction_name: str,
-    manifest: Manifest,
-) -> None:
-    if manifest.transaction_id != transaction_name:
-        raise TransactionError("transaction directory does not match manifest ID")
-    expected_dir = PurePosixPath(".bundlewalker", "transactions", transaction_name)
-    if PurePosixPath(manifest.prospective_path) != expected_dir / journal.PROSPECTIVE_NAME:
-        raise TransactionError("prospective path is not a safe workspace-relative path")
-    if PurePosixPath(manifest.backup_path) != expected_dir / journal.BACKUP_NAME:
-        raise TransactionError("backup path is not a safe workspace-relative path")
-    if manifest.raw_path is not None:
-        journal.validated_raw_manifest_relative(workspace, Path(manifest.raw_path))
-
-
-def _load_diagnostic_identity(
-    transaction_descriptor: int,
-    manifest: Manifest,
-) -> Identity:
-    descriptor: int | None = None
-    try:
-        descriptor = os.open(
+def _check_diagnostic_identity(transaction_descriptor: int, manifest: Manifest) -> None:
+    identity = journal.parse_identity(
+        _read_diagnostic_record(
+            transaction_descriptor,
             journal.IDENTITY_NAME,
-            os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0) | getattr(os, "O_NONBLOCK", 0),
-            dir_fd=transaction_descriptor,
+            _MAX_DIAGNOSTIC_IDENTITY_BYTES,
         )
+    )
+    if (identity.review_digest is None) != (manifest.schema_version == 1):
+        raise TransactionError("transaction identity does not belong to its schema version")
+    if (
+        identity.base_wiki_digest != manifest.base_wiki_digest
+        or identity.prospective_digest != manifest.prospective_digest
+    ):
+        raise TransactionError("manifest identities do not match transaction identity")
+
+
+def _read_diagnostic_record(transaction_descriptor: int, name: str, limit: int) -> bytes:
+    """Read a regular file of an opened entry, but never more than it may have."""
+    flags = os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0) | getattr(os, "O_NONBLOCK", 0)
+    descriptor = os.open(name, flags, dir_fd=transaction_descriptor)
+    try:
         metadata = os.fstat(descriptor)
-        if not stat.S_ISREG(metadata.st_mode) or metadata.st_size > _MAX_DIAGNOSTIC_IDENTITY_BYTES:
+        if not stat.S_ISREG(metadata.st_mode) or metadata.st_size > limit:
             raise IncompleteManifestError
         content = bytearray()
-        remaining = _MAX_DIAGNOSTIC_IDENTITY_BYTES + 1
-        while remaining:
-            chunk = os.read(descriptor, min(4_096, remaining))
+        while len(content) <= limit:
+            chunk = os.read(descriptor, min(65_536, limit + 1 - len(content)))
             if not chunk:
-                break
+                return bytes(content)
             content.extend(chunk)
-            remaining -= len(chunk)
-        if len(content) > _MAX_DIAGNOSTIC_IDENTITY_BYTES:
-            raise IncompleteManifestError
-    except OSError as exc:
-        raise IncompleteManifestError from exc
+        raise IncompleteManifestError
     finally:
-        if descriptor is not None:
-            os.close(descriptor)
-
-    try:
-        parsed: object = json.loads(bytes(content).decode("utf-8"))
-    except (UnicodeDecodeError, json.JSONDecodeError, RecursionError, ValueError) as exc:
-        raise IncompleteManifestError from exc
-    if not isinstance(parsed, dict):
-        raise IncompleteManifestError
-    untyped_values = cast(dict[object, object], parsed)
-    if not all(isinstance(key, str) for key in untyped_values):
-        raise IncompleteManifestError
-    values = cast(dict[str, object], untyped_values)
-    required_keys = {"base_wiki_digest", "prospective_digest"}
-    if manifest.schema_version == journal.SCHEMA_VERSION:
-        required_keys.add("review_digest")
-    if set(values) != required_keys:
-        raise IncompleteManifestError
-    base = values.get("base_wiki_digest")
-    prospective = values.get("prospective_digest")
-    review = values.get("review_digest")
-    if (
-        not isinstance(base, str)
-        or journal.SHA256.fullmatch(base) is None
-        or not isinstance(prospective, str)
-        or journal.SHA256.fullmatch(prospective) is None
-        or (
-            manifest.schema_version == journal.SCHEMA_VERSION
-            and (not isinstance(review, str) or journal.SHA256.fullmatch(review) is None)
-        )
-    ):
-        raise IncompleteManifestError
-    if base != manifest.base_wiki_digest or prospective != manifest.prospective_digest:
-        raise TransactionError("manifest identities do not match transaction identity")
-    validated_review = review if isinstance(review, str) else None
-    return Identity(
-        base_wiki_digest=base,
-        prospective_digest=prospective,
-        review_digest=validated_review,
-    )
+        os.close(descriptor)

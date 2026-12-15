@@ -172,6 +172,14 @@ def _truncate_identity(prepared: PreparedTransaction) -> None:
     (prepared.transaction_dir / "identity.json").write_bytes(b"")
 
 
+def _nest_identity_deeply(prepared: PreparedTransaction) -> None:
+    (prepared.transaction_dir / "identity.json").write_bytes(b"[" * 100_000)
+
+
+def _put_a_long_integer_into_the_identity(prepared: PreparedTransaction) -> None:
+    (prepared.transaction_dir / "identity.json").write_bytes(b'{"x": ' + b"9" * 5_000 + b"}")
+
+
 def _remove_review_record(prepared: PreparedTransaction) -> None:
     (prepared.transaction_dir / "review.json").unlink()
 
@@ -192,6 +200,8 @@ _STAGED_CONTENT_DAMAGE: list[Callable[[PreparedTransaction], None]] = [
 _REVIEW_RECORD_DAMAGE: list[Callable[[PreparedTransaction], None]] = [
     _remove_identity,
     _truncate_identity,
+    _nest_identity_deeply,
+    _put_a_long_integer_into_the_identity,
     _remove_review_record,
     _forge_review_record,
 ]
@@ -319,6 +329,45 @@ def _set_draft_path(values: dict[str, object], path: str) -> None:
     drafts = values["drafts"]
     assert isinstance(drafts, list)
     drafts[0]["path"] = path
+
+
+def _drop_the_operation_of_a_draft(content: bytes) -> bytes:
+    values = json.loads(content)
+    del values["drafts"][0]["operation"]
+    return json.dumps(values).encode()
+
+
+_NO_READER_TAKES: dict[str, Callable[[bytes], bytes]] = {
+    "nested too deeply": lambda _content: b"[" * 100_000,
+    "with an integer of 5,000 digits": lambda content: content.replace(
+        b'"schema_version": 2', b'"schema_version": ' + b"9" * 5_000
+    ),
+    "with a draft that lacks a field": _drop_the_operation_of_a_draft,
+}
+
+
+@pytest.mark.parametrize("damage", _NO_READER_TAKES.values(), ids=_NO_READER_TAKES.keys())
+def test_a_manifest_that_no_reader_takes_is_refused_and_can_be_set_aside(
+    tmp_path: Path,
+    damage: Callable[[bytes], bytes],
+) -> None:
+    """Each of these ended every command in an unexpected error, repair included."""
+    workspace = _workspace(tmp_path / "knowledge")
+    live_wiki = _tree_bytes(workspace.wiki_dir)
+    prepared = _prepare_ingestion(workspace)
+    manifest_path = prepared.transaction_dir / "manifest.json"
+    manifest_path.write_bytes(damage(manifest_path.read_bytes()))
+
+    with pytest.raises(TransactionError):
+        recover_transactions(workspace)
+    with pytest.raises(TransactionError):
+        get_pending_review(workspace)
+
+    repair = repair_transactions(workspace, occurred_at=NOW)
+
+    assert [item.name for item in repair.quarantined] == [prepared.transaction_id]
+    assert get_pending_review(workspace) is None
+    assert _tree_bytes(workspace.wiki_dir) == live_wiki
 
 
 _NO_FILE_SYSTEM_TAKES: dict[str, Callable[[dict[str, object]], None]] = {

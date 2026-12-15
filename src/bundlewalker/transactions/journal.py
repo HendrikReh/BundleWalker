@@ -7,6 +7,9 @@ An entry of the journal is a directory. It holds three records: the manifest, wh
 the phase and is replaced at every step, and the identity and the review, which are written
 once. Next to them it holds what the transaction works with: the raw source, the staged wiki
 and, during the swap, the old wiki.
+
+The records are strict models: they are read as they were written, without converting a
+value. Files that BundleWalker did not write in this form do not become a record.
 """
 
 from __future__ import annotations
@@ -16,11 +19,19 @@ import json
 import os
 import re
 import tempfile
-import uuid
-from dataclasses import dataclass
 from datetime import datetime
 from pathlib import Path, PurePosixPath
-from typing import cast
+from typing import Annotated, Literal, Self
+
+from pydantic import (
+    AfterValidator,
+    BaseModel,
+    ConfigDict,
+    Field,
+    PlainSerializer,
+    ValidationError,
+    model_validator,
+)
 
 from bundlewalker.domain import (
     MAX_CHANGESET_DRAFTS,
@@ -36,69 +47,127 @@ from bundlewalker.transactions.plan import Phase
 from bundlewalker.workspace import Workspace
 
 SCHEMA_VERSION = 2
+REVIEW_SCHEMA_VERSION = 1
+TRANSACTIONS_PATH = PurePosixPath(".bundlewalker/transactions")
 MANIFEST_NAME = "manifest.json"
 IDENTITY_NAME = "identity.json"
 REVIEW_NAME = "review.json"
-REVIEW_SCHEMA_VERSION = 1
 PROSPECTIVE_NAME = "prospective-wiki"
 BACKUP_NAME = "backup-wiki"
 RAW_PAYLOAD_NAME = "raw-source"
-SHA256 = re.compile(r"^[0-9a-f]{64}$")
 REVIEW_ID = re.compile(r"^[0-9a-f]{32}$")
-_SCHEMA_V1_PHASES = frozenset({"prepared", "raw-persisted", "swapping", "new-live"})
-_SCHEMA_V2_PHASES = frozenset({"prepared", "accepted", "raw-persisted", "swapping", "new-live"})
+# The errors of Pydantic that mean a wrong value in what is otherwise a record.
+_WRONG_VALUE = frozenset({"literal_error", "string_pattern_mismatch", "value_error"})
 
 
-@dataclass(frozen=True, slots=True)
-class ReviewRecord:
-    schema_version: int
-    transaction_id: str
-    kind: ReviewKind
-    summary: str
-    diff: str
-    changed_paths: tuple[str, ...]
-    created_at: datetime
+class IncompleteManifestError(Exception):
+    """A record is missing, or the file in its place is none."""
 
 
-@dataclass(frozen=True, slots=True)
-class DraftRecord:
-    path: str
+def _concept_id(value: str) -> str:
+    """Return the concept ID that a draft path of a manifest names, or fail if it names none.
+
+    A manifest has always been read leniently here: a ``.md`` suffix and doubled or trailing
+    slashes are dropped. What comes out has to be a concept ID by the rule of the package.
+    """
+    without_suffix = value.removesuffix(".md")
+    relative = PurePosixPath(without_suffix)
+    if (
+        not without_suffix
+        or relative.is_absolute()
+        or any(part in {".", ".."} for part in without_suffix.split("/"))
+        or not is_concept_id(relative.as_posix())
+    ):
+        raise ValueError(f"unsafe draft path: {value!r}")
+    return relative.as_posix()
+
+
+def _unique_concept_ids(values: tuple[str, ...]) -> tuple[str, ...]:
+    if any(_concept_id(value) != value for value in values):
+        raise ValueError("a changed path is not a concept ID")
+    if len(set(values)) != len(values):
+        raise ValueError("changed paths are not unique")
+    return values
+
+
+Sha256 = Annotated[str, Field(pattern=r"^[0-9a-f]{64}$")]
+
+
+class DraftRecord(BaseModel):
+    """What a review does to one document."""
+
+    model_config = ConfigDict(frozen=True, strict=True)
+
+    path: Annotated[str, AfterValidator(_concept_id)]
     operation: ChangeOperation
-    base_digest: str | None
+    base_digest: str | None = None
 
 
-@dataclass(frozen=True, slots=True)
-class Manifest:
-    schema_version: int
+class Manifest(BaseModel):
+    """What a transaction is about, and how far it has come."""
+
+    model_config = ConfigDict(frozen=True, strict=True)
+
+    schema_version: Literal[1, 2]
     transaction_id: str
     phase: Phase
     prospective_path: str
     backup_path: str
-    raw_path: str | None
-    raw_sha256: str | None
+    raw_path: str | None = None
+    raw_sha256: Sha256 | None = None
     summary: str
     drafts: tuple[DraftRecord, ...]
-    prospective_digest: str | None = None
-    base_wiki_digest: str | None = None
+    prospective_digest: Sha256 | None = None
+    base_wiki_digest: Sha256 | None = None
+
+    @model_validator(mode="after")
+    def validate_manifest(self) -> Self:
+        if self.schema_version == 1 and self.phase == "accepted":
+            raise ValueError("schema version 1 has no phase 'accepted'")
+        if (
+            not self.transaction_id
+            or PurePosixPath(self.transaction_id).name != self.transaction_id
+        ):
+            raise ValueError("transaction ID is not safe")
+        entry = TRANSACTIONS_PATH / self.transaction_id
+        if self.prospective_path != (entry / PROSPECTIVE_NAME).as_posix():
+            raise ValueError("prospective path is not a safe workspace-relative path")
+        if self.backup_path != (entry / BACKUP_NAME).as_posix():
+            raise ValueError("backup path is not a safe workspace-relative path")
+        if (self.raw_path is None) != (self.raw_sha256 is None):
+            raise ValueError("raw identity is incomplete")
+        return self
+
+    def in_phase(self, phase: Phase) -> Self:
+        return self.model_copy(update={"phase": phase})
 
 
-@dataclass(frozen=True, slots=True)
-class Identity:
-    base_wiki_digest: str
-    prospective_digest: str
-    review_digest: str | None = None
+class Identity(BaseModel):
+    """What the two wiki trees and the review of a transaction are recognized by."""
+
+    model_config = ConfigDict(extra="forbid", frozen=True, strict=True)
+
+    base_wiki_digest: Sha256
+    prospective_digest: Sha256
+    review_digest: Sha256 | None = None
 
 
-class IncompleteManifestError(Exception):
-    pass
+class ReviewRecord(BaseModel):
+    """What the user reviews."""
 
+    model_config = ConfigDict(extra="forbid", frozen=True, strict=True)
 
-def load_authenticated_identity(
-    transaction_dir: Path,
-    manifest: Manifest,
-) -> Identity:
-    identity, _review = authenticated_review_records(transaction_dir, manifest)
-    return identity
+    schema_version: Literal[1]
+    transaction_id: Annotated[str, Field(pattern=REVIEW_ID.pattern)]
+    kind: ReviewKind
+    summary: Annotated[str, Field(min_length=1, max_length=MAX_CHANGESET_SUMMARY_CHARACTERS)]
+    diff: str
+    changed_paths: Annotated[
+        tuple[str, ...],
+        Field(min_length=1, max_length=MAX_CHANGESET_DRAFTS),
+        AfterValidator(_unique_concept_ids),
+    ]
+    created_at: Annotated[datetime, PlainSerializer(datetime.isoformat)]
 
 
 def authenticated_review_records(
@@ -110,166 +179,68 @@ def authenticated_review_records(
         identity = load_identity(transaction_dir)
     except IncompleteManifestError as exc:
         raise TransactionError("transaction review identity is unavailable") from exc
-    if identity.review_digest is None:
-        raise TransactionError("transaction review identity is missing its review digest")
     if (
         manifest.base_wiki_digest != identity.base_wiki_digest
         or manifest.prospective_digest != identity.prospective_digest
     ):
         raise TransactionError("manifest identities do not match transaction review identity")
-    review = validate_manifest_review(transaction_dir, manifest)
-    if review is None:
-        raise TransactionError("pending transaction does not contain a durable review")
-    return identity, review
+    return identity, load_matching_review(transaction_dir, manifest, identity)
 
 
-def manifest_paths(
-    workspace: Workspace,
-    transaction_dir: Path,
-    manifest: Manifest,
-) -> tuple[Path, Path]:
-    prospective = _resolve_workspace_relative(workspace, manifest.prospective_path)
-    backup = _resolve_workspace_relative(workspace, manifest.backup_path)
-    expected_dir = workspace.root / ".bundlewalker" / "transactions" / manifest.transaction_id
-    if transaction_dir.resolve(strict=False) != expected_dir.resolve(strict=False):
-        raise TransactionError("transaction directory does not match manifest ID")
-    if prospective.resolve(strict=False) != (expected_dir / PROSPECTIVE_NAME).resolve(strict=False):
-        raise TransactionError("prospective path is not a safe workspace-relative path")
-    if backup.resolve(strict=False) != (expected_dir / BACKUP_NAME).resolve(strict=False):
-        raise TransactionError("backup path is not a safe workspace-relative path")
+def wiki_paths(transaction_dir: Path) -> tuple[Path, Path]:
+    """Return where an entry stages the new wiki, and where it puts the old one."""
+    prospective = transaction_dir / PROSPECTIVE_NAME
+    backup = transaction_dir / BACKUP_NAME
     if prospective.is_symlink() or backup.is_symlink():
         raise TransactionError("transaction wiki paths must not be symlinks")
-    if manifest.raw_path is not None:
-        validated_raw_manifest_relative(workspace, Path(manifest.raw_path))
     return prospective, backup
 
 
 def load_manifest(workspace: Workspace, transaction_dir: Path) -> Manifest:
-    path = transaction_dir / MANIFEST_NAME
     try:
-        content = path.read_bytes()
+        content = (transaction_dir / MANIFEST_NAME).read_bytes()
     except OSError as exc:
         raise IncompleteManifestError from exc
-    manifest = parse_manifest_bytes(content)
-    manifest_paths(workspace, transaction_dir, manifest)
+    manifest = parse_manifest(content)
+    require_own_manifest(workspace, transaction_dir.name, manifest)
+    wiki_paths(transaction_dir)
     return manifest
 
 
-def parse_manifest_bytes(content: bytes) -> Manifest:
-    try:
-        parsed: object = json.loads(content.decode("utf-8"))
-    except (UnicodeDecodeError, json.JSONDecodeError) as exc:
-        raise IncompleteManifestError from exc
-    if not isinstance(parsed, dict):
-        raise IncompleteManifestError
-    untyped_values = cast(dict[object, object], parsed)
-    if not all(isinstance(key, str) for key in untyped_values):
-        raise IncompleteManifestError
-    raw_values = cast(dict[str, object], untyped_values)
+def parse_manifest(content: bytes) -> Manifest:
+    """Read a manifest from the content of its file.
 
+    The entry of an early version can be recovered without its manifest, which is for a file
+    that is none. A manifest with a value that it must not have is something else: it says
+    that the entry is not what it seems, and so it is an error of its own.
+    """
     try:
-        schema_version = _required_int(raw_values, "schema_version")
-        transaction_id = _required_string(raw_values, "transaction_id")
-        phase_value = _required_string(raw_values, "phase")
-        prospective_path = _required_string(raw_values, "prospective_path")
-        backup_path = _required_string(raw_values, "backup_path")
-        summary = _required_string(raw_values, "summary")
-        raw_path = _optional_string(raw_values, "raw_path")
-        raw_sha256 = _optional_string(raw_values, "raw_sha256")
-        prospective_digest = _optional_string(raw_values, "prospective_digest")
-        base_wiki_digest = _optional_string(raw_values, "base_wiki_digest")
-        drafts_value = raw_values["drafts"]
-    except (KeyError, TypeError, ValueError) as exc:
-        raise IncompleteManifestError from exc
-    if schema_version not in {1, SCHEMA_VERSION}:
-        raise TransactionError(f"unsupported transaction schema version: {schema_version}")
-    valid_phases = _SCHEMA_V1_PHASES if schema_version == 1 else _SCHEMA_V2_PHASES
-    if phase_value not in valid_phases:
-        raise TransactionError(f"invalid transaction phase: {phase_value}")
-    if not isinstance(drafts_value, list):
-        raise IncompleteManifestError
-    drafts: list[DraftRecord] = []
-    try:
-        for untyped_value in cast(list[object], drafts_value):
-            if not isinstance(untyped_value, dict):
-                raise TypeError
-            untyped_mapping = cast(dict[object, object], untyped_value)
-            if not all(isinstance(key, str) for key in untyped_mapping):
-                raise TypeError
-            value = cast(dict[str, object], untyped_mapping)
-            operation_value = _required_string(value, "operation")
-            drafts.append(
-                DraftRecord(
-                    path=canonical_concept_id(_required_string(value, "path")),
-                    operation=ChangeOperation(operation_value),
-                    base_digest=_optional_string(value, "base_digest"),
-                )
-            )
-    except (TypeError, ValueError) as exc:
+        return Manifest.model_validate_json(content)
+    except ValidationError as exc:
+        if all(error["type"] in _WRONG_VALUE for error in exc.errors()):
+            raise TransactionError(f"transaction manifest is invalid: {_reason(exc)}") from exc
         raise IncompleteManifestError from exc
 
-    if not transaction_id or PurePosixPath(transaction_id).name != transaction_id:
-        raise TransactionError("transaction ID is not safe")
-    if (raw_path is None) != (raw_sha256 is None):
-        raise TransactionError("transaction raw identity is incomplete")
-    if raw_sha256 is not None and SHA256.fullmatch(raw_sha256) is None:
-        raise TransactionError("transaction raw digest is invalid")
-    if prospective_digest is not None and SHA256.fullmatch(prospective_digest) is None:
-        raise TransactionError("transaction prospective digest is invalid")
-    if base_wiki_digest is not None and SHA256.fullmatch(base_wiki_digest) is None:
-        raise TransactionError("transaction base wiki digest is invalid")
 
-    manifest = Manifest(
-        schema_version=schema_version,
-        transaction_id=transaction_id,
-        phase=cast(Phase, phase_value),
-        prospective_path=prospective_path,
-        backup_path=backup_path,
-        raw_path=raw_path,
-        raw_sha256=raw_sha256,
-        summary=summary,
-        drafts=tuple(drafts),
-        prospective_digest=prospective_digest,
-        base_wiki_digest=base_wiki_digest,
-    )
-    return manifest
+def require_own_manifest(workspace: Workspace, entry_name: str, manifest: Manifest) -> None:
+    """Refuse a manifest of another entry, and one that stores outside the raw directory."""
+    if manifest.transaction_id != entry_name:
+        raise TransactionError("transaction directory does not match manifest ID")
+    if manifest.raw_path is not None:
+        validated_raw_manifest_relative(workspace, Path(manifest.raw_path))
 
 
 def write_manifest(transaction_dir: Path, manifest: Manifest) -> None:
-    path = transaction_dir / MANIFEST_NAME
-    values: dict[str, object] = {
-        "schema_version": manifest.schema_version,
-        "transaction_id": manifest.transaction_id,
-        "phase": manifest.phase,
-        "prospective_path": manifest.prospective_path,
-        "backup_path": manifest.backup_path,
-        "raw_path": manifest.raw_path,
-        "raw_sha256": manifest.raw_sha256,
-        "summary": manifest.summary,
-        "drafts": [
-            {
-                "path": draft.path,
-                "operation": draft.operation.value,
-                "base_digest": draft.base_digest,
-            }
-            for draft in manifest.drafts
-        ],
-        "prospective_digest": manifest.prospective_digest,
-        "base_wiki_digest": manifest.base_wiki_digest,
-    }
-    content = (json.dumps(values, indent=2, sort_keys=True) + "\n").encode()
+    """Replace the manifest of an entry in one step."""
     temporary: Path | None = None
     try:
-        descriptor, temporary_name = tempfile.mkstemp(
-            prefix=".manifest-",
-            dir=transaction_dir,
-        )
+        descriptor, temporary_name = tempfile.mkstemp(prefix=".manifest-", dir=transaction_dir)
         temporary = Path(temporary_name)
         with os.fdopen(descriptor, "wb") as manifest_file:
-            manifest_file.write(content)
+            manifest_file.write(_content(manifest))
             manifest_file.flush()
             os.fsync(manifest_file.fileno())
-        os.replace(temporary, path)
+        os.replace(temporary, transaction_dir / MANIFEST_NAME)
         temporary = None
         disk.sync_directory(transaction_dir)
     except OSError as exc:
@@ -279,67 +250,33 @@ def write_manifest(transaction_dir: Path, manifest: Manifest) -> None:
             temporary.unlink(missing_ok=True)
 
 
-def write_identity(transaction_dir: Path, identity: Identity) -> None:
-    path = transaction_dir / IDENTITY_NAME
-    values: dict[str, object] = {
-        "base_wiki_digest": identity.base_wiki_digest,
-        "prospective_digest": identity.prospective_digest,
-    }
-    if identity.review_digest is not None:
-        values["review_digest"] = identity.review_digest
-    content = (json.dumps(values, indent=2, sort_keys=True) + "\n").encode()
-    flags = os.O_WRONLY | os.O_CREAT | os.O_EXCL | getattr(os, "O_NOFOLLOW", 0)
-    try:
-        descriptor = os.open(path, flags, 0o600)
-        with os.fdopen(descriptor, "wb") as identity_file:
-            identity_file.write(content)
-            identity_file.flush()
-            os.fsync(identity_file.fileno())
-        disk.sync_directory(transaction_dir)
-    except OSError as exc:
-        raise TransactionError("could not persist transaction identity") from exc
-
-
 def load_identity(transaction_dir: Path) -> Identity:
-    path = transaction_dir / IDENTITY_NAME
     try:
-        parsed: object = json.loads(path.read_text(encoding="utf-8"))
-    except (OSError, UnicodeDecodeError, json.JSONDecodeError) as exc:
+        content = (transaction_dir / IDENTITY_NAME).read_bytes()
+    except OSError as exc:
         raise IncompleteManifestError from exc
-    if not isinstance(parsed, dict):
-        raise IncompleteManifestError
-    values = cast(dict[object, object], parsed)
-    base = values.get("base_wiki_digest")
-    prospective = values.get("prospective_digest")
-    review_digest = values.get("review_digest")
-    if (
-        not isinstance(base, str)
-        or SHA256.fullmatch(base) is None
-        or not isinstance(prospective, str)
-        or SHA256.fullmatch(prospective) is None
-        or (
-            "review_digest" in values
-            and (not isinstance(review_digest, str) or SHA256.fullmatch(review_digest) is None)
-        )
-    ):
-        raise IncompleteManifestError
-    validated_review_digest = review_digest if isinstance(review_digest, str) else None
-    return Identity(
-        base_wiki_digest=base,
-        prospective_digest=prospective,
-        review_digest=validated_review_digest,
-    )
+    return parse_identity(content)
 
 
-def validate_manifest_review(
+def parse_identity(content: bytes) -> Identity:
+    try:
+        return Identity.model_validate_json(content)
+    except ValidationError as exc:
+        raise IncompleteManifestError from exc
+
+
+def write_identity(transaction_dir: Path, identity: Identity) -> None:
+    _write_once(transaction_dir / IDENTITY_NAME, _content(identity))
+
+
+def load_matching_review(
     transaction_dir: Path,
     manifest: Manifest,
-) -> ReviewRecord | None:
-    if manifest.schema_version == 1:
-        return None
-    identity = load_identity(transaction_dir)
+    identity: Identity,
+) -> ReviewRecord:
+    """Load the review record that the identity of an entry names and its manifest matches."""
     if identity.review_digest is None:
-        raise TransactionError("schema-v2 transaction identity is missing its review digest")
+        raise TransactionError("transaction identity is missing its review digest")
     review = load_review(transaction_dir, identity.review_digest)
     if review.transaction_id != manifest.transaction_id:
         raise TransactionError("transaction review ID does not match its manifest")
@@ -350,156 +287,50 @@ def validate_manifest_review(
     return review
 
 
-def _review_values(record: ReviewRecord) -> dict[str, object]:
-    return {
-        "changed_paths": list(record.changed_paths),
-        "created_at": record.created_at.isoformat(),
-        "diff": record.diff,
-        "kind": record.kind.value,
-        "schema_version": record.schema_version,
-        "summary": record.summary,
-        "transaction_id": record.transaction_id,
-    }
-
-
-def digest_of_review(transaction_dir: Path) -> str:
-    return disk.file_digest(transaction_dir / REVIEW_NAME)
-
-
-def write_review(transaction_dir: Path, record: ReviewRecord) -> None:
-    path = transaction_dir / REVIEW_NAME
-    content = (json.dumps(_review_values(record), indent=2, sort_keys=True) + "\n").encode()
-    flags = os.O_WRONLY | os.O_CREAT | os.O_EXCL | getattr(os, "O_NOFOLLOW", 0)
-    try:
-        descriptor = os.open(path, flags, 0o600)
-        with os.fdopen(descriptor, "wb") as review_file:
-            review_file.write(content)
-            review_file.flush()
-            os.fsync(review_file.fileno())
-        disk.sync_directory(transaction_dir)
-    except OSError as exc:
-        raise TransactionError("could not persist transaction review") from exc
-
-
 def load_review(transaction_dir: Path, expected_digest: str) -> ReviewRecord:
-    if SHA256.fullmatch(expected_digest) is None:
-        raise TransactionError("transaction review digest is invalid")
-    path = transaction_dir / REVIEW_NAME
     try:
-        content = path.read_bytes()
+        content = (transaction_dir / REVIEW_NAME).read_bytes()
     except OSError as exc:
         raise TransactionError("transaction review is unavailable") from exc
     if hashlib.sha256(content).hexdigest() != expected_digest:
         raise TransactionError("transaction review identity digest does not match")
     try:
-        parsed: object = json.loads(content.decode("utf-8"))
-    except (OSError, UnicodeDecodeError, json.JSONDecodeError) as exc:
-        raise TransactionError("transaction review is unavailable") from exc
-    if not isinstance(parsed, dict):
-        raise TransactionError("transaction review is malformed")
-    untyped_values = cast(dict[object, object], parsed)
-    if not all(isinstance(key, str) for key in untyped_values):
-        raise TransactionError("transaction review is malformed")
-    values = cast(dict[str, object], untyped_values)
-    expected_keys = {
-        "changed_paths",
-        "created_at",
-        "diff",
-        "kind",
-        "schema_version",
-        "summary",
-        "transaction_id",
-    }
-    if set(values) != expected_keys:
-        raise TransactionError("transaction review has unexpected fields")
+        return ReviewRecord.model_validate_json(content)
+    except ValidationError as exc:
+        raise TransactionError(f"transaction review is invalid: {_reason(exc)}") from exc
+
+
+def write_review(transaction_dir: Path, record: ReviewRecord) -> str:
+    """Write the review record, and return the digest that the identity names it by."""
+    content = _content(record)
+    _write_once(transaction_dir / REVIEW_NAME, content)
+    return hashlib.sha256(content).hexdigest()
+
+
+def _write_once(path: Path, content: bytes) -> None:
+    flags = os.O_WRONLY | os.O_CREAT | os.O_EXCL | getattr(os, "O_NOFOLLOW", 0)
     try:
-        schema_version = _required_int(values, "schema_version")
-        transaction_id = _required_string(values, "transaction_id")
-        kind = ReviewKind(_required_string(values, "kind"))
-        summary = _required_string(values, "summary")
-        diff = _required_string(values, "diff")
-        created_at = datetime.fromisoformat(_required_string(values, "created_at"))
-        changed_paths_value = values["changed_paths"]
-    except (TypeError, ValueError) as exc:
-        raise TransactionError("transaction review is malformed") from exc
-    if schema_version != REVIEW_SCHEMA_VERSION:
-        raise TransactionError(f"unsupported review schema version: {schema_version}")
-    try:
-        parsed_uuid = uuid.UUID(transaction_id)
-    except ValueError as exc:
-        raise TransactionError("transaction review ID is not UUID-safe") from exc
-    if parsed_uuid.hex != transaction_id:
-        raise TransactionError("transaction review ID is not UUID-safe")
-    if not 1 <= len(summary) <= MAX_CHANGESET_SUMMARY_CHARACTERS:
-        raise TransactionError("transaction review summary is outside supported bounds")
-    if not isinstance(changed_paths_value, list):
-        raise TransactionError("transaction review changed paths are malformed")
-    changed_paths_values = cast(list[object], changed_paths_value)
-    if not 1 <= len(changed_paths_values) <= MAX_CHANGESET_DRAFTS:
-        raise TransactionError("transaction review changed paths are outside supported bounds")
-    try:
-        changed_paths = tuple(_canonical_review_concept_id(value) for value in changed_paths_values)
-    except (TypeError, TransactionError) as exc:
-        raise TransactionError("transaction review changed paths are malformed") from exc
-    if len(changed_paths) != len(set(changed_paths)):
-        raise TransactionError("transaction review changed paths are not unique")
-    return ReviewRecord(
-        schema_version=schema_version,
-        transaction_id=transaction_id,
-        kind=kind,
-        summary=summary,
-        diff=diff,
-        changed_paths=changed_paths,
-        created_at=created_at,
-    )
+        descriptor = os.open(path, flags, 0o600)
+        with os.fdopen(descriptor, "wb") as record_file:
+            record_file.write(content)
+            record_file.flush()
+            os.fsync(record_file.fileno())
+        disk.sync_directory(path.parent)
+    except OSError as exc:
+        raise TransactionError(f"could not persist transaction record: {path.name}") from exc
 
 
-def _canonical_review_concept_id(value: object) -> str:
-    if not isinstance(value, str):
-        raise TypeError("review changed path")
-    canonical = canonical_concept_id(value)
-    if canonical != value:
-        raise TransactionError("review changed path is not canonical")
-    return canonical
+def _content(record: BaseModel) -> bytes:
+    values = record.model_dump(mode="json")
+    return (json.dumps(values, indent=2, sort_keys=True) + "\n").encode()
 
 
-def _required_string(values: dict[str, object], key: str) -> str:
-    value = values[key]
-    if not isinstance(value, str):
-        raise TypeError(key)
-    return value
-
-
-def _optional_string(values: dict[str, object], key: str) -> str | None:
-    value = values.get(key)
-    if value is not None and not isinstance(value, str):
-        raise TypeError(key)
-    return value
-
-
-def _required_int(values: dict[str, object], key: str) -> int:
-    value = values[key]
-    if type(value) is not int:
-        raise TypeError(key)
-    return value
-
-
-def canonical_concept_id(value: str) -> str:
-    """Return the concept ID that a draft path of a manifest names, or fail if it names none.
-
-    A manifest has always been read leniently here: a ``.md`` suffix and doubled or trailing
-    slashes are dropped. What comes out has to be a concept ID by the rule of the package.
-    """
-    without_suffix = value[:-3] if value.endswith(".md") else value
-    relative = PurePosixPath(without_suffix)
-    if (
-        not without_suffix
-        or relative.is_absolute()
-        or any(part in {".", ".."} for part in without_suffix.split("/"))
-        or not is_concept_id(relative.as_posix())
-    ):
-        raise TransactionError(f"unsafe draft path in transaction manifest: {value!r}")
-    return relative.as_posix()
+def _reason(error: ValidationError) -> str:
+    """Name the first thing that is wrong with a record, without repeating its value."""
+    first = error.errors(include_input=False, include_url=False)[0]
+    field = ".".join(str(part) for part in first["loc"])
+    message = first["msg"].removeprefix("Value error, ")
+    return f"{field}: {message}" if field else message
 
 
 def validated_raw_manifest_relative(workspace: Workspace, value: Path) -> str:
@@ -513,14 +344,3 @@ def validated_raw_manifest_relative(workspace: Workspace, value: Path) -> str:
     ):
         raise TransactionError("raw path is not a safe workspace-relative path")
     return relative.as_posix()
-
-
-def _resolve_workspace_relative(workspace: Workspace, value: str) -> Path:
-    parts = relative_parts(value)
-    if parts is None:
-        raise TransactionError(f"path is not a safe workspace-relative path: {value!r}")
-    resolved_root = workspace.root.resolve(strict=False)
-    candidate = workspace.root.joinpath(*parts)
-    if not candidate.resolve(strict=False).is_relative_to(resolved_root):
-        raise TransactionError(f"path is not a safe workspace-relative path: {value}")
-    return candidate

@@ -1140,7 +1140,7 @@ def test_transaction_diagnostics_rejects_oversized_manifest_without_parsing(
         pytest.fail("oversized manifest was parsed")
 
     with monkeypatch.context() as guarded:
-        guarded.setattr(journal, "parse_manifest_bytes", unexpected_parse)
+        guarded.setattr(journal, "parse_manifest", unexpected_parse)
         result = inspect_transaction_state(workspace)
 
     assert result is TransactionDiagnosticStatus.MALFORMED
@@ -1193,7 +1193,7 @@ def test_transaction_diagnostics_contains_bounded_json_parser_exhaustion(
     assert inspect_transaction_state(workspace) is TransactionDiagnosticStatus.MALFORMED
 
 
-def test_legacy_recovery_propagates_oversized_integer_before_mutation(
+def test_legacy_recovery_takes_a_manifest_with_an_oversized_integer_for_none(
     tmp_path: Path,
 ) -> None:
     workspace = _workspace_with_review(tmp_path)
@@ -1207,13 +1207,16 @@ def test_legacy_recovery_propagates_oversized_integer_before_mutation(
     assert len(content) < 1_048_576
     manifest_path.write_bytes(content)
     before = _tree_snapshot(workspace.root)
+    live_wiki = _tree_snapshot(workspace.wiki_dir)
 
-    with pytest.raises(ValueError, match="integer string conversion"):
-        recover_transactions(workspace)
-
-    assert _tree_snapshot(workspace.root) == before
     assert inspect_transaction_state(workspace) is TransactionDiagnosticStatus.MALFORMED
     assert _tree_snapshot(workspace.root) == before
+
+    # The digests in the identity say that nothing was moved, so the entry is done with.
+    recover_transactions(workspace)
+
+    assert not any((workspace.root / ".bundlewalker/transactions").iterdir())
+    assert _tree_snapshot(workspace.wiki_dir) == live_wiki
 
 
 def test_transaction_diagnostics_accepts_manifest_at_exact_size_limit(
@@ -1355,7 +1358,7 @@ def test_transaction_diagnostics_holds_shared_lock_while_reading_manifest(
 ) -> None:
     workspace = _workspace_with_review(tmp_path)
     lock_path = workspace.root / ".bundlewalker" / "transaction.lock"
-    original_parse_manifest = journal.parse_manifest_bytes
+    original_parse_manifest = journal.parse_manifest
     writer_acquired = False
 
     def competing_parse_manifest(content: bytes) -> object:
@@ -1374,7 +1377,7 @@ def test_transaction_diagnostics_holds_shared_lock_while_reading_manifest(
         return original_parse_manifest(content)
 
     with monkeypatch.context() as guarded:
-        guarded.setattr(journal, "parse_manifest_bytes", competing_parse_manifest)
+        guarded.setattr(journal, "parse_manifest", competing_parse_manifest)
         result = inspect_transaction_state(workspace)
 
     assert result is TransactionDiagnosticStatus.PENDING

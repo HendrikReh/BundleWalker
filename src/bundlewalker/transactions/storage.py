@@ -22,7 +22,6 @@ from bundlewalker.paths import is_os_metadata_name
 from bundlewalker.transactions import disk, journal
 from bundlewalker.workspace import Workspace
 
-TRANSACTIONS_PATH = PurePosixPath(".bundlewalker/transactions")
 # Scratch storage holds only disposable work: a review that is still being staged and
 # finished transactions on their way to deletion. Nothing in it is ever authoritative.
 _SCRATCH_PATH = PurePosixPath(".bundlewalker/scratch")
@@ -180,7 +179,7 @@ def remove_scratch_entry(path: Path) -> None:
 def ensure_transactions_root(workspace: Workspace) -> Path:
     root = workspace.root.resolve(strict=False)
     bundlewalker_root = workspace.root / ".bundlewalker"
-    transactions_root = workspace.root.joinpath(*TRANSACTIONS_PATH.parts)
+    transactions_root = workspace.root.joinpath(*journal.TRANSACTIONS_PATH.parts)
     for existing in (bundlewalker_root, transactions_root):
         if existing.is_symlink():
             raise TransactionError(f"transaction path is a symlink: {existing}")

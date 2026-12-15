@@ -67,7 +67,7 @@ def pending_review_from_manifest(
         identity, review = journal.authenticated_review_records(transaction_dir, manifest)
     except TransactionError:
         return _unreadable_review(transaction_dir, manifest)
-    prospective, _backup = journal.manifest_paths(workspace, transaction_dir, manifest)
+    prospective, _backup = journal.wiki_paths(transaction_dir)
     staged_proposal_intact = _staged_proposal_is_intact(
         workspace,
         transaction_dir,

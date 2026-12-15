@@ -11,6 +11,8 @@ from dataclasses import dataclass
 from datetime import datetime
 from pathlib import Path, PurePosixPath
 
+from pydantic import ValidationError
+
 from bundlewalker.changes import ChangeValidationContext, build_prospective_wiki
 from bundlewalker.domain import ChangeSet, ReviewKind
 from bundlewalker.errors import TransactionError
@@ -82,23 +84,26 @@ def prepare_transaction_locked(
         diff = tree_diff(workspace.wiki_dir, staged_prospective)
         prospective_digest = disk.tree_digest(staged_prospective)
         base_wiki_digest = disk.tree_digest(validation_workspace.wiki_dir)
+        drafts = tuple(
+            DraftRecord(path=draft.path, operation=draft.operation, base_digest=draft.base_digest)
+            for draft in change_set.drafts
+        )
         review = ReviewRecord(
             schema_version=journal.REVIEW_SCHEMA_VERSION,
             transaction_id=transaction_id,
             kind=kind,
             summary=change_set.summary,
             diff=diff,
-            changed_paths=tuple(
-                journal.canonical_concept_id(draft.path) for draft in change_set.drafts
-            ),
+            changed_paths=tuple(draft.path for draft in drafts),
             created_at=occurred_at,
         )
+        entry = journal.TRANSACTIONS_PATH / transaction_id
         manifest = Manifest(
             schema_version=journal.SCHEMA_VERSION,
             transaction_id=transaction_id,
             phase="prepared",
-            prospective_path=live_wiki.workspace_relative(workspace, prospective_wiki),
-            backup_path=live_wiki.workspace_relative(workspace, backup_wiki),
+            prospective_path=(entry / journal.PROSPECTIVE_NAME).as_posix(),
+            backup_path=(entry / journal.BACKUP_NAME).as_posix(),
             raw_path=(
                 raw_files.validated_raw_relative(workspace, raw_source.stored_relative_path)
                 if raw_source is not None
@@ -106,30 +111,23 @@ def prepare_transaction_locked(
             ),
             raw_sha256=raw_source.sha256 if raw_source is not None else None,
             summary=change_set.summary,
-            drafts=tuple(
-                DraftRecord(
-                    path=journal.canonical_concept_id(draft.path),
-                    operation=draft.operation,
-                    base_digest=draft.base_digest,
-                )
-                for draft in change_set.drafts
-            ),
+            drafts=drafts,
             prospective_digest=prospective_digest,
             base_wiki_digest=base_wiki_digest,
         )
         raw_files.write_raw_payload(staging_dir, raw_source)
         disk.remove_tree(validation_root)
-        journal.write_review(staging_dir, review)
+        review_digest = journal.write_review(staging_dir, review)
         identity = Identity(
             base_wiki_digest=base_wiki_digest,
             prospective_digest=prospective_digest,
-            review_digest=journal.digest_of_review(staging_dir),
+            review_digest=review_digest,
         )
         journal.write_identity(staging_dir, identity)
         journal.write_manifest(staging_dir, manifest)
         storage.publish_staged_transaction(staging_dir, transaction_dir)
         owns_staging_dir = False
-    except OSError as exc:
+    except (OSError, ValidationError) as exc:
         if owns_staging_dir:
             storage.remove_scratch_entry(staging_dir)
         raise TransactionError("could not prepare transaction staging") from exc

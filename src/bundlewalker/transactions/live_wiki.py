@@ -127,10 +127,3 @@ def rename_workspace_entries(
         disk.sync_directory(source.parent)
         if target.parent != source.parent:
             disk.sync_directory(target.parent)
-
-
-def workspace_relative(workspace: Workspace, path: Path) -> str:
-    try:
-        return path.relative_to(workspace.root).as_posix()
-    except ValueError as exc:
-        raise TransactionError("transaction path is outside workspace") from exc
