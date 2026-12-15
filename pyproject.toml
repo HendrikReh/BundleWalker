@@ -58,6 +58,7 @@ bundlewalker-web = "bundlewalker.interfaces.web.server:main"
 [dependency-groups]
 dev = [
     "coverage>=7.10,<8",
+    "hypothesis>=6.140,<7",
     "pip-audit>=2.9,<3",
     "pyright>=1.1.400",
     "pytest>=8.4.0",

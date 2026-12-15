@@ -24,18 +24,9 @@ from typing import Any
 import pytest
 
 from bundlewalker.changes import ChangeValidationContext
-from bundlewalker.domain import (
-    ChangeOperation,
-    ChangeSet,
-    Citation,
-    ConceptType,
-    DraftConcept,
-    ReviewKind,
-    ReviewStatus,
-)
+from bundlewalker.domain import ChangeSet, ReviewKind, ReviewStatus
 from bundlewalker.errors import TransactionError
 from bundlewalker.okf.lint import has_errors, lint_bundle
-from bundlewalker.okf.repository import OkfRepository
 from bundlewalker.transactions import (
     PreparedTransaction,
     apply_pending_review,
@@ -50,65 +41,18 @@ from bundlewalker.workspace import (
     Workspace,
     discover_workspace,
     initialize_workspace,
-    load_raw_source,
 )
+from tests.interruptions import STEPS, Interruptions, private_entries, source_change, tree_bytes
+from tests.other_programs import add_files_of_other_programs
 
+PROJECT_ROOT = Path(__file__).resolve().parents[1]
 NOW = datetime(2026, 7, 18, 12, 0, tzinfo=UTC)
 CRASH_EXIT = 86
 _WORKER_VARIABLE = "BUNDLEWALKER_INTERRUPTION_WORKER"
 
-# Every change to the directory structure goes through one of these calls. ``fsync`` is left
-# out on purpose: it changes nothing a simulated interruption can observe, so the state
-# before an fsync is the state before the next call listed here.
-_PRIMITIVES = ("link", "mkdir", "rename", "replace", "rmdir", "unlink")
 # Interrupting recovery itself multiplies the work, so only this many evenly spaced steps of
 # each recovery are tried.
 _RECOVERY_STEPS_PER_INTERRUPTION = 6
-
-
-class _SimulatedCrash(BaseException):
-    """Stands in for a process death; deliberately not an Exception."""
-
-
-class _CrashInjector:
-    """Stop an operation before its Nth structural step, then keep the process 'dead'."""
-
-    def __init__(self, monkeypatch: pytest.MonkeyPatch) -> None:
-        self.trace: list[str] = []
-        self._crash_at: int | None = None
-        self._armed = False
-        self._dead = False
-        for name in _PRIMITIVES:
-            monkeypatch.setattr(os, name, self._wrap(name, getattr(os, name)))
-
-    def _wrap(self, name: str, original: Callable[..., Any]) -> Callable[..., Any]:
-        def primitive(*args: Any, **kwargs: Any) -> Any:
-            if self._dead:
-                # A killed process runs no cleanup handler, so handlers must not get to
-                # change the filesystem after the simulated death either.
-                raise _SimulatedCrash
-            if self._armed:
-                self.trace.append(name)
-                if len(self.trace) == self._crash_at:
-                    self._dead = True
-                    raise _SimulatedCrash
-            return original(*args, **kwargs)
-
-        return primitive
-
-    def run(self, operation: Callable[[], object], *, crash_at: int | None) -> bool:
-        """Run one operation and report whether the simulated crash interrupted it."""
-        self.trace = []
-        self._crash_at = crash_at
-        self._armed = True
-        try:
-            operation()
-        except _SimulatedCrash:
-            return True
-        finally:
-            self._armed = False
-            self._dead = False
-        return False
 
 
 @dataclass(frozen=True, slots=True)
@@ -120,52 +64,12 @@ class _Scenario:
     base_tree: dict[str, bytes]
 
 
-def _tree_bytes(root: Path) -> dict[str, bytes]:
-    if not root.is_dir():
-        return {}
-    return {
-        path.relative_to(root).as_posix(): path.read_bytes()
-        for path in sorted(root.rglob("*"))
-        if path.is_file() and not path.is_symlink()
-    }
-
-
-def _source_change(
-    workspace: Workspace,
-    source_path: Path,
-    title: str,
-) -> tuple[RawSource, ChangeSet, ChangeValidationContext]:
-    source = load_raw_source(source_path, workspace)
-    draft = DraftConcept(
-        operation=ChangeOperation.CREATE,
-        path=source.concept_id,
-        type=ConceptType.SOURCE,
-        title=title,
-        description=f"Knowledge about {title}.",
-        tags=["test"],
-        body=f"# {title}\n\nA grounded claim [1].\n",
-        citations=[Citation(number=1, concept_id=source.concept_id, start_line=1, end_line=1)],
-    )
-    change_set = ChangeSet(
-        summary=f"Integrated {title}.",
-        source_sha256=source.sha256,
-        drafts=[draft],
-    )
-    context = ChangeValidationContext(
-        mode="ingest",
-        repository=OkfRepository(workspace.wiki_dir),
-        readable_concepts=frozenset(),
-        source=source,
-    )
-    return source, change_set, context
-
-
 def _source_path(workspace: Workspace) -> Path:
     return workspace.root.parent / f"{workspace.root.name}-source.txt"
 
 
 def _open_scenario(workspace: Workspace) -> _Scenario:
-    source, change_set, context = _source_change(
+    source, change_set, context = source_change(
         workspace,
         _source_path(workspace),
         "Source notes",
@@ -175,7 +79,7 @@ def _open_scenario(workspace: Workspace) -> _Scenario:
         source=source,
         change_set=change_set,
         context=context,
-        base_tree=_tree_bytes(workspace.wiki_dir),
+        base_tree=tree_bytes(workspace.wiki_dir),
     )
 
 
@@ -187,9 +91,6 @@ def _scenario(root: Path) -> _Scenario:
 
 def _scenario_with_other_programs(root: Path) -> _Scenario:
     """A workspace whose wiki also holds what a file manager and editors keep in it."""
-    # Not imported at the top: this file also runs as a script, where "tests" is no package.
-    from tests.other_programs import add_files_of_other_programs
-
     workspace = initialize_workspace(root, occurred_at=NOW)
     _source_path(workspace).write_bytes(b"first line\nsecond line\n")
     add_files_of_other_programs(workspace.wiki_dir)
@@ -207,11 +108,6 @@ def _prepare(scenario: _Scenario) -> PreparedTransaction:
     )
 
 
-def _private_entries(workspace: Workspace, name: str) -> list[str]:
-    directory = workspace.root / ".bundlewalker" / name
-    return sorted(path.name for path in directory.iterdir()) if directory.is_dir() else []
-
-
 def _assert_recovers_to_a_usable_workspace(
     scenario: _Scenario,
     new_tree: dict[str, bytes] | None,
@@ -227,13 +123,13 @@ def _assert_recovers_to_a_usable_workspace(
     workspace = scenario.workspace
     recover_transactions(workspace)
     pending = get_pending_review(workspace)
-    live_tree = _tree_bytes(workspace.wiki_dir)
+    live_tree = tree_bytes(workspace.wiki_dir)
     raw_destination = workspace.root / scenario.source.stored_relative_path
 
     assert not has_errors(lint_bundle(workspace.wiki_dir, workspace))
-    assert _private_entries(workspace, "scratch") == []
+    assert private_entries(workspace, "scratch") == []
     if pending is None:
-        assert _private_entries(workspace, "transactions") == []
+        assert private_entries(workspace, "transactions") == []
         if live_tree == scenario.base_tree:
             outcome = "base"
             if accepted and raw_destination.exists():
@@ -249,7 +145,7 @@ def _assert_recovers_to_a_usable_workspace(
         outcome = "base"
         assert pending.status is ReviewStatus.PENDING
         assert live_tree == scenario.base_tree
-        assert _private_entries(workspace, "transactions") == [pending.review_id]
+        assert private_entries(workspace, "transactions") == [pending.review_id]
         assert not raw_destination.exists()
         discard_pending_review(workspace, pending.review_id)
         assert get_pending_review(workspace) is None
@@ -257,7 +153,7 @@ def _assert_recovers_to_a_usable_workspace(
     # The workspace must accept and complete another review after any interruption.
     follow_up_path = workspace.root.parent / f"{workspace.root.name}-follow-up.txt"
     follow_up_path.write_bytes(b"follow-up line\n")
-    follow_up_source, follow_up_change, follow_up_context = _source_change(
+    follow_up_source, follow_up_change, follow_up_context = source_change(
         workspace,
         follow_up_path,
         "Follow-up notes",
@@ -279,7 +175,7 @@ def _assert_recovers_to_a_usable_workspace(
 
 def _interrupt_everywhere(
     tmp_path: Path,
-    injector: _CrashInjector,
+    injector: Interruptions,
     *,
     setup: Callable[[_Scenario], dict[str, bytes] | None],
     operation: Callable[[_Scenario], object],
@@ -326,7 +222,7 @@ def test_interrupting_preparation_at_any_step_keeps_the_workspace_usable(
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    injector = _CrashInjector(monkeypatch)
+    injector = Interruptions(monkeypatch)
 
     def no_setup(_scenario: _Scenario) -> dict[str, bytes] | None:
         return None
@@ -347,7 +243,7 @@ def test_interrupting_discard_at_any_step_keeps_the_workspace_usable(
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    injector = _CrashInjector(monkeypatch)
+    injector = Interruptions(monkeypatch)
     review_ids: dict[Path, str] = {}
 
     def prepare_review(scenario: _Scenario) -> dict[str, bytes] | None:
@@ -373,13 +269,13 @@ def test_interrupting_apply_at_any_step_keeps_the_workspace_usable(
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    injector = _CrashInjector(monkeypatch)
+    injector = Interruptions(monkeypatch)
     review_ids: dict[Path, str] = {}
 
     def prepare_review(scenario: _Scenario) -> dict[str, bytes] | None:
         prepared = _prepare(scenario)
         review_ids[scenario.workspace.root] = prepared.transaction_id
-        return _tree_bytes(prepared.prospective_wiki)
+        return tree_bytes(prepared.prospective_wiki)
 
     def apply(scenario: _Scenario) -> None:
         apply_pending_review(scenario.workspace, review_ids[scenario.workspace.root])
@@ -403,7 +299,7 @@ def test_interrupting_apply_at_any_step_keeps_what_other_programs_keep_in_the_wi
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     """Wherever an apply stops, the files of other programs are all there afterwards."""
-    injector = _CrashInjector(monkeypatch)
+    injector = Interruptions(monkeypatch)
     review_ids: dict[Path, str] = {}
     kept: dict[Path, dict[str, bytes]] = {}
 
@@ -421,7 +317,7 @@ def test_interrupting_apply_at_any_step_keeps_what_other_programs_keep_in_the_wi
         kept[scenario.workspace.root] = theirs(scenario.base_tree)
         assert len(kept[scenario.workspace.root]) == 9
         # A review holds nothing of other programs; the applied wiki has all of it.
-        new_tree = _tree_bytes(prepared.prospective_wiki)
+        new_tree = tree_bytes(prepared.prospective_wiki)
         assert theirs(new_tree) == {}
         return new_tree | kept[scenario.workspace.root]
 
@@ -431,7 +327,7 @@ def test_interrupting_apply_at_any_step_keeps_what_other_programs_keep_in_the_wi
     def nothing_of_theirs_is_lost(scenario: _Scenario) -> None:
         # By now recovery has run and a second review was applied on top.
         wiki = scenario.workspace.wiki_dir
-        assert theirs(_tree_bytes(wiki)) == kept[scenario.workspace.root]
+        assert theirs(tree_bytes(wiki)) == kept[scenario.workspace.root]
         lock = wiki / "topics" / ".#agents.md"
         assert lock.is_symlink()
         assert os.readlink(lock) == "someone@host.1234:1700000000"
@@ -457,12 +353,12 @@ def test_interrupting_recovery_itself_keeps_the_workspace_usable(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     """A second interruption, during the recovery of the first, must be just as harmless."""
-    injector = _CrashInjector(monkeypatch)
+    injector = Interruptions(monkeypatch)
 
     def interrupted_apply(root: Path, crash_at: int | None) -> tuple[_Scenario, dict[str, bytes]]:
         scenario = _scenario(root)
         prepared = _prepare(scenario)
-        new_tree = _tree_bytes(prepared.prospective_wiki)
+        new_tree = tree_bytes(prepared.prospective_wiki)
         review_id = prepared.transaction_id
         injector.run(
             lambda: apply_pending_review(scenario.workspace, review_id),
@@ -523,7 +419,7 @@ def test_interrupting_the_rollback_of_a_concurrent_edit_keeps_every_wiki_whole(
     The apply puts the edited wiki back. Wherever it stops, the live wiki is one of the whole
     trees, and the edit is in it or in what a repair sets aside.
     """
-    injector = _CrashInjector(monkeypatch)
+    injector = Interruptions(monkeypatch)
     rename = os.rename
 
     def edit_the_wiki_that_was_moved_out(
@@ -547,7 +443,7 @@ def test_interrupting_the_rollback_of_a_concurrent_edit_keeps_every_wiki_whole(
     def apply(root: Path, crash_at: int | None) -> tuple[_Scenario, dict[str, bytes]]:
         scenario = _scenario(root)
         prepared = _prepare(scenario)
-        new_tree = _tree_bytes(prepared.prospective_wiki)
+        new_tree = tree_bytes(prepared.prospective_wiki)
 
         def apply_and_ignore_the_refusal() -> None:
             with suppress(TransactionError):
@@ -558,7 +454,7 @@ def test_interrupting_the_rollback_of_a_concurrent_edit_keeps_every_wiki_whole(
 
     rehearsal, _ = apply(tmp_path / "rehearsal", None)
     steps = list(injector.trace)
-    assert "topics/late.md" in _tree_bytes(rehearsal.workspace.wiki_dir)
+    assert "topics/late.md" in tree_bytes(rehearsal.workspace.wiki_dir)
 
     edits_kept = 0
     for crash_at in range(1, len(steps) + 1):
@@ -570,7 +466,7 @@ def test_interrupting_the_rollback_of_a_concurrent_edit_keeps_every_wiki_whole(
         except TransactionError:
             repair_transactions(workspace, occurred_at=NOW)
 
-        live_tree = _tree_bytes(workspace.wiki_dir)
+        live_tree = tree_bytes(workspace.wiki_dir)
         where = f"interrupted before step {crash_at}/{len(steps)} ({steps[crash_at - 1]})"
         own_edit = live_tree.pop("topics/late.md", None)
         assert live_tree in (scenario.base_tree, new_tree), where
@@ -590,13 +486,15 @@ def _kill_before_step(operation: str, workspace: Workspace, review_id: str, step
     result = subprocess.run(
         [
             sys.executable,
-            str(Path(__file__).resolve()),
+            "-m",
+            "tests.test_transaction_interruptions",
             operation,
             str(workspace.root),
             review_id or "-",
             str(step),
         ],
         check=False,
+        cwd=PROJECT_ROOT,
         env=environment,
         timeout=60,
     )
@@ -618,7 +516,7 @@ def _worker(operation: str, root: Path, review_id: str, step: int) -> None:
 
     workspace = discover_workspace(root)
     scenario = _open_scenario(workspace) if operation == "prepare" else None
-    for name in _PRIMITIVES:
+    for name in STEPS:
         setattr(os, name, exit_before(getattr(os, name)))
     if scenario is not None:
         _prepare(scenario)
@@ -640,7 +538,7 @@ def _steps(
 ) -> list[str]:
     """Return the structural steps one operation performs, from an in-process rehearsal."""
     with monkeypatch.context() as scoped:
-        injector = _CrashInjector(scoped)
+        injector = Interruptions(scoped)
         rehearsal = _scenario(tmp_path / "rehearsal")
         if operation == "prepare":
             injector.run(lambda: _prepare(rehearsal), crash_at=None)
@@ -668,8 +566,8 @@ def test_killed_process_while_staging_a_review_leaves_no_trace(
     # Dying before the publishing rename leaves everything staged in scratch storage.
     _kill_before_step("prepare", scenario.workspace, "", publish)
 
-    assert _private_entries(scenario.workspace, "transactions") == []
-    assert len(_private_entries(scenario.workspace, "scratch")) == 1
+    assert private_entries(scenario.workspace, "transactions") == []
+    assert len(private_entries(scenario.workspace, "scratch")) == 1
     assert _assert_recovers_to_a_usable_workspace(scenario, None) == "base"
 
 
@@ -680,7 +578,7 @@ def test_killed_process_between_the_two_wiki_renames_rolls_back(
     steps = _steps(tmp_path, monkeypatch, "apply")
     scenario = _scenario(tmp_path / "knowledge")
     prepared = _prepare(scenario)
-    new_tree = _tree_bytes(prepared.prospective_wiki)
+    new_tree = tree_bytes(prepared.prospective_wiki)
 
     # The first rename moves the live wiki into the entry; die right after it.
     _kill_before_step(
@@ -706,13 +604,13 @@ def test_killed_process_while_deleting_a_finished_entry_is_harmless(
     assert len(steps) > retire + 1
     scenario = _scenario(tmp_path / "knowledge")
     prepared = _prepare(scenario)
-    new_tree = _tree_bytes(prepared.prospective_wiki)
+    new_tree = tree_bytes(prepared.prospective_wiki)
 
     # Two steps past the rename that retires the entry, its deletion is under way.
     _kill_before_step(operation, scenario.workspace, prepared.transaction_id, retire + 2)
 
-    assert _private_entries(scenario.workspace, "transactions") == []
-    assert len(_private_entries(scenario.workspace, "scratch")) == 1
+    assert private_entries(scenario.workspace, "transactions") == []
+    assert len(private_entries(scenario.workspace, "scratch")) == 1
     outcome = _assert_recovers_to_a_usable_workspace(
         scenario,
         new_tree,
