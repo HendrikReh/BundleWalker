@@ -4,231 +4,151 @@ All notable BundleWalker releases are recorded here.
 
 ## [Unreleased]
 
-- Fixed transaction recovery, pending-review lookup, and `doctor` reading `.DS_Store`,
-  AppleDouble `._*`, `Thumbs.db`, and similar operating-system files in
-  `.bundlewalker/transactions/` as tampering that blocks the workspace.
-- Fixed two ways an interrupted process could lock a workspace out of every later command. A
-  review is now staged in `.bundlewalker/scratch/` and enters transaction storage complete, in one
-  rename; a finished transaction leaves it in one rename before its files are deleted. Leftovers
-  in `scratch/` are disposable and removed by the next command.
-- Changed a pending review whose staged files or stored records are damaged to be reported as
-  stale and discardable instead of failing every command. A review whose records are damaged is
-  shown without a diff.
+### Added
+
 - Added `bundlewalker workspace repair [PATH]`. It moves transaction state that recovery refuses
-  to `.bundlewalker/quarantine/` without deleting anything and puts back a wiki directory that an
-  interrupted commit had moved aside. `doctor` and CLI transaction failures now name it.
-- Fixed the local web cockpit answering 500 for ordinary technical text. A review whose summary
-  or documents mention file paths, endpoints, URIs, or HTML is shown and can be applied or
-  discarded in the browser; the cockpit no longer scans that text for paths.
-- Fixed web lint failing for a concept whose file name contains a backslash or a control
-  character, and a response the server cannot represent being reported as an invalid request.
-  It is now a server fault with a diagnostic ID.
-- Fixed `ingest` ending in a traceback, the web API answering 500, and MCP answering
-  "BundleWalker operation failed" when the selected model cannot be set up. `ask` and
-  `lint --semantic` reported the same situation as a failed model call. A missing provider
-  variable, an unknown model name, or a missing provider package is now a configuration error
-  (exit code `2`, HTTP 400) that names the missing variable.
-- A failed model call now says what kind of failure it was: rejected credentials, unknown
-  model, rate limit, rejected request, provider error, unreachable provider, or unusable
-  output. Provider responses are still never shown. The `retryable` flag of the API error
-  is no longer always true: it is false where trying again cannot help.
-- The command line now prints a `Detail:` line under an error with the underlying cause, for
-  example which draft is invalid or why a repair was refused. MCP tool errors and web
-  responses do not carry it.
-- Added a diagnostic log that is off by default. `bundlewalker --debug COMMAND` or
-  `BUNDLEWALKER_DEBUG=1` writes the underlying failure and its traceback to standard error;
-  the variable also works for `bundlewalker-mcp` and `bundlewalker-web`. The log never contains
-  provider responses and does not turn on the logs of other libraries.
-- Fixed one wiki file without valid front matter making the MCP status, resource listing,
-  resource reads, and search, and the web cockpit as a whole, fail with "knowledge bundle
-  operation failed". Reads now leave such a file out; `workspace_status` and the web workspace
-  response count it in a new `invalid_documents` field, and the cockpit links to Lint. `ask`,
-  `ingest`, and the other model-backed commands now stop before the model call and say
-  `a wiki file is not a valid OKF document; run lint to find it`.
-- Fixed a wiki file whose front matter holds an impossible date such as `2026-02-30`, an
-  integer too long for Python to convert, or values nested hundreds of levels deep making
-  every command fail with an unexpected error, lint included. Such a file is now an invalid
-  document like any other, and lint names it.
-- MCP resource errors now carry the bounded public message after the error code.
-- Reading the wiki is about five times faster: a document's Markdown is parsed for links
-  only by the commands that need the links (lint and the agent's read tool), no longer on
-  every scan.
-- A process parses front matter and Markdown once per text instead of on every pass over
-  the wiki. Preparing, showing, and applying one ingestion on a 1,000-document wiki parsed
-  front matter about 13,000 times and Markdown about 3,000 times; now about 1,000 times
-  each. The MCP server and the web cockpit answer repeated reads and lints of unchanged
-  files from memory. What is remembered is found by content, never by path or modification
-  time, and is limited to about 100 MiB.
-- Reading one concept reads one file. The MCP concept resource, the web concept page, and
-  the agent's read tool scanned the whole wiki for every read.
-- Comparing the live wiki with a review no longer copies the whole wiki first: a wiki
-  without symbolic links is hashed where it is. Applying one review made five such copies.
-- Fixed a wiki directory that cannot be read being hashed as if it were empty. It now fails
-  the check, so its content can never be missed when a review is compared or applied.
-- Applying a review reads the staged proposal, the live wiki, and the live concepts once
-  before it accepts the review, no longer twice. An edit made to the live wiki after that
-  is still found after the swap, which then puts the edited wiki back.
-- Preparing a review reads the live wiki once to validate the proposal and to render all
-  of its drafts. It was read again for every draft, so a proposal with eight drafts read
-  the whole wiki nine times.
-- The MCP server and the web cockpit keep answering while they read or write a large wiki.
-  All of that work ran on the one thread that answers requests, so a lint, a review
-  preparation, or an apply stopped every other request, ping, and cancellation until it was
-  done: 1.5 to 3 seconds for a lint of 1,000 documents. It now runs on a worker thread, one
-  piece at a time for a workspace, and a ping sent during that lint is answered within
-  about 60 ms. The command line works as before.
-- An operation no longer waits without end for a workspace that another BundleWalker process
-  is using. After 30 seconds it ends with `workspace is busy; try again` and can be run again:
-  exit code `1` on the command line, and the new retryable error code `workspace_busy` for MCP
-  tools and the web API (HTTP 503). Before, a process that hung while it held the workspace
-  lock stopped every other command, the MCP server, and the cockpit until it was ended.
-- The web cockpit reports a failed request at once. It repeated every failed read three times
-  in silence, so a missing concept or a server fault appeared after about seven seconds. Only
-  a busy workspace is now asked for once more.
-- Fixed the web cockpit stopping all reading and writing when the computer lost its network
-  connection, until the connection came back. Its server is on the same machine.
-- Applying a review no longer leaves the workspace without its `wiki/` directory while the old
-  tree is checked. The old wiki is moved out and the new one moved in by two renames, one right
-  after the other; the last check of the old tree now comes before them. With 1,000 documents
-  the directory was missing for about 100 ms, growing with the size of the wiki, and an editor,
-  a file watcher, or another BundleWalker process that looked then found no wiki. It is now
-  missing for about 0.1 ms at any size.
-- Fixed an apply restarting itself from inside its own failure when the operating system
-  refuses to rename the wiki directory: about 240 attempts over several seconds, ending in an
-  error message of some 50,000 characters. It now fails once and names the cause. The review
-  stays accepted, and the next command completes it once the cause is gone.
-- Fixed files that other programs keep in `wiki/` being read as part of the wiki. A Markdown
-  file that an Obsidian plugin brings along, or a `._*` companion file that macOS writes on exFAT
-  and network volumes, was read as a concept; being none, it made every read and every write of
-  the workspace fail. A note in Obsidian's bin stayed a concept of the wiki. A directory such as
-  `.obsidian/` received an `index.md` and a line in the wiki's index, and lint reported what it
-  held. An entry below `wiki/` whose name starts with a dot, and a file that an operating system
-  adds, is now not part of the wiki at any depth: it is not read, listed, searched, linted, or
-  indexed, and a link into it is not checked. An `index.md` that an earlier version wrote into
-  such a directory can be deleted. The wiki's own index loses its line for the directory with
-  the next applied change; until then `lint` reports that index as stale.
-- Fixed a pending review becoming stale, so that the model run had to be repeated, whenever
-  another program touched a file of its own in `wiki/`: Finder writing a `.DS_Store`, Obsidian
-  saving its layout, an editor creating a swap file. A lock file that Emacs keeps beside an
-  unsaved document stopped every preparation. Entries whose names start with a dot, and the
-  files that operating systems add, are now no part of a review: it is prepared without them,
-  and only a change to the wiki itself makes it stale. An apply copies them into the new wiki as
-  they are at that moment, where it used to put back the copies from the time of preparation.
-  A review that an earlier version prepared in a wiki holding such entries is reported as stale
-  after the upgrade; discard it and prepare it again.
-- Fixed bracketed numbers in code being read as citation markers. An index such as `rows[0]` in
-  a code span or a code block failed the citation check of a proposal, an answer, or a wiki
-  document, so an ingest of a text about arrays ended in `citation number exceeds supported
-  limits` after the model had run. A draft whose code block showed a line `# Citations` was cut
-  off at that line without a word. Markers and the heading are now read from the parsed
-  Markdown: code is left alone, and `\[1\]` writes a bracketed number in the text that is not a
-  marker. Citations added to a body that ends in a code block which was never closed now follow
-  the closed block instead of becoming part of it. Documents that passed before still pass: a
-  citation whose only marker stands in code counts as marked, and citations below a code block
-  that was never closed are read as they were.
-- Changed commands that run no model to start without the model library, whose import took
-  more than half of every start, `--help` included. The MCP and web servers start as much
-  sooner; they import the library on a worker thread ahead of their first model run, so that
-  the import keeps no other request waiting.
-- Changed the dependency on the model library from `pydantic-ai` to
-  `pydantic-ai-slim[anthropic,google,openai]`. An installation keeps the provider packages that
-  it had, for OpenAI, Anthropic, and Google models, and loses 30 packages that BundleWalker
-  never imported: Logfire and its OpenTelemetry exporters, the PydanticAI command line, its
-  evaluation tools, and its MCP client. Logfire also registered a Pydantic plugin that every
-  process loaded, whether a model ran or not. With both changes, `bundlewalker lint` in a new
-  workspace takes 0.18 s where it took 0.69 s on the machine that measured it, and a
-  model-backed command starts 0.3 s sooner. Another program that relied on one of those
-  packages arriving with BundleWalker must now install it itself.
-- An operation now works with one reading of `bundlewalker.toml`. Lint read the file again to
-  find the raw directory and assumed `raw` when it could not read it, so a configuration file
-  that changed while a review was being prepared could fail the review with `SOURCE001`.
-- Fixed a NUL character, or a character that cannot be encoded, in a stored or configured path
-  ending commands in a traceback. In a `raw_path` of a Source document it stopped `lint`; in
-  `bundlewalker.toml` it stopped every command; in a transaction manifest it stopped every
-  command including `workspace repair`; as a concept ID from a model it ended the model run.
-  Such text is now refused where it is read: lint reports the document, the configuration is
-  invalid, the transaction entry can be set aside by `workspace repair`, and the model is told
-  that the ID is unsafe. Concept IDs and relative paths are now checked by one rule in all
-  interfaces and in transaction records.
-- Fixed an apply locking the workspace when the raw source of an earlier ingestion had been
-  deleted or edited while the review was pending. The proposal was checked against the raw
-  sources only after the review had been accepted, so every later command, `review discard`
-  included, failed with `prospective wiki failed deterministic lint` until a `workspace repair`.
-  The check now comes first: the apply fails, changes nothing, and leaves the review pending.
-  When a raw source was lost after an interrupted apply, recovery could also take a change that
-  was already applied out of the wiki again, without a word; it now completes the apply, and
-  lint reports the source. An apply lints the new wiki once, no longer twice.
-- Fixed recovery deleting what was written into the wiki after an interrupted apply. When a
-  process ended between replacing the wiki and cleaning up, the new wiki was in place and
-  nothing looked unfinished; an edit made then was gone after the next command, `lint` included,
-  together with the applied change, and no copy was kept. Recovery now refuses such a wiki and
-  touches neither tree; `workspace repair` keeps the wiki as it is and sets the old one aside.
-- Fixed an apply that puts the old wiki back, because it was edited during the swap, leaving
-  a half-deleted wiki if it is interrupted at that moment. The new wiki is now moved out, not
-  deleted in place, and the next command completes the step instead of refusing it.
-- Fixed `ingest` reviews on volumes that have no hard links, such as exFAT drives and some
-  network shares. Applying one always failed there, and every later command with it. The raw
-  source is now copied into place where it cannot be linked.
-- Fixed an apply that cannot store its raw source, because the disk is full or `raw/` is not
-  writable, making every later command fail until `workspace repair`. The review now stays
-  pending, and the `Detail:` line gives the reason.
-- Fixed every command, `workspace repair` included, ending in an unexpected error when the
-  manifest of a review is damaged in certain ways, for example when it lacks the operation of a
-  draft. Such an entry is now refused like any other damaged one, and `workspace repair` sets it
-  aside.
-- When recovery refuses an interrupted apply, the `Detail:` line now says what does not fit,
-  for example that the wiki has changed since or that the staged wiki is missing.
-- Fixed `workspace backup` leaving out, without a word, what is in a folder that it cannot read.
-  It reported success and the archive held the folder empty. It now stops and names the folder.
-- Fixed a wiki folder that cannot be read, for lack of a permission for example, ending `lint`
-  in a traceback and being passed over by everything else, as if its documents did not exist.
-  Lint now reports it, the model-backed commands stop before the model call, and browsing
-  counts it among the invalid documents.
-- Fixed the command line ending in a traceback where the file system refuses something: a folder
-  without permission, a full disk, a drive that was pulled out. It now prints an error, and the
-  `Detail:` line names the file.
-- Fixed ingestion, reviews, and `workspace backup` failing on a volume that cannot flush a
-  directory, as some network shares cannot.
-- On macOS, a review now has the drive write its cache down before a step that relies on what
-  was written before, so that a power failure cannot leave a review or a new wiki with empty
-  files.
-- `workspace restore` puts the restored workspace in its place in one step, also where an empty
-  directory is. It used to remove that directory first, so a process that ended just then left
-  nothing at the target. It accepts a target in a folder that is reached through a symbolic
-  link, such as `/tmp` on macOS, names the cause of a failure in the `Detail:` line, and takes
-  about half the time.
-- Fixed `workspace restore` ending in a traceback when the archive is cut short while it is read.
-- `workspace backup` names the file that it fails at: one that another program changes during the
-  backup, one that cannot be read, or one whose name no archive can hold, such as a name with a
-  backslash. It accepts an output in a folder that is reached through a symbolic link, and takes
-  about a third less time for a workspace of many small files. Archives are the same as before.
-- Fixed `workspace backup` and `workspace restore` failing on a volume without hard links, such as
-  an exFAT drive. The `._*` files that macOS keeps on such a volume no longer disturb a restore.
-- Windows is now listed as not supported instead of experimental. BundleWalker does not start
-  there, because its file locking needs a POSIX interface. The CI job that ran on Windows and
-  always failed is gone.
-- A configuration whose directories get in each other's way is now refused when it is loaded:
-  `raw_dir` in or equal to `wiki_dir` or the other way round, `conventions_file` in `wiki_dir`, or
-  any of them in `.bundlewalker/`. Such a workspace was accepted, and then its reviews failed
-  after the model had run, or its backups.
-- Fixed files with an accent in their name staying in `.bundlewalker/scratch/` after every review
-  of a workspace on an exFAT drive, since macOS does not find them by the name that it lists.
+  to `.bundlewalker/quarantine/`, deletes nothing, and puts back a wiki directory that an
+  interrupted apply had moved aside. `doctor` and the errors of the command line name it.
+- Added a `Detail:` line under the errors of the command line. It gives the cause, for example
+  which draft is invalid, which file cannot be read, or why a repair was refused. MCP tool errors
+  and web responses do not carry it.
+- Added a diagnostic log that is off by default. `bundlewalker --debug COMMAND`, or
+  `BUNDLEWALKER_DEBUG=1` for all three programs, writes the failure behind an error and its
+  traceback to standard error. The log never contains provider responses and does not turn on the
+  logs of other libraries.
 - Added `--version` to `bundlewalker`, `bundlewalker-mcp`, and `bundlewalker-web`.
 - Added `bundlewalker-web --no-browser`. It prints the URL of the cockpit instead of opening a
   browser. On some systems a browser is started with that URL, and the single-use secret in it,
   on a command line that every account of the machine can read.
-- `ingest` refuses a file that is too large before it reads it, and the files of a wiki are hashed
-  in pieces. A large file was read into memory as a whole, also an attachment in `wiki/`.
-- A document that begins with a byte-order mark is now reported as that. Lint said `missing
-  frontmatter`, although every editor shows the front matter and none shows the mark.
-- Lint follows a link between documents by its text and looks at the disk only for other files,
-  once for each. A repeated lint of 1,000 documents with ten links each, as the MCP server and the
-  cockpit run it, takes 0.15 s where it took 0.39 s.
+
+### Changed
+
+- What other programs keep in `wiki/` is no longer part of the wiki: every entry whose name starts
+  with a dot, at any depth, and the files that operating systems add, such as `.DS_Store` and
+  `Thumbs.db`. It is not read, searched, linted, or indexed, a link into it is not checked, a
+  change to it leaves a pending review valid, and an apply carries it over as it is at that moment.
+  Before, one Markdown file of an Obsidian plugin, or a `._*` file that macOS writes on exFAT
+  drives, made every command fail, and a `.DS_Store` written by Finder made a review stale.
+  After the upgrade:
+  - a pending review that was prepared in a wiki with such entries is stale; discard it and prepare
+    it again;
+  - `lint` may report the wiki's index as stale until the next applied change removes its line for
+    a directory such as `.obsidian/`; an `index.md` that an earlier version wrote into that
+    directory can be deleted.
+- A configuration whose directories get in each other's way is refused when it is loaded:
+  `raw_dir` in or equal to `wiki_dir` or the other way round, `conventions_file` in `wiki_dir`, or
+  any of them in `.bundlewalker/`. Reviews and backups of such a workspace failed later.
+- The model library is now `pydantic-ai-slim[anthropic,google,openai]` instead of `pydantic-ai`. The
+  provider packages for OpenAI, Anthropic, and Google models stay. 30 packages that BundleWalker
+  never imported are gone, among them Logfire, the PydanticAI command line, and its MCP client. A
+  program that relied on one of them arriving with BundleWalker must now install it itself.
+- Windows is listed as not supported instead of experimental. BundleWalker does not start there,
+  because its file locking needs a POSIX interface. The CI job that always failed is gone.
+- An operation waits at most 30 seconds for a workspace that another BundleWalker process is using.
+  Then it ends with `workspace is busy; try again`: exit code `1` on the command line, and the new
+  retryable error code `workspace_busy` for MCP tools and the web API (HTTP 503). It used to wait
+  without end.
+- A model that cannot be set up is a configuration error that names the missing variable (exit code
+  `2`, HTTP 400). `ingest` ended in a traceback, and the other commands reported a failed model
+  call. A model call that fails says why: rejected credentials, unknown model, rate limit, rejected
+  request, provider error, unreachable provider, or unusable output. The `retryable` flag of the
+  API error is false where trying again cannot help.
+- One wiki file without valid front matter no longer stops MCP reads and the web cockpit. Reads
+  leave it out, `workspace_status` and the web workspace response count it in the new field
+  `invalid_documents`, and the cockpit links to Lint. The commands that run a model stop before the
+  call and say `a wiki file is not a valid OKF document; run lint to find it`.
+- Citation markers and the `# Citations` heading are read from the parsed Markdown. Code is left
+  alone, so `rows[0]` in a code block no longer fails an ingestion after the model has run, and a
+  draft is no longer cut off at a `# Citations` line in its code. `\[1\]` writes a bracketed number
+  that is no marker. Documents that passed before still pass.
+- MCP resource errors carry the bounded public message after the error code.
+- The MCP server and the web cockpit keep answering while they work on a large wiki. A lint of 1,000
+  documents stopped every other request for 1.5 to 3 seconds; a ping sent during it is now answered
+  within about 60 ms.
+- Commands that run no model start without the model library. `bundlewalker lint` in a new workspace
+  takes 0.18 s where it took 0.69 s on the machine that measured it.
+- Work on a large wiki is faster. Front matter and Markdown are parsed once for each text, not on
+  every pass: an ingestion into a wiki of 1,000 documents parsed front matter about 13,000 times
+  from its preparation to its apply, and now about 1,000 times. What is remembered is found by
+  content, never by path or time, and limited to about 100 MiB. Reading one concept reads one
+  file, reviews are compared without copying the wiki, and a repeated lint follows links by their
+  text.
+
+### Fixed
+
+#### Reviews and recovery
+
+- Fixed recovery deleting what was written into the wiki after an interrupted apply, together with
+  the applied change. It now refuses such a wiki and touches neither tree; `workspace repair` keeps
+  the wiki as it is and sets the old one aside.
+- Fixed several ways for an interrupted process, or a file such as `.DS_Store` in
+  `.bundlewalker/transactions/`, to lock a workspace out of every later command. A review is now
+  staged in `.bundlewalker/scratch/` and enters and leaves transaction storage in one rename.
+- Fixed a pending review whose staged files or records are damaged making every command fail. It is
+  reported as stale and can be discarded; one whose records are damaged is shown without a diff. A
+  review whose manifest cannot be read ended even `workspace repair` in an unexpected error, and is
+  now set aside by it.
+- Fixed an apply locking the workspace when the raw source of an earlier ingestion had been deleted
+  or edited, when its own raw source cannot be stored, or when the system refuses to move the wiki.
+  The check comes before the review is accepted now, and the `Detail:` line gives the reason.
+- An apply in which a step fails says whether the change is in the wiki or was undone. The error
+  said only that the `filesystem state was recovered`.
+- Fixed the workspace being without its `wiki/` directory while the old tree was checked, for about
+  100 ms with 1,000 documents. Two renames, one right after the other, now take about 0.1 ms at any
+  size. An interrupted apply that was putting an edited wiki back no longer leaves half of it.
 - Fixed every applied change deleting what had been written into `wiki/log.md` by hand: an
-  introduction, a paragraph, a list with dashes, the second line of an entry. The log was written
-  anew from its dates and the lines that began with an asterisk. Everything in it now stays.
+  introduction, a paragraph, a list with dashes, the second line of an entry.
+- Fixed reviews of ingestions, backups, and restores failing on volumes without hard links, such as
+  exFAT drives, and on volumes that cannot flush a directory, as some network shares cannot. Files
+  with an accent in their name no longer stay in `.bundlewalker/scratch/` on an exFAT drive.
+- On macOS, a review has the drive write its cache down before a step that relies on what was
+  written before, so that a power failure cannot leave a review or a new wiki with empty files.
+
+#### Reading and lint
+
+- Fixed front matter with an impossible date such as `2026-02-30`, an integer too long to convert,
+  or values nested hundreds of levels deep making every command fail. Such a file is an invalid
+  document that lint names.
+- Fixed a wiki folder that cannot be read being passed over as if it were empty, and ending `lint`
+  in a traceback. Lint reports it, browsing counts it among the invalid documents, and the commands
+  that run a model stop before the call.
+- Fixed a wiki that becomes unreadable while an answer is checked being reported as a failed model
+  call. A Synthesis that cannot be written as a document is named when its refresh is asked for.
+- Fixed a NUL character, or one that cannot be encoded, in a stored or configured path ending
+  commands in a traceback. Concept IDs and relative paths are checked by one rule in all interfaces
+  and in transaction records.
+- Fixed lint reading `bundlewalker.toml` again to find the raw directory, so that a configuration
+  that changed while a review was being prepared could fail the review with `SOURCE001`.
+- A document that begins with a byte-order mark is reported as that. Lint said `missing
+  frontmatter`, although every editor shows the front matter and none shows the mark.
+
+#### Web cockpit
+
+- Fixed the cockpit answering 500 for a review whose summary or documents mention file paths,
+  endpoints, URIs, or HTML.
+- Fixed web lint failing for a concept whose file name contains a backslash or a control character.
+  A response that the server cannot represent is a server fault with a diagnostic ID, not an
+  invalid request.
+- Fixed the cockpit repeating every failed read three times in silence, and stopping all reading and
+  writing when the computer lost its network connection.
+
+#### Command line, backup, and restore
+
+- Fixed `workspace backup` reporting success without what is in a folder that it cannot read. It
+  stops and names the folder, or the file that it fails at: one that changes during the backup,
+  that cannot be read, or whose name no archive can hold.
+- `workspace restore` puts the restored workspace in its place in one step, also where an empty
+  directory is, and names the cause of a failure. Both commands accept a path through a symbolic
+  link, such as `/tmp` on macOS, and take less time. Archives are the same as before.
+- Fixed the command line ending in a traceback where the file system refuses something, such as a
+  folder without permission, a full disk, or an archive that is cut short while it is read. The
+  `Detail:` line gives the reason that the system gave. Some errors named a symbolic link that did
+  not exist, or no reason at all.
+- Fixed `workspace restore` ending in a traceback for an archive whose ZIP directory is damaged in a
+  certain place. It is refused like any other damaged archive.
+- Fixed a large file being read into memory as a whole. `ingest` refuses one before it reads it, and
+  the files of a wiki are hashed in pieces.
 - Fixed `doctor` reporting `FAIL mcp.entrypoint` when BundleWalker was started by its absolute path.
-  It looked for `bundlewalker-mcp` only on the search path, not beside its own interpreter.
 
 ## [v0.5.0] - 2026-07-30
 
