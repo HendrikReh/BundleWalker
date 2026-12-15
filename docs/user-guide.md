@@ -79,7 +79,7 @@ uv run bundlewalker --help
 For the current public beta without a checkout, install the exact release as an isolated tool:
 
 ```bash
-uv tool install "bundlewalker==0.5.0"
+uv tool install "bundlewalker==0.6.0"
 bundlewalker --help
 bundlewalker-web --help
 ```
@@ -88,7 +88,7 @@ The local web cockpit ships in the standard Python package rather than a separat
 The equivalent conventional installation is:
 
 ```bash
-pip install bundlewalker==0.5.0
+pip install bundlewalker==0.6.0
 bundlewalker-web --help
 ```
 
@@ -1078,7 +1078,7 @@ which would print request bodies.
 
 ## Limits and compatibility
 
-BundleWalker is a public beta for technical solo users. The current public beta is `0.5.0`. It runs
+BundleWalker is a public beta for technical solo users. The current public beta is `0.6.0`. It runs
 on macOS and Linux. Windows is not supported. The local web cockpit is included in the standard
 installation.
 

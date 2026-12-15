@@ -4,6 +4,12 @@ All notable BundleWalker releases are recorded here.
 
 ## [Unreleased]
 
+## [v0.6.0] - 2026-12-15
+
+Workspace format `1` stays, and nothing has to be migrated. Before the upgrade, read under
+**Changed** what happens to a pending review when other programs keep files in `wiki/`. Before
+going back to `0.5.0`, read `docs/workspace-compatibility.md`.
+
 ### Added
 
 - Added `bundlewalker workspace repair [PATH]`. It moves transaction state that recovery refuses
@@ -342,7 +348,8 @@ All notable BundleWalker releases are recorded here.
 - Added configurable conventions and presets for personal, agent, software, and research knowledge
   workspaces.
 
-[Unreleased]: https://github.com/HendrikReh/BundleWalker/compare/v0.5.0...HEAD
+[Unreleased]: https://github.com/HendrikReh/BundleWalker/compare/v0.6.0...HEAD
+[v0.6.0]: https://github.com/HendrikReh/BundleWalker/compare/v0.5.0...v0.6.0
 [v0.5.0]: https://github.com/HendrikReh/BundleWalker/compare/v0.4.0...v0.5.0
 [v0.4.0]: https://github.com/HendrikReh/BundleWalker/compare/v0.4.0rc3...v0.4.0
 [v0.4.0rc3]: https://github.com/HendrikReh/BundleWalker/compare/v0.4.0rc2...v0.4.0rc3
