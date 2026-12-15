@@ -108,14 +108,22 @@ def settle_failed_swap(
     identity: Identity,
     cause: OSError | TransactionError,
 ) -> NoReturn:
-    """Leave a whole wiki behind after a commit failed in the middle, and report the failure."""
+    """Leave a whole wiki behind after a commit failed in the middle, and report the failure.
+
+    Either wiki may be the one that is left, so the report says which.
+    """
     try:
         trees = observe_trees(workspace, transaction_dir, identity)
-        settle_swap(workspace, transaction_dir, plan_swap(phase, trees))
+        plan = plan_swap(phase, trees)
+        settle_swap(workspace, transaction_dir, plan)
     except TransactionError as recovery_error:
         raise TransactionError(
             f"transaction commit failed ({cause}) and recovery was unsuccessful: {recovery_error}"
         ) from cause
+    if plan is Step.MOVE_NEW_IN or (plan is Step.CLEAN_UP and trees.live is Tree.NEW):
+        raise TransactionError(
+            f"the change is applied, but a step of the apply failed: {cause}"
+        ) from cause
     raise TransactionError(
-        f"transaction commit failed and filesystem state was recovered: {cause}"
+        f"the apply failed and was undone; prepare the change again: {cause}"
     ) from cause

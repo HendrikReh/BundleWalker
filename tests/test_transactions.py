@@ -1928,7 +1928,7 @@ def test_a_failure_between_the_two_renames_puts_the_old_wiki_back(
 
     monkeypatch.setattr(os, "rename", fail_once_to_move_the_new_wiki_in)
 
-    with pytest.raises(TransactionError, match="filesystem state was recovered") as raised:
+    with pytest.raises(TransactionError, match="the apply failed and was undone") as raised:
         apply_pending_review(prepared.workspace, prepared.transaction_id)
 
     assert failed
@@ -1959,7 +1959,7 @@ def test_parent_fsync_failure_after_cleanup_recognizes_the_valid_live_tree(
 
     monkeypatch.setattr(disk, "sync_directory", fail_once_after_cleanup)
 
-    with pytest.raises(TransactionError, match="filesystem state was recovered"):
+    with pytest.raises(TransactionError, match="the change is applied"):
         apply_pending_review(prepared.workspace, prepared.transaction_id)
 
     assert failed
