@@ -205,12 +205,11 @@ def _translate(error: BundleWalkerError) -> ApplicationError:
             "the wiki would not pass lint with this review applied; run lint to find the cause",
         )
     if isinstance(error, MigrationExecutionError):
-        backup = error.backup
         return ApplicationError(
             ApplicationErrorCode.MIGRATION_FAILED,
             "workspace migration failed; restore the verified pre-upgrade backup",
-            backup_archive_path=str(backup.archive_path) if backup is not None else None,
-            backup_archive_sha256=backup.archive_sha256 if backup is not None else None,
+            backup_archive_path=str(error.backup_path),
+            backup_archive_sha256=error.backup_sha256,
         )
     if isinstance(error, MigrationUnavailableError):
         return ApplicationError(

@@ -66,7 +66,7 @@ def apply_pending_review(workspace: Workspace, review_id: str) -> None:
     """Apply the current durable review selected by its opaque identity."""
     with workspace_lock(workspace):
         transaction_dir, manifest = _require_pending_manifest_locked(workspace, review_id)
-        review = _load_transaction_review(workspace, transaction_dir, manifest)
+        review = reviews.pending_review_from_manifest(workspace, transaction_dir, manifest)
         if review.status is ReviewStatus.STALE:
             raise ReviewStaleError(f"pending review is stale: {review_id}")
         commit.accept_and_commit_locked(workspace, transaction_dir, manifest)
@@ -80,18 +80,8 @@ def discard_pending_review(workspace: Workspace, review_id: str) -> None:
     or review record therefore never prevents a proposal from being thrown away.
     """
     with workspace_lock(workspace):
-        transaction_dir, manifest = _require_pending_manifest_locked(workspace, review_id)
-        _discard_pending_manifest_locked(workspace, transaction_dir, manifest)
-
-
-def _discard_pending_manifest_locked(
-    workspace: Workspace,
-    transaction_dir: Path,
-    manifest: Manifest,
-) -> None:
-    if manifest.phase != "prepared":
-        raise TransactionError(f"only a pending review can be discarded: {manifest.phase}")
-    storage.cleanup_transaction(workspace, transaction_dir)
+        transaction_dir, _ = _require_pending_manifest_locked(workspace, review_id)
+        storage.cleanup_transaction(workspace, transaction_dir)
 
 
 def recover_transactions(workspace: Workspace) -> None:
@@ -162,11 +152,3 @@ def _require_pending_manifest_locked(
     if manifest.transaction_id != review_id:
         raise ReviewMismatchError("review ID does not match the pending review")
     return transaction_dir, manifest
-
-
-def _load_transaction_review(
-    workspace: Workspace,
-    transaction_dir: Path,
-    manifest: Manifest,
-) -> TransactionReview:
-    return reviews.pending_review_from_manifest(workspace, transaction_dir, manifest)

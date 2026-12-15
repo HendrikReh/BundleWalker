@@ -9,8 +9,6 @@ from typing import TYPE_CHECKING, ClassVar
 if TYPE_CHECKING:
     from pathlib import Path
 
-    from bundlewalker.backups import VerifiedBackup
-
 
 class BundleWalkerError(Exception):
     exit_code: ClassVar[int] = 1
@@ -79,13 +77,11 @@ class MigrationUnavailableError(UsageError):
 
 
 class MigrationExecutionError(BundleWalkerError):
-    def __init__(
-        self,
-        message: str,
-        *,
-        backup: VerifiedBackup | None,
-    ) -> None:
-        self.backup = backup
+    """A migration that stopped on its way, and the backup that was made before it began."""
+
+    def __init__(self, message: str, *, backup_path: Path, backup_sha256: str) -> None:
+        self.backup_path = backup_path
+        self.backup_sha256 = backup_sha256
         super().__init__(message)
 
 

@@ -4,7 +4,8 @@
 """Which part of the package may import which.
 
 The parts form layers. A module imports from its own part and from the layers below it, never
-from a layer above or beside it. The table in ``CONTRIBUTING.md`` describes the same order.
+from a layer above or beside it, not even for a type. The table in ``CONTRIBUTING.md``
+describes the same order.
 """
 
 from __future__ import annotations
@@ -12,6 +13,7 @@ from __future__ import annotations
 import ast
 from collections.abc import Iterator
 from dataclasses import dataclass
+from enum import Enum, auto
 from pathlib import Path
 
 PACKAGE = "bundlewalker"
@@ -47,15 +49,23 @@ MODEL_LIBRARY = "pydantic_ai"
 USES_THE_MODEL_LIBRARY = frozenset({f"{PACKAGE}.agents.runtime", f"{PACKAGE}.agents.tools"})
 
 
+class When(Enum):
+    """When an import statement takes effect."""
+
+    START = auto()
+    """When its module is imported."""
+    CALL = auto()
+    """When the function that it stands in is called."""
+    TYPES = auto()
+    """Never, but for a type checker."""
+
+
 @dataclass(frozen=True, slots=True)
 class Import:
-    """One import statement that takes effect when its module is used, not only for types."""
-
     module: str
     target: str
     line: int
-    deferred: bool
-    """Whether the statement stands in a function, and so runs when the function is called."""
+    when: When
 
     def __str__(self) -> str:
         return f"{self.module}:{self.line} imports {self.target}"
@@ -75,22 +85,23 @@ def _is_type_checking(test: ast.expr) -> bool:
     )
 
 
-def _imported_names(node: ast.AST, *, deferred: bool = False) -> Iterator[tuple[str, int, bool]]:
+def _imported_names(node: ast.AST, when: When = When.START) -> Iterator[tuple[str, int, When]]:
     for child in ast.iter_child_nodes(node):
         if isinstance(child, ast.If) and _is_type_checking(child.test):
-            for statement in child.orelse:
-                yield from _imported_names(statement, deferred=deferred)
+            yield from _imported_names(ast.Module(child.body, []), When.TYPES)
+            yield from _imported_names(ast.Module(child.orelse, []), when)
         elif isinstance(child, ast.Import):
             for alias in child.names:
-                yield alias.name, child.lineno, deferred
+                yield alias.name, child.lineno, when
         elif isinstance(child, ast.ImportFrom):
             assert child.level == 0, "the package uses absolute imports"
             assert child.module is not None
             for alias in child.names:
-                yield f"{child.module}.{alias.name}", child.lineno, deferred
+                yield f"{child.module}.{alias.name}", child.lineno, when
+        elif isinstance(child, (ast.FunctionDef, ast.AsyncFunctionDef, ast.Lambda)):
+            yield from _imported_names(child, When.CALL)
         else:
-            in_function = isinstance(child, (ast.FunctionDef, ast.AsyncFunctionDef, ast.Lambda))
-            yield from _imported_names(child, deferred=deferred or in_function)
+            yield from _imported_names(child, when)
 
 
 def _imports() -> list[Import]:
@@ -98,13 +109,13 @@ def _imports() -> list[Import]:
     found: list[Import] = []
     for module, path in modules.items():
         tree = ast.parse(path.read_text(encoding="utf-8"), filename=str(path))
-        for name, line, deferred in _imported_names(tree):
+        for name, line, when in _imported_names(tree):
             target = name
             if target.partition(".")[0] == PACKAGE:
                 # ``from package.module import name`` names a module or something inside one.
                 while target not in modules:
                     target = target.rpartition(".")[0]
-            found.append(Import(module, target, line, deferred))
+            found.append(Import(module, target, line, when))
     return found
 
 
@@ -146,6 +157,7 @@ def test_an_interface_reaches_the_workspace_through_the_application() -> None:
         str(found)
         for found in _within_the_package(_imports())
         if _part(found.module) == "interfaces"
+        and found.when is not When.TYPES
         and _part(found.target) not in OPEN_TO_INTERFACES | {"interfaces", ""}
     ]
 
@@ -153,7 +165,7 @@ def test_an_interface_reaches_the_workspace_through_the_application() -> None:
 
 
 def test_only_the_runtime_of_the_agents_imports_the_model_library() -> None:
-    imports = _imports()
+    imports = [found for found in _imports() if found.when is not When.TYPES]
     elsewhere = [
         str(found)
         for found in imports
@@ -165,7 +177,7 @@ def test_only_the_runtime_of_the_agents_imports_the_model_library() -> None:
         for found in imports
         if found.target in USES_THE_MODEL_LIBRARY
         and found.module not in USES_THE_MODEL_LIBRARY
-        and not found.deferred
+        and found.when is When.START
     ]
 
     assert elsewhere == []

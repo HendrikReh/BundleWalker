@@ -82,7 +82,8 @@ def upgrade_workspace(
         except Exception as exc:
             raise MigrationExecutionError(
                 "workspace migration failed; restore the verified pre-upgrade backup",
-                backup=backup,
+                backup_path=backup.archive_path,
+                backup_sha256=backup.archive_sha256,
             ) from exc
     return UpgradeOutcome("upgraded", source_version, target_version, backup)
 

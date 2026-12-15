@@ -36,12 +36,6 @@ from bundlewalker.application.errors import (
     ApplicationErrorCode,
     translate_error,
 )
-from bundlewalker.backups import (
-    ARCHIVE_FORMAT,
-    ARCHIVE_SCHEMA_VERSION,
-    BackupManifest,
-    VerifiedBackup,
-)
 from bundlewalker.compatibility import CompatibilityStatus
 from bundlewalker.domain import ReviewKind, ReviewStatus
 from bundlewalker.errors import (
@@ -1011,18 +1005,13 @@ def test_translate_error_maps_lifecycle_errors_without_raw_details(
 
 
 def test_translate_migration_failure_retains_only_verified_backup_identity() -> None:
-    manifest = BackupManifest(
-        archive_format=ARCHIVE_FORMAT,
-        schema_version=ARCHIVE_SCHEMA_VERSION,
-        created_at=datetime(2026, 7, 18, 12, 0, tzinfo=UTC),
-        bundlewalker_version="0.4.0a1",
-        workspace_format_version=1,
-        directories=(),
-        files=(),
+    mapped = translate_error(
+        MigrationExecutionError(
+            "token=private-cause",
+            backup_path=Path("pre-upgrade.zip"),
+            backup_sha256="a" * 64,
+        )
     )
-    backup = VerifiedBackup(Path("pre-upgrade.zip"), "a" * 64, manifest)
-
-    mapped = translate_error(MigrationExecutionError("token=private-cause", backup=backup))
 
     assert mapped.code is ApplicationErrorCode.MIGRATION_FAILED
     assert mapped.safe_message == (

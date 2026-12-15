@@ -105,9 +105,8 @@ def test_failed_migration_reports_restorable_preupgrade_backup(tmp_path: Path) -
             clock=lambda: NOW,
         )
 
-    backup = raised.value.backup
-    assert backup is not None
-    assert verify_backup_archive(backup.archive_path) == backup
+    backup = verify_backup_archive(raised.value.backup_path)
+    assert backup.archive_sha256 == raised.value.backup_sha256
     assert (workspace.root / "bundlewalker.toml").read_bytes() == b"version = 2\n"
     restored = restore_workspace_backup(backup.archive_path, tmp_path / "rollback")
     assert _tree_bytes(restored.workspace.root) == original
@@ -204,8 +203,8 @@ def test_post_step_version_is_rechecked_after_verification(tmp_path: Path) -> No
             clock=lambda: NOW,
         )
 
-    assert raised.value.backup is not None
-    assert verify_backup_archive(raised.value.backup.archive_path) == raised.value.backup
+    backup = verify_backup_archive(raised.value.backup_path)
+    assert backup.archive_sha256 == raised.value.backup_sha256
 
 
 @pytest.mark.parametrize("failure_phase", ["verify", "invalid_version", "wrong_version"])
@@ -238,9 +237,8 @@ def test_execution_failures_retain_the_verified_backup(
             clock=lambda: NOW,
         )
 
-    backup = raised.value.backup
-    assert backup is not None
-    assert verify_backup_archive(backup.archive_path) == backup
+    backup = verify_backup_archive(raised.value.backup_path)
+    assert backup.archive_sha256 == raised.value.backup_sha256
 
 
 def test_one_lock_spans_backup_and_contiguous_steps(
