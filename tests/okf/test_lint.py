@@ -144,6 +144,37 @@ def test_stale_and_missing_indexes_are_errors(
     assert message in findings[0].message
 
 
+def test_a_bundle_that_is_not_there_is_one_finding(tmp_path: Path) -> None:
+    findings = lint_bundle(tmp_path / "wiki")
+
+    assert [(finding.code, finding.severity, finding.message) for finding in findings] == [
+        ("OKF001", Severity.ERROR, "bundle root is not a directory")
+    ]
+
+
+def test_a_bundle_whose_root_is_a_link_is_one_finding(tmp_path: Path) -> None:
+    root = _copy_fixture(tmp_path)
+    linked = tmp_path / "linked"
+    linked.symlink_to(root, target_is_directory=True)
+
+    findings = lint_bundle(linked)
+
+    assert [(finding.code, finding.severity, finding.message) for finding in findings] == [
+        ("PATH001", Severity.ERROR, "bundle root must not be a symbolic link")
+    ]
+
+
+def test_a_log_that_is_not_text_is_an_error(tmp_path: Path) -> None:
+    root = _copy_fixture(tmp_path)
+    (root / "log.md").write_bytes(b"# Knowledge Update Log\n\xff\n")
+
+    findings = _findings_with_code(lint_bundle(root), "LOG001")
+
+    assert [(finding.severity, finding.path, finding.message) for finding in findings] == [
+        (Severity.ERROR, "log.md", "log is not readable UTF-8")
+    ]
+
+
 def test_invalid_log_date_is_an_error(tmp_path: Path) -> None:
     root = _copy_fixture(tmp_path)
     (root / "log.md").write_text(
@@ -363,6 +394,48 @@ def test_broken_internal_link_is_a_warning(tmp_path: Path) -> None:
     assert "/topics/missing.md" in findings[0].message
 
 
+def _link_findings(tmp_path: Path, href: str) -> list[str]:
+    root = _copy_fixture(tmp_path)
+    agents = root / "topics" / "agents.md"
+    agents.write_text(
+        agents.read_text(encoding="utf-8").replace(
+            "[Agents](/topics/agents.md)", f"[Agents](/topics/agents.md) and [a link]({href})"
+        ),
+        encoding="utf-8",
+    )
+    return [finding.message for finding in _findings_with_code(lint_bundle(root), "LINK001")]
+
+
+@pytest.mark.parametrize(
+    "href",
+    [
+        "https://example.com/missing.md",
+        "//example.com/missing.md",
+        "mailto:missing.md",
+        "#missing",
+        "/topics/",
+        "../topics/",
+        "agents.md#missing",
+        "agents.md?missing",
+        "%61gents.md",
+    ],
+)
+def test_a_link_that_leaves_the_bundle_or_leads_to_something_is_no_finding(
+    tmp_path: Path, href: str
+) -> None:
+    assert _link_findings(tmp_path, href) == []
+
+
+@pytest.mark.parametrize(
+    "href",
+    ["missing.md", "/missing/", "/topics", "../../outside.md", "/../outside.md"],
+)
+def test_a_link_that_leads_to_nothing_in_the_bundle_is_broken(tmp_path: Path, href: str) -> None:
+    (tmp_path / "outside.md").write_text("# Outside the bundle\n", encoding="utf-8")
+
+    assert _link_findings(tmp_path, href) == [f"broken internal link: {href}"]
+
+
 def test_very_long_broken_link_is_reported_with_bounded_message(tmp_path: Path) -> None:
     root = _copy_fixture(tmp_path)
     agents = root / "topics" / "agents.md"
@@ -573,6 +646,23 @@ def _make_workspace_bundle(tmp_path: Path) -> tuple[Path, Path, dict[str, Any]]:
     return workspace, wiki, source_metadata
 
 
+def _source_findings(workspace: Path, wiki: Path, metadata: dict[str, Any]) -> list[str]:
+    """Return what lint says about the Source document once it has other metadata."""
+    _write_concept(
+        wiki,
+        "sources/source",
+        metadata,
+        "\n# Source\n\nSee [Agents](/topics/agents.md).\n",
+    )
+    regenerate_indexes(wiki)
+    findings = _findings_with_code(lint_bundle(wiki, _Workspace(workspace)), "SOURCE001")
+    assert all(
+        (finding.severity, finding.path) == (Severity.ERROR, "sources/source.md")
+        for finding in findings
+    )
+    return [finding.message for finding in findings]
+
+
 def test_valid_workspace_extensions_and_citations_have_no_findings(tmp_path: Path) -> None:
     workspace, wiki, _ = _make_workspace_bundle(tmp_path)
 
@@ -627,6 +717,70 @@ def test_source_extension_fields_are_required(
     assert len(findings) == 1
     assert field in findings[0].message
     assert all(finding.severity is Severity.ERROR for finding in findings)
+
+
+def test_the_resource_of_a_source_names_the_digest_that_the_source_names(tmp_path: Path) -> None:
+    workspace, wiki, metadata = _make_workspace_bundle(tmp_path)
+    metadata["resource"] = f"urn:bundlewalker:source:sha256:{'0' * 64}"
+
+    assert _source_findings(workspace, wiki, metadata) == ["resource must match source_sha256"]
+
+
+def test_a_raw_source_is_markdown_or_text(tmp_path: Path) -> None:
+    workspace, wiki, metadata = _make_workspace_bundle(tmp_path)
+    (workspace / "raw" / "source.txt").rename(workspace / "raw" / "source.pdf")
+    metadata["raw_path"] = "raw/source.pdf"
+
+    assert _source_findings(workspace, wiki, metadata) == [
+        "raw_path must identify a .md or .txt file"
+    ]
+
+
+def test_a_raw_source_that_is_not_text_is_an_error(tmp_path: Path) -> None:
+    workspace, wiki, metadata = _make_workspace_bundle(tmp_path)
+    content = b"line one\n\xff\n"
+    (workspace / "raw" / "source.txt").write_bytes(content)
+    digest = hashlib.sha256(content).hexdigest()
+    metadata["source_sha256"] = digest
+    metadata["resource"] = f"urn:bundlewalker:source:sha256:{digest}"
+
+    assert _source_findings(workspace, wiki, metadata) == ["raw source is not UTF-8"]
+
+
+@pytest.mark.skipif(os.geteuid() == 0, reason="the superuser can read every file")
+def test_a_raw_source_that_cannot_be_read_is_an_error(tmp_path: Path) -> None:
+    workspace, wiki, metadata = _make_workspace_bundle(tmp_path)
+    (workspace / "raw" / "source.txt").chmod(0)
+
+    assert _source_findings(workspace, wiki, metadata) == ["cannot read raw_path: raw/source.txt"]
+
+
+@pytest.mark.parametrize("linked", ["file", "directory"])
+def test_a_raw_source_outside_the_workspace_is_not_read_through_a_link(
+    tmp_path: Path, linked: str
+) -> None:
+    workspace, wiki, metadata = _make_workspace_bundle(tmp_path)
+    outside = tmp_path / "outside"
+    outside.mkdir()
+    raw = workspace / "raw"
+    if linked == "file":
+        (raw / "source.txt").rename(outside / "source.txt")
+        (raw / "source.txt").symlink_to(outside / "source.txt")
+    else:
+        raw.rename(outside / "raw")
+        raw.symlink_to(outside / "raw", target_is_directory=True)
+
+    assert _source_findings(workspace, wiki, metadata) == ["raw_path escapes workspace"]
+
+
+def test_a_raw_source_that_is_a_link_in_the_workspace_is_no_regular_file(tmp_path: Path) -> None:
+    workspace, wiki, metadata = _make_workspace_bundle(tmp_path)
+    (workspace / "raw" / "source.txt").rename(workspace / "raw" / "original.txt")
+    (workspace / "raw" / "source.txt").symlink_to("original.txt")
+
+    assert _source_findings(workspace, wiki, metadata) == [
+        "raw_path does not identify a regular file: raw/source.txt"
+    ]
 
 
 def test_source_raw_path_cannot_escape_workspace(tmp_path: Path) -> None:
@@ -921,6 +1075,40 @@ def test_malformed_citation_target_is_a_link_warning_and_citation_error(
         and "does not reference an existing concept" in finding.message
         for finding in findings
     )
+
+
+@pytest.mark.parametrize(
+    ("target", "message"),
+    [
+        ("/topics/agents.md", "citation 1 line range does not target a Source concept"),
+        ("/topics/missing.md", "citation 1 does not reference an existing concept"),
+        ("//[not-an-address/a.md", "citation 1 does not reference an existing concept"),
+    ],
+)
+def test_citation_line_ranges_need_a_source(tmp_path: Path, target: str, message: str) -> None:
+    workspace, wiki, _ = _make_workspace_bundle(tmp_path)
+    topic = wiki / "topics" / "agents.md"
+    topic.write_text(
+        topic.read_text(encoding="utf-8").replace("/sources/source.md", target),
+        encoding="utf-8",
+    )
+
+    findings = _findings_with_code(lint_bundle(wiki, _Workspace(workspace)), "CITATION001")
+
+    assert [(finding.path, finding.message) for finding in findings] == [
+        ("topics/agents.md", message)
+    ]
+
+
+def test_citation_line_ranges_of_a_lost_source_cannot_be_verified(tmp_path: Path) -> None:
+    workspace, wiki, _ = _make_workspace_bundle(tmp_path)
+    (workspace / "raw" / "source.txt").unlink()
+
+    findings = _findings_with_code(lint_bundle(wiki, _Workspace(workspace)), "CITATION001")
+
+    assert [(finding.path, finding.message) for finding in findings] == [
+        ("topics/agents.md", "citation 1 line range cannot be verified")
+    ]
 
 
 @pytest.mark.parametrize("span", ["1\N{EN DASH}3", "2\N{EN DASH}1"])
