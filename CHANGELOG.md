@@ -158,6 +158,14 @@ All notable BundleWalker releases are recorded here.
   When a raw source was lost after an interrupted apply, recovery could also take a change that
   was already applied out of the wiki again, without a word; it now completes the apply, and
   lint reports the source. An apply lints the new wiki once, no longer twice.
+- Fixed recovery deleting what was written into the wiki after an interrupted apply. When a
+  process ended between replacing the wiki and cleaning up, the new wiki was in place and
+  nothing looked unfinished; an edit made then was gone after the next command, `lint` included,
+  together with the applied change, and no copy was kept. Recovery now refuses such a wiki and
+  touches neither tree; `workspace repair` keeps the wiki as it is and sets the old one aside.
+- Fixed an apply that puts the old wiki back, because it was edited during the swap, leaving
+  a half-deleted wiki if it is interrupted at that moment. The new wiki is now moved out, not
+  deleted in place, and the next command completes the step instead of refusing it.
 
 ## [v0.5.0] - 2026-07-30
 

@@ -411,6 +411,12 @@ uv run bundlewalker doctor ./knowledge
 uv run bundlewalker workspace repair ./knowledge
 ```
 
+An edit that you made in the wiki after an interrupted apply is one such case. When the apply had
+already replaced the wiki, recovery cannot tell your edit from damage: putting the old wiki back
+would lose the one, keeping the new wiki would hide the other. It changes nothing and says that the
+wiki has changed since. Repair then keeps the wiki as it is, and the entry that it sets aside holds
+the wiki from before the apply, in `backup-wiki/` or in `.retired-backup-<ID>/`.
+
 `workspace repair` first lets normal recovery finish everything it can. Each entry that recovery
 still refuses is then moved, unchanged, to `.bundlewalker/quarantine/<UTC time>-<entry>`, and the
 command prints the entry, the reason, and where it is kept. It deletes nothing, leaves valid

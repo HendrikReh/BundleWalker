@@ -1560,11 +1560,18 @@ def _recover_known_topology(
         if live_identity in {"base", "new"}:
             _cleanup_transaction(workspace, transaction_dir)
             return
-        _restore_exact_backup(workspace, transaction_dir, backup, identity)
-        return
+        # Somebody has worked in the new wiki since, or it is damaged. The one would lose
+        # their work if the old wiki were put back, the other the old wiki if it were not.
+        raise TransactionError(
+            "an apply was interrupted after it had replaced the wiki, "
+            "and the wiki has changed since"
+        )
 
     if live_exists:
-        if live_identity in {"base", "new"}:
+        # After the swap the old wiki only leaves the entry on its way back to the live path,
+        # when it was edited during the swap. The review is not applied then.
+        rolled_back = phase == "new-live"
+        if live_identity in {"base", "new"} or rolled_back:
             _cleanup_transaction(workspace, transaction_dir)
             return
         raise TransactionError("live wiki identity matches neither reviewed base nor new tree")
@@ -1628,8 +1635,6 @@ def _restore_exact_backup(
     if not _tree_matches_identity(backup, identity.base_wiki_digest, transaction_dir):
         raise TransactionError("transaction backup wiki identity does not match reviewed base")
     _sync_tree(backup)
-    if _validate_configured_wiki(workspace, allow_missing=True):
-        _remove_live_wiki(workspace)
     _rename_workspace_entry(workspace, backup, workspace.wiki_dir)
     _sync_tree(workspace.wiki_dir)
     _cleanup_transaction(workspace, transaction_dir)
@@ -1640,10 +1645,19 @@ def _restore_concurrent_backup(
     transaction_dir: Path,
     backup: Path,
 ) -> None:
+    """Undo the swap: the new wiki goes back to its staging place, the old one to its own.
+
+    No wiki is deleted at the live path. A deletion that is interrupted would leave a part
+    of the new wiki there.
+    """
     _sync_tree(backup)
-    if _validate_configured_wiki(workspace, allow_missing=True):
-        _remove_live_wiki(workspace)
-    _rename_workspace_entry(workspace, backup, workspace.wiki_dir)
+    _rename_workspace_entries(
+        workspace,
+        (
+            (workspace.wiki_dir, transaction_dir / _PROSPECTIVE_NAME),
+            (backup, workspace.wiki_dir),
+        ),
+    )
     _sync_tree(workspace.wiki_dir)
     _cleanup_transaction(workspace, transaction_dir)
 
@@ -3000,23 +3014,6 @@ def _rename_workspace_entries(
         _sync_directory(source.parent)
         if target.parent != source.parent:
             _sync_directory(target.parent)
-
-
-def _remove_live_wiki(workspace: Workspace) -> None:
-    if not _validate_configured_wiki(workspace, allow_missing=True):
-        return
-    parts = _configured_wiki_parts(workspace)
-    try:
-        with open_workspace_directory(
-            workspace,
-            parts[:-1],
-            label="configured wiki parent",
-        ) as parent_descriptor:
-            shutil.rmtree(parts[-1], dir_fd=parent_descriptor)
-            os.fsync(parent_descriptor)
-    except OSError as exc:
-        raise TransactionError("could not remove live wiki safely") from exc
-    _sync_directory(workspace.wiki_dir.parent)
 
 
 def _workspace_relative(workspace: Workspace, path: Path) -> str:

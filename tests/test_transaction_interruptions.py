@@ -15,6 +15,7 @@ import os
 import subprocess
 import sys
 from collections.abc import Callable
+from contextlib import suppress
 from dataclasses import dataclass
 from datetime import UTC, datetime
 from pathlib import Path
@@ -32,6 +33,7 @@ from bundlewalker.domain import (
     ReviewKind,
     ReviewStatus,
 )
+from bundlewalker.errors import TransactionError
 from bundlewalker.okf.lint import has_errors, lint_bundle
 from bundlewalker.okf.repository import OkfRepository
 from bundlewalker.transactions import (
@@ -41,6 +43,7 @@ from bundlewalker.transactions import (
     get_pending_review,
     prepare_transaction,
     recover_transactions,
+    repair_transactions,
 )
 from bundlewalker.workspace import (
     RawSource,
@@ -509,6 +512,75 @@ def test_interrupting_recovery_itself_keeps_the_workspace_usable(
     assert len(first_points) >= 6
     assert checked >= len(first_points)
     assert not failures, _report(failures)
+
+
+def test_interrupting_the_rollback_of_a_concurrent_edit_keeps_every_wiki_whole(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """An editor saves into the old wiki during the swap, and the process dies after that.
+
+    The apply puts the edited wiki back. Wherever it stops, the live wiki is one of the whole
+    trees, and the edit is in it or in what a repair sets aside.
+    """
+    injector = _CrashInjector(monkeypatch)
+    rename = os.rename
+
+    def edit_the_wiki_that_was_moved_out(
+        source: Any,
+        target: Any,
+        *arguments: Any,
+        **options: Any,
+    ) -> None:
+        rename(source, target, *arguments, **options)
+        if os.fspath(source) == "wiki" and os.fspath(target) == "backup-wiki":
+            descriptor = os.open(
+                "backup-wiki/topics/late.md",
+                os.O_WRONLY | os.O_CREAT,
+                dir_fd=options["dst_dir_fd"],
+            )
+            os.write(descriptor, b"---\ntype: Topic\ntitle: Late\n---\n\n# Late\n")
+            os.close(descriptor)
+
+    monkeypatch.setattr(os, "rename", edit_the_wiki_that_was_moved_out)
+
+    def apply(root: Path, crash_at: int | None) -> tuple[_Scenario, dict[str, bytes]]:
+        scenario = _scenario(root)
+        prepared = _prepare(scenario)
+        new_tree = _tree_bytes(prepared.prospective_wiki)
+
+        def apply_and_ignore_the_refusal() -> None:
+            with suppress(TransactionError):
+                apply_pending_review(scenario.workspace, prepared.transaction_id)
+
+        injector.run(apply_and_ignore_the_refusal, crash_at=crash_at)
+        return scenario, new_tree
+
+    rehearsal, _ = apply(tmp_path / "rehearsal", None)
+    steps = list(injector.trace)
+    assert "topics/late.md" in _tree_bytes(rehearsal.workspace.wiki_dir)
+
+    edits_kept = 0
+    for crash_at in range(1, len(steps) + 1):
+        scenario, new_tree = apply(tmp_path / f"crash-{crash_at:04d}", crash_at)
+        workspace = scenario.workspace
+        edited = any(workspace.root.rglob("late.md"))
+        try:
+            recover_transactions(workspace)
+        except TransactionError:
+            repair_transactions(workspace, occurred_at=NOW)
+
+        live_tree = _tree_bytes(workspace.wiki_dir)
+        where = f"interrupted before step {crash_at}/{len(steps)} ({steps[crash_at - 1]})"
+        own_edit = live_tree.pop("topics/late.md", None)
+        assert live_tree in (scenario.base_tree, new_tree), where
+        assert get_pending_review(workspace) is None or not edited, where
+        if edited:
+            edits_kept += 1
+            assert own_edit is not None or any(
+                (workspace.root / ".bundlewalker" / "quarantine").rglob("late.md")
+            ), where
+    assert edits_kept >= 4
 
 
 def _kill_before_step(operation: str, workspace: Workspace, review_id: str, step: int) -> None:

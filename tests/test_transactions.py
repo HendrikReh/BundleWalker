@@ -1079,7 +1079,7 @@ def test_accepted_raw_link_with_unreadable_manifest_preserves_journal(
     assert prepared.transaction_dir.is_dir()
 
 
-def test_new_live_recovery_restores_the_backup_when_the_new_tree_is_invalid(
+def test_new_live_recovery_keeps_both_wikis_when_the_new_tree_is_invalid(
     tmp_path: Path,
 ) -> None:
     prepared, source = _prepare(tmp_path)
@@ -1089,11 +1089,13 @@ def test_new_live_recovery_restores_the_backup_when_the_new_tree_is_invalid(
     prepared.workspace.wiki_dir.rename(prepared.backup_wiki)
     prepared.prospective_wiki.rename(prepared.workspace.wiki_dir)
     (prepared.workspace.wiki_dir / "index.md").write_text("corrupt\n", encoding="utf-8")
+    live_tree = _tree_bytes(prepared.workspace.wiki_dir)
 
-    recover_transactions(prepared.workspace)
+    with pytest.raises(TransactionError, match="the wiki has changed since"):
+        recover_transactions(prepared.workspace)
 
-    assert _tree_bytes(prepared.workspace.wiki_dir) == old_tree
-    assert not prepared.transaction_dir.exists()
+    assert _tree_bytes(prepared.workspace.wiki_dir) == live_tree
+    assert _tree_bytes(prepared.backup_wiki) == old_tree
 
 
 def test_legacy_recovery_restores_a_backup_when_the_manifest_is_incomplete(
