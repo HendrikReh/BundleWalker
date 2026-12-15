@@ -11,7 +11,6 @@ from pathlib import Path
 
 import pytest
 
-import bundlewalker.transactions as transactions
 from bundlewalker.changes import ChangeValidationContext
 from bundlewalker.domain import (
     ChangeOperation,
@@ -30,6 +29,7 @@ from bundlewalker.transactions import (
     journal,
     prepare_transaction,
     recover_transactions,
+    storage,
 )
 from bundlewalker.workspace import (
     RawSource,
@@ -89,7 +89,7 @@ def _prepare_review(workspace: Workspace) -> tuple[PreparedTransaction, RawSourc
 
 def _child(workspace_root: Path, phase: str, review_id: str | None) -> None:
     original = journal.write_manifest
-    original_publish = transactions._publish_staged_transaction  # pyright: ignore[reportPrivateUsage]
+    original_publish = storage.publish_staged_transaction
 
     def write_then_exit(
         transaction_dir: Path,
@@ -106,7 +106,7 @@ def _child(workspace_root: Path, phase: str, review_id: str | None) -> None:
             os._exit(CRASH_EXIT)
 
     journal.write_manifest = write_then_exit
-    transactions._publish_staged_transaction = publish_then_exit  # pyright: ignore[reportPrivateUsage]
+    storage.publish_staged_transaction = publish_then_exit
     workspace = discover_workspace(workspace_root)
     if phase == "prepared":
         _prepare_review(workspace)

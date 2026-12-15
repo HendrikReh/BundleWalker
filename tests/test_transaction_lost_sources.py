@@ -17,7 +17,6 @@ from typing import Any
 
 import pytest
 
-from bundlewalker import transactions
 from bundlewalker.changes import ChangeValidationContext
 from bundlewalker.domain import (
     ChangeOperation,
@@ -39,6 +38,7 @@ from bundlewalker.transactions import (
     journal,
     prepare_transaction,
     recover_transactions,
+    storage,
 )
 from bundlewalker.workspace import Workspace, initialize_workspace, load_raw_source
 
@@ -161,7 +161,7 @@ def _crash_before_the_cleanup(monkeypatch: pytest.MonkeyPatch) -> None:
     def crash(*_arguments: object) -> None:
         raise _SimulatedCrash
 
-    monkeypatch.setattr(transactions, "_cleanup_transaction", crash)
+    monkeypatch.setattr(storage, "cleanup_transaction", crash)
 
 
 @pytest.mark.parametrize("lose", _LOSSES.values(), ids=_LOSSES.keys())

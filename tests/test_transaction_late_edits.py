@@ -18,7 +18,6 @@ from typing import Any
 
 import pytest
 
-from bundlewalker import transactions
 from bundlewalker.changes import ChangeValidationContext
 from bundlewalker.domain import (
     ChangeOperation,
@@ -38,6 +37,7 @@ from bundlewalker.transactions import (
     prepare_transaction,
     recover_transactions,
     repair_transactions,
+    storage,
 )
 from bundlewalker.workspace import Workspace, initialize_workspace, load_raw_source
 
@@ -110,7 +110,7 @@ def _crash_before_the_cleanup(monkeypatch: pytest.MonkeyPatch) -> None:
     def crash(*_arguments: object) -> None:
         raise _SimulatedCrash
 
-    monkeypatch.setattr(transactions, "_cleanup_transaction", crash)
+    monkeypatch.setattr(storage, "cleanup_transaction", crash)
 
 
 def _edit_the_new_page(workspace: Workspace) -> None:
@@ -172,9 +172,7 @@ def test_an_edit_made_after_an_interrupted_apply_is_kept(
         path
         for path in repair.quarantined[0].quarantine_path.iterdir()
         if path.name.startswith("backup-wiki")
-        or path.name.startswith(
-            transactions._QUARANTINE_PREFIX  # pyright: ignore[reportPrivateUsage]
-        )
+        or path.name.startswith(storage.RETIRED_BACKUP_PREFIX)
     ]
     assert _tree_bytes(old) == old_wiki
     assert get_pending_review(workspace) is None

@@ -51,6 +51,7 @@ from bundlewalker.transactions import (
     get_pending_review,
     journal,
     prepare_transaction,
+    raw_files,
     recover_transactions,
 )
 from bundlewalker.workspace import (
@@ -699,7 +700,7 @@ def test_commit_persists_accepted_before_raw_source(
 ) -> None:
     prepared, _source = _prepare(tmp_path)
     observed_phases: list[object] = []
-    original_persist = transactions._persist_raw_source  # pyright: ignore[reportPrivateUsage]
+    original_persist = raw_files.persist_raw_source
 
     def observe_persist(
         workspace: Workspace,
@@ -709,7 +710,7 @@ def test_commit_persists_accepted_before_raw_source(
         observed_phases.append(_manifest(prepared)["phase"])
         original_persist(workspace, transaction_dir, manifest)
 
-    monkeypatch.setattr(transactions, "_persist_raw_source", observe_persist)
+    monkeypatch.setattr(raw_files, "persist_raw_source", observe_persist)
 
     apply_pending_review(prepared.workspace, prepared.transaction_id)
 
@@ -968,7 +969,7 @@ def test_accepted_recovery_refuses_an_edited_wiki_once_the_raw_source_is_stored(
         prepared.workspace,
         prepared.transaction_dir,
     )
-    transactions._persist_raw_source(  # pyright: ignore[reportPrivateUsage]
+    raw_files.persist_raw_source(
         prepared.workspace,
         prepared.transaction_dir,
         manifest,
@@ -1042,7 +1043,7 @@ def test_accepted_raw_link_with_unreadable_identity_preserves_journal(
         prepared.workspace,
         prepared.transaction_dir,
     )
-    transactions._persist_raw_source(  # pyright: ignore[reportPrivateUsage]
+    raw_files.persist_raw_source(
         prepared.workspace,
         prepared.transaction_dir,
         manifest,
@@ -1068,7 +1069,7 @@ def test_accepted_raw_link_with_unreadable_manifest_preserves_journal(
         prepared.workspace,
         prepared.transaction_dir,
     )
-    transactions._persist_raw_source(  # pyright: ignore[reportPrivateUsage]
+    raw_files.persist_raw_source(
         prepared.workspace,
         prepared.transaction_dir,
         manifest,
@@ -1286,7 +1287,7 @@ def test_raw_conflict_after_accepted_rolls_back_to_stale_review(
     pending = get_pending_review(prepared.workspace)
     assert pending is not None
     destination = prepared.workspace.root / source.stored_relative_path
-    original_persist = transactions._persist_raw_source  # pyright: ignore[reportPrivateUsage]
+    original_persist = raw_files.persist_raw_source
 
     def race_after_acceptance(
         workspace: Workspace,
@@ -1298,7 +1299,7 @@ def test_raw_conflict_after_accepted_rolls_back_to_stale_review(
         destination.write_bytes(b"post-accept conflicting bytes\n")
         original_persist(workspace, transaction_dir, manifest)
 
-    monkeypatch.setattr(transactions, "_persist_raw_source", race_after_acceptance)
+    monkeypatch.setattr(raw_files, "persist_raw_source", race_after_acceptance)
 
     with pytest.raises(ReviewStaleError, match="raw destination"):
         apply_pending_review(prepared.workspace, pending.review_id)
@@ -1653,7 +1654,7 @@ def test_an_edit_found_before_the_swap_moves_neither_wiki(
     prepared, _ = _prepare(tmp_path)
     edited = prepared.workspace.wiki_dir / "topics" / "edited-meanwhile.md"
     events = _record_swap_events(monkeypatch)
-    persist_raw_source = transactions._persist_raw_source  # pyright: ignore[reportPrivateUsage]
+    persist_raw_source = raw_files.persist_raw_source
 
     def edit_then_persist(*args: Any, **kwargs: Any) -> None:
         # The commit stores the raw source only after it has accepted the review; this is an
@@ -1670,7 +1671,7 @@ def test_an_edit_found_before_the_swap_moves_neither_wiki(
         )
         persist_raw_source(*args, **kwargs)
 
-    monkeypatch.setattr(transactions, "_persist_raw_source", edit_then_persist)
+    monkeypatch.setattr(raw_files, "persist_raw_source", edit_then_persist)
 
     with pytest.raises(TransactionError, match="live wiki changed during swap"):
         apply_pending_review(prepared.workspace, prepared.transaction_id)

@@ -3,17 +3,14 @@
 
 from __future__ import annotations
 
-import errno
 import fcntl
 import hashlib
 import json
 import os
-import secrets
-import shutil
 import stat
 import uuid
-from collections.abc import Generator, Sequence
-from contextlib import ExitStack, contextmanager, suppress
+from collections.abc import Generator
+from contextlib import contextmanager, suppress
 from dataclasses import dataclass, replace
 from datetime import UTC, datetime
 from enum import StrEnum
@@ -21,7 +18,7 @@ from pathlib import Path, PurePosixPath
 from typing import NoReturn, cast
 
 from bundlewalker.changes import ChangeValidationContext, build_prospective_wiki
-from bundlewalker.coordination import LOCK_NAME, open_workspace_directory, workspace_lock
+from bundlewalker.coordination import LOCK_NAME, workspace_lock
 from bundlewalker.domain import ChangeOperation, ChangeSet, ReviewKind, ReviewStatus, Severity
 from bundlewalker.errors import (
     OkfError,
@@ -35,8 +32,8 @@ from bundlewalker.errors import (
 from bundlewalker.okf.derived import tree_diff
 from bundlewalker.okf.lint import lint_bundle
 from bundlewalker.okf.repository import OkfRepository
-from bundlewalker.paths import belongs_to_another_program, is_os_metadata_name, relative_parts
-from bundlewalker.transactions import disk, journal
+from bundlewalker.paths import is_os_metadata_name
+from bundlewalker.transactions import disk, journal, live_wiki, other_programs, raw_files, storage
 from bundlewalker.transactions.journal import (
     DraftRecord,
     Identity,
@@ -55,20 +52,12 @@ from bundlewalker.transactions.plan import (
     plan_recovery,
     plan_swap,
 )
+from bundlewalker.transactions.raw_files import RawDestinationCompatibilityError
 from bundlewalker.workspace import RawSource, Workspace
 
-_TRANSACTIONS_PATH = PurePosixPath(".bundlewalker/transactions")
-# Scratch storage holds only disposable work: a review that is still being staged and
-# finished transactions on their way to deletion. Nothing in it is ever authoritative.
-_SCRATCH_PATH = PurePosixPath(".bundlewalker/scratch")
-_STAGING_PREFIX = "staging-"
-_RETIRED_PREFIX = "retired-"
 # Quarantine storage keeps what an explicit repair set aside. BundleWalker never deletes it.
 _QUARANTINE_PATH = PurePosixPath(".bundlewalker/quarantine")
 _VALIDATION_WORKSPACE_NAME = "validation-workspace"
-# The raw source on its way to its place, on a volume that has no hard links.
-_RAW_COPY_NAME = "raw-source.copy"
-_QUARANTINE_PREFIX = ".retired-backup-"
 _MAX_DIAGNOSTIC_MANIFEST_BYTES = 1_048_576
 # identity.json contains only three SHA-256 values; 4 KiB leaves ample format headroom.
 _MAX_DIAGNOSTIC_IDENTITY_BYTES = 4_096
@@ -140,14 +129,6 @@ class TransactionRepair:
 
 
 class _ConcurrentLiveEditError(Exception):
-    pass
-
-
-class _RawDestinationCompatibilityError(TransactionError):
-    pass
-
-
-class _RawPersistenceAmbiguityError(TransactionError):
     pass
 
 
@@ -405,7 +386,7 @@ def _diagnostic_backup_kind(transaction_descriptor: int) -> str:
             transaction_descriptor,
             _MAX_DIAGNOSTIC_QUARANTINE_NAME_ENTRIES,
         )
-        if name.startswith(_QUARANTINE_PREFIX)
+        if name.startswith(storage.RETIRED_BACKUP_PREFIX)
     ]
     if len(quarantines) > 1 or (quarantines and backup_kind != "absent"):
         return "unsafe"
@@ -447,7 +428,7 @@ def prepare_transaction(
 ) -> PreparedTransaction:
     """Build a reviewed wiki tree and durable journal without changing live knowledge."""
     with workspace_lock(workspace):
-        transactions_root = _ensure_transactions_root(workspace)
+        transactions_root = storage.ensure_transactions_root(workspace)
         _recover_transactions_locked(workspace, transactions_root)
         existing = _get_pending_review_locked(workspace, transactions_root)
         if existing is not None:
@@ -474,7 +455,7 @@ def _prepare_transaction_locked(
     transactions_root: Path,
 ) -> PreparedTransaction:
     _validate_source_pair(context, raw_source)
-    _validate_configured_wiki(workspace)
+    live_wiki.validate_configured_wiki(workspace)
     transaction_id = uuid.uuid4().hex
     transaction_dir = transactions_root / transaction_id
     prospective_wiki = transaction_dir / journal.PROSPECTIVE_NAME
@@ -485,8 +466,8 @@ def _prepare_transaction_locked(
     # Staging takes many steps and is not atomic, so it happens in scratch storage. The
     # journal only ever gains a complete, authenticated entry, in one rename; an interrupted
     # preparation leaves nothing behind that recovery would have to interpret.
-    scratch_root = _ensure_scratch_root(workspace)
-    staging_dir = scratch_root / f"{_STAGING_PREFIX}{transaction_id}"
+    scratch_root = storage.ensure_scratch_root(workspace)
+    staging_dir = scratch_root / f"{storage.STAGING_PREFIX}{transaction_id}"
     staged_prospective = staging_dir / journal.PROSPECTIVE_NAME
     validation_root = staging_dir / _VALIDATION_WORKSPACE_NAME
     owns_staging_dir = False
@@ -522,10 +503,10 @@ def _prepare_transaction_locked(
             schema_version=journal.SCHEMA_VERSION,
             transaction_id=transaction_id,
             phase="prepared",
-            prospective_path=_workspace_relative(workspace, prospective_wiki),
-            backup_path=_workspace_relative(workspace, backup_wiki),
+            prospective_path=live_wiki.workspace_relative(workspace, prospective_wiki),
+            backup_path=live_wiki.workspace_relative(workspace, backup_wiki),
             raw_path=(
-                _validated_raw_relative(workspace, raw_source.stored_relative_path)
+                raw_files.validated_raw_relative(workspace, raw_source.stored_relative_path)
                 if raw_source is not None
                 else None
             ),
@@ -542,7 +523,7 @@ def _prepare_transaction_locked(
             prospective_digest=prospective_digest,
             base_wiki_digest=base_wiki_digest,
         )
-        _write_raw_payload(staging_dir, raw_source)
+        raw_files.write_raw_payload(staging_dir, raw_source)
         disk.remove_tree(validation_root)
         journal.write_review(staging_dir, review)
         identity = Identity(
@@ -552,15 +533,15 @@ def _prepare_transaction_locked(
         )
         journal.write_identity(staging_dir, identity)
         journal.write_manifest(staging_dir, manifest)
-        _publish_staged_transaction(staging_dir, transaction_dir)
+        storage.publish_staged_transaction(staging_dir, transaction_dir)
         owns_staging_dir = False
     except OSError as exc:
         if owns_staging_dir:
-            _remove_scratch_entry(staging_dir)
+            storage.remove_scratch_entry(staging_dir)
         raise TransactionError("could not prepare transaction staging") from exc
     except BaseException:
         if owns_staging_dir:
-            _remove_scratch_entry(staging_dir)
+            storage.remove_scratch_entry(staging_dir)
         raise
 
     return PreparedTransaction(
@@ -597,21 +578,21 @@ def _accept_and_commit_locked(
     before the swap and the replaced wiki after it.
     """
     prospective, _ = journal.manifest_paths(workspace, transaction_dir, manifest)
-    _validate_configured_wiki(workspace)
+    live_wiki.validate_configured_wiki(workspace)
     _require_lint(workspace, transaction_dir, manifest, prospective)
     try:
-        _require_compatible_raw_destination(workspace, manifest)
-    except _RawDestinationCompatibilityError as exc:
+        raw_files.require_compatible_raw_destination(workspace, manifest)
+    except RawDestinationCompatibilityError as exc:
         raise ReviewStaleError(f"pending review is stale because {exc}") from exc
     # The commit carries over what other programs keep in the wiki right before the swap.
     # Doing it here as well shows whether it can be done while the review can still wait.
-    _carry_over_other_programs_entries(workspace, prospective)
+    other_programs.carry_over(workspace, prospective)
     manifest = replace(manifest, phase="accepted")
     journal.write_manifest(transaction_dir, manifest)
     try:
         _resume_accepted_commit_locked(workspace, transaction_dir, manifest)
     except _ReviewReopenedError as exc:
-        if _raw_destination(workspace, manifest) is RawDestination.TAKEN:
+        if raw_files.raw_destination(workspace, manifest) is RawDestination.TAKEN:
             raise ReviewStaleError(f"pending review is stale because {exc}") from exc
         raise TransactionError(
             f"the raw source could not be stored, and the review is still pending: {exc}"
@@ -630,14 +611,14 @@ def _resume_accepted_commit_locked(
 
     if manifest.phase == "accepted":
         try:
-            _persist_raw_source(workspace, transaction_dir, manifest)
-        except _RawDestinationCompatibilityError as exc:
+            raw_files.persist_raw_source(workspace, transaction_dir, manifest)
+        except RawDestinationCompatibilityError as exc:
             _reopen_review(transaction_dir, manifest)
             raise _ReviewReopenedError(str(exc)) from exc
         manifest = replace(manifest, phase="raw-persisted")
         journal.write_manifest(transaction_dir, manifest)
     else:
-        _persist_raw_source(
+        raw_files.persist_raw_source(
             workspace,
             transaction_dir,
             manifest,
@@ -652,7 +633,7 @@ def _resume_accepted_commit_locked(
         disk.materialized_tree_digest(workspace.wiki_dir, transaction_dir)
         != identity.base_wiki_digest
     ):
-        _cleanup_transaction(workspace, transaction_dir)
+        storage.cleanup_transaction(workspace, transaction_dir)
         raise TransactionError("live wiki changed during swap")
 
     if manifest.phase != "swapping":
@@ -661,8 +642,8 @@ def _resume_accepted_commit_locked(
     try:
         # The swap replaces the whole directory. Last of all before it, the new wiki gets
         # what other programs keep in the live one, as it is at this moment.
-        _carry_over_other_programs_entries(workspace, prospective)
-        _rename_workspace_entries(
+        other_programs.carry_over(workspace, prospective)
+        live_wiki.rename_workspace_entries(
             workspace,
             ((workspace.wiki_dir, backup), (prospective, workspace.wiki_dir)),
         )
@@ -726,12 +707,12 @@ def _discard_pending_manifest_locked(
 ) -> None:
     if manifest.phase != "prepared":
         raise TransactionError(f"only a pending review can be discarded: {manifest.phase}")
-    _cleanup_transaction(workspace, transaction_dir)
+    storage.cleanup_transaction(workspace, transaction_dir)
 
 
 def recover_transactions(workspace: Workspace) -> None:
     """Recover every interrupted transaction in stable order; safe to call repeatedly."""
-    transactions_root = workspace.root.joinpath(*_TRANSACTIONS_PATH.parts)
+    transactions_root = workspace.root.joinpath(*storage.TRANSACTIONS_PATH.parts)
     if not transactions_root.exists():
         return
     with workspace_lock(workspace):
@@ -754,19 +735,19 @@ def repair_transactions(
     entry. Repair puts it back, provided exactly one unrecoverable entry holds exactly one
     displaced wiki; in any other case it refuses, because it would have to guess.
     """
-    transactions_root = workspace.root.joinpath(*_TRANSACTIONS_PATH.parts)
+    transactions_root = workspace.root.joinpath(*storage.TRANSACTIONS_PATH.parts)
     if not transactions_root.exists() and not transactions_root.is_symlink():
         return TransactionRepair(quarantined=(), restored_wiki_from=None)
     with workspace_lock(workspace):
-        _validate_transactions_root(workspace, transactions_root)
-        _sweep_scratch(workspace)
+        storage.validate_transactions_root(workspace, transactions_root)
+        storage.sweep_scratch(workspace)
         unrecoverable = _unrecoverable_entries(workspace, transactions_root)
         if not unrecoverable:
             return TransactionRepair(quarantined=(), restored_wiki_from=None)
         restored_wiki_from: str | None = None
-        if not _validate_configured_wiki(workspace, allow_missing=True):
+        if not live_wiki.validate_configured_wiki(workspace, allow_missing=True):
             displaced = _displaced_wiki(unrecoverable)
-            _rename_workspace_entry(workspace, displaced, workspace.wiki_dir)
+            live_wiki.rename_workspace_entry(workspace, displaced, workspace.wiki_dir)
             disk.sync_tree(workspace.wiki_dir)
             restored_wiki_from = displaced.parent.name
         quarantine_root = _ensure_quarantine_root(workspace)
@@ -791,7 +772,7 @@ def _unrecoverable_entries(
     unrecoverable: list[tuple[Path, str]] = []
     pending: list[Path] = []
     for entry in entries:
-        if _is_os_metadata_file(entry):
+        if storage.is_os_metadata_file(entry):
             continue
         if entry.is_symlink() or not entry.is_dir():
             unrecoverable.append((entry, "entry is not a transaction directory"))
@@ -821,7 +802,7 @@ def _displaced_wiki(unrecoverable: list[tuple[Path, str]]) -> Path:
         except OSError as exc:
             raise TransactionError(f"could not inspect transaction entry: {entry.name}") from exc
         for name in names:
-            if name != journal.BACKUP_NAME and not name.startswith(_QUARANTINE_PREFIX):
+            if name != journal.BACKUP_NAME and not name.startswith(storage.RETIRED_BACKUP_PREFIX):
                 continue
             candidate = entry / name
             if candidate.is_dir() and not candidate.is_symlink():
@@ -877,7 +858,7 @@ def _quarantine_entry(
 
 def get_pending_review(workspace: Workspace) -> TransactionReview | None:
     """Return the workspace's durable pending review, including live staleness."""
-    transactions_root = workspace.root.joinpath(*_TRANSACTIONS_PATH.parts)
+    transactions_root = workspace.root.joinpath(*storage.TRANSACTIONS_PATH.parts)
     if not transactions_root.exists():
         return None
     with workspace_lock(workspace):
@@ -895,7 +876,7 @@ def ensure_no_pending_review(workspace: Workspace) -> None:
 @contextmanager
 def quiescent_workspace(workspace: Workspace) -> Generator[QuiescentWorkspace]:
     """Recover and retain the workspace lock while no durable review remains."""
-    transactions_root = workspace.root.joinpath(*_TRANSACTIONS_PATH.parts)
+    transactions_root = workspace.root.joinpath(*storage.TRANSACTIONS_PATH.parts)
     with workspace_lock(workspace):
         if transactions_root.exists() or transactions_root.is_symlink():
             _recover_transactions_locked(workspace, transactions_root)
@@ -911,13 +892,13 @@ def _require_pending_manifest_locked(
 ) -> tuple[Path, Manifest]:
     if not isinstance(review_id, str) or journal.REVIEW_ID.fullmatch(review_id) is None:
         raise ReviewMismatchError("review ID does not match the pending review")
-    transactions_root = workspace.root.joinpath(*_TRANSACTIONS_PATH.parts)
+    transactions_root = workspace.root.joinpath(*storage.TRANSACTIONS_PATH.parts)
     if not transactions_root.exists():
         raise ReviewNotFoundError("workspace has no pending review")
     _recover_transactions_locked(workspace, transactions_root)
 
     found: tuple[Path, Manifest] | None = None
-    for transaction_dir in _transaction_directories(transactions_root):
+    for transaction_dir in storage.transaction_directories(transactions_root):
         try:
             manifest = journal.load_manifest(workspace, transaction_dir)
         except IncompleteManifestError as exc:
@@ -948,51 +929,17 @@ def _recover_transactions_locked(
     workspace: Workspace,
     transactions_root: Path,
 ) -> None:
-    _validate_transactions_root(workspace, transactions_root)
-    _sweep_scratch(workspace)
+    storage.validate_transactions_root(workspace, transactions_root)
+    storage.sweep_scratch(workspace)
 
     pending_review_ids: list[str] = []
-    for transaction_dir in _transaction_directories(transactions_root):
+    for transaction_dir in storage.transaction_directories(transactions_root):
         pending_review_id = _recover_transaction_entry(workspace, transaction_dir)
         if pending_review_id is None:
             continue
         pending_review_ids.append(pending_review_id)
         if len(pending_review_ids) > 1:
             raise TransactionError("workspace contains more than one pending review")
-
-
-def _validate_transactions_root(workspace: Workspace, transactions_root: Path) -> None:
-    if transactions_root.is_symlink() or not transactions_root.is_dir():
-        raise TransactionError("transaction storage is not a regular directory")
-    if not transactions_root.resolve(strict=False).is_relative_to(
-        workspace.root.resolve(strict=False)
-    ):
-        raise TransactionError("transaction storage escapes workspace")
-
-
-def _transaction_directories(transactions_root: Path) -> list[Path]:
-    """Return journal entries in stable order, skipping operating-system metadata files."""
-    try:
-        entries = sorted(transactions_root.iterdir(), key=lambda path: path.name)
-    except OSError as exc:
-        raise TransactionError("could not inspect transaction storage") from exc
-    directories: list[Path] = []
-    for entry in entries:
-        if _is_os_metadata_file(entry):
-            continue
-        if entry.is_symlink() or not entry.is_dir():
-            raise TransactionError(f"invalid transaction entry: {entry.name}")
-        directories.append(entry)
-    return directories
-
-
-def _is_os_metadata_file(path: Path) -> bool:
-    if not is_os_metadata_name(path.name):
-        return False
-    try:
-        return stat.S_ISREG(path.lstat().st_mode)
-    except OSError:
-        return False
 
 
 def _recover_transaction_entry(workspace: Workspace, transaction_dir: Path) -> str | None:
@@ -1027,7 +974,7 @@ def _validate_pending_topology(transaction_dir: Path) -> None:
     A missing or altered staged tree is not checked here: it makes the review stale and
     discardable, but it is not evidence that live content was touched.
     """
-    if disk.directory_exists(_moved_out_wiki(transaction_dir), "transaction backup"):
+    if disk.directory_exists(storage.moved_out_wiki(transaction_dir), "transaction backup"):
         raise TransactionError("pending transaction unexpectedly contains a backup wiki")
 
 
@@ -1036,7 +983,7 @@ def _get_pending_review_locked(
     transactions_root: Path,
 ) -> TransactionReview | None:
     pending: TransactionReview | None = None
-    for transaction_dir in _transaction_directories(transactions_root):
+    for transaction_dir in storage.transaction_directories(transactions_root):
         try:
             manifest = journal.load_manifest(workspace, transaction_dir)
         except IncompleteManifestError as exc:
@@ -1067,7 +1014,9 @@ def _pending_review_from_manifest(
         prospective,
         identity,
     )
-    raw_destination_compatible = _raw_destination(workspace, manifest) is not RawDestination.TAKEN
+    raw_destination_compatible = (
+        raw_files.raw_destination(workspace, manifest) is not RawDestination.TAKEN
+    )
 
     live_matches_base = disk.directory_exists(workspace.wiki_dir, "live wiki") and (
         disk.materialized_tree_digest(workspace.wiki_dir, transaction_dir)
@@ -1139,61 +1088,11 @@ def _staged_proposal_is_intact(
     of an error that blocks every operation on the workspace.
     """
     try:
-        _verify_pending_raw_payload(transaction_dir, manifest)
+        raw_files.verify_pending_raw_payload(transaction_dir, manifest)
         _verify_prospective(prospective, identity.prospective_digest)
     except TransactionError:
         return False
     return True
-
-
-def _verify_pending_raw_payload(transaction_dir: Path, manifest: Manifest) -> None:
-    payload = transaction_dir / journal.RAW_PAYLOAD_NAME
-    if manifest.raw_sha256 is None:
-        if payload.exists() or payload.is_symlink():
-            raise TransactionError("transaction raw payload has no manifest identity")
-        return
-    if payload.is_symlink() or not payload.is_file():
-        raise TransactionError("transaction raw payload is missing")
-    if disk.file_digest(payload) != manifest.raw_sha256:
-        raise TransactionError("transaction raw payload has a different digest")
-
-
-def _raw_destination(workspace: Workspace, manifest: Manifest) -> RawDestination:
-    """Say what stands at the path that the raw source of a review is stored at."""
-    try:
-        stored = _require_compatible_raw_destination(workspace, manifest)
-    except _RawDestinationCompatibilityError:
-        return RawDestination.TAKEN
-    return RawDestination.STORED if stored else RawDestination.FREE
-
-
-def _require_compatible_raw_destination(workspace: Workspace, manifest: Manifest) -> bool:
-    """Return whether the raw source of a review is stored, or fail if it cannot be."""
-    if (manifest.raw_path is None) != (manifest.raw_sha256 is None):
-        raise TransactionError("transaction raw identity is incomplete")
-    if manifest.raw_path is None or manifest.raw_sha256 is None:
-        return False
-    relative = PurePosixPath(
-        journal.validated_raw_manifest_relative(workspace, Path(manifest.raw_path))
-    )
-    try:
-        with open_workspace_directory(
-            workspace,
-            relative.parts[:-1],
-            label="raw destination parent",
-        ) as parent_descriptor:
-            stored = _compatible_raw_destination_stat_at(
-                parent_descriptor,
-                relative.name,
-                manifest.raw_sha256,
-            )
-    except _RawDestinationCompatibilityError:
-        raise
-    except TransactionError as exc:
-        raise _RawDestinationCompatibilityError(
-            "raw destination parent is missing, linked, or not a directory"
-        ) from exc
-    return stored is not None
 
 
 def _draft_preconditions_match(
@@ -1278,7 +1177,10 @@ def _has_durable_transaction_state(transaction_dir: Path) -> bool:
     if any(path.exists() or path.is_symlink() for path in fixed_artifacts):
         return True
     try:
-        return any(path.name.startswith(_QUARANTINE_PREFIX) for path in transaction_dir.iterdir())
+        return any(
+            path.name.startswith(storage.RETIRED_BACKUP_PREFIX)
+            for path in transaction_dir.iterdir()
+        )
     except OSError as exc:
         raise TransactionError("could not inspect incomplete transaction state") from exc
 
@@ -1291,9 +1193,9 @@ def _recover_accepted_transaction(
 ) -> None:
     """Settle the interrupted commit of an accepted review."""
     if manifest.phase == "accepted":
-        _verify_pending_raw_payload(transaction_dir, manifest)
+        raw_files.verify_pending_raw_payload(transaction_dir, manifest)
     trees = _observe_trees(workspace, transaction_dir, identity)
-    plan = plan_recovery(manifest.phase, trees, _raw_destination(workspace, manifest))
+    plan = plan_recovery(manifest.phase, trees, raw_files.raw_destination(workspace, manifest))
     match plan:
         case Step.RESUME:
             # A review that is pending again is nothing that recovery has failed at.
@@ -1302,8 +1204,8 @@ def _recover_accepted_transaction(
         case Step.REOPEN:
             _reopen_review(transaction_dir, manifest)
         case Step.STORE_RAW_SOURCE:
-            _persist_raw_source(workspace, transaction_dir, manifest)
-            _cleanup_transaction(workspace, transaction_dir)
+            raw_files.persist_raw_source(workspace, transaction_dir, manifest)
+            storage.cleanup_transaction(workspace, transaction_dir)
         case _:
             _settle_swap(workspace, transaction_dir, plan)
 
@@ -1315,7 +1217,7 @@ def _reopen_review(transaction_dir: Path, manifest: Manifest) -> None:
     one hard link to its payload is the payload itself. A pending review is inert, and
     whether it is stale is found out where it is used.
     """
-    _require_authenticated_raw_payload_links(transaction_dir, manifest, expected_links=1)
+    raw_files.require_authenticated_raw_payload_links(transaction_dir, manifest, expected_links=1)
     journal.write_manifest(transaction_dir, replace(manifest, phase="prepared"))
 
 
@@ -1333,10 +1235,10 @@ def _observe_trees(workspace: Workspace, transaction_dir: Path, identity: Identi
             return Tree.BASE
         return Tree.NEW if digest == identity.prospective_digest else Tree.OTHER
 
-    _validate_configured_wiki(workspace, allow_missing=True)
+    live_wiki.validate_configured_wiki(workspace, allow_missing=True)
     return Trees(
         live=tree_at(workspace.wiki_dir, "live wiki"),
-        backup=tree_at(_moved_out_wiki(transaction_dir), "transaction backup"),
+        backup=tree_at(storage.moved_out_wiki(transaction_dir), "transaction backup"),
         prospective=tree_at(transaction_dir / journal.PROSPECTIVE_NAME, "prospective wiki"),
     )
 
@@ -1347,39 +1249,20 @@ def _settle_swap(workspace: Workspace, transaction_dir: Path, plan: Step | Refus
         case Refusal(reason=reason):
             raise TransactionError(reason)
         case Step.PUT_BASE_BACK:
-            _move_wiki_in(workspace, _moved_out_wiki(transaction_dir))
+            _move_wiki_in(workspace, storage.moved_out_wiki(transaction_dir))
         case Step.MOVE_NEW_IN:
             _move_wiki_in(workspace, transaction_dir / journal.PROSPECTIVE_NAME)
         case Step.CLEAN_UP:
             pass
         case _:
             raise TransactionError("the interrupted commit has not moved the wiki")
-    _cleanup_transaction(workspace, transaction_dir)
+    storage.cleanup_transaction(workspace, transaction_dir)
 
 
 def _move_wiki_in(workspace: Workspace, tree: Path) -> None:
     disk.sync_tree(tree)
-    _rename_workspace_entry(workspace, tree, workspace.wiki_dir)
+    live_wiki.rename_workspace_entry(workspace, tree, workspace.wiki_dir)
     disk.sync_tree(workspace.wiki_dir)
-
-
-def _moved_out_wiki(transaction_dir: Path) -> Path:
-    """Return where the old wiki is while a swap goes on.
-
-    Right before the entry is removed the backup gets another name, and is checked once more.
-    """
-    backup = transaction_dir / journal.BACKUP_NAME
-    if not transaction_dir.exists():
-        return backup
-    try:
-        renamed = sorted(
-            path for path in transaction_dir.iterdir() if path.name.startswith(_QUARANTINE_PREFIX)
-        )
-    except OSError as exc:
-        raise TransactionError("could not inspect quarantined transaction backup") from exc
-    if len(renamed) > 1 or (renamed and (backup.exists() or backup.is_symlink())):
-        raise TransactionError("transaction has ambiguous backup topology")
-    return renamed[0] if renamed else backup
 
 
 def _recover_without_identity(workspace: Workspace, transaction_dir: Path) -> None:
@@ -1390,7 +1273,7 @@ def _recover_without_identity(workspace: Workspace, transaction_dir: Path) -> No
         raise TransactionError("incomplete transaction backup identity is unavailable")
     if not live_exists:
         raise TransactionError("incomplete transaction has no live wiki or authenticated backup")
-    _cleanup_transaction(workspace, transaction_dir)
+    storage.cleanup_transaction(workspace, transaction_dir)
 
 
 def _restore_concurrent_backup(
@@ -1404,7 +1287,7 @@ def _restore_concurrent_backup(
     of the new wiki there.
     """
     disk.sync_tree(backup)
-    _rename_workspace_entries(
+    live_wiki.rename_workspace_entries(
         workspace,
         (
             (workspace.wiki_dir, transaction_dir / journal.PROSPECTIVE_NAME),
@@ -1412,7 +1295,7 @@ def _restore_concurrent_backup(
         ),
     )
     disk.sync_tree(workspace.wiki_dir)
-    _cleanup_transaction(workspace, transaction_dir)
+    storage.cleanup_transaction(workspace, transaction_dir)
 
 
 def _quarantine_backup_and_cleanup(
@@ -1421,102 +1304,13 @@ def _quarantine_backup_and_cleanup(
     backup: Path,
     expected_digest: str,
 ) -> None:
-    quarantine = transaction_dir / f"{_QUARANTINE_PREFIX}{uuid.uuid4().hex}"
-    _rename_workspace_entry(workspace, backup, quarantine)
+    quarantine = transaction_dir / f"{storage.RETIRED_BACKUP_PREFIX}{uuid.uuid4().hex}"
+    live_wiki.rename_workspace_entry(workspace, backup, quarantine)
     disk.sync_tree(quarantine)
     if disk.materialized_tree_digest(quarantine, transaction_dir) != expected_digest:
         _restore_concurrent_backup(workspace, transaction_dir, quarantine)
         raise _ConcurrentLiveEditError("live wiki changed during swap")
-    _cleanup_transaction(workspace, transaction_dir)
-
-
-def _cleanup_transaction(workspace: Workspace, transaction_dir: Path) -> None:
-    if workspace.wiki_dir.is_dir() and not workspace.wiki_dir.is_symlink():
-        disk.sync_tree(workspace.wiki_dir)
-    if transaction_dir.is_dir() and not transaction_dir.is_symlink():
-        backup_candidates = [transaction_dir / journal.BACKUP_NAME]
-        backup_candidates.extend(
-            path for path in transaction_dir.iterdir() if path.name.startswith(_QUARANTINE_PREFIX)
-        )
-        for backup in backup_candidates:
-            if backup.is_dir() and not backup.is_symlink():
-                disk.sync_tree(backup)
-    if transaction_dir.is_dir() and not transaction_dir.is_symlink():
-        disk.sync_directory(transaction_dir)
-        _retire_transaction_directory(workspace, transaction_dir)
-    disk.sync_directory(transaction_dir.parent)
-
-
-def _retire_transaction_directory(workspace: Workspace, transaction_dir: Path) -> None:
-    """Take a finished transaction out of the journal in one rename, then delete it.
-
-    Deleting a directory tree is not atomic. Removing an entry in place lets an interruption
-    leave a half-deleted journal entry that recovery can no longer authenticate, so the entry
-    first moves to scratch storage, where leftovers carry no meaning and are simply swept.
-    """
-    scratch_root = _ensure_scratch_root(workspace)
-    tombstone = scratch_root / f"{_RETIRED_PREFIX}{transaction_dir.name}-{secrets.token_hex(8)}"
-    try:
-        os.rename(transaction_dir, tombstone)
-    except OSError as exc:
-        raise TransactionError(f"could not retire transaction: {transaction_dir.name}") from exc
-    # The rename must be durable before any content disappears; otherwise a power loss could
-    # resurrect the journal entry with part of its files already gone.
-    disk.sync_directory(transaction_dir.parent)
-    disk.sync_directory(scratch_root)
-    _remove_scratch_entry(tombstone)
-
-
-def _publish_staged_transaction(staging_dir: Path, transaction_dir: Path) -> None:
-    """Move a completely staged review into the journal with one atomic rename."""
-    if transaction_dir.exists() or transaction_dir.is_symlink():
-        raise TransactionError(f"transaction ID is already in use: {transaction_dir.name}")
-    disk.sync_directory(staging_dir)
-    try:
-        os.rename(staging_dir, transaction_dir)
-    except OSError as exc:
-        raise TransactionError("could not publish the staged transaction") from exc
-    disk.sync_directory(transaction_dir.parent)
-    disk.sync_directory(staging_dir.parent)
-
-
-def _ensure_scratch_root(workspace: Workspace) -> Path:
-    private_root = workspace.root / ".bundlewalker"
-    scratch_root = workspace.root.joinpath(*_SCRATCH_PATH.parts)
-    if scratch_root.is_symlink():
-        raise TransactionError(f"transaction scratch path is a symlink: {scratch_root}")
-    try:
-        if not scratch_root.exists():
-            scratch_root.mkdir(mode=0o700)
-            disk.sync_directory(private_root)
-        elif not scratch_root.is_dir():
-            raise TransactionError("transaction scratch storage is not a regular directory")
-    except OSError as exc:
-        raise TransactionError("could not create transaction scratch storage") from exc
-    return scratch_root
-
-
-def _sweep_scratch(workspace: Workspace) -> None:
-    """Delete what an interrupted staging or retirement left behind; never raises.
-
-    Every writer creates and removes its scratch entries while it holds the workspace lock,
-    so whatever the current lock holder finds here belongs to a process that no longer runs.
-    """
-    scratch_root = workspace.root.joinpath(*_SCRATCH_PATH.parts)
-    if scratch_root.is_symlink() or not scratch_root.is_dir():
-        return
-    with suppress(OSError):
-        for entry in list(scratch_root.iterdir()):
-            _remove_scratch_entry(entry)
-
-
-def _remove_scratch_entry(path: Path) -> None:
-    """Delete one disposable entry on a best-effort basis; the next sweep retries."""
-    with suppress(OSError):
-        if path.is_symlink() or not path.is_dir():
-            path.unlink(missing_ok=True)
-        else:
-            shutil.rmtree(path, ignore_errors=True)
+    storage.cleanup_transaction(workspace, transaction_dir)
 
 
 def _stage_validation_workspace(
@@ -1533,7 +1327,7 @@ def _stage_validation_workspace(
 
     if raw_source is None:
         return
-    relative = _validated_raw_relative(workspace, raw_source.stored_relative_path)
+    relative = raw_files.validated_raw_relative(workspace, raw_source.stored_relative_path)
     destination = validation_workspace.root.joinpath(*PurePosixPath(relative).parts)
     destination.parent.mkdir(parents=True, exist_ok=True)
     if destination.exists():
@@ -1543,162 +1337,6 @@ def _stage_validation_workspace(
             raise TransactionError(f"staged raw destination has a different digest: {relative}")
     else:
         destination.write_bytes(raw_source.content)
-
-
-# How often the files of other programs are copied before an apply gives up on a program
-# that writes to them every time.
-_CARRY_OVER_ATTEMPTS = 3
-
-
-def _carry_over_other_programs_entries(workspace: Workspace, prospective: Path) -> None:
-    """Give the new wiki what other programs keep in the live one, as it is right now.
-
-    A file manager, an editor or a note-taking app keeps files of its own in a wiki. They
-    are no part of a review: the new wiki is staged without them, and they may come, change
-    and go while a review waits. The swap replaces the whole directory, though, and would
-    take them away with the old wiki. So they are copied into the new one.
-
-    A program may write while its files are copied. The copy is therefore repeated until
-    those files are the same after it as before it, and given up after a few attempts.
-    """
-    live = workspace.wiki_dir
-    try:
-        for _ in range(_CARRY_OVER_ATTEMPTS):
-            before = _other_programs_state(live)
-            _replace_other_programs_entries(live, prospective)
-            if _other_programs_state(live) == before:
-                return
-    except OSError as exc:
-        raise TransactionError(
-            "could not carry over what another program keeps in the wiki: "
-            f"{_entry_and_reason(exc, live, prospective)}"
-        ) from exc
-    raise TransactionError(
-        "what other programs keep in the wiki kept changing while it was carried over"
-    )
-
-
-def _entry_and_reason(error: OSError, *trees: Path) -> str:
-    """Name what an error is about by its path below a wiki tree, followed by the reason."""
-    reason = error.strerror or type(error).__name__
-    filename: object = error.filename
-    if not isinstance(filename, str | Path):
-        return reason
-    name = os.fspath(filename)
-    for tree in trees:
-        if name.startswith(f"{tree}{os.sep}"):
-            name = name[len(f"{tree}{os.sep}") :]
-            break
-    return f"{name}: {reason}"
-
-
-def _other_programs_entries(root: Path) -> list[tuple[str, Path]]:
-    """Find what other programs keep in a wiki tree, by relative POSIX path.
-
-    An entry of theirs is found wherever it lies in the tree. It is listed as one entry,
-    whatever it holds.
-    """
-    found: list[tuple[str, Path]] = []
-    pending = [("", root)]
-    while pending:
-        prefix, directory = pending.pop()
-        with os.scandir(directory) as entries:
-            for entry in entries:
-                relative = f"{prefix}{entry.name}"
-                if belongs_to_another_program(entry.name):
-                    found.append((relative, Path(entry.path)))
-                elif entry.is_dir(follow_symlinks=False):
-                    pending.append((f"{relative}/", Path(entry.path)))
-    found.sort()
-    return found
-
-
-def _other_programs_state(root: Path) -> list[tuple[str, str, int, int]]:
-    """Describe what other programs keep in a wiki tree, to tell whether it has changed.
-
-    A file is described by its size and the time it was last written, a link by where it
-    points. Reading none of the files keeps this cheap enough to do twice for every copy.
-    """
-    state: list[tuple[str, str, int, int]] = []
-    pending = _other_programs_entries(root)
-    while pending:
-        relative, path = pending.pop()
-        try:
-            status = path.lstat()
-            if stat.S_ISLNK(status.st_mode):
-                state.append((relative, f"link to {os.readlink(path)}", 0, 0))
-            elif stat.S_ISDIR(status.st_mode):
-                state.append((relative, "directory", 0, 0))
-                with os.scandir(path) as entries:
-                    pending.extend(
-                        (f"{relative}/{entry.name}", Path(entry.path)) for entry in entries
-                    )
-            elif stat.S_ISREG(status.st_mode):
-                state.append((relative, "file", status.st_size, status.st_mtime_ns))
-        except FileNotFoundError:
-            # Gone since it was listed. It is missing from this description, and the one
-            # it is compared with says whether that is a change.
-            continue
-    state.sort()
-    return state
-
-
-def _replace_other_programs_entries(live: Path, prospective: Path) -> None:
-    """Put a copy of what other programs keep in the live wiki into the new one.
-
-    Whatever an earlier or interrupted attempt left in the new wiki is removed first, so
-    that the outcome depends on the live wiki alone.
-    """
-    changed: set[Path] = set()
-    for _, left_over in _other_programs_entries(prospective):
-        if left_over.is_dir() and not left_over.is_symlink():
-            shutil.rmtree(left_over)
-        else:
-            left_over.unlink()
-        changed.add(left_over.parent)
-    for relative, source in _other_programs_entries(live):
-        destination = prospective.joinpath(*relative.split("/"))
-        if not destination.parent.is_dir():
-            # The new wiki has no such directory, and so no place for what was kept in it.
-            continue
-        if _copy_other_programs_entry(source, destination):
-            changed.add(destination.parent)
-    for directory in changed:
-        disk.sync_directory(directory)
-
-
-def _copy_other_programs_entry(source: Path, destination: Path) -> bool:
-    """Copy one entry as it is, never following a link; say whether there is a copy now.
-
-    An entry that has gone since it was listed has no copy. Neither has a socket, a pipe or
-    a device: the program that owns it makes a new one.
-    """
-    try:
-        status = source.lstat()
-        if stat.S_ISLNK(status.st_mode):
-            os.symlink(os.readlink(source), destination)
-        elif stat.S_ISDIR(status.st_mode):
-            destination.mkdir()
-            with os.scandir(source) as entries:
-                names = sorted(entry.name for entry in entries)
-            for name in names:
-                _copy_other_programs_entry(source / name, destination / name)
-            shutil.copystat(source, destination, follow_symlinks=False)
-            # Whatever the directory allowed its owner, the copy can be replaced next time.
-            destination.chmod(stat.S_IMODE(status.st_mode) | stat.S_IRWXU)
-            disk.sync_directory(destination)
-        elif stat.S_ISREG(status.st_mode):
-            shutil.copy2(source, destination, follow_symlinks=False)
-            disk.sync_file(destination)
-        else:
-            return False
-    except FileNotFoundError:
-        if destination.is_dir() and not destination.is_symlink():
-            shutil.rmtree(destination)
-        else:
-            destination.unlink(missing_ok=True)
-        return False
-    return True
 
 
 def _validate_source_pair(
@@ -1712,277 +1350,6 @@ def _validate_source_pair(
     digest = hashlib.sha256(raw_source.content).hexdigest()
     if digest != raw_source.sha256:
         raise TransactionError("raw source content does not match its SHA-256 digest")
-
-
-def _authenticated_raw_payload_stat(
-    transaction_dir: Path,
-    manifest: Manifest,
-) -> os.stat_result:
-    if manifest.raw_path is None or manifest.raw_sha256 is None:
-        raise TransactionError("transaction does not have an authenticated raw payload")
-    _verify_pending_raw_payload(transaction_dir, manifest)
-    payload = transaction_dir / journal.RAW_PAYLOAD_NAME
-    try:
-        metadata = os.stat(payload, follow_symlinks=False)
-    except OSError as exc:
-        raise TransactionError("transaction raw payload could not be authenticated") from exc
-    if not stat.S_ISREG(metadata.st_mode):
-        raise TransactionError("transaction raw payload is not a regular file")
-    return metadata
-
-
-def _require_authenticated_raw_payload_links(
-    transaction_dir: Path,
-    manifest: Manifest,
-    *,
-    expected_links: int,
-) -> os.stat_result:
-    metadata = _authenticated_raw_payload_stat(transaction_dir, manifest)
-    if metadata.st_nlink != expected_links:
-        raise TransactionError("transaction raw payload link state is ambiguous")
-    return metadata
-
-
-def _same_file_identity(first: os.stat_result, second: os.stat_result) -> bool:
-    return (first.st_dev, first.st_ino) == (second.st_dev, second.st_ino)
-
-
-def _compatible_raw_destination_stat_at(
-    parent_descriptor: int,
-    name: str,
-    expected_digest: str,
-) -> os.stat_result | None:
-    try:
-        metadata = os.stat(name, dir_fd=parent_descriptor, follow_symlinks=False)
-    except FileNotFoundError:
-        return None
-    except OSError as exc:
-        raise _RawDestinationCompatibilityError(
-            "raw destination could not be authenticated"
-        ) from exc
-    if not stat.S_ISREG(metadata.st_mode):
-        raise _RawDestinationCompatibilityError("raw destination is not a regular file")
-    try:
-        digest = _file_digest_at(parent_descriptor, name)
-    except TransactionError as exc:
-        raise _RawDestinationCompatibilityError(
-            "raw destination could not be authenticated"
-        ) from exc
-    if digest != expected_digest:
-        raise _RawDestinationCompatibilityError("raw destination has a different digest")
-    return metadata
-
-
-def _payload_has_one_link(transaction_dir: Path, manifest: Manifest) -> bool:
-    try:
-        _require_authenticated_raw_payload_links(transaction_dir, manifest, expected_links=1)
-    except TransactionError:
-        return False
-    return True
-
-
-# How the systems say that a volume has no hard links: exFAT and network shares among them.
-_NO_HARD_LINKS = frozenset({errno.ENOTSUP, errno.EOPNOTSUPP, errno.EPERM, errno.ENOSYS})
-
-
-def _link_raw_source(transaction_dir: Path, name: str, parent_descriptor: int) -> bool:
-    """Put the raw source in its place, and return whether it is a hard link to the payload.
-
-    It is none if another process was faster, or if the volume has no hard links.
-    """
-    try:
-        os.link(
-            transaction_dir / journal.RAW_PAYLOAD_NAME,
-            name,
-            dst_dir_fd=parent_descriptor,
-            follow_symlinks=False,
-        )
-    except FileExistsError:
-        return False
-    except OSError as exc:
-        if exc.errno not in _NO_HARD_LINKS:
-            raise
-        _store_raw_copy(transaction_dir, name, parent_descriptor)
-        return False
-    return True
-
-
-def _store_raw_copy(transaction_dir: Path, name: str, parent_descriptor: int) -> None:
-    """Store the raw source as a file of its own, on a volume that has no hard links.
-
-    The copy is written within the transaction and takes its place in one rename, so that an
-    interruption never leaves a part of it among the raw sources. The caller holds the lock
-    and has just found the place free.
-    """
-    copy = transaction_dir / _RAW_COPY_NAME
-    copy.unlink(missing_ok=True)
-    descriptor = os.open(
-        copy,
-        os.O_WRONLY | os.O_CREAT | os.O_EXCL | getattr(os, "O_NOFOLLOW", 0),
-        0o644,
-    )
-    with os.fdopen(descriptor, "wb") as copy_file:
-        copy_file.write((transaction_dir / journal.RAW_PAYLOAD_NAME).read_bytes())
-        copy_file.flush()
-        os.fsync(copy_file.fileno())
-    os.rename(copy, name, dst_dir_fd=parent_descriptor)
-
-
-def _persist_raw_source(
-    workspace: Workspace,
-    transaction_dir: Path,
-    manifest: Manifest,
-    *,
-    require_existing: bool = False,
-) -> None:
-    if manifest.raw_path is None:
-        if manifest.raw_sha256 is not None:
-            raise TransactionError("transaction raw identity is incomplete")
-        payload = transaction_dir / journal.RAW_PAYLOAD_NAME
-        if payload.exists() or payload.is_symlink():
-            raise TransactionError("transaction raw payload has no manifest identity")
-        return
-    if manifest.raw_sha256 is None:
-        raise TransactionError("transaction raw identity is incomplete")
-
-    initial_payload = _authenticated_raw_payload_stat(transaction_dir, manifest)
-    relative_value = journal.validated_raw_manifest_relative(workspace, Path(manifest.raw_path))
-    relative = PurePosixPath(relative_value)
-    configured = PurePosixPath(workspace.config.raw_dir)
-    parent_parts = relative.parts[:-1]
-    link_created = False
-    destination_uses_payload = False
-    try:
-        with open_workspace_directory(
-            workspace,
-            parent_parts,
-            create_from=None if require_existing else len(configured.parts),
-            label="raw destination parent",
-        ) as parent_descriptor:
-            destination_stat = _compatible_raw_destination_stat_at(
-                parent_descriptor,
-                relative.name,
-                manifest.raw_sha256,
-            )
-            if destination_stat is None:
-                if require_existing:
-                    raise _RawDestinationCompatibilityError("persisted raw destination is missing")
-                current_payload = _require_authenticated_raw_payload_links(
-                    transaction_dir,
-                    manifest,
-                    expected_links=1,
-                )
-                if not _same_file_identity(initial_payload, current_payload):
-                    raise _RawPersistenceAmbiguityError(
-                        "transaction raw payload identity changed during persistence"
-                    )
-                link_created = _link_raw_source(transaction_dir, relative.name, parent_descriptor)
-                destination_stat = _compatible_raw_destination_stat_at(
-                    parent_descriptor,
-                    relative.name,
-                    manifest.raw_sha256,
-                )
-                if destination_stat is None:
-                    raise _RawDestinationCompatibilityError(
-                        "raw destination disappeared during persistence"
-                    )
-
-            destination_uses_payload = _same_file_identity(
-                initial_payload,
-                destination_stat,
-            )
-            if link_created and not destination_uses_payload:
-                raise _RawPersistenceAmbiguityError(
-                    "created raw destination identity changed during persistence"
-                )
-            expected_links = 2 if destination_uses_payload else 1
-            current_payload = _require_authenticated_raw_payload_links(
-                transaction_dir,
-                manifest,
-                expected_links=expected_links,
-            )
-            if not _same_file_identity(initial_payload, current_payload):
-                raise _RawPersistenceAmbiguityError(
-                    "transaction raw payload identity changed during persistence"
-                )
-            os.fsync(parent_descriptor)
-
-        with open_workspace_directory(
-            workspace,
-            parent_parts,
-            label="current raw destination parent",
-        ) as current_parent_descriptor:
-            canonical_stat = _compatible_raw_destination_stat_at(
-                current_parent_descriptor,
-                relative.name,
-                manifest.raw_sha256,
-            )
-            if canonical_stat is None:
-                raise _RawDestinationCompatibilityError(
-                    "raw destination is missing from its canonical path"
-                )
-            canonical_uses_payload = _same_file_identity(initial_payload, canonical_stat)
-            if canonical_uses_payload != destination_uses_payload:
-                raise _RawPersistenceAmbiguityError(
-                    "canonical raw destination identity changed during persistence"
-                )
-            expected_links = 2 if canonical_uses_payload else 1
-            current_payload = _require_authenticated_raw_payload_links(
-                transaction_dir,
-                manifest,
-                expected_links=expected_links,
-            )
-            if not _same_file_identity(initial_payload, current_payload):
-                raise _RawPersistenceAmbiguityError(
-                    "transaction raw payload identity changed during persistence"
-                )
-            os.fsync(current_parent_descriptor)
-    except _RawPersistenceAmbiguityError:
-        raise
-    except (OSError, TransactionError) as exc:
-        if (
-            link_created
-            or destination_uses_payload
-            or not _payload_has_one_link(transaction_dir, manifest)
-        ):
-            raise _RawPersistenceAmbiguityError(
-                "raw persistence may have created an unaccounted hard link"
-            ) from exc
-        if isinstance(exc, _RawDestinationCompatibilityError):
-            raise
-        reason = exc.strerror if isinstance(exc, OSError) and exc.strerror else str(exc)
-        raise _RawDestinationCompatibilityError(
-            f"raw destination could not be safely persisted: {reason}"
-        ) from exc
-
-
-def _file_digest_at(directory_descriptor: int, name: str) -> str:
-    flags = os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0)
-    try:
-        descriptor = os.open(name, flags, dir_fd=directory_descriptor)
-        with os.fdopen(descriptor, "rb") as source_file:
-            return hashlib.sha256(source_file.read()).hexdigest()
-    except OSError as exc:
-        raise TransactionError(f"could not verify raw file descriptor: {name}") from exc
-
-
-def _write_raw_payload(
-    transaction_dir: Path,
-    raw_source: RawSource | None,
-) -> None:
-    if raw_source is None:
-        return
-    payload = transaction_dir / journal.RAW_PAYLOAD_NAME
-    try:
-        with payload.open("xb") as raw_file:
-            raw_file.write(raw_source.content)
-            raw_file.flush()
-            os.fsync(raw_file.fileno())
-        disk.sync_directory(transaction_dir)
-    except OSError as exc:
-        raise TransactionError("could not stage transaction raw payload") from exc
-    if disk.file_digest(payload) != raw_source.sha256:
-        raise TransactionError("staged raw payload failed digest verification")
 
 
 def _verify_prospective(path: Path, expected_digest: str) -> None:
@@ -2024,31 +1391,6 @@ def _require_lint(
             f"pending review would leave lint errors: {errors[0].code} "
             f"{errors[0].path or 'wiki'}: {errors[0].message}{more}"
         )
-
-
-def _ensure_transactions_root(workspace: Workspace) -> Path:
-    root = workspace.root.resolve(strict=False)
-    bundlewalker_root = workspace.root / ".bundlewalker"
-    transactions_root = workspace.root.joinpath(*_TRANSACTIONS_PATH.parts)
-    for existing in (bundlewalker_root, transactions_root):
-        if existing.is_symlink():
-            raise TransactionError(f"transaction path is a symlink: {existing}")
-    try:
-        if not bundlewalker_root.exists():
-            bundlewalker_root.mkdir()
-            disk.sync_directory(workspace.root)
-        elif not bundlewalker_root.is_dir():
-            raise TransactionError("transaction parent is not a regular directory")
-        if not transactions_root.exists():
-            transactions_root.mkdir()
-            disk.sync_directory(bundlewalker_root)
-        elif not transactions_root.is_dir():
-            raise TransactionError("transaction storage is not a regular directory")
-    except OSError as exc:
-        raise TransactionError("could not create transaction storage") from exc
-    if not transactions_root.resolve(strict=False).is_relative_to(root):
-        raise TransactionError("transaction storage escapes workspace")
-    return transactions_root
 
 
 def _load_diagnostic_manifest(
@@ -2177,146 +1519,6 @@ def _load_diagnostic_identity(
         prospective_digest=prospective,
         review_digest=validated_review,
     )
-
-
-def _validated_raw_relative(workspace: Workspace, value: Path) -> str:
-    relative = journal.validated_raw_manifest_relative(workspace, value)
-    _configured_raw_root(workspace)
-    return relative
-
-
-def _configured_raw_root(workspace: Workspace) -> Path:
-    configured = PurePosixPath(workspace.config.raw_dir)
-    current = workspace.root
-    for part in configured.parts:
-        current /= part
-        if current.is_symlink():
-            raise TransactionError(f"configured raw path contains a symlink: {current}")
-        if not current.is_dir():
-            raise TransactionError(f"configured raw path is not a directory: {current}")
-    resolved_workspace = workspace.root.resolve(strict=False)
-    resolved_raw = current.resolve(strict=False)
-    if not resolved_raw.is_relative_to(resolved_workspace):
-        raise TransactionError("configured raw path escapes workspace")
-    return current
-
-
-def _configured_wiki_parts(workspace: Workspace) -> tuple[str, ...]:
-    parts = relative_parts(workspace.config.wiki_dir)
-    if parts is None:
-        raise TransactionError("configured wiki path is not workspace-relative")
-    return parts
-
-
-def _validate_configured_wiki(
-    workspace: Workspace,
-    *,
-    allow_missing: bool = False,
-) -> bool:
-    parts = _configured_wiki_parts(workspace)
-    with open_workspace_directory(
-        workspace,
-        parts[:-1],
-        label="configured wiki path",
-    ) as parent_descriptor:
-        try:
-            metadata = os.stat(
-                parts[-1],
-                dir_fd=parent_descriptor,
-                follow_symlinks=False,
-            )
-        except FileNotFoundError:
-            if allow_missing:
-                return False
-            raise TransactionError("configured wiki path does not exist") from None
-        if not stat.S_ISDIR(metadata.st_mode):
-            raise TransactionError("configured wiki path is a symlink or non-directory")
-    try:
-        resolved_root = workspace.root.resolve(strict=True)
-        resolved_wiki = workspace.wiki_dir.resolve(strict=True)
-    except OSError as exc:
-        raise TransactionError("could not resolve configured wiki path") from exc
-    if not resolved_wiki.is_relative_to(resolved_root):
-        raise TransactionError("configured wiki path escapes workspace")
-    return True
-
-
-def _workspace_entry_parts(workspace: Workspace, path: Path) -> tuple[str, ...]:
-    try:
-        relative = path.relative_to(workspace.root)
-    except ValueError as exc:
-        raise TransactionError(f"workspace entry is outside workspace: {path}") from exc
-    if not relative.parts or ".." in relative.parts:
-        raise TransactionError(f"workspace entry is not safe: {path}")
-    return relative.parts
-
-
-def _rename_workspace_entry(workspace: Workspace, source: Path, target: Path) -> None:
-    _rename_workspace_entries(workspace, ((source, target),))
-
-
-def _rename_workspace_entries(
-    workspace: Workspace,
-    renames: Sequence[tuple[Path, Path]],
-) -> None:
-    """Rename entries one right after the other, then make every rename durable.
-
-    Between two renames the workspace is in neither the old state nor the new one. Every
-    directory is therefore opened before the first rename, and nothing is flushed to disk
-    until the last one is done.
-    """
-    names = [
-        (_workspace_entry_parts(workspace, source), _workspace_entry_parts(workspace, target))
-        for source, target in renames
-    ]
-    moving = renames[0][0]
-    try:
-        with ExitStack() as opened:
-            parents = [
-                (
-                    opened.enter_context(
-                        open_workspace_directory(
-                            workspace,
-                            source_parts[:-1],
-                            label="rename source parent",
-                        )
-                    ),
-                    opened.enter_context(
-                        open_workspace_directory(
-                            workspace,
-                            target_parts[:-1],
-                            label="rename target parent",
-                        )
-                    ),
-                )
-                for source_parts, target_parts in names
-            ]
-            for rename, (source_parts, target_parts), (source_parent, target_parent) in zip(
-                renames, names, parents, strict=True
-            ):
-                moving = rename[0]
-                os.rename(
-                    source_parts[-1],
-                    target_parts[-1],
-                    src_dir_fd=source_parent,
-                    dst_dir_fd=target_parent,
-                )
-            for source_parent, target_parent in parents:
-                os.fsync(source_parent)
-                os.fsync(target_parent)
-    except OSError as exc:
-        raise TransactionError(f"could not rename workspace entry: {moving}") from exc
-    for source, target in renames:
-        disk.sync_directory(source.parent)
-        if target.parent != source.parent:
-            disk.sync_directory(target.parent)
-
-
-def _workspace_relative(workspace: Workspace, path: Path) -> str:
-    try:
-        return path.relative_to(workspace.root).as_posix()
-    except ValueError as exc:
-        raise TransactionError("transaction path is outside workspace") from exc
 
 
 def _settle_failed_swap(

@@ -16,7 +16,7 @@ from pathlib import Path
 
 import pytest
 
-from bundlewalker import paths, transactions
+from bundlewalker import paths
 from bundlewalker.changes import ChangeValidationContext
 from bundlewalker.domain import (
     ChangeOperation,
@@ -40,6 +40,7 @@ from bundlewalker.transactions import (
     discard_pending_review,
     disk,
     get_pending_review,
+    other_programs,
     prepare_transaction,
 )
 from bundlewalker.workspace import Workspace, initialize_workspace, load_raw_source
@@ -259,7 +260,7 @@ def _write_during_every_copy(
 ) -> list[bytes]:
     """Have another program rewrite one of its files while its files are being copied."""
     written: list[bytes] = []
-    original = transactions._replace_other_programs_entries  # pyright: ignore[reportPrivateUsage]
+    original = other_programs.replace_entries
 
     def copy_while_another_program_writes(live: Path, prospective: Path) -> None:
         original(live, prospective)
@@ -269,8 +270,8 @@ def _write_during_every_copy(
             written.append(content)
 
     monkeypatch.setattr(
-        transactions,
-        "_replace_other_programs_entries",
+        other_programs,
+        "replace_entries",
         copy_while_another_program_writes,
     )
     return written
@@ -332,7 +333,7 @@ def test_a_review_from_a_version_that_took_those_files_for_the_wiki_is_stale(
         return False
 
     with monkeypatch.context() as earlier_version:
-        for module in (paths, transactions, disk, okf_tree, okf_repository, okf_lint):
+        for module in (paths, disk, other_programs, okf_tree, okf_repository, okf_lint):
             earlier_version.setattr(
                 module,
                 "belongs_to_another_program",

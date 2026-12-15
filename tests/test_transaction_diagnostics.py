@@ -34,6 +34,7 @@ from bundlewalker.transactions import (
     inspect_transaction_state,
     journal,
     recover_transactions,
+    storage,
 )
 from bundlewalker.workflows.ask import AnsweredQuestion, prepare_synthesis
 from bundlewalker.workspace import Workspace, initialize_workspace
@@ -1332,14 +1333,14 @@ def test_transaction_diagnostics_never_enters_recovery_or_mutation_paths(
         pytest.fail("transaction diagnostics entered a recovery or mutation path")
 
     with monkeypatch.context() as guarded:
-        for name in (
-            "workspace_lock",
-            "recover_transactions",
-            "_recover_transactions_locked",
-            "_recover_transaction",
-            "_ensure_transactions_root",
+        for module, name in (
+            (transactions, "workspace_lock"),
+            (transactions, "recover_transactions"),
+            (transactions, "_recover_transactions_locked"),
+            (transactions, "_recover_transaction"),
+            (storage, "ensure_transactions_root"),
         ):
-            guarded.setattr(transactions, name, forbidden_call)
+            guarded.setattr(module, name, forbidden_call)
         result = inspect_transaction_state(workspace)
 
     assert result is TransactionDiagnosticStatus.PENDING
