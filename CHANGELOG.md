@@ -198,6 +198,10 @@ All notable BundleWalker releases are recorded here.
   link, such as `/tmp` on macOS, names the cause of a failure in the `Detail:` line, and takes
   about half the time.
 - Fixed `workspace restore` ending in a traceback when the archive is cut short while it is read.
+- `workspace backup` names the file that it fails at: one that another program changes during the
+  backup, one that cannot be read, or one whose name no archive can hold, such as a name with a
+  backslash. It accepts an output in a folder that is reached through a symbolic link, and takes
+  about a third less time for a workspace of many small files. Archives are the same as before.
 
 ## [v0.5.0] - 2026-07-30
 

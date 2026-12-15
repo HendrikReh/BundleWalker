@@ -31,7 +31,7 @@ from bundlewalker.errors import (
     BundleWalkerError,
     RestoreTargetError,
 )
-from bundlewalker.files import flush_directory, flush_drive
+from bundlewalker.files import NO_HARD_LINKS, flush_directory, flush_drive
 from bundlewalker.transactions import QuiescentWorkspace, quiescent_workspace
 from bundlewalker.workspace import (
     CONFIG_FILENAME,
@@ -161,10 +161,19 @@ class _OpenArchive:
 
 @dataclass(frozen=True, slots=True)
 class _ManagedEntry:
+    """A file or a directory of a workspace, and what it was when it was listed."""
+
     relative: str
-    absolute: Path
-    is_directory: bool
-    state: tuple[int, int, int, int, int, int, int]
+    path: Path
+    listed: os.stat_result
+
+    @property
+    def is_directory(self) -> bool:
+        return stat.S_ISDIR(self.listed.st_mode)
+
+    def require_unchanged(self, now: os.stat_result) -> None:
+        if _state(now) != _state(self.listed):
+            raise BackupError(f"managed path changed during the backup: {self.relative}")
 
 
 def create_workspace_backup(
@@ -309,457 +318,166 @@ def create_quiescent_backup(
     clock: Callable[[], datetime] = lambda: datetime.now(UTC),
     bundlewalker_version: str = __version__,
 ) -> VerifiedBackup:
+    """Write a verified archive of a workspace to a new path outside of it.
+
+    It is built in a private file beside that path and gets its name when it is complete, so
+    that no part of it is ever to be seen there.
+    """
     workspace = quiescent.workspace
-    output_path: Path | None = None
+    if workspace.config.version != CURRENT_WORKSPACE_FORMAT:
+        raise BackupError("workspace is not current")
+    destination = _free_backup_output(output, workspace.root)
+    created_at = clock()
+    if created_at.utcoffset() is None:
+        raise BackupError("backup clock must return a timezone-aware timestamp")
     temporary: Path | None = None
-    temporary_name: str | None = None
-    temporary_identity: tuple[int, int] | None = None
-    temporary_archive_state: tuple[int, int, int, int, int, int, int] | None = None
-    output_parent_descriptor: int | None = None
-    output_parent_identity: tuple[int, int, int] | None = None
-    published_identity: tuple[int, int] | None = None
-    completed = False
     try:
-        output_path = output.expanduser().absolute()
-        resolved_output = output_path.resolve(strict=False)
-        workspace_root = workspace.root.resolve(strict=True)
-        if resolved_output == workspace_root or resolved_output.is_relative_to(workspace_root):
-            raise BackupError("backup output must be outside the workspace")
-        if output_path.exists() or output_path.is_symlink():
-            raise BackupError("backup output already exists")
-        if not output_path.parent.is_dir() or output_path.parent.is_symlink():
-            raise BackupError("backup output parent must be a regular directory")
-        output_parent_descriptor = os.open(
-            output_path.parent,
-            os.O_RDONLY | getattr(os, "O_DIRECTORY", 0) | getattr(os, "O_NOFOLLOW", 0),
-        )
-        parent_descriptor_state = os.fstat(output_parent_descriptor)
-        output_parent_identity = _managed_identity(parent_descriptor_state)
-        _require_output_parent_stable(
-            output_path,
-            output_parent_descriptor,
-            output_parent_identity,
-            resolved_output=resolved_output,
-            workspace_root=workspace_root,
-        )
-        if workspace.config.version != CURRENT_WORKSPACE_FORMAT:
-            raise BackupError("workspace is not current")
-        try:
-            entries = _managed_entries(workspace)
-            file_entries = tuple(entry for entry in entries if not entry.is_directory)
-            byte_count = sum(entry.absolute.lstat().st_size for entry in file_entries)
-        except OSError as exc:
-            raise BackupError("workspace backup could not read managed data") from exc
-        if shutil.disk_usage(output_path.parent).free < byte_count:
+        entries = _managed_entries(workspace)
+        byte_count = sum(entry.listed.st_size for entry in entries if not entry.is_directory)
+        if shutil.disk_usage(destination.parent).free < byte_count:
             raise BackupError("backup destination has insufficient free space")
-        observed_at = clock()
-        if not isinstance(  # pyright: ignore[reportUnnecessaryIsInstance]
-            observed_at, datetime
-        ):
-            raise BackupError("backup clock must return a timezone-aware timestamp")
-        if observed_at.tzinfo is None or observed_at.utcoffset() is None:
-            raise BackupError("backup clock must return a timezone-aware timestamp")
-        created_at = observed_at.astimezone(UTC)
-        descriptor, temporary_name = mkstemp(
-            prefix=".bundlewalker-backup-",
-            dir=output_path.parent,
-        )
-        temporary = Path(temporary_name)
-        temporary_name = temporary.name
-        try:
-            descriptor_state = os.fstat(descriptor)
-            temporary_identity = (descriptor_state.st_dev, descriptor_state.st_ino)
-            os.fchmod(descriptor, 0o600)
-            descriptor_state = os.fstat(descriptor)
-            relative_state = os.stat(
-                temporary_name,
-                dir_fd=output_parent_descriptor,
-                follow_symlinks=False,
-            )
-            if not stat.S_ISREG(descriptor_state.st_mode) or _managed_identity(
-                descriptor_state
-            ) != _managed_identity(relative_state):
-                raise BackupError("backup temporary output changed during creation")
-            with os.fdopen(descriptor, "w+b") as temporary_file:
-                descriptor = -1
-                records: list[BackupFileRecord] = []
-                with zipfile.ZipFile(
-                    temporary_file,
-                    "w",
-                    compression=zipfile.ZIP_DEFLATED,
-                    allowZip64=True,
-                ) as archive:
-                    for entry in entries:
-                        if entry.is_directory:
-                            archive.writestr(
-                                _archive_info(entry.relative, is_directory=True),
-                                b"",
-                            )
-                    for entry in file_entries:
-                        try:
-                            records.append(_stream_stable_file(archive, entry))
-                        except OSError as exc:
-                            raise BackupError(
-                                "workspace backup could not read managed data"
-                            ) from exc
-                    try:
-                        _require_managed_entries_stable(entries)
-                    except OSError as exc:
-                        raise BackupError("workspace backup could not read managed data") from exc
-                    manifest = BackupManifest(
-                        archive_format=ARCHIVE_FORMAT,
-                        schema_version=ARCHIVE_SCHEMA_VERSION,
-                        created_at=created_at,
-                        bundlewalker_version=bundlewalker_version,
-                        workspace_format_version=workspace.config.version,
-                        directories=tuple(
-                            entry.relative for entry in entries if entry.is_directory
-                        ),
-                        files=tuple(records),
-                    )
-                    archive.writestr(
-                        _archive_info(MANIFEST_NAME, payload_prefix=False),
-                        manifest.model_dump_json(indent=2) + "\n",
-                    )
-                temporary_file.flush()
-        finally:
-            if descriptor >= 0:
-                with suppress(OSError):
-                    os.close(descriptor)
-        archive_state = os.stat(
-            temporary_name,
-            dir_fd=output_parent_descriptor,
-            follow_symlinks=False,
-        )
-        if (
-            not stat.S_ISREG(archive_state.st_mode)
-            or (archive_state.st_dev, archive_state.st_ino) != temporary_identity
-        ):
-            raise BackupError("backup temporary output changed during creation")
-        temporary_archive_state = _managed_state(archive_state)
+        descriptor, name = mkstemp(prefix=".bundlewalker-backup-", dir=destination.parent)
+        temporary = Path(name)
+        with os.fdopen(descriptor, "w+b") as file:
+            with zipfile.ZipFile(file, "w") as archive:
+                manifest = BackupManifest(
+                    archive_format=ARCHIVE_FORMAT,
+                    schema_version=ARCHIVE_SCHEMA_VERSION,
+                    created_at=created_at.astimezone(UTC),
+                    bundlewalker_version=bundlewalker_version,
+                    workspace_format_version=workspace.config.version,
+                    directories=_archive_directories(archive, entries),
+                    files=_archive_files(archive, entries),
+                )
+                for entry in entries:
+                    entry.require_unchanged(entry.path.lstat())
+                archive.writestr(
+                    _archive_info(MANIFEST_NAME), manifest.model_dump_json(indent=2) + "\n"
+                )
+            file.flush()
+            os.fsync(descriptor)
         verified = verify_backup_archive(temporary)
-        _require_output_parent_stable(
-            output_path,
-            output_parent_descriptor,
-            output_parent_identity,
-            resolved_output=resolved_output,
-            workspace_root=workspace_root,
-        )
-        sync_descriptor: int | None = None
-        try:
-            sync_descriptor = os.open(
-                temporary_name,
-                os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0),
-                dir_fd=output_parent_descriptor,
-            )
-            sync_state = os.fstat(sync_descriptor)
-            if (
-                not stat.S_ISREG(sync_state.st_mode)
-                or _managed_state(sync_state) != temporary_archive_state
-            ):
-                raise BackupError("backup temporary output changed after verification")
-            os.fsync(sync_descriptor)
-            try:
-                os.link(
-                    temporary_name,
-                    output_path.name,
-                    src_dir_fd=output_parent_descriptor,
-                    dst_dir_fd=output_parent_descriptor,
-                    follow_symlinks=False,
-                )
-            except FileExistsError as exc:
-                raise BackupError("backup output already exists") from exc
-            published_identity = temporary_identity
-            published_state = os.stat(
-                output_path.name,
-                dir_fd=output_parent_descriptor,
-                follow_symlinks=False,
-            )
-            if (
-                not stat.S_ISREG(published_state.st_mode)
-                or (published_state.st_dev, published_state.st_ino) != published_identity
-            ):
-                raise BackupError("backup output changed during publication")
-            hash_before = os.fstat(sync_descriptor)
-            with os.fdopen(os.dup(sync_descriptor), "rb") as published_source:
-                published_sha256 = _file_sha256(published_source)
-            hash_after = os.fstat(sync_descriptor)
-            final_output_state = os.stat(
-                output_path.name,
-                dir_fd=output_parent_descriptor,
-                follow_symlinks=False,
-            )
-            if (
-                _managed_state(hash_before) != _managed_state(hash_after)
-                or _managed_state(hash_after) != _managed_state(final_output_state)
-                or published_sha256 != verified.archive_sha256
-            ):
-                raise BackupError("backup output changed during publication")
-            _require_output_parent_stable(
-                output_path,
-                output_parent_descriptor,
-                output_parent_identity,
-                resolved_output=resolved_output,
-                workspace_root=workspace_root,
-            )
-            flush_directory(output_parent_descriptor)
-            _require_output_parent_stable(
-                output_path,
-                output_parent_descriptor,
-                output_parent_identity,
-                resolved_output=resolved_output,
-                workspace_root=workspace_root,
-            )
-            completed = True
-            return VerifiedBackup(output_path, verified.archive_sha256, verified.manifest)
-        finally:
-            if sync_descriptor is not None:
-                with suppress(OSError):
-                    os.close(sync_descriptor)
-    except BackupError:
-        raise
-    except (BundleWalkerError, OSError, ValueError, zipfile.BadZipFile) as exc:
-        raise BackupError("workspace backup creation failed") from exc
+        _publish_backup(temporary, destination)
+    except OSError as exc:
+        raise BackupError(f"workspace backup failed: {exc}") from exc
     finally:
-        removed_temporary = False
-        if (
-            output_parent_descriptor is not None
-            and temporary_name is not None
-            and temporary_identity is not None
-        ):
-            removed_temporary = _unlink_owned_entry(
-                temporary_name,
-                temporary_identity,
-                dir_fd=output_parent_descriptor,
-            )
-        if not removed_temporary and temporary is not None and temporary_identity is not None:
-            _unlink_owned_entry(temporary, temporary_identity)
-        if not completed and output_path is not None and published_identity is not None:
-            removed_output = False
-            if output_parent_descriptor is not None:
-                removed_output = _unlink_owned_entry(
-                    output_path.name,
-                    published_identity,
-                    dir_fd=output_parent_descriptor,
-                )
-            if not removed_output:
-                _unlink_owned_entry(output_path, published_identity)
-        if output_parent_descriptor is not None:
+        if temporary is not None:
             with suppress(OSError):
-                os.close(output_parent_descriptor)
+                temporary.unlink(missing_ok=True)
+    return VerifiedBackup(destination, verified.archive_sha256, verified.manifest)
 
 
-def _managed_entries(workspace: Workspace) -> tuple[_ManagedEntry, ...]:
-    file_roots = (
-        PurePosixPath(CONFIG_FILENAME),
-        PurePosixPath(workspace.config.conventions_file),
-    )
-    directory_roots = (
-        PurePosixPath(workspace.config.raw_dir),
-        PurePosixPath(workspace.config.wiki_dir),
-    )
-    roots = (*file_roots, *directory_roots)
-    for path in roots:
-        try:
-            _canonical_relative_path(path.as_posix())
-        except ValueError as exc:
-            raise BackupError("configured managed path is unsafe") from exc
-    reserved_key = _portable_path_component(".bundlewalker")
-    if any(
-        path.parts and _portable_path_component(path.parts[0]) == reserved_key for path in roots
-    ):
+def _free_backup_output(output: Path, workspace_root: Path) -> Path:
+    """Return where an archive is to be written, with every link on the way there followed."""
+    try:
+        requested = output.expanduser().absolute()
+        destination = requested.resolve()
+        if destination.is_relative_to(workspace_root.resolve()):
+            raise BackupError("backup output must be outside the workspace")
+        if requested.is_symlink() or destination.exists():
+            raise BackupError("backup output already exists")
+        if not destination.parent.is_dir():
+            raise BackupError("backup output parent must be a directory")
+    except (OSError, RuntimeError, ValueError) as exc:
+        raise BackupError(f"backup output could not be inspected: {exc}") from exc
+    return destination
+
+
+def _managed_entries(workspace: Workspace) -> list[_ManagedEntry]:
+    """List what a backup of a workspace holds, sorted by path.
+
+    That is its configuration, its conventions, all that is in its raw and its wiki directory,
+    and the directories on the way to these.
+    """
+    config = workspace.config
+    roots = [
+        PurePosixPath(path)
+        for path in (CONFIG_FILENAME, config.conventions_file, config.raw_dir, config.wiki_dir)
+    ]
+    reserved = _portable_path_component(".bundlewalker")
+    if any(_portable_path_component(root.parts[0]) == reserved for root in roots):
         raise BackupError("configured managed path overlaps reserved internal state")
     entries: dict[str, _ManagedEntry] = {}
 
-    def add(candidate: Path) -> _ManagedEntry:
-        relative = candidate.relative_to(workspace.root).as_posix()
-        _canonical_relative_path(relative)
-        metadata = candidate.lstat()
-        if stat.S_ISLNK(metadata.st_mode):
-            raise BackupError(f"managed path is a symlink: {relative}")
-        if not (stat.S_ISREG(metadata.st_mode) or stat.S_ISDIR(metadata.st_mode)):
-            raise BackupError(f"managed path is not a regular file or directory: {relative}")
-        incoming = _ManagedEntry(
-            relative,
-            candidate,
-            stat.S_ISDIR(metadata.st_mode),
-            _managed_state(metadata),
-        )
-        existing = entries.get(relative)
-        if existing is not None and existing.is_directory != incoming.is_directory:
-            raise BackupError(f"managed path changes type: {relative}")
-        entries[relative] = incoming
-        return incoming
+    def add(path: Path) -> _ManagedEntry:
+        entry = _managed_entry(path, path.relative_to(workspace.root).as_posix())
+        entries[entry.relative] = entry
+        return entry
 
-    for relative_root in roots:
-        for parent in reversed(relative_root.parents):
-            if parent != PurePosixPath("."):
-                add(workspace.root.joinpath(*parent.parts))
-        pending = [workspace.root.joinpath(*relative_root.parts)]
+    for root in roots:
+        for parent in root.parents[:-1]:
+            add(workspace.root / parent)
+        pending = [workspace.root / root]
         while pending:
             # The state of a directory is taken before its names are. A name that is added
             # later changes that state, so the last comparison of all entries notices it.
             entry = add(pending.pop())
             if entry.is_directory:
                 pending.extend(_names_in_directory(entry))
-    return tuple(entries[path] for path in sorted(entries))
+    if len(entries) > MAX_BACKUP_ENTRIES:
+        raise BackupError(f"workspace has more than {MAX_BACKUP_ENTRIES} files and directories")
+    return [entries[relative] for relative in sorted(entries)]
+
+
+def _managed_entry(path: Path, relative: str) -> _ManagedEntry:
+    try:
+        _canonical_relative_path(relative)
+        relative.encode("utf-8")
+    except ValueError as exc:
+        raise BackupError(f"a backup cannot hold a file of this name: {relative!r}") from exc
+    listed = path.lstat()
+    if stat.S_ISLNK(listed.st_mode):
+        raise BackupError(f"managed path is a symlink: {relative}")
+    if not (stat.S_ISREG(listed.st_mode) or stat.S_ISDIR(listed.st_mode)):
+        raise BackupError(f"managed path is not a regular file or directory: {relative}")
+    return _ManagedEntry(relative, path, listed)
 
 
 def _names_in_directory(entry: _ManagedEntry) -> list[Path]:
     """List a directory, or fail: what cannot be listed must not be missing without a word."""
     try:
-        return [entry.absolute / name for name in os.listdir(entry.absolute)]
+        return [entry.path / name for name in os.listdir(entry.path)]
     except OSError as exc:
         raise BackupError(f"managed directory cannot be listed: {entry.relative}") from exc
 
 
-def _stream_stable_file(
+def _archive_directories(
     archive: zipfile.ZipFile,
-    entry: _ManagedEntry,
-) -> BackupFileRecord:
-    parts = PurePosixPath(entry.relative).parts
-    workspace_root = entry.absolute
-    for _part in parts:
-        workspace_root = workspace_root.parent
-    directory_flags = (
-        os.O_RDONLY
-        | getattr(os, "O_DIRECTORY", 0)
-        | getattr(os, "O_NOFOLLOW", 0)
-        | getattr(os, "O_BINARY", 0)
-    )
-    file_flags = os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0) | getattr(os, "O_BINARY", 0)
-    directory_descriptors: list[tuple[Path, int, tuple[int, int, int]]] = []
-    descriptor: int | None = None
-    digest = hashlib.sha256()
-    count = 0
+    entries: list[_ManagedEntry],
+) -> tuple[str, ...]:
+    directories = tuple(entry.relative for entry in entries if entry.is_directory)
+    for relative in directories:
+        archive.writestr(_archive_info(f"{PAYLOAD_PREFIX}{relative}/"), b"")
+    return directories
+
+
+def _archive_files(
+    archive: zipfile.ZipFile,
+    entries: list[_ManagedEntry],
+) -> tuple[BackupFileRecord, ...]:
+    return tuple(_archive_file(archive, entry) for entry in entries if not entry.is_directory)
+
+
+def _archive_file(archive: zipfile.ZipFile, entry: _ManagedEntry) -> BackupFileRecord:
+    """Copy a file into an archive, and fail unless it is and stays the one that was listed."""
     try:
-        root_before = workspace_root.lstat()
-        current = os.open(workspace_root, directory_flags)
-        directory_descriptors.append((workspace_root, current, (0, 0, 0)))
-        root_descriptor = os.fstat(current)
-        root_after = workspace_root.lstat()
-        _require_stable_directory_identity(
-            root_descriptor,
-            root_before,
-            root_after,
-        )
-        directory_descriptors[-1] = (
-            workspace_root,
-            current,
-            _managed_identity(root_descriptor),
-        )
-        traversed = workspace_root
-        for part in parts[:-1]:
-            traversed /= part
-            relative_before = os.stat(part, dir_fd=current, follow_symlinks=False)
-            absolute_before = traversed.lstat()
-            child = os.open(part, directory_flags, dir_fd=current)
-            directory_descriptors.append((traversed, child, (0, 0, 0)))
-            child_descriptor = os.fstat(child)
-            relative_after = os.stat(part, dir_fd=current, follow_symlinks=False)
-            absolute_after = traversed.lstat()
-            _require_stable_directory_identity(
-                child_descriptor,
-                relative_before,
-                absolute_before,
-                relative_after,
-                absolute_after,
-            )
-            directory_descriptors[-1] = (
-                traversed,
-                child,
-                _managed_identity(child_descriptor),
-            )
-            current = child
-        filename = parts[-1]
-        path_before = os.stat(filename, dir_fd=current, follow_symlinks=False)
-        absolute_before = entry.absolute.lstat()
-        descriptor = os.open(filename, file_flags, dir_fd=current)
-        descriptor_before = os.fstat(descriptor)
-        path_after_open = os.stat(filename, dir_fd=current, follow_symlinks=False)
-        absolute_after_open = entry.absolute.lstat()
-        snapshots_before = (
-            path_before,
-            absolute_before,
-            descriptor_before,
-            path_after_open,
-            absolute_after_open,
-        )
-        if any(
-            not stat.S_ISREG(snapshot.st_mode) or _managed_state(snapshot) != entry.state
-            for snapshot in snapshots_before
-        ):
-            raise BackupError("managed backup entry changed before it was read")
-        if not stat.S_ISREG(descriptor_before.st_mode):
-            raise BackupError("managed backup entry is not a regular file")
-        with archive.open(_archive_info(entry.relative), "w", force_zip64=True) as destination:
-            while chunk := os.read(descriptor, 1024 * 1024):
-                count += len(chunk)
-                digest.update(chunk)
-                destination.write(chunk)
-        descriptor_after = os.fstat(descriptor)
-        path_after = os.stat(filename, dir_fd=current, follow_symlinks=False)
-        absolute_after = entry.absolute.lstat()
-        snapshots_after = (descriptor_after, path_after, absolute_after)
-        if any(
-            not stat.S_ISREG(snapshot.st_mode) or _managed_state(snapshot) != entry.state
-            for snapshot in snapshots_after
-        ):
-            raise BackupError("managed backup entry changed while it was read")
-        for directory_path, directory_descriptor, identity in directory_descriptors:
-            descriptor_state = os.fstat(directory_descriptor)
-            path_state = directory_path.lstat()
-            if (
-                not stat.S_ISDIR(descriptor_state.st_mode)
-                or not stat.S_ISDIR(path_state.st_mode)
-                or _managed_identity(descriptor_state) != identity
-                or _managed_identity(path_state) != identity
-            ):
-                raise BackupError("managed backup path changed while it was read")
-    finally:
-        if descriptor is not None:
-            with suppress(OSError):
-                os.close(descriptor)
-        for _path, directory_descriptor, _identity in reversed(directory_descriptors):
-            with suppress(OSError):
-                os.close(directory_descriptor)
-    if count != descriptor_after.st_size:
-        raise BackupError("managed backup entry size changed while it was read")
-    return BackupFileRecord(
-        path=entry.relative,
-        size=count,
-        sha256=digest.hexdigest(),
-    )
+        # Something else may have taken its place by now. A link is not followed, and a named
+        # pipe is opened without waiting for somebody who writes to it.
+        descriptor = os.open(entry.path, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)
+        with os.fdopen(descriptor, "rb") as source:
+            entry.require_unchanged(os.fstat(descriptor))
+            info = _archive_info(f"{PAYLOAD_PREFIX}{entry.relative}")
+            with archive.open(info, "w", force_zip64=True) as member:
+                size, sha256 = _copy(source, member)
+            entry.require_unchanged(os.fstat(descriptor))
+    except OSError as exc:
+        raise BackupError(f"workspace backup failed at {entry.relative}: {exc}") from exc
+    if size != entry.listed.st_size:
+        raise BackupError(f"managed file was not read to its end: {entry.relative}")
+    return BackupFileRecord(path=entry.relative, size=size, sha256=sha256)
 
 
-def _require_managed_entries_stable(entries: tuple[_ManagedEntry, ...]) -> None:
-    for entry in entries:
-        metadata = entry.absolute.lstat()
-        if (
-            stat.S_ISDIR(metadata.st_mode) != entry.is_directory
-            or not (stat.S_ISDIR(metadata.st_mode) or stat.S_ISREG(metadata.st_mode))
-            or _managed_state(metadata) != entry.state
-        ):
-            raise BackupError("managed backup path changed during archive creation")
-
-
-def _require_stable_directory_identity(
-    reference: os.stat_result,
-    *observed: os.stat_result,
-) -> None:
-    identity = _managed_identity(reference)
-    if not stat.S_ISDIR(reference.st_mode) or any(
-        not stat.S_ISDIR(metadata.st_mode) or _managed_identity(metadata) != identity
-        for metadata in observed
-    ):
-        raise BackupError("managed backup path contains a symlink or changed directory")
-
-
-def _managed_identity(metadata: os.stat_result) -> tuple[int, int, int]:
-    return (metadata.st_mode, metadata.st_dev, metadata.st_ino)
-
-
-def _managed_state(metadata: os.stat_result) -> tuple[int, int, int, int, int, int, int]:
+def _state(metadata: os.stat_result) -> tuple[int, int, int, int, int, int, int]:
     return (
         metadata.st_mode,
         metadata.st_dev,
@@ -771,62 +489,49 @@ def _managed_state(metadata: os.stat_result) -> tuple[int, int, int, int, int, i
     )
 
 
-def _archive_info(
-    relative: str,
-    *,
-    is_directory: bool = False,
-    payload_prefix: bool = True,
-) -> zipfile.ZipInfo:
-    name = f"{PAYLOAD_PREFIX}{relative}" if payload_prefix else relative
-    if is_directory:
-        name = f"{name}/"
+def _archive_info(name: str) -> zipfile.ZipInfo:
+    """Describe a member so that the same workspace always makes the same archive."""
     info = zipfile.ZipInfo(name, date_time=(1980, 1, 1, 0, 0, 0))
     info.create_system = 3
-    info.external_attr = ((stat.S_IFDIR | 0o700) if is_directory else (stat.S_IFREG | 0o600)) << 16
-    info.compress_type = zipfile.ZIP_STORED if is_directory else zipfile.ZIP_DEFLATED
+    if info.is_dir():
+        info.external_attr = (stat.S_IFDIR | 0o700) << 16
+        info.compress_type = zipfile.ZIP_STORED
+    else:
+        info.external_attr = (stat.S_IFREG | 0o600) << 16
+        info.compress_type = zipfile.ZIP_DEFLATED
     return info
 
 
-def _require_output_parent_stable(
-    output_path: Path,
-    descriptor: int,
-    identity: tuple[int, int, int],
-    *,
-    resolved_output: Path,
-    workspace_root: Path,
-) -> None:
+def _publish_backup(temporary: Path, destination: Path) -> None:
+    """Give a complete archive its name, unless something has that name by now."""
+    flush_drive(destination.parent)
+    named = _name_backup(temporary, destination)
     try:
-        descriptor_state = os.fstat(descriptor)
-        path_state = output_path.parent.lstat()
-        current_output = output_path.resolve(strict=False)
-    except OSError as exc:
-        raise BackupError("backup output parent changed during creation") from exc
-    if (
-        not stat.S_ISDIR(descriptor_state.st_mode)
-        or not stat.S_ISDIR(path_state.st_mode)
-        or _managed_identity(descriptor_state) != identity
-        or _managed_identity(path_state) != identity
-        or current_output != resolved_output
-        or current_output == workspace_root
-        or current_output.is_relative_to(workspace_root)
-    ):
-        raise BackupError("backup output parent changed during creation")
+        if not named:
+            os.replace(temporary, destination)
+        flush_drive(destination.parent)
+    except BaseException:
+        destination.unlink()
+        raise
 
 
-def _unlink_owned_entry(
-    path: str | Path,
-    identity: tuple[int, int],
-    *,
-    dir_fd: int | None = None,
-) -> bool:
+def _name_backup(temporary: Path, destination: Path) -> bool:
+    """Give an archive its name, or take the name with an empty file and return ``False``.
+
+    Either fails where something has that name. Renaming the archive would replace it. Only a
+    volume that has no hard links needs the empty file.
+    """
     try:
-        metadata = os.stat(path, dir_fd=dir_fd, follow_symlinks=False)
-        if (metadata.st_dev, metadata.st_ino) != identity:
+        try:
+            os.link(temporary, destination)
+        except OSError as exc:
+            if exc.errno not in NO_HARD_LINKS:
+                raise
+            os.close(os.open(destination, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600))
             return False
-        os.unlink(path, dir_fd=dir_fd)
-        return True
-    except OSError:
-        return False
+    except FileExistsError as exc:
+        raise BackupError("backup output already exists") from exc
+    return True
 
 
 def verify_backup_archive(path: Path) -> VerifiedBackup:
@@ -1029,14 +734,6 @@ def _validate_managed_payload(manifest: BackupManifest, config: WorkspaceConfig)
             path == root or root in path.parents or path in root.parents for root in managed_roots
         ):
             raise BackupVerificationError("backup contains an unmanaged directory")
-
-
-def _file_sha256(source: IO[bytes]) -> str:
-    digest = hashlib.sha256()
-    source.seek(0)
-    while chunk := source.read(1024 * 1024):
-        digest.update(chunk)
-    return digest.hexdigest()
 
 
 def _portable_path_component(value: str) -> str:

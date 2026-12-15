@@ -145,7 +145,8 @@ on the same files, and for an end at any moment:
 Both commands build their result beside the requested path, in a file named
 `.bundlewalker-backup-*` or a directory named `.bundlewalker-restore-*`. They remove it when they
 fail. It can only stay when the process is killed or the power fails. Nothing uses it again, so
-you can delete it.
+you can delete it. On a volume without hard links, such as exFAT, a backup that is killed in its
+last moment can also leave an empty file at the requested path.
 
 Not covered is a program that runs under your own account and works against BundleWalker on
 purpose. It can read and change the workspace, the archive, and the restored files before and after
