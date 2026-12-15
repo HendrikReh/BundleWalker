@@ -6,14 +6,15 @@ from __future__ import annotations
 import os
 from collections.abc import Awaitable, Callable, Mapping
 from dataclasses import dataclass
+from functools import partial
 from pathlib import Path, PurePosixPath
 
-from bundlewalker.agents.common import AgentDependencies, resolve_model
+from bundlewalker.agents.common import AgentDependencies, AgentModel, resolve_model
 from bundlewalker.agents.semantic_lint import (
-    AgentModel,
     run_semantic_lint_agent,
     validate_semantic_findings,
 )
+from bundlewalker.coordination import off_event_loop
 from bundlewalker.domain import LintFinding, OkfDocument, Severity
 from bundlewalker.errors import AgentRunError, OkfError
 from bundlewalker.okf.lint import has_errors, lint_bundle
@@ -41,6 +42,17 @@ class LintRun:
     deterministic_has_errors: bool
 
 
+@dataclass(frozen=True, slots=True)
+class _SemanticPass:
+    """The deterministic result and what a model needs to look at the wiki after it."""
+
+    findings: tuple[LintFinding, ...]
+    has_errors: bool
+    model: AgentModel
+    dependencies: AgentDependencies
+    audited_reads: set[str]
+
+
 async def run_lint(
     workspace: Workspace,
     *,
@@ -49,9 +61,45 @@ async def run_lint(
     environment: Mapping[str, str] | None = None,
     runner: SemanticLintRunner | None = None,
 ) -> LintRun:
-    """Run deterministic lint and, when requested, one read-only semantic pass."""
+    """Run deterministic lint and, when requested, one read-only semantic pass.
+
+    Only the model call runs on the event loop. The deterministic lint and everything else
+    that reads the workspace runs on a worker thread.
+    """
+    deterministic = await off_event_loop(
+        workspace,
+        partial(_deterministic_lint, workspace, semantic, explicit_model, environment),
+    )
+    if isinstance(deterministic, LintRun):
+        return deterministic
+    selected_runner = runner if runner is not None else run_semantic_lint_agent
+    semantic_findings, reported_reads = await selected_runner(
+        deterministic.model,
+        deterministic.dependencies,
+        deterministic.findings,
+    )
+    actual_reads = frozenset(deterministic.dependencies.read_ids)
+    independent_reads = frozenset(deterministic.audited_reads)
+    if not reported_reads == actual_reads == independent_reads:
+        raise AgentRunError(
+            "semantic lint runner read history does not match the independent read audit"
+        )
+    validated_semantic = validate_semantic_findings(semantic_findings, independent_reads)
+    return _lint_run(
+        (*deterministic.findings, *validated_semantic),
+        deterministic.has_errors,
+    )
+
+
+def _deterministic_lint(
+    workspace: Workspace,
+    semantic: bool,
+    explicit_model: str | None,
+    environment: Mapping[str, str] | None,
+) -> LintRun | _SemanticPass:
+    """Lint without a model; return the finished run unless a semantic pass is to follow."""
     recover_transactions(workspace)
-    deterministic_findings = tuple(lint_bundle(workspace.wiki_dir, workspace.root))
+    deterministic_findings = tuple(lint_bundle(workspace.wiki_dir, workspace))
     deterministic_has_errors = has_errors(deterministic_findings)
     if not semantic:
         return _lint_run(deterministic_findings, deterministic_has_errors)
@@ -86,22 +134,12 @@ async def run_lint(
         conventions=conventions,
         root_index=root_index,
     )
-    selected_runner = runner if runner is not None else run_semantic_lint_agent
-    semantic_findings, reported_reads = await selected_runner(
-        model,
-        dependencies,
-        deterministic_findings,
-    )
-    actual_reads = frozenset(dependencies.read_ids)
-    independent_reads = frozenset(audited_reads)
-    if not reported_reads == actual_reads == independent_reads:
-        raise AgentRunError(
-            "semantic lint runner read history does not match the independent read audit"
-        )
-    validated_semantic = validate_semantic_findings(semantic_findings, independent_reads)
-    return _lint_run(
-        (*deterministic_findings, *validated_semantic),
-        deterministic_has_errors,
+    return _SemanticPass(
+        findings=deterministic_findings,
+        has_errors=deterministic_has_errors,
+        model=model,
+        dependencies=dependencies,
+        audited_reads=audited_reads,
     )
 
 

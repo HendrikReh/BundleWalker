@@ -3,13 +3,15 @@
 
 from __future__ import annotations
 
+import errno
 import os
 import stat
 from collections.abc import Generator
-from contextlib import contextmanager, suppress
-from pathlib import PurePosixPath
+from contextlib import AbstractContextManager, contextmanager, suppress
 
 from bundlewalker.errors import WorkspaceError
+from bundlewalker.files import open_directory_below
+from bundlewalker.paths import relative_parts
 from bundlewalker.workspace import Workspace
 
 
@@ -22,49 +24,23 @@ def validate_repository_path(workspace: Workspace) -> None:
 
 def safe_configured_parts(value: str, description: str) -> tuple[str, ...]:
     """Split one canonical, workspace-relative configured path."""
-    relative = PurePosixPath(value)
-    if (
-        not value
-        or relative.is_absolute()
-        or relative == PurePosixPath(".")
-        or relative.as_posix() != value
-        or any(part in {"", ".", ".."} for part in relative.parts)
-    ):
+    parts = relative_parts(value)
+    if parts is None:
         raise WorkspaceError(f"{description} is not a safe workspace-relative path")
-    return relative.parts
+    return parts
 
 
-@contextmanager
 def open_workspace_directory(
     workspace: Workspace,
     parts: tuple[str, ...],
     description: str,
-) -> Generator[int]:
+) -> AbstractContextManager[int]:
     """Open a workspace-anchored directory chain without following links."""
-    flags = os.O_RDONLY | getattr(os, "O_DIRECTORY", 0) | getattr(os, "O_NOFOLLOW", 0)
-    descriptors: list[int] = []
-    traversed: list[str] = []
-    try:
-        current = os.open(workspace.root, flags)
-        descriptors.append(current)
-        for part in parts:
-            traversed.append(part)
-            current = os.open(part, flags, dir_fd=current)
-            descriptors.append(current)
-    except OSError as exc:
-        for descriptor in reversed(descriptors):
-            with suppress(OSError):
-                os.close(descriptor)
-        location = "/".join(traversed) or "."
-        raise WorkspaceError(
-            f"{description} contains a symlink or non-directory: {location}"
-        ) from exc
-    try:
-        yield current
-    finally:
-        for descriptor in reversed(descriptors):
-            with suppress(OSError):
-                os.close(descriptor)
+    return open_directory_below(
+        workspace.root,
+        parts,
+        lambda reason: WorkspaceError(f"{description} {reason}"),
+    )
 
 
 @contextmanager
@@ -85,9 +61,11 @@ def _open_workspace_file(
             if descriptor is not None:
                 with suppress(OSError):
                     os.close(descriptor)
-            raise WorkspaceError(
-                f"{description} contains a symlink or is not a regular file"
-            ) from exc
+            if exc.errno in {None, errno.ELOOP}:
+                reason = "contains a symlink or is not a regular file"
+            else:
+                reason = f"could not be opened: {exc.strerror}"
+            raise WorkspaceError(f"{description} {reason}") from exc
         try:
             yield descriptor
         finally:

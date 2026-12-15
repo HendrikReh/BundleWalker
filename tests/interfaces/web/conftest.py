@@ -3,7 +3,7 @@
 
 """Shared fixtures for the local web interface."""
 
-from collections.abc import Generator, Mapping
+from collections.abc import Generator, Iterable, Mapping
 from datetime import UTC, datetime
 from pathlib import Path
 
@@ -53,8 +53,8 @@ class AuthenticatedWebClient:
         self,
         path: str,
         *,
-        headers: Mapping[str, str] | None = None,
-        content: bytes | str | None = None,
+        headers: Mapping[str, str] | Mapping[bytes, bytes] | None = None,
+        content: bytes | str | Iterable[bytes] | None = None,
     ) -> Response:
         return self._client.post(path, headers=headers, content=content)
 
@@ -133,4 +133,23 @@ def authenticated_client(
         sessions=sessions,
     )
     with TestClient(app, base_url=EXPECTED_ORIGIN) as test_client:
+        yield AuthenticatedWebClient(test_client, sessions, BOOTSTRAP_SECRET)
+
+
+@pytest.fixture
+def browser_client(
+    application: WorkspaceApplication,
+    sessions: BrowserSessionStore,
+) -> Generator[AuthenticatedWebClient]:
+    """A session that sees what a browser sees: a server fault arrives as a response."""
+    app = create_web_app(
+        application,
+        expected_host=EXPECTED_HOST,
+        sessions=sessions,
+    )
+    with TestClient(
+        app,
+        base_url=EXPECTED_ORIGIN,
+        raise_server_exceptions=False,
+    ) as test_client:
         yield AuthenticatedWebClient(test_client, sessions, BOOTSTRAP_SECRET)

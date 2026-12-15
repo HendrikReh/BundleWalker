@@ -6,7 +6,14 @@
 from typing import Protocol
 from urllib.parse import quote
 
+import pytest
 from httpx2 import Response
+
+from bundlewalker.application import WorkspaceApplication
+from bundlewalker.domain import Citation, CitedAnswer
+from bundlewalker.transactions import discard_pending_review
+from bundlewalker.workflows.ask import AnsweredQuestion, prepare_synthesis
+from tests.locks import workspace_held_elsewhere
 
 
 class AuthenticatedWebClient(Protocol):
@@ -26,8 +33,92 @@ def test_workspace_endpoint_returns_status_and_csrf(
         "config_version": 1,
         "concept_counts": {"Entity": 1, "Topic": 1},
         "pending_review": None,
+        "invalid_documents": 0,
         "csrf_token": authenticated_client.csrf_token,
     }
+
+
+@pytest.mark.usefixtures("impatient_for_the_workspace")
+def test_a_workspace_another_process_keeps_busy_is_a_retryable_503(
+    application: WorkspaceApplication,
+    authenticated_client: AuthenticatedWebClient,
+) -> None:
+    # A workspace that has had a review coordinates every later read with other processes.
+    prepared = prepare_synthesis(
+        application.workspace,
+        AnsweredQuestion(
+            answer=CitedAnswer(
+                title="Existing proposal",
+                body="Agents can use tools [1].",
+                citations=[Citation(number=1, concept_id="topics/agents")],
+            ),
+            read_ids=frozenset({"topics/agents"}),
+        ),
+    )
+    discard_pending_review(prepared.workspace, prepared.transaction_id)
+
+    with workspace_held_elsewhere(application.workspace.root):
+        response = authenticated_client.get("/api/v1/workspace")
+    afterwards = authenticated_client.get("/api/v1/workspace")
+
+    assert response.status_code == 503
+    assert response.json() == {
+        "error": {
+            "code": "workspace_busy",
+            "message": "workspace is busy; try again",
+            "retryable": True,
+            "review_id": None,
+            "diagnostic_id": None,
+        }
+    }
+    assert afterwards.status_code == 200
+
+
+def test_one_invalid_wiki_file_does_not_take_the_cockpit_down(
+    application: WorkspaceApplication,
+    authenticated_client: AuthenticatedWebClient,
+) -> None:
+    broken = application.workspace.wiki_dir / "topics" / "broken.md"
+    broken.write_text("not front matter, but it mentions agents\n", encoding="utf-8")
+
+    workspace = authenticated_client.get("/api/v1/workspace")
+    page = authenticated_client.get("/api/v1/concepts")
+    search = authenticated_client.get("/api/v1/concepts/search?query=agents")
+    concept = authenticated_client.get("/api/v1/concepts/topics/agents")
+
+    assert workspace.status_code == 200
+    assert workspace.json()["invalid_documents"] == 1
+    assert workspace.json()["concept_counts"] == {"Entity": 1, "Topic": 1}
+    assert page.status_code == 200
+    assert [item["concept_id"] for item in page.json()["items"]] == [
+        "entities/tools",
+        "topics/agents",
+    ]
+    assert search.status_code == 200
+    assert search.json()["items"][0]["concept_id"] == "topics/agents"
+    assert concept.status_code == 200
+
+
+def test_reading_an_invalid_wiki_file_says_what_is_wrong_without_its_location(
+    application: WorkspaceApplication,
+    authenticated_client: AuthenticatedWebClient,
+) -> None:
+    broken = application.workspace.wiki_dir / "topics" / "broken.md"
+    broken.write_text("not front matter\n", encoding="utf-8")
+
+    response = authenticated_client.get("/api/v1/concepts/topics/broken")
+
+    assert response.status_code == 500
+    assert response.json() == {
+        "error": {
+            "code": "okf_error",
+            "message": "concept is not a valid OKF document; run lint for the reason",
+            "retryable": False,
+            "review_id": None,
+            "diagnostic_id": None,
+        }
+    }
+    assert str(application.workspace.root) not in response.text
 
 
 def test_hierarchical_concept_id_uses_path_converter(

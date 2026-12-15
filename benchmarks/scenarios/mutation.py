@@ -28,9 +28,10 @@ from bundlewalker.domain import (
     Citation,
     ConceptType,
     DraftConcept,
+    ReviewStatus,
 )
 from bundlewalker.okf.lint import lint_bundle
-from bundlewalker.transactions import ReviewStatus, get_pending_review, recover_transactions
+from bundlewalker.transactions import get_pending_review, recover_transactions
 from bundlewalker.workspace import RawSource, load_inline_source
 
 _FIXED_NOW = datetime(2026, 7, 19, 12, tzinfo=UTC)
@@ -142,7 +143,7 @@ def _commit_recovery_output(
 
 
 def _assert_valid_wiki(fixture: GeneratedFixture) -> None:
-    assert lint_bundle(fixture.workspace.wiki_dir, fixture.workspace.root) == []
+    assert lint_bundle(fixture.workspace.wiki_dir, fixture.workspace) == []
 
 
 def _assert_persisted_raw(source: RawSource, fixture: GeneratedFixture) -> None:

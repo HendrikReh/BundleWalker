@@ -1,7 +1,10 @@
 # Copyright (C) 2026 Hendrik Reh
 # SPDX-License-Identifier: GPL-3.0-or-later
 
-from collections.abc import Callable
+import errno
+import os
+from collections.abc import Callable, Generator
+from contextlib import contextmanager
 from datetime import UTC, datetime
 from pathlib import Path
 
@@ -31,17 +34,15 @@ from bundlewalker.application.contracts import (
     ReviewResult,
 )
 from bundlewalker.application.errors import (
+    ApplicationError,
     ApplicationErrorCode,
     translate_error,
 )
-from bundlewalker.backups import (
-    ARCHIVE_FORMAT,
-    ARCHIVE_SCHEMA_VERSION,
-    BackupManifest,
-    VerifiedBackup,
-)
 from bundlewalker.compatibility import CompatibilityStatus
+from bundlewalker.domain import ReviewKind, ReviewStatus
 from bundlewalker.errors import (
+    AgentConfigurationError,
+    AgentFailure,
     AgentRunError,
     BackupError,
     BackupVerificationError,
@@ -50,18 +51,20 @@ from bundlewalker.errors import (
     ConfigurationError,
     MigrationExecutionError,
     MigrationUnavailableError,
+    ModelSetupProblem,
     OkfError,
     RestoreTargetError,
+    ReviewLintError,
     ReviewMismatchError,
     ReviewNotFoundError,
     ReviewPendingError,
     ReviewStaleError,
     TransactionError,
     UsageError,
+    WorkspaceBusyError,
     WorkspaceCompatibilityError,
     WorkspaceError,
 )
-from bundlewalker.transactions import ReviewKind, ReviewStatus
 
 
 def _diagnostic_checks(
@@ -138,12 +141,10 @@ def test_diagnostic_result_rejects_inconsistent_summary(
 def test_diagnostic_result_rejects_missing_reordered_and_wrong_category_checks() -> None:
     checks = list(_diagnostic_checks())
     missing = tuple(checks[:-1])
-    reordered = tuple([checks[1], checks[0], *checks[2:]])
-    wrong_category = tuple(
-        [
-            checks[0].model_copy(update={"category": DiagnosticCategory.STORAGE}),
-            *checks[1:],
-        ]
+    reordered = (checks[1], checks[0], *checks[2:])
+    wrong_category = (
+        checks[0].model_copy(update={"category": DiagnosticCategory.STORAGE}),
+        *checks[1:],
     )
 
     for candidate in (missing, reordered, wrong_category):
@@ -403,6 +404,34 @@ def test_application_error_redacts_absolute_paths() -> None:
     assert "/tmp" not in mapped.safe_message
 
 
+def test_the_detail_ends_with_what_the_system_said() -> None:
+    error = TransactionError("could not persist transaction manifest")
+    error.__cause__ = OSError(errno.ENOSPC, os.strerror(errno.ENOSPC), "/knowledge/manifest.json")
+
+    mapped = translate_error(error)
+
+    assert mapped.safe_message == "transaction operation failed"
+    assert mapped.detail == "could not persist transaction manifest: No space left on device"
+
+
+def test_the_detail_finds_what_the_system_said_behind_another_error() -> None:
+    staging = ChangeSetError("could not build prospective wiki")
+    staging.__cause__ = OSError(errno.ENOSPC, os.strerror(errno.ENOSPC))
+    error = TransactionError("the review could not be prepared")
+    error.__cause__ = staging
+
+    detail = translate_error(error).detail
+
+    assert detail == "the review could not be prepared: No space left on device"
+
+
+def test_the_detail_does_not_repeat_what_the_system_said() -> None:
+    error = TransactionError("could not rename wiki: No space left on device")
+    error.__cause__ = OSError(errno.ENOSPC, os.strerror(errno.ENOSPC))
+
+    assert translate_error(error).detail == str(error)
+
+
 @pytest.mark.parametrize(
     ("error", "code", "message", "retryable"),
     [
@@ -450,10 +479,22 @@ def test_application_error_redacts_absolute_paths() -> None:
             False,
         ),
         (
+            ReviewLintError("pending review would leave lint errors: SOURCE001 sources/a.md"),
+            ApplicationErrorCode.CHANGE_INVALID,
+            "the wiki would not pass lint with this review applied; run lint to find the cause",
+            False,
+        ),
+        (
             TransactionError("transaction failed"),
             ApplicationErrorCode.TRANSACTION_FAILED,
             "transaction operation failed",
             False,
+        ),
+        (
+            WorkspaceBusyError("another process still had the workspace after 30 seconds"),
+            ApplicationErrorCode.WORKSPACE_BUSY,
+            "workspace is busy; try again",
+            True,
         ),
     ],
 )
@@ -550,6 +591,133 @@ def test_translate_error_redacts_embedded_paths_credentials_and_provider_payload
         unsafe not in mapped.safe_message
         for unsafe in ("/tmp", "C:\\Users", "private", "token", "api_key", "Bearer", "choices")
     )
+
+
+@pytest.mark.parametrize(
+    ("problem", "variable", "expected"),
+    [
+        (
+            ModelSetupProblem.MISSING_VARIABLE,
+            "OPENAI_API_KEY",
+            "the agent model needs the OPENAI_API_KEY environment variable",
+        ),
+        (
+            ModelSetupProblem.UNKNOWN_MODEL,
+            None,
+            "the agent model name is not known; check --model or BUNDLEWALKER_MODEL",
+        ),
+        (
+            ModelSetupProblem.MISSING_PACKAGE,
+            None,
+            "the provider package for the agent model is not installed",
+        ),
+        (
+            ModelSetupProblem.OTHER,
+            None,
+            "the agent model cannot be used; check the model name and the provider credentials",
+        ),
+    ],
+)
+def test_a_model_that_cannot_be_set_up_translates_by_the_kind_of_problem(
+    problem: ModelSetupProblem,
+    variable: str | None,
+    expected: str,
+) -> None:
+    error = AgentConfigurationError(
+        "agent model 'private-model' cannot be used: hint with token=private-token",
+        problem=problem,
+        variable=variable,
+    )
+
+    mapped = translate_error(error)
+
+    assert mapped.code is ApplicationErrorCode.CONFIGURATION_ERROR
+    assert mapped.safe_message == expected
+    assert mapped.retryable is False
+    assert "private" not in mapped.safe_message
+
+
+@pytest.mark.parametrize(
+    "variable",
+    [
+        None,
+        "",
+        "lower_case",
+        "KEY; echo private-token",
+        "KEY\nprivate-token",
+        "K" * 65,
+        "1KEY",
+    ],
+)
+def test_only_a_plain_environment_variable_name_is_ever_relayed(variable: str | None) -> None:
+    mapped = translate_error(
+        AgentConfigurationError(
+            "hint",
+            problem=ModelSetupProblem.MISSING_VARIABLE,
+            variable=variable,
+        )
+    )
+
+    assert mapped.safe_message == (
+        "the agent model cannot be used; check the model name and the provider credentials"
+    )
+
+
+@pytest.mark.parametrize(
+    ("reason", "expected", "retryable"),
+    [
+        (
+            AgentFailure.CREDENTIALS_REJECTED,
+            "the model provider rejected the credentials or denied access to the model",
+            False,
+        ),
+        (
+            AgentFailure.MODEL_NOT_FOUND,
+            "the model provider does not know the agent model; check the model name",
+            False,
+        ),
+        (
+            AgentFailure.RATE_LIMITED,
+            "the model provider is limiting requests; try again later",
+            True,
+        ),
+        (AgentFailure.REQUEST_REJECTED, "the model provider rejected the request", False),
+        (
+            AgentFailure.PROVIDER_FAILED,
+            "the model provider reported a server error; try again later",
+            True,
+        ),
+        (
+            AgentFailure.PROVIDER_UNREACHABLE,
+            "the model provider could not be reached; check the network connection",
+            True,
+        ),
+        (
+            AgentFailure.OUTPUT_REJECTED,
+            "the model did not return a usable result; try again or use another model",
+            True,
+        ),
+        (AgentFailure.UNKNOWN, "model-backed operation failed", True),
+    ],
+)
+def test_a_failed_run_translates_by_its_kind_and_never_by_its_text(
+    reason: AgentFailure,
+    expected: str,
+    retryable: bool,
+) -> None:
+    mapped = translate_error(AgentRunError("provider said token=private-token", reason=reason))
+
+    assert mapped.code is ApplicationErrorCode.MODEL_FAILED
+    assert mapped.safe_message == expected
+    assert mapped.retryable is retryable
+
+
+def test_every_kind_of_failed_run_has_a_public_message() -> None:
+    for reason in AgentFailure:
+        mapped = translate_error(AgentRunError("failure", reason=reason))
+
+        assert mapped.code is ApplicationErrorCode.MODEL_FAILED
+        assert 0 < len(mapped.safe_message) < 100
 
 
 @pytest.mark.parametrize(
@@ -672,6 +840,105 @@ def test_translate_error_never_relays_relative_paths_credentials_or_provider_pro
     )
 
 
+@pytest.mark.parametrize(
+    ("error", "safe_message"),
+    [
+        (
+            OkfError("missing frontmatter: /home/me/knowledge/wiki/topics/broken.md"),
+            "knowledge bundle operation failed",
+        ),
+        (
+            TransactionError("repair refused: the live wiki directory is missing"),
+            "transaction operation failed",
+        ),
+        (
+            ConfigurationError("workspace configuration has unexpected keys: bundlewalker.toml"),
+            "workspace configuration is invalid",
+        ),
+        (
+            ChangeSetError("draft citation 2 has no matching marker: topics/agents"),
+            "proposed change is invalid",
+        ),
+        (ReviewStaleError("pending review is stale because the wiki changed"), "review is stale"),
+    ],
+)
+def test_translated_error_keeps_the_core_message_as_local_detail(
+    error: BundleWalkerError,
+    safe_message: str,
+) -> None:
+    mapped = translate_error(error)
+
+    assert mapped.safe_message == safe_message
+    assert mapped.detail == str(error)
+    assert str(mapped) == safe_message
+
+
+@pytest.mark.parametrize(
+    "error",
+    [
+        ReviewPendingError("a" * 32),
+        ReviewNotFoundError("review was not found"),
+        UsageError("question must not be empty"),
+        ConfigurationError(
+            "an agent model is required; pass --model MODEL or set BUNDLEWALKER_MODEL"
+        ),
+    ],
+)
+def test_a_detail_that_would_repeat_the_public_message_is_left_out(
+    error: BundleWalkerError,
+) -> None:
+    mapped = translate_error(error)
+
+    assert mapped.detail is None
+
+
+def test_local_detail_is_one_bounded_line() -> None:
+    mapped = translate_error(OkfError("invalid frontmatter:\n\t/wiki/a.md " + "x" * 5_000))
+
+    assert mapped.detail is not None
+    assert mapped.detail.startswith("invalid frontmatter: /wiki/a.md xxx")
+    assert "\n" not in mapped.detail
+    assert len(mapped.detail) <= 1_000
+
+
+def test_an_application_error_has_no_detail_unless_one_is_given() -> None:
+    error = ApplicationError(ApplicationErrorCode.OKF_ERROR, "knowledge bundle operation failed")
+
+    assert error.detail is None
+
+
+def test_an_application_error_can_leave_a_with_block() -> None:
+    @contextmanager
+    def block() -> Generator[None]:
+        yield
+
+    error = ApplicationError(ApplicationErrorCode.INVALID_INPUT, "bad input")
+
+    # A ``with`` block written as a generator hands the error its traceback again as it leaves.
+    with pytest.raises(ApplicationError) as raised, block():
+        raise error
+
+    assert raised.value is error
+
+
+def test_an_application_error_accepts_what_python_attaches_to_an_exception() -> None:
+    error = ApplicationError(ApplicationErrorCode.INVALID_INPUT, "bad input")
+
+    error.add_note("seen while reading the request")
+    error.__traceback__ = None
+
+    assert error.__notes__ == ["seen while reading the request"]
+
+
+def test_application_errors_with_the_same_content_are_equal() -> None:
+    first = ApplicationError(ApplicationErrorCode.INVALID_INPUT, "bad input", detail="where")
+    second = ApplicationError(ApplicationErrorCode.INVALID_INPUT, "bad input", detail="where")
+
+    assert first == second
+    assert hash(first) == hash(second)
+    assert first != ApplicationError(ApplicationErrorCode.INVALID_INPUT, "bad input")
+
+
 def test_translate_error_uses_closed_fallback_for_unknown_core_error() -> None:
     mapped = translate_error(BundleWalkerError("provider secret"))
 
@@ -766,18 +1033,13 @@ def test_translate_error_maps_lifecycle_errors_without_raw_details(
 
 
 def test_translate_migration_failure_retains_only_verified_backup_identity() -> None:
-    manifest = BackupManifest(
-        archive_format=ARCHIVE_FORMAT,
-        schema_version=ARCHIVE_SCHEMA_VERSION,
-        created_at=datetime(2026, 7, 18, 12, 0, tzinfo=UTC),
-        bundlewalker_version="0.4.0a1",
-        workspace_format_version=1,
-        directories=(),
-        files=(),
+    mapped = translate_error(
+        MigrationExecutionError(
+            "token=private-cause",
+            backup_path=Path("pre-upgrade.zip"),
+            backup_sha256="a" * 64,
+        )
     )
-    backup = VerifiedBackup(Path("pre-upgrade.zip"), "a" * 64, manifest)
-
-    mapped = translate_error(MigrationExecutionError("token=private-cause", backup=backup))
 
     assert mapped.code is ApplicationErrorCode.MIGRATION_FAILED
     assert mapped.safe_message == (

@@ -36,7 +36,7 @@ change should begin with an explicit design decision, not an incidental implemen
 | Changes | `src/bundlewalker/changes.py` | Operation validation, citation validation, rendering, and prospective wiki construction |
 | OKF | `src/bundlewalker/okf/` | Document parsing/rendering, repository reads, indexes/logs/diffs, and deterministic lint |
 | Retrieval | `src/bundlewalker/retrieval.py` | Local lexical concept ranking used by read-only agent tools |
-| Transactions | `src/bundlewalker/transactions.py` | Durable one-at-a-time pending reviews, staging, locked apply/discard/recovery, digest revalidation, and authenticated recovery |
+| Transactions | `src/bundlewalker/transactions/` | Durable one-at-a-time pending reviews, staging, locked apply/discard/recovery, digest revalidation, and authenticated recovery; the docstring of the package says what each module does |
 | Workspace | `src/bundlewalker/workspace.py` | Initialization, discovery, configuration, source identities, and safe paths |
 
 The write flow is `CLI or MCP -> application facade -> workflow -> agent proposal -> deterministic
@@ -47,6 +47,19 @@ state; applying its exact review ID is the operation that can change live `raw/`
 content. Plain `ask` and both lint modes do not authorize persistence of new model output or open
 a new review. Read operations preserve a pending review; accepted interrupted transactions may be
 completed or rolled back by authenticated recovery without authorizing new model output.
+
+The parts of the package form layers, and a module imports only from its own part and from the
+layers below it. From the outside in: interfaces, application, workflows, upgrades, backups,
+compatibility, agents and transactions, changes and retrieval, coordination, workspace, OKF,
+conventions, domain, and at the bottom errors, files, logs, and paths. An interface reaches what
+lies between the application and coordination through the application only.
+`tests/test_architecture.py` holds both rules and names the import that breaks one.
+
+Importing PydanticAI takes most of a second, far longer than everything else that a command
+imports. Only `src/bundlewalker/agents/runtime.py` and `src/bundlewalker/agents/tools.py` import
+it, and no module imports either of them at module level: the functions that build or run an
+agent import them when they are called. `tests/test_startup.py` fails when a command that runs no
+model, or a server before its first model run, imports the library.
 
 ## Repository map
 
@@ -73,12 +86,11 @@ from release provenance, and retain the explicit Hatch source-distribution inclu
 
 ## Development setup
 
-BundleWalker development requires Python 3.13 or 3.14. Required CI tests both versions on macOS
-and Linux; Windows is experimental and remains visible without being a supported gate. Use the
-locked dependency graph so local results match CI and other contributors. Credentials are
-unnecessary for the default suite. Browser-interface work additionally requires exact Node
-`22.22.3`; installed users do not need Node because reviewed production assets ship in the normal
-Python package.
+BundleWalker development requires Python 3.13 or 3.14 on macOS or Linux, the only supported
+systems. Required CI tests both versions on both. Use the locked dependency graph so local results
+match CI and other contributors. Credentials are unnecessary for the default suite.
+Browser-interface work additionally requires exact Node `22.22.3`; installed users do not need
+Node because reviewed production assets ship in the normal Python package.
 
 ```bash
 git clone https://github.com/HendrikReh/BundleWalker.git
@@ -158,6 +170,7 @@ For any frontend or web-adapter change, also run:
 ```bash
 cd frontend
 npm ci
+uv run python ../scripts/generate_web_contracts.py
 npm run format:check
 npm run lint
 npm run test
@@ -165,6 +178,7 @@ npm run test:a11y
 npm run build
 npm audit --audit-level=high
 cd ..
+git diff --exit-code -- frontend/src/api/contracts.ts frontend/src/test/fixtures/contracts.json
 git diff --exit-code -- src/bundlewalker/interfaces/web/static
 ```
 
@@ -181,6 +195,26 @@ uv run python scripts/run_web_smoke.py -- npm --prefix frontend run test:e2e
 
 Run the smallest relevant focused test before this standard verification gate; for example,
 `uv run pytest tests/workflows/test_ask.py -q` when changing the ask workflow.
+
+To see which lines and branches no test reaches, also in the programs that the tests start:
+
+```bash
+uv run coverage run -m pytest -m 'not eval' -q
+uv run coverage combine
+uv run coverage report
+```
+
+CI puts this report into the summary of its run and fails below the `fail_under` in
+`pyproject.toml`. That is a floor, not a goal: look at what is missing, not at the number.
+
+`tests/test_review_sequences.py` has Hypothesis make up sequences of reviews, edits by hand, crashes
+and full disks, and checks after each that nothing is lost. An ordinary run tries the same hundred
+every time. After a change to `src/bundlewalker/transactions/`, search further, which takes about a
+minute for every thousand:
+
+```bash
+BUNDLEWALKER_TEST_SEQUENCES=5000 uv run pytest tests/test_review_sequences.py
+```
 
 Live quality evaluation is optional. Running
 `BUNDLEWALKER_EVAL_MODEL='<pydantic-ai-model-string>' uv run pytest -m eval -v` uses the named
@@ -207,16 +241,19 @@ tutorial, user guide, specialist guides, and policy files against the live produ
 
 ### Web source, contracts, and packaged assets
 
-Treat `frontend/package-lock.json`, `frontend/src/test/fixtures/contracts.json`, and
-`src/bundlewalker/interfaces/web/static/` as reviewed product inputs and outputs:
+Treat `frontend/package-lock.json`, `frontend/src/api/contracts.ts`,
+`frontend/src/test/fixtures/contracts.json`, and `src/bundlewalker/interfaces/web/static/` as
+reviewed product inputs and outputs:
 
 - keep the frontend dependency graph exact and update
   [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md) whenever its production inventory changes;
-- regenerate canonical Python-to-TypeScript examples with
-  `uv run python scripts/generate_web_contract_fixtures.py`, then require their Git diff to remain
-  clean;
+- change what the server and the browser exchange in
+  `src/bundlewalker/interfaces/web/contracts.py` only, then write the TypeScript types, the checks
+  of responses, and the examples for the frontend tests with
+  `uv run python scripts/generate_web_contracts.py`, and commit them together;
 - never hand-edit compiled Vite output; change frontend source, run `npm run build`, and commit the
-  new manifest, HTML shell, and content-hashed assets together;
+  new manifest, HTML shell, and content-hashed assets together; a Dependabot pull request for the
+  frontend changes only the versions, so add the rebuilt assets and the notices to its branch;
 - keep production source maps, remote scripts, fonts, analytics, credentials, bootstrap values,
   and developer-only absolute paths out of packaged assets;
 - preserve keyboard operation, visible focus, status announcements, non-color labels, reduced

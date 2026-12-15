@@ -27,6 +27,7 @@ EXPECTED_STATUS = {
     ApplicationErrorCode.REVIEW_ID_MISMATCH: 409,
     ApplicationErrorCode.REVIEW_STALE: 409,
     ApplicationErrorCode.TRANSACTION_FAILED: 500,
+    ApplicationErrorCode.WORKSPACE_BUSY: 503,
     ApplicationErrorCode.WORKSPACE_INCOMPATIBLE: 409,
     ApplicationErrorCode.BACKUP_INVALID: 400,
     ApplicationErrorCode.BACKUP_FAILED: 500,
@@ -83,6 +84,27 @@ def test_application_error_retains_only_the_bounded_review_id() -> None:
     serialized = response.model_dump_json()
     assert "workspace.zip" not in serialized
     assert "backup_archive" not in serialized
+
+
+def test_the_local_detail_of_an_application_error_never_reaches_the_browser() -> None:
+    _status, response = map_application_error(
+        ApplicationError(
+            ApplicationErrorCode.OKF_ERROR,
+            "knowledge bundle operation failed",
+            detail="missing frontmatter: /Users/private/knowledge/wiki/topics/broken.md",
+        )
+    )
+
+    assert response.model_dump(mode="json") == {
+        "error": {
+            "code": "okf_error",
+            "message": "knowledge bundle operation failed",
+            "retryable": False,
+            "review_id": None,
+            "diagnostic_id": None,
+        }
+    }
+    assert "private" not in response.model_dump_json()
 
 
 def test_unexpected_exception_is_logged_but_response_is_sanitized(

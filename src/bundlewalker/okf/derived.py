@@ -10,17 +10,21 @@ from pathlib import Path, PurePosixPath
 from urllib.parse import quote
 
 from bundlewalker.domain import OkfDocument
+from bundlewalker.files import path_exists, path_is_dir, path_is_file, path_is_symlink
 from bundlewalker.okf.repository import OkfRepository
+from bundlewalker.okf.tree import bundle_entries
 
 _LOG_TITLE = "# Knowledge Update Log"
-_LOG_HEADING = re.compile(r"^## (?P<date>\d{4}-\d{2}-\d{2})$")
+_LOG_HEADING = re.compile(r"^## (\d{4}-\d{2}-\d{2})[ \t]*$", re.MULTILINE)
 
 
 def regenerate_indexes(root: Path) -> None:
     root.mkdir(parents=True, exist_ok=True)
     documents = OkfRepository(root).scan()
     directories = {root}
-    directories.update(path for path in root.rglob("*") if path.is_dir() and not path.is_symlink())
+    directories.update(
+        path for path in bundle_entries(root) if path_is_dir(path) and not path_is_symlink(path)
+    )
 
     for directory in sorted(directories, key=lambda path: path.relative_to(root).as_posix()):
         relative_directory = directory.relative_to(root)
@@ -56,21 +60,33 @@ def prepend_log_entry(
     date: datetime,
     kind: str = "Update",
 ) -> None:
+    """Add an entry to the log, where the newest comes first, and keep all that is in it.
+
+    The log is the user's as much as BundleWalker's. Between its entries may be anything that
+    was written by hand, and it stays with the date that it is below.
+    """
     root.mkdir(parents=True, exist_ok=True)
     log_path = root / "log.md"
-    sections = _read_log_sections(log_path)
-    date_heading = date.date().isoformat()
-    bullet = f"* **{_one_line(kind)}**: {_one_line(summary)}"
+    log = log_path.read_text(encoding="utf-8") if path_exists(log_path) else ""
+    introduction, *parts = _LOG_HEADING.split(log)
+    sections = list(zip(parts[::2], parts[1::2], strict=True))
+    today = date.date().isoformat()
+    entry = f"* **{_one_line(kind)}**: {_one_line(summary)}\n"
 
-    for section_date, bullets in sections:
-        if section_date == date_heading:
-            bullets.insert(0, bullet)
+    for number, (section_date, content) in enumerate(sections):
+        if section_date == today:
+            content = content.lstrip("\n")
+            separator = "" if content.startswith("* ") else "\n"
+            sections[number] = (today, f"{entry}{separator}{content}")
             break
     else:
-        sections.append((date_heading, [bullet]))
+        sections.append((today, entry))
         sections.sort(key=lambda section: section[0], reverse=True)
 
-    log_path.write_text(_render_log(sections), encoding="utf-8")
+    blocks = [introduction.strip("\n") or _LOG_TITLE]
+    for section_date, content in sections:
+        blocks += [f"## {section_date}", content.strip("\n")]
+    log_path.write_text("\n\n".join(filter(None, blocks)) + "\n", encoding="utf-8")
 
 
 def tree_diff(old: Path, new: Path) -> str:
@@ -111,7 +127,7 @@ def render_index(
 ) -> str:
     title = (
         "Knowledge Index"
-        if relative_directory == Path(".")
+        if relative_directory == Path()
         else _directory_title(relative_directory.name)
     )
     sections = [f"# {title}"]
@@ -148,34 +164,12 @@ def _one_line(value: str) -> str:
     return " ".join(value.split())
 
 
-def _read_log_sections(path: Path) -> list[tuple[str, list[str]]]:
-    if not path.exists():
-        return []
-    lines = path.read_text(encoding="utf-8").splitlines()
-    sections: list[tuple[str, list[str]]] = []
-    for line in lines:
-        if match := _LOG_HEADING.fullmatch(line):
-            sections.append((match.group("date"), []))
-        elif line.startswith("* ") and sections:
-            sections[-1][1].append(line)
-    return sections
-
-
-def _render_log(sections: list[tuple[str, list[str]]]) -> str:
-    rendered_sections = [
-        f"## {section_date}\n\n" + "\n".join(bullets) for section_date, bullets in sections
-    ]
-    if not rendered_sections:
-        return f"{_LOG_TITLE}\n"
-    return f"{_LOG_TITLE}\n\n" + "\n\n".join(rendered_sections) + "\n"
-
-
 def _read_text_tree(root: Path) -> dict[PurePosixPath, str]:
     files: dict[PurePosixPath, str] = {}
-    if not root.is_dir():
+    if not path_is_dir(root):
         return files
-    for path in root.rglob("*"):
-        if not path.is_file() or path.is_symlink():
+    for path in bundle_entries(root):
+        if not path_is_file(path) or path_is_symlink(path):
             continue
         try:
             text = path.read_text(encoding="utf-8")

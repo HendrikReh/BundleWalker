@@ -39,7 +39,7 @@ def test_mutation_scenarios_reach_one_safe_end_state(
     assert set(observation.checkpoint_bytes).issubset(
         {"prepared", "interrupted", "committed", "cleaned"}
     )
-    assert lint_bundle(fixture.workspace.wiki_dir, fixture.workspace.root) == []
+    assert lint_bundle(fixture.workspace.wiki_dir, fixture.workspace) == []
 
 
 def test_ingestion_uses_full_profile_source_without_network(tmp_path: Path) -> None:

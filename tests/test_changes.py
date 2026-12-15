@@ -21,6 +21,7 @@ from bundlewalker.domain import (
     Citation,
     ConceptType,
     DraftConcept,
+    OkfDocument,
 )
 from bundlewalker.errors import ChangeSetError
 from bundlewalker.okf.derived import regenerate_indexes
@@ -33,8 +34,10 @@ from bundlewalker.workspace import (
     initialize_workspace,
     load_raw_source,
 )
+from tests.other_programs import add_files_of_other_programs
 
 NOW = datetime(2026, 7, 15, 12, tzinfo=UTC)
+FENCE = "```"
 
 
 def _draft(
@@ -509,6 +512,82 @@ def test_validation_rejects_missing_extra_and_noncontiguous_citations(
         validate_change_set(_valid_ingest(source, topic), context)
 
 
+@pytest.mark.parametrize(
+    ("markers", "message"),
+    [
+        ("[1] and [0]", "citation number exceeds supported limits: topics/agents"),
+        ("[1] and [101]", "citation number exceeds supported limits: topics/agents"),
+        (f"[1] and [{'9' * 5_000}]", "citation number exceeds supported limits: topics/agents"),
+        ("[1] " * 1_001, "too many citation markers: topics/agents"),
+    ],
+    ids=["zero", "above-the-largest-number", "5000-digits", "1001-markers"],
+)
+def test_validation_rejects_markers_beyond_the_limits(
+    tmp_path: Path,
+    markers: str,
+    message: str,
+) -> None:
+    _, source, context = _ingest_context(tmp_path)
+    topic = _draft(
+        body=f"# Agents\n\nClaims {markers}.\n",
+        citations=[Citation(number=1, concept_id=source.concept_id)],
+    )
+
+    with pytest.raises(ChangeSetError) as caught:
+        validate_change_set(_valid_ingest(source, topic), context)
+
+    assert str(caught.value) == message
+
+
+@pytest.mark.parametrize(
+    "body",
+    [
+        f"# Arrays\n\nThe first element [1].\n\n{FENCE}python\nfirst = rows[0]\n{FENCE}\n",
+        "# Arrays\n\nRead the program name from `sys.argv[0]` [1].\n",
+        "# Arrays\n\nA claim [1].\n\n    buffer[4096] = 0\n",
+        "# Arrays\n\nA claim [1]; the third element is `rows[3]`.\n",
+        "# Arrays\n\nThe second element is `rows[2]`, the first `rows[1]` [1].\n",
+        f"# Arrays\n\n{FENCE}\n" + "rows[7] = 0\n" * 1_001 + f"{FENCE}\n\nA claim [1].\n",
+    ],
+    ids=["zero-in-a-fence", "zero-in-a-span", "large-in-indented", "gap", "order", "many"],
+)
+def test_validation_takes_no_bracketed_number_in_code_for_a_marker(
+    tmp_path: Path,
+    body: str,
+) -> None:
+    _, source, context = _ingest_context(tmp_path)
+    topic = _draft(body=body, citations=[Citation(number=1, concept_id=source.concept_id)])
+
+    validate_change_set(_valid_ingest(source, topic), context)
+
+
+def test_validation_still_accepts_a_citation_that_is_marked_only_in_code(tmp_path: Path) -> None:
+    _, source, context = _ingest_context(tmp_path)
+    topic = _draft(
+        body=f"# Agents\n\nA claim [1].\n\n{FENCE}python\nvalue = compute()  # [2]\n{FENCE}\n",
+        citations=[
+            Citation(number=1, concept_id=source.concept_id),
+            Citation(number=2, concept_id=source.concept_id),
+        ],
+    )
+
+    validate_change_set(_valid_ingest(source, topic), context)
+
+
+def test_validation_rejects_a_citation_that_nothing_marks(tmp_path: Path) -> None:
+    _, source, context = _ingest_context(tmp_path)
+    topic = _draft(
+        body="# Agents\n\nA claim [1] about `rows[3]`.\n",
+        citations=[
+            Citation(number=1, concept_id=source.concept_id),
+            Citation(number=2, concept_id=source.concept_id),
+        ],
+    )
+
+    with pytest.raises(ChangeSetError, match="citation numbers must be contiguous"):
+        validate_change_set(_valid_ingest(source, topic), context)
+
+
 def test_validation_rejects_nonexistent_citation_targets(tmp_path: Path) -> None:
     _, source, context = _ingest_context(tmp_path)
     topic = _draft(
@@ -659,6 +738,132 @@ def test_render_draft_preserves_unknown_metadata_and_normalizes_citations(
     )
 
 
+def _rendered_body(rendered: str) -> str:
+    return rendered.split("---\n", 2)[2]
+
+
+def test_render_draft_keeps_a_body_whole_whose_code_block_shows_a_citations_section(
+    tmp_path: Path,
+) -> None:
+    _, source, context = _ingest_context(tmp_path)
+    body = (
+        "# Agents\n\nA claim [1].\n\n"
+        f"{FENCE}markdown\n# Citations\n\n[1] an example of the section\n{FENCE}\n\n"
+        "This closing paragraph is part of the draft.\n"
+    )
+    topic = _draft(
+        body=body,
+        citations=[Citation(number=1, concept_id=source.concept_id, start_line=1, end_line=1)],
+    )
+    change_set = _valid_ingest(source, topic)
+    validate_change_set(change_set, context)
+
+    rendered = render_draft(topic, context, occurred_at=NOW, prospective_drafts=change_set.drafts)
+
+    assert _rendered_body(rendered) == (
+        f"{body}\n"
+        "# Citations\n\n"
+        f"[1] [Incoming source](/{source.concept_id}.md) — raw lines 1\u20131\n"
+    )
+
+
+def test_render_draft_closes_a_code_block_that_the_draft_left_open(tmp_path: Path) -> None:
+    _, source, context = _ingest_context(tmp_path)
+    topic = _draft(
+        body=f"# Agents\n\nA claim [1].\n\n{FENCE}python\nfirst = rows[0]\n",
+        citations=[Citation(number=1, concept_id=source.concept_id)],
+    )
+    change_set = _valid_ingest(source, topic)
+    validate_change_set(change_set, context)
+
+    rendered = render_draft(topic, context, occurred_at=NOW, prospective_drafts=change_set.drafts)
+
+    assert _rendered_body(rendered) == (
+        f"# Agents\n\nA claim [1].\n\n{FENCE}python\nfirst = rows[0]\n{FENCE}\n\n"
+        "# Citations\n\n"
+        f"[1] [Incoming source](/{source.concept_id}.md)\n"
+    )
+
+
+def test_render_draft_replaces_a_citations_section_that_the_draft_brought_along(
+    tmp_path: Path,
+) -> None:
+    _, source, context = _ingest_context(tmp_path)
+    topic = _draft(
+        body=(
+            f"# Agents\n\nA claim [1].\n\n{FENCE}python\nleft = open\n\n# Citations\n\n[1] stale\n"
+        ),
+        citations=[Citation(number=1, concept_id=source.concept_id)],
+    )
+    change_set = _valid_ingest(source, topic)
+    validate_change_set(change_set, context)
+
+    rendered = render_draft(topic, context, occurred_at=NOW, prospective_drafts=change_set.drafts)
+
+    assert _rendered_body(rendered) == (
+        f"# Agents\n\nA claim [1].\n\n{FENCE}python\nleft = open\n{FENCE}\n\n"
+        "# Citations\n\n"
+        f"[1] [Incoming source](/{source.concept_id}.md)\n"
+    )
+
+
+def test_validation_returns_the_live_documents_it_validated_against(tmp_path: Path) -> None:
+    workspace, source, context = _ingest_context(tmp_path)
+    _write_concept(workspace, "topics/existing")
+
+    live_documents = validate_change_set(_valid_ingest(source), context)
+
+    assert list(live_documents) == ["topics/existing"]
+    assert live_documents["topics/existing"].metadata.title == "Existing"
+
+
+def test_render_draft_reads_the_wiki_only_when_it_is_not_given_the_live_documents(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    workspace, source, context = _ingest_context(tmp_path)
+    _write_concept(workspace, "topics/agents", extra="owner: Hendrik\n")
+    existing = context.repository.get("topics/agents")
+    replacement = _draft(
+        operation=ChangeOperation.REPLACE,
+        path="topics/agents",
+        body="# Agents\n\nIncoming evidence [1].\n",
+        citations=[Citation(number=1, concept_id=source.concept_id, start_line=1, end_line=1)],
+        base_digest=existing.digest,
+    )
+    change_set = _valid_ingest(source, replacement)
+    live_documents = validate_change_set(change_set, context)
+    scans = 0
+    scan = OkfRepository.scan
+
+    def counted_scan(repository: OkfRepository) -> dict[str, OkfDocument]:
+        nonlocal scans
+        scans += 1
+        return scan(repository)
+
+    monkeypatch.setattr(OkfRepository, "scan", counted_scan)
+
+    from_given_documents = render_draft(
+        replacement,
+        context,
+        occurred_at=NOW,
+        prospective_drafts=change_set.drafts,
+        live_documents=live_documents,
+    )
+    assert scans == 0
+    from_its_own_reading = render_draft(
+        replacement,
+        context,
+        occurred_at=NOW,
+        prospective_drafts=change_set.drafts,
+    )
+    assert scans == 1
+
+    assert from_given_documents == from_its_own_reading
+    assert "owner: Hendrik\n" in from_given_documents
+    assert "[1] [Incoming source]" in from_given_documents
+
+
 def test_build_prospective_wiki_updates_derived_files_and_logs_once(
     tmp_path: Path,
 ) -> None:
@@ -689,6 +894,25 @@ def test_build_prospective_wiki_updates_derived_files_and_logs_once(
     after_log = (destination / "log.md").read_text(encoding="utf-8")
     assert after_log.count("Integrated an incoming source.") == 1
     assert after_log.count("* **Update**:") == before_log.count("* **Update**:") + 1
+
+
+def test_build_prospective_wiki_leaves_out_what_other_programs_keep_in_the_live_one(
+    tmp_path: Path,
+) -> None:
+    workspace, source, context = _ingest_context(tmp_path)
+    (workspace.root / source.stored_relative_path).write_bytes(source.content)
+    add_files_of_other_programs(workspace.wiki_dir)
+    destination = tmp_path / "prospective"
+
+    build_prospective_wiki(workspace, _valid_ingest(source), context, destination, NOW)
+
+    assert (destination / f"{source.concept_id}.md").is_file()
+    assert [
+        path.relative_to(destination).as_posix()
+        for path in destination.rglob("*")
+        if any(part.startswith(".") for part in path.relative_to(destination).parts)
+        or path.name == "Thumbs.db"
+    ] == []
 
 
 def test_build_prospective_wiki_refuses_deterministic_lint_errors(

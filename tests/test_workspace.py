@@ -10,15 +10,18 @@ import pytest
 
 import bundlewalker.workspace as workspace_module
 from bundlewalker.conventions import ConventionsStyle, load_conventions
-from bundlewalker.errors import ConfigurationError, WorkspaceError
+from bundlewalker.errors import ConfigurationError, UsageError, WorkspaceError
 from bundlewalker.okf.derived import regenerate_indexes
 from bundlewalker.okf.lint import has_errors, lint_bundle
 from bundlewalker.workspace import (
     DEFAULT_CONFIG_TEXT,
+    Workspace,
     discover_workspace,
     initialize_workspace,
     load_inline_source,
     load_raw_source,
+    load_workspace_config,
+    parse_workspace_config,
     stable_source_paths,
 )
 
@@ -79,7 +82,7 @@ def test_initialize_writes_selected_conventions_and_remains_lint_clean(
     )
 
     assert workspace.conventions_file.read_text(encoding="utf-8") == load_conventions(style)
-    assert not has_errors(lint_bundle(workspace.wiki_dir, workspace.root))
+    assert not has_errors(lint_bundle(workspace.wiki_dir, workspace))
 
 
 @pytest.mark.parametrize("preexisting_root", [False, True])
@@ -118,6 +121,16 @@ def test_discovery_rejects_paths_outside_a_workspace(tmp_path: Path) -> None:
         discover_workspace(tmp_path)
 
 
+def test_initialize_refuses_a_link_that_leads_to_itself(tmp_path: Path) -> None:
+    target = tmp_path / "knowledge"
+    target.symlink_to(target)
+
+    with pytest.raises(UsageError, match="new or empty directory"):
+        initialize_workspace(target)
+
+    assert target.is_symlink()
+
+
 def test_workspace_configuration_has_a_bounded_parser(tmp_path: Path) -> None:
     root = tmp_path / "knowledge"
     root.mkdir()
@@ -126,6 +139,58 @@ def test_workspace_configuration_has_a_bounded_parser(tmp_path: Path) -> None:
 
     with pytest.raises(ConfigurationError, match="supported size"):
         discover_workspace(root)
+
+
+@pytest.mark.parametrize(
+    ("setting", "message"),
+    [
+        ("version = 2", "version must be 1"),
+        ("version = true", "version must be 1"),
+        ("version = 1.0", "version must be 1"),
+        ("max_source_characters = 0", "max_source_characters must be a positive integer"),
+        ("max_source_characters = true", "max_source_characters must be a positive integer"),
+        ('max_source_characters = "9"', "max_source_characters must be a positive integer"),
+        ("wiki_dir = 1", "wiki_dir must be a safe workspace-relative path"),
+        ('raw_dir = "../raw"', "raw_dir must be a safe workspace-relative path"),
+        ('conventions_file = "/etc"', "conventions_file must be a safe workspace-relative path"),
+    ],
+)
+def test_a_setting_that_cannot_be_used_is_named(setting: str, message: str) -> None:
+    key = setting.partition(" ")[0]
+    lines = [
+        setting if line.startswith(f"{key} ") else line for line in DEFAULT_CONFIG_TEXT.splitlines()
+    ]
+    assert setting in lines
+
+    with pytest.raises(ConfigurationError, match=message):
+        parse_workspace_config("\n".join(lines))
+
+
+@pytest.mark.parametrize("change", ["missing", "unknown"])
+def test_a_configuration_has_exactly_the_known_settings(change: str) -> None:
+    text = (
+        DEFAULT_CONFIG_TEXT.replace('raw_dir = "raw"\n', "")
+        if change == "missing"
+        else f'{DEFAULT_CONFIG_TEXT}model = "openai:example"\n'
+    )
+    assert text != DEFAULT_CONFIG_TEXT
+
+    with pytest.raises(ConfigurationError, match="unexpected keys"):
+        parse_workspace_config(text)
+
+
+@pytest.mark.parametrize("problem", ["not text", "a directory"])
+def test_a_configuration_that_cannot_be_read_is_named(tmp_path: Path, problem: str) -> None:
+    config_path = tmp_path / "bundlewalker.toml"
+    if problem == "not text":
+        config_path.write_bytes(DEFAULT_CONFIG_TEXT.encode() + b"# \xff\n")
+    else:
+        config_path.mkdir()
+
+    with pytest.raises(ConfigurationError) as raised:
+        load_workspace_config(config_path)
+
+    assert str(raised.value) == f"could not read workspace configuration: {config_path}"
 
 
 @pytest.mark.parametrize("name", ["source.MD", "source.rst", "source"])
@@ -192,6 +257,29 @@ def test_load_raw_source_enforces_character_limit_not_byte_limit(tmp_path: Path)
     assert len(load_raw_source(accepted, workspace).text) == 100_000
     with pytest.raises(WorkspaceError, match="100000"):
         load_raw_source(rejected, workspace)
+
+
+def test_load_raw_source_does_not_read_a_file_that_is_too_large_in_any_case(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """The whole file was read into memory, whatever its size, and refused afterwards."""
+    workspace = initialize_workspace(tmp_path / "knowledge")
+    source = tmp_path / "notes.txt"
+    source.write_text("\N{OPEN BOOK}" * 100_000, encoding="utf-8")
+    assert source.stat().st_size == 400_000
+    assert len(load_raw_source(source, workspace).text) == 100_000
+
+    with source.open("ab") as file:
+        file.write(b"x")
+
+    def read_bytes(path: Path) -> bytes:
+        raise AssertionError(f"read {path}")
+
+    monkeypatch.setattr(Path, "read_bytes", read_bytes)
+
+    with pytest.raises(WorkspaceError, match="configured limit of 100000 characters"):
+        load_raw_source(source, workspace)
 
 
 def test_load_raw_source_hashes_exact_bytes_and_derives_stable_identity(
@@ -357,6 +445,72 @@ def test_stable_source_paths_avoids_an_occupied_custom_concept_id(
     assert concept_id == f"sources/{digest[:13]}-incoming"
 
 
+def test_a_raw_file_that_an_undone_apply_left_behind_is_used_again(tmp_path: Path) -> None:
+    workspace = initialize_workspace(tmp_path / "knowledge")
+    content = b"Already stored, but no document names it.\n"
+    digest = hashlib.sha256(content).hexdigest()
+    stored = workspace.raw_dir / f"{digest[:12]}-incoming.md"
+    stored.write_bytes(content)
+
+    stored_path, concept_id = stable_source_paths(workspace, digest, "incoming", ".md")
+
+    assert stored_path == Path(f"raw/{digest[:12]}-incoming.md")
+    assert concept_id == f"sources/{digest[:12]}-incoming"
+
+
+@pytest.mark.parametrize("occupant", ["another file", "a directory", "a link"])
+def test_a_raw_path_that_something_else_has_is_not_used(tmp_path: Path, occupant: str) -> None:
+    workspace = initialize_workspace(tmp_path / "knowledge")
+    content = b"The content of the new source.\n"
+    digest = hashlib.sha256(content).hexdigest()
+    taken = workspace.raw_dir / f"{digest[:12]}-incoming.md"
+    if occupant == "another file":
+        taken.write_bytes(b"Other content.\n")
+    elif occupant == "a directory":
+        taken.mkdir()
+    else:
+        # Not even a link to the same content is the raw source itself.
+        target = workspace.raw_dir / "same-content.md"
+        target.write_bytes(content)
+        taken.symlink_to(target)
+
+    stored_path, concept_id = stable_source_paths(workspace, digest, "incoming", ".md")
+
+    assert stored_path == Path(f"raw/{digest[:13]}-incoming.md")
+    assert concept_id == f"sources/{digest[:13]}-incoming"
+
+
+@pytest.mark.parametrize(
+    ("field", "value"),
+    [
+        ("source_sha256", "not a digest"),
+        ("source_sha256", "[1, 2]"),
+        ("raw_path", "../outside.md"),
+        ("raw_path", "7"),
+    ],
+)
+def test_a_source_document_without_a_usable_identity_is_no_duplicate(
+    tmp_path: Path, field: str, value: str
+) -> None:
+    workspace = initialize_workspace(tmp_path / "knowledge")
+    digest = hashlib.sha256(b"same bytes").hexdigest()
+    _write_source_concept(
+        workspace.root,
+        concept_id="sources/existing",
+        digest=digest,
+        raw_path="raw/existing.md",
+    )
+    document = workspace.wiki_dir / "sources" / "existing.md"
+    usable = {"source_sha256": digest, "raw_path": "raw/existing.md"}[field]
+    text = document.read_text(encoding="utf-8")
+    assert f"\n{field}: {usable}\n" in text
+    document.write_text(text.replace(f"\n{field}: {usable}\n", f"\n{field}: {value}\n"), "utf-8")
+
+    _, concept_id = stable_source_paths(workspace, digest, "incoming", ".md")
+
+    assert concept_id == f"sources/{digest[:12]}-incoming"
+
+
 @pytest.mark.parametrize("configured_raw_dir", ["archive", "archive/"])
 def test_lint_uses_the_workspace_configured_raw_directory(
     tmp_path: Path,
@@ -382,7 +536,93 @@ def test_lint_uses_the_workspace_configured_raw_directory(
         raw_path=raw_path.relative_to(workspace.root).as_posix(),
     )
 
-    findings = lint_bundle(workspace.wiki_dir, workspace.root)
+    findings = lint_bundle(workspace.wiki_dir, workspace)
 
     assert not has_errors(findings)
     assert not any(finding.code == "SOURCE001" for finding in findings)
+
+
+@pytest.mark.parametrize("key", ["wiki_dir", "raw_dir", "conventions_file"])
+@pytest.mark.parametrize("escape", ["\\u0000", "\\uD800"], ids=["a NUL character", "a surrogate"])
+def test_a_configured_path_that_no_file_system_takes_is_refused_when_it_is_loaded(
+    tmp_path: Path,
+    key: str,
+    escape: str,
+) -> None:
+    """Such a path made every later command end in an error of the operating system."""
+    workspace = initialize_workspace(tmp_path / "knowledge")
+    values = {"wiki_dir": "wiki", "raw_dir": "raw", "conventions_file": "conventions.md"}
+    config_path = workspace.root / "bundlewalker.toml"
+    config_path.write_text(
+        DEFAULT_CONFIG_TEXT.replace(f'{key} = "{values[key]}"', f'{key} = "x{escape}y"'),
+        encoding="utf-8",
+    )
+
+    with pytest.raises(ConfigurationError):
+        discover_workspace(workspace.root)
+
+
+def _configure(workspace: Workspace, **paths: str) -> None:
+    """Write a configuration with other paths, whatever is at these."""
+    text = DEFAULT_CONFIG_TEXT
+    for key, default in (
+        ("wiki_dir", "wiki"),
+        ("raw_dir", "raw"),
+        ("conventions_file", "conventions.md"),
+    ):
+        text = text.replace(f'{key} = "{default}"', f'{key} = "{paths.get(key, default)}"')
+    (workspace.root / "bundlewalker.toml").write_text(text, encoding="utf-8")
+
+
+@pytest.mark.parametrize(
+    ("paths", "named"),
+    [
+        ({"wiki_dir": "knowledge", "raw_dir": "knowledge"}, ("wiki_dir", "raw_dir")),
+        ({"raw_dir": "wiki/raw"}, ("wiki_dir", "raw_dir")),
+        ({"wiki_dir": "raw/deeply/nested/wiki"}, ("wiki_dir", "raw_dir")),
+        ({"raw_dir": "Wiki"}, ("wiki_dir", "raw_dir")),
+        ({"wiki_dir": "Gr\u00f6\u00dfe", "raw_dir": "gro\u0308sse/raw"}, ("wiki_dir", "raw_dir")),
+        ({"conventions_file": "wiki/conventions.md"}, ("wiki_dir", "conventions_file")),
+        ({"wiki_dir": "conventions.md/wiki"}, ("wiki_dir", "conventions_file")),
+        ({"wiki_dir": ".bundlewalker"}, ("wiki_dir", ".bundlewalker")),
+        ({"raw_dir": ".bundlewalker/scratch"}, ("raw_dir", ".bundlewalker")),
+        ({"conventions_file": ".BundleWalker/rules.md"}, ("conventions_file", ".bundlewalker")),
+        ({"conventions_file": "bundlewalker.toml"}, ("conventions_file", "bundlewalker.toml")),
+    ],
+)
+def test_configured_paths_that_get_in_each_others_way_are_refused_when_they_are_loaded(
+    tmp_path: Path,
+    paths: dict[str, str],
+    named: tuple[str, str],
+) -> None:
+    """Such a workspace was loaded, and then its reviews failed, or its backups."""
+    workspace = initialize_workspace(tmp_path / "knowledge")
+    _configure(workspace, **paths)
+
+    with pytest.raises(ConfigurationError) as raised:
+        discover_workspace(workspace.root)
+
+    for name in named:
+        assert name in str(raised.value)
+
+
+@pytest.mark.parametrize(
+    "paths",
+    [
+        {"wiki_dir": "knowledge/wiki", "raw_dir": "knowledge/raw"},
+        {"wiki_dir": "wiki", "raw_dir": "wiki-raw"},
+        {"wiki_dir": "notes", "raw_dir": "raw/notes", "conventions_file": "raw/rules/style.md"},
+        {"conventions_file": "raw/conventions.md"},
+        {"wiki_dir": ".knowledge", "raw_dir": ".bundlewalker-raw"},
+    ],
+)
+def test_configured_paths_that_keep_apart_are_loaded(
+    tmp_path: Path,
+    paths: dict[str, str],
+) -> None:
+    workspace = initialize_workspace(tmp_path / "knowledge")
+    _configure(workspace, **paths)
+
+    config = discover_workspace(workspace.root).config
+
+    assert {key: getattr(config, key) for key in paths} == paths

@@ -42,10 +42,6 @@ def _step(workflow: dict[str, Any], job: str, name: str) -> dict[str, Any]:
     return next(step for step in _steps(workflow, job) if step["name"] == name)
 
 
-def _step_command_sequence(workflow: dict[str, Any], job: str) -> list[tuple[str, str]]:
-    return [(str(step["name"]), str(step.get("run", ""))) for step in _steps(workflow, job)]
-
-
 def _assert_actions_are_sha_pinned(workflow: dict[str, Any]) -> None:
     for job in workflow["jobs"].values():
         for step in job.get("steps", []):
@@ -67,13 +63,20 @@ def _assert_exact_node_setup(workflow: dict[str, Any], job: str) -> None:
     }
 
 
+CONTRACTS_DIFF = (
+    "git diff --exit-code -- "
+    "frontend/src/api/contracts.ts frontend/src/test/fixtures/contracts.json"
+)
+
+
 def _assert_frontend_build_gate(workflow: dict[str, Any], job: str) -> None:
     commands = _run_commands(workflow, job)
     for required in (
         "npm ci",
         "npm run build",
         "npm audit --audit-level=high",
-        "uv run python scripts/generate_web_contract_fixtures.py",
+        "uv run python scripts/generate_web_contracts.py",
+        CONTRACTS_DIFF,
         "git diff --exit-code -- src/bundlewalker/interfaces/web/static",
     ):
         assert required in commands
@@ -93,9 +96,9 @@ def _assert_frontend_publish_gate(workflow: dict[str, Any]) -> None:
         "npm run format:check",
         "npm run lint",
         "npm run test",
-        "uv run python scripts/generate_web_contract_fixtures.py",
+        "uv run python scripts/generate_web_contracts.py",
         "npm run build",
-        "git diff --exit-code -- frontend/src/test/fixtures/contracts.json",
+        CONTRACTS_DIFF,
         "git diff --exit-code -- src/bundlewalker/interfaces/web/static",
         "npm audit --audit-level=high",
         "npx playwright install --with-deps chromium",
@@ -107,7 +110,7 @@ def _assert_frontend_publish_gate(workflow: dict[str, Any]) -> None:
     assert positions == sorted(positions)
 
 
-def test_ci_has_required_supported_matrix_and_experimental_windows() -> None:
+def test_ci_has_the_required_matrix_of_the_supported_systems() -> None:
     workflow = _yaml(".github/workflows/ci.yml")
 
     assert workflow["permissions"] == {"contents": "read"}
@@ -132,40 +135,47 @@ def test_ci_has_required_supported_matrix_and_experimental_windows() -> None:
     ):
         assert command in supported_commands
 
-    windows = workflow["jobs"]["windows-experimental"]
-    assert windows["continue-on-error"] == "true"
-    assert windows["strategy"]["matrix"] == {"python-version": ["3.13", "3.14"]}
-    assert windows["runs-on"] == "windows-2025"
-    supported_sequence = _step_command_sequence(workflow, "supported")
-    windows_sequence = _step_command_sequence(workflow, "windows-experimental")
-    smoke_steps = [
-        step for step in supported_sequence if step[0] == "Run benchmark correctness smoke"
-    ]
-    assert len(smoke_steps) == 1
-    assert windows_sequence == [
-        step for step in supported_sequence if step[0] != "Run benchmark correctness smoke"
-    ]
+    _step(workflow, "supported", "Run benchmark correctness smoke")
+
+    # A job that may fail tells nobody anything, so each one counts for the required check.
+    assert not any("continue-on-error" in job for job in workflow["jobs"].values())
+    assert "windows" not in str(workflow).casefold()
 
     required = workflow["jobs"]["required"]
     assert required["if"] == "always()"
-    assert required["needs"] == [
-        "supported",
-        "frontend",
-        "build",
-        "artifact-smoke",
-        "sdist-smoke",
-        "dependency-audit",
-    ]
+    assert {*required["needs"], "required"} == set(workflow["jobs"])
+    required_commands = _run_commands(workflow, "required")
+    for job in required["needs"]:
+        assert f'test "${{{{ needs.{job}.result }}}}" = "success"' in required_commands
     _assert_actions_are_sha_pinned(workflow)
 
 
-def test_frontend_publish_policy_rejects_missing_contract_fixture_diff() -> None:
+def test_ci_measures_what_the_tests_reach() -> None:
+    workflow = _yaml(".github/workflows/ci.yml")
+    commands = _run_commands(workflow, "coverage")
+    for command in (
+        "uv sync --locked",
+        "uv run coverage run -m pytest -m 'not eval' -q",
+        "uv run coverage combine",
+        'uv run coverage report --format=markdown >> "$GITHUB_STEP_SUMMARY"',
+    ):
+        assert command in commands
+
+    project = tomllib.loads((PROJECT_ROOT / "pyproject.toml").read_text(encoding="utf-8"))
+    coverage = project["tool"]["coverage"]
+    assert coverage["run"]["source_pkgs"] == ["bundlewalker"]
+    assert coverage["run"]["branch"] is True
+    # Most of what starts and what is interrupted runs in processes that the tests start.
+    assert coverage["run"]["patch"] == ["subprocess"]
+    assert coverage["report"]["fail_under"] == 90
+
+
+def test_frontend_publish_policy_rejects_missing_contract_diff() -> None:
     workflow = _yaml(".github/workflows/publish-testpypi.yml")
     reproducibility = _step(workflow, "build", "Require reproducible contracts and assets")
-    fixture_diff = "git diff --exit-code -- frontend/src/test/fixtures/contracts.json\n"
     run = str(reproducibility["run"])
-    assert fixture_diff in run
-    reproducibility["run"] = run.replace(fixture_diff, "")
+    assert CONTRACTS_DIFF in run
+    reproducibility["run"] = run.replace(CONTRACTS_DIFF, "")
 
     with pytest.raises(AssertionError):
         _assert_frontend_publish_gate(workflow)
@@ -310,17 +320,9 @@ def test_ci_requires_dependency_audit() -> None:
         '"$RUNNER_TEMP/bundlewalker-audit-requirements.txt" --require-hashes --disable-pip'
         in audit_commands
     )
-    assert workflow["jobs"]["required"]["needs"] == [
-        "supported",
-        "frontend",
-        "build",
-        "artifact-smoke",
-        "sdist-smoke",
-        "dependency-audit",
-    ]
 
 
-def test_dependabot_updates_uv_and_actions_weekly() -> None:
+def test_dependabot_updates_python_actions_and_the_frontend_weekly() -> None:
     config = _yaml(".github/dependabot.yml")
 
     assert config["version"] == "2"
@@ -346,6 +348,21 @@ def test_dependabot_updates_uv_and_actions_weekly() -> None:
                 "timezone": "Europe/Berlin",
             },
             "open-pull-requests-limit": "5",
+        },
+        {
+            "package-ecosystem": "npm",
+            "directory": "/frontend",
+            "schedule": {
+                "interval": "weekly",
+                "day": "monday",
+                "time": "06:00",
+                "timezone": "Europe/Berlin",
+            },
+            "open-pull-requests-limit": "5",
+            "groups": {
+                "frontend-runtime": {"dependency-type": "production"},
+                "frontend-tools": {"dependency-type": "development"},
+            },
         },
     ]
 
@@ -466,6 +483,7 @@ def test_workspace_lifecycle_policy_and_commands_are_published() -> None:
         "bundlewalker workspace backup",
         "bundlewalker workspace restore",
         "bundlewalker workspace upgrade",
+        "bundlewalker workspace repair",
     ):
         assert command in policy
         assert command in user_guide

@@ -54,14 +54,9 @@ jobs:
       - name: Type-check
         run: uv run pyright
 
-  windows-experimental:
-    name: Experimental Windows (Python ${{ matrix.python-version }})
-    continue-on-error: true
-    runs-on: windows-2025
-    strategy:
-      fail-fast: false
-      matrix:
-        python-version: ["3.13", "3.14"]
+  coverage:
+    name: Test coverage
+    runs-on: ubuntu-24.04
     steps:
       - name: Check out repository
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -71,21 +66,17 @@ jobs:
         uses: astral-sh/setup-uv@c771a70e6277c0a99b617c7a806ffedaca235ff9 # v9.0.0
         with:
           version: ${{ env.UV_VERSION }}
-          python-version: ${{ matrix.python-version }}
+          python-version: "3.13"
           enable-cache: true
-          cache-suffix: windows-2025-py${{ matrix.python-version }}
+          cache-suffix: coverage
       - name: Synchronize locked environment
         run: uv sync --locked
-      - name: Verify lockfile
-        run: uv lock --check
-      - name: Run offline tests
-        run: uv run pytest -m 'not eval' -q
-      - name: Check formatting
-        run: uv run ruff format --check .
-      - name: Lint
-        run: uv run ruff check .
-      - name: Type-check
-        run: uv run pyright
+      - name: Run offline tests and record what they reach
+        run: uv run coverage run -m pytest -m 'not eval' -q
+      - name: Report coverage
+        run: |
+          uv run coverage combine
+          uv run coverage report --format=markdown >> "$GITHUB_STEP_SUMMARY"
 
   frontend:
     name: Frontend and browser
@@ -114,7 +105,7 @@ jobs:
           npm ci
         working-directory: frontend
       - name: Regenerate canonical web contracts
-        run: uv run python scripts/generate_web_contract_fixtures.py
+        run: uv run python scripts/generate_web_contracts.py
       - name: Check frontend format
         run: npm run format:check
         working-directory: frontend
@@ -129,7 +120,7 @@ jobs:
         working-directory: frontend
       - name: Require reproducible contracts and assets
         run: |
-          git diff --exit-code -- frontend/src/test/fixtures/contracts.json
+          git diff --exit-code -- frontend/src/api/contracts.ts frontend/src/test/fixtures/contracts.json
           git diff --exit-code -- src/bundlewalker/interfaces/web/static
       - name: Audit production browser dependencies
         run: npm audit --audit-level=high
@@ -170,13 +161,13 @@ jobs:
         run: npm ci
         working-directory: frontend
       - name: Regenerate canonical web contracts
-        run: uv run python scripts/generate_web_contract_fixtures.py
+        run: uv run python scripts/generate_web_contracts.py
       - name: Build reviewed browser assets
         run: npm run build
         working-directory: frontend
       - name: Require reproducible contracts and assets
         run: |
-          git diff --exit-code -- frontend/src/test/fixtures/contracts.json
+          git diff --exit-code -- frontend/src/api/contracts.ts frontend/src/test/fixtures/contracts.json
           git diff --exit-code -- src/bundlewalker/interfaces/web/static
       - name: Audit production browser dependencies
         run: npm audit --audit-level=high
@@ -308,13 +299,14 @@ jobs:
   required:
     name: Required
     if: always()
-    needs: [supported, frontend, build, artifact-smoke, sdist-smoke, dependency-audit]
+    needs: [supported, coverage, frontend, build, artifact-smoke, sdist-smoke, dependency-audit]
     runs-on: ubuntu-24.04
     steps:
       - name: Require supported jobs
         shell: bash
         run: |
           test "${{ needs.supported.result }}" = "success"
+          test "${{ needs.coverage.result }}" = "success"
           test "${{ needs.frontend.result }}" = "success"
           test "${{ needs.build.result }}" = "success"
           test "${{ needs.artifact-smoke.result }}" = "success"

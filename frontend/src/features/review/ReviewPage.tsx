@@ -13,7 +13,7 @@ import {
   useDiscardReview,
   useReview,
 } from "../../api/queries";
-import type { WebReviewResponse } from "../../api/types";
+import type { WebReviewResponse } from "../../api/contracts";
 import { PageRequestError, RequestError } from "../../components/RequestError";
 import { ReviewDiff } from "../../components/ReviewDiff";
 

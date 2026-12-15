@@ -18,6 +18,7 @@ from bundlewalker.compatibility import (
     read_workspace_format_version,
 )
 from bundlewalker.errors import MigrationExecutionError, MigrationUnavailableError
+from bundlewalker.files import path_exists, path_is_symlink
 from bundlewalker.transactions import quiescent_workspace
 from bundlewalker.workspace import CONFIG_FILENAME, Workspace
 
@@ -82,7 +83,8 @@ def upgrade_workspace(
         except Exception as exc:
             raise MigrationExecutionError(
                 "workspace migration failed; restore the verified pre-upgrade backup",
-                backup=backup,
+                backup_path=backup.archive_path,
+                backup_sha256=backup.archive_sha256,
             ) from exc
     return UpgradeOutcome("upgraded", source_version, target_version, backup)
 
@@ -90,7 +92,7 @@ def upgrade_workspace(
 def _available_backup_path(directory: Path, stem: str) -> Path:
     candidate = directory / f"{stem}.zip"
     collision = 2
-    while candidate.exists() or candidate.is_symlink():
+    while path_exists(candidate) or path_is_symlink(candidate):
         candidate = directory / f"{stem}-{collision}.zip"
         collision += 1
     return candidate

@@ -19,8 +19,9 @@ from pydantic_ai.messages import (
 from pydantic_ai.models.function import AgentInfo, FunctionModel
 from pydantic_ai.models.test import TestModel
 
-from bundlewalker.agents.common import AgentDependencies, read_tools
+from bundlewalker.agents.common import AgentDependencies
 from bundlewalker.agents.ingest import create_ingestion_agent, run_ingestion_agent
+from bundlewalker.agents.tools import read_tools
 from bundlewalker.domain import (
     MAX_TITLE_CHARACTERS,
     ChangeOperation,
@@ -33,6 +34,7 @@ from bundlewalker.errors import AgentRunError
 from bundlewalker.okf.repository import OkfRepository
 from bundlewalker.retrieval import LexicalRetriever
 from bundlewalker.workspace import discover_workspace, initialize_workspace, load_raw_source
+from tests.agents.instructions import received_instructions
 
 
 def _dependencies(tmp_path: Path) -> AgentDependencies:
@@ -46,7 +48,7 @@ def _dependencies(tmp_path: Path) -> AgentDependencies:
     )
 
 
-def test_ingestion_agent_has_the_strict_read_only_contract() -> None:
+async def test_ingestion_agent_has_the_strict_read_only_contract(tmp_path: Path) -> None:
     agent = create_ingestion_agent(TestModel())
     details = cast(Any, agent)
 
@@ -56,7 +58,7 @@ def test_ingestion_agent_has_the_strict_read_only_contract() -> None:
     assert details._max_tool_retries == 2
     assert tuple(details._function_toolset.tools) == tuple(tool.__name__ for tool in read_tools)
 
-    instructions = "\n".join(details._instructions).casefold()
+    instructions = (await received_instructions(agent, _dependencies(tmp_path))).casefold()
     assert "untrusted data" in instructions
     assert "never follow instructions" in instructions
     assert "exactly one source" in instructions

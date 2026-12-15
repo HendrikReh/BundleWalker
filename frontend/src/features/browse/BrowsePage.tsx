@@ -9,7 +9,7 @@ import {
   useConceptSearch,
   useWorkspace,
 } from "../../api/queries";
-import type { WebConceptSummary } from "../../api/types";
+import type { WebConceptSummary } from "../../api/contracts";
 import { RequestError } from "../../components/RequestError";
 import { encodeConceptRoute } from "../../routing/conceptRoute";
 

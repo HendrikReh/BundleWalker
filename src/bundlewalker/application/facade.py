@@ -1,15 +1,20 @@
 # Copyright (C) 2026 Hendrik Reh
 # SPDX-License-Identifier: GPL-3.0-or-later
 
-"""Workspace-bound async read use cases shared by delivery adapters."""
+"""Workspace-bound async use cases shared by delivery adapters.
+
+Every use case is a coroutine, and none of them reads or writes the workspace on the event
+loop: that work runs on a worker thread (``off_event_loop``), so a server keeps answering
+other requests while one of them is busy with a large wiki.
+"""
 
 import binascii
-import unicodedata
 from base64 import b64decode, urlsafe_b64encode
 from collections import Counter
 from collections.abc import Callable, Mapping
 from dataclasses import dataclass
 from datetime import UTC, datetime
+from functools import partial
 from pathlib import Path, PurePosixPath
 from typing import NoReturn
 from urllib.parse import quote
@@ -38,10 +43,11 @@ from bundlewalker.application.errors import (
     ApplicationErrorCode,
     translate_error,
 )
-from bundlewalker.domain import MAX_CONCEPT_ID_CHARACTERS, OkfDocument
+from bundlewalker.coordination import off_event_loop
+from bundlewalker.domain import CitedAnswer, OkfDocument, is_concept_id
 from bundlewalker.errors import BundleWalkerError, TransactionError
-from bundlewalker.okf.repository import ConceptSummary, OkfRepository
-from bundlewalker.retrieval import LexicalRetriever
+from bundlewalker.okf.repository import ConceptSummary, OkfRepository, SkippedDocument
+from bundlewalker.retrieval import search_documents
 from bundlewalker.transactions import (
     TransactionReview,
     apply_pending_review,
@@ -53,7 +59,7 @@ from bundlewalker.transactions import (
 from bundlewalker.workflows import ask as ask_workflow
 from bundlewalker.workflows import ingest as ingest_workflow
 from bundlewalker.workflows import lint as lint_workflow
-from bundlewalker.workspace import Workspace, load_inline_source
+from bundlewalker.workspace import RawSource, Workspace, load_inline_source
 
 _INVALID_CONCEPT_ID_MESSAGE = "concept ID must be a normalized relative path"
 _INVALID_CURSOR_MESSAGE = "concept cursor is invalid"
@@ -85,17 +91,21 @@ class WorkspaceApplication:
         self.dependencies = dependencies or ApplicationDependencies()
 
     async def status(self) -> WorkspaceStatus:
-        try:
+        def read() -> WorkspaceStatus:
             recover_transactions(self.workspace)
-            documents = OkfRepository(self.workspace.wiki_dir).scan().values()
-            counts = Counter(document.metadata.type for document in documents)
+            bundle = OkfRepository(self.workspace.wiki_dir).scan_readable()
+            counts = Counter(document.metadata.type for document in bundle.documents.values())
             pending = get_pending_review(self.workspace)
             return WorkspaceStatus(
                 display_name=self.workspace.root.name,
                 config_version=self.workspace.config.version,
                 concept_counts=dict(sorted(counts.items())),
                 pending_review=_to_review_summary(pending),
+                invalid_documents=len(bundle.skipped),
             )
+
+        try:
+            return await off_event_loop(self.workspace, read)
         except BundleWalkerError as exc:
             raise translate_error(exc) from exc
 
@@ -110,9 +120,10 @@ class WorkspaceApplication:
                 ApplicationErrorCode.INVALID_INPUT,
                 f"concept page limit must be between 1 and {MAX_CONCEPT_PAGE_SIZE}",
             )
-        try:
+
+        def read() -> ConceptPage:
             recover_transactions(self.workspace)
-            documents = OkfRepository(self.workspace.wiki_dir).scan()
+            documents = OkfRepository(self.workspace.wiki_dir).scan_readable().documents
             ordered_ids = sorted(documents)
             start = _cursor_start(ordered_ids, cursor)
             selected = ordered_ids[start : start + limit]
@@ -125,19 +136,28 @@ class WorkspaceApplication:
                 items=tuple(_concept_summary(documents[concept_id]) for concept_id in selected),
                 next_cursor=next_cursor,
             )
+
+        try:
+            return await off_event_loop(self.workspace, read)
         except BundleWalkerError as exc:
             raise translate_error(exc) from exc
 
     async def read_concept(self, concept_id: str) -> ConceptContent:
         _validate_public_concept_id(concept_id)
-        try:
+
+        def read() -> ConceptContent:
             recover_transactions(self.workspace)
-            documents = OkfRepository(self.workspace.wiki_dir).scan()
-            document = documents.get(concept_id)
+            document = OkfRepository(self.workspace.wiki_dir).find_readable(concept_id)
             if document is None:
                 raise ApplicationError(
                     ApplicationErrorCode.CONCEPT_NOT_FOUND,
                     f"concept does not exist: {concept_id}",
+                )
+            if isinstance(document, SkippedDocument):
+                raise ApplicationError(
+                    ApplicationErrorCode.OKF_ERROR,
+                    "concept is not a valid OKF document; run lint for the reason",
+                    detail=f"{document.reason}: {self.workspace.wiki_dir.joinpath(document.path)}",
                 )
             summary = _concept_summary(document)
             markdown = document.path.read_text(encoding="utf-8")
@@ -146,6 +166,9 @@ class WorkspaceApplication:
                 markdown=markdown,
                 digest=document.digest,
             )
+
+        try:
+            return await off_event_loop(self.workspace, read)
         except ApplicationError:
             raise
         except BundleWalkerError as exc:
@@ -168,13 +191,17 @@ class WorkspaceApplication:
                 ApplicationErrorCode.INVALID_INPUT,
                 "search query must be non-empty and within the supported limit",
             )
-        try:
+
+        def search() -> ConceptSearchResult:
             recover_transactions(self.workspace)
-            repository = OkfRepository(self.workspace.wiki_dir)
-            matches = LexicalRetriever(repository).search(query, concept_type, limit)
+            bundle = OkfRepository(self.workspace.wiki_dir).scan_readable()
+            matches = search_documents(bundle.documents.values(), query, concept_type, limit)
             return ConceptSearchResult(
                 items=tuple(_concept_summary_result(item) for item in matches)
             )
+
+        try:
+            return await off_event_loop(self.workspace, search)
         except BundleWalkerError as exc:
             raise translate_error(exc) from exc
 
@@ -192,11 +219,10 @@ class WorkspaceApplication:
                 environment=self.dependencies.environment,
                 runner=self.dependencies.query_runner,
             )
-            rendered = ask_workflow.render_cited_answer(
-                answered.answer,
-                OkfRepository(self.workspace.wiki_dir),
+            return await off_event_loop(
+                self.workspace,
+                partial(_answer_result, self.workspace, answered.answer),
             )
-            return AnswerResult(answer=answered.answer, markdown=rendered)
         except BundleWalkerError as exc:
             raise translate_error(exc) from exc
 
@@ -218,7 +244,11 @@ class WorkspaceApplication:
 
     async def get_pending_review(self) -> ReviewResult | None:
         try:
-            return _to_review_result(get_pending_review(self.workspace))
+            review = await off_event_loop(
+                self.workspace,
+                partial(get_pending_review, self.workspace),
+            )
+            return _to_review_result(review)
         except BundleWalkerError as exc:
             raise translate_error(exc) from exc
 
@@ -237,7 +267,10 @@ class WorkspaceApplication:
                 runner=self.dependencies.ingestion_runner,
                 occurred_at=self.dependencies.clock(),
             )
-            return _ingestion_result(self.workspace, outcome)
+            return await off_event_loop(
+                self.workspace,
+                partial(_ingestion_result, self.workspace, outcome),
+            )
         except BundleWalkerError as exc:
             raise translate_error(exc) from exc
 
@@ -247,9 +280,13 @@ class WorkspaceApplication:
         *,
         explicit_model: str | None,
     ) -> IngestionResult:
-        try:
+
+        def load() -> RawSource:
             recover_transactions(self.workspace)
-            raw_source = load_inline_source(source.source_name, source.content, self.workspace)
+            return load_inline_source(source.source_name, source.content, self.workspace)
+
+        try:
+            raw_source = await off_event_loop(self.workspace, load)
             outcome = await ingest_workflow.prepare_raw_ingestion(
                 self.workspace,
                 raw_source,
@@ -258,7 +295,10 @@ class WorkspaceApplication:
                 runner=self.dependencies.ingestion_runner,
                 occurred_at=self.dependencies.clock(),
             )
-            return _ingestion_result(self.workspace, outcome)
+            return await off_event_loop(
+                self.workspace,
+                partial(_ingestion_result, self.workspace, outcome),
+            )
         except BundleWalkerError as exc:
             raise translate_error(exc) from exc
 
@@ -269,7 +309,10 @@ class WorkspaceApplication:
         explicit_model: str | None,
     ) -> SynthesisResult:
         try:
-            ensure_no_pending_review(self.workspace)
+            await off_event_loop(
+                self.workspace,
+                partial(ensure_no_pending_review, self.workspace),
+            )
             answered = await ask_workflow.answer_question(
                 self.workspace,
                 question,
@@ -277,20 +320,17 @@ class WorkspaceApplication:
                 environment=self.dependencies.environment,
                 runner=self.dependencies.query_runner,
             )
-            ask_workflow.prepare_synthesis(
-                self.workspace,
-                answered,
-                occurred_at=self.dependencies.clock(),
-            )
-            review = _required_review_result(self.workspace)
-            rendered = ask_workflow.render_cited_answer(
-                answered.answer,
-                OkfRepository(self.workspace.wiki_dir),
-            )
-            return SynthesisResult(
-                answer=AnswerResult(answer=answered.answer, markdown=rendered),
-                review=review,
-            )
+            occurred_at = self.dependencies.clock()
+
+            def prepare() -> SynthesisResult:
+                ask_workflow.prepare_synthesis(self.workspace, answered, occurred_at=occurred_at)
+                review = _required_review_result(self.workspace)
+                return SynthesisResult(
+                    answer=_answer_result(self.workspace, answered.answer),
+                    review=review,
+                )
+
+            return await off_event_loop(self.workspace, prepare)
         except BundleWalkerError as exc:
             raise translate_error(exc) from exc
 
@@ -320,45 +360,57 @@ class WorkspaceApplication:
                 environment=self.dependencies.environment,
                 runner=self.dependencies.refresh_runner,
             )
-            rendered = ask_workflow.render_cited_answer(
-                refreshed.answer,
-                OkfRepository(self.workspace.wiki_dir),
-            )
-            answer = AnswerResult(answer=refreshed.answer, markdown=rendered)
-            outcome = ask_workflow.prepare_synthesis_refresh(
-                self.workspace,
-                refreshed,
-                occurred_at=self.dependencies.clock(),
-            )
-            if isinstance(outcome, ask_workflow.SynthesisAlreadyCurrent):
-                return RefreshResult(
-                    status="current",
-                    concept_id=outcome.concept_id,
-                    answer=answer,
-                    review=None,
+            occurred_at = self.dependencies.clock()
+
+            def prepare() -> RefreshResult:
+                answer = _answer_result(self.workspace, refreshed.answer)
+                outcome = ask_workflow.prepare_synthesis_refresh(
+                    self.workspace,
+                    refreshed,
+                    occurred_at=occurred_at,
                 )
-            return RefreshResult(
-                status="pending",
-                concept_id=refreshed.target.concept_id,
-                answer=answer,
-                review=_required_review_result(self.workspace),
-            )
+                if isinstance(outcome, ask_workflow.SynthesisAlreadyCurrent):
+                    return RefreshResult(
+                        status="current",
+                        concept_id=outcome.concept_id,
+                        answer=answer,
+                        review=None,
+                    )
+                return RefreshResult(
+                    status="pending",
+                    concept_id=refreshed.target.concept_id,
+                    answer=answer,
+                    review=_required_review_result(self.workspace),
+                )
+
+            return await off_event_loop(self.workspace, prepare)
         except BundleWalkerError as exc:
             raise translate_error(exc) from exc
 
     async def apply_review(self, review_id: str) -> MutationResult:
         try:
-            apply_pending_review(self.workspace, review_id)
+            await off_event_loop(
+                self.workspace,
+                partial(apply_pending_review, self.workspace, review_id),
+            )
             return MutationResult(review_id=review_id, status="applied")
         except BundleWalkerError as exc:
             raise translate_error(exc) from exc
 
     async def discard_review(self, review_id: str) -> MutationResult:
         try:
-            discard_pending_review(self.workspace, review_id)
+            await off_event_loop(
+                self.workspace,
+                partial(discard_pending_review, self.workspace, review_id),
+            )
             return MutationResult(review_id=review_id, status="discarded")
         except BundleWalkerError as exc:
             raise translate_error(exc) from exc
+
+
+def _answer_result(workspace: Workspace, answer: CitedAnswer) -> AnswerResult:
+    rendered = ask_workflow.render_cited_answer(answer, OkfRepository(workspace.wiki_dir))
+    return AnswerResult(answer=answer, markdown=rendered)
 
 
 def _concept_summary(document: OkfDocument) -> ConceptSummaryResult:
@@ -445,17 +497,7 @@ def _cursor_start(ordered_ids: list[str], cursor: str | None) -> int:
 
 
 def _validate_public_concept_id(concept_id: str) -> None:
-    path = PurePosixPath(concept_id)
-    if (
-        not concept_id
-        or len(concept_id) > MAX_CONCEPT_ID_CHARACTERS
-        or "\\" in concept_id
-        or any(unicodedata.category(character) == "Cc" for character in concept_id)
-        or path.is_absolute()
-        or path == PurePosixPath(".")
-        or any(part in {".", ".."} for part in path.parts)
-        or path.as_posix() != concept_id
-    ):
+    if not is_concept_id(concept_id):
         raise ApplicationError(ApplicationErrorCode.INVALID_INPUT, _INVALID_CONCEPT_ID_MESSAGE)
 
 

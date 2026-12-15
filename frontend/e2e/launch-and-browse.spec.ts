@@ -1,9 +1,12 @@
 // Copyright (C) 2026 Hendrik Reh
 // SPDX-License-Identifier: GPL-3.0-or-later
 
+import { rmSync, writeFileSync } from "node:fs";
+import { join } from "node:path";
+
 import AxeBuilder from "@axe-core/playwright";
 
-import { expect, test } from "./fixtures";
+import { expect, smokeState, test } from "./fixtures";
 
 test("exchanges the bootstrap secret and opens a clean Browse workbench", async ({
   authenticatedBrowser,
@@ -46,9 +49,10 @@ test("exchanges the bootstrap secret and opens a clean Browse workbench", async 
 test("focuses and titles a route-level error", async ({ page }) => {
   await page.goto("/browse/topics/missing");
 
+  // A failure is shown at once: with silent retries this took seven seconds.
   await expect(
     page.getByRole("heading", { name: "Concept unavailable", level: 1 }),
-  ).toBeFocused({ timeout: 10_000 });
+  ).toBeFocused();
   await expect(page).toHaveTitle("Concept unavailable · BundleWalker");
   await expect(page.getByRole("alert")).toContainText("concept does not exist");
 });
@@ -61,6 +65,18 @@ test("searches and reads one hierarchical concept", async ({ page }) => {
   await expect(
     page.getByRole("heading", { name: "Agents", level: 1 }),
   ).toBeFocused();
+  await expect(page.getByText("Agents can use tools.")).toBeVisible();
+});
+
+test("keeps reading when the browser reports that the network is gone", async ({
+  page,
+}) => {
+  await expect(page.getByRole("link", { name: "Agents" })).toBeVisible();
+  // What a browser tells a page when the network drops. The server is on this machine.
+  await page.evaluate(() => window.dispatchEvent(new Event("offline")));
+
+  await page.getByRole("link", { name: "Agents" }).click();
+
   await expect(page.getByText("Agents can use tools.")).toBeVisible();
 });
 
@@ -82,4 +98,32 @@ test("runs deterministic Ask and lint without provider credentials", async ({
   await page.getByRole("button", { name: "Run lint" }).click();
   await expect(page.getByRole("status")).toContainText("Lint complete");
   await expect(page.getByText(/Severity:/)).toBeVisible();
+});
+
+test("keeps browsing and points to lint when a wiki file is invalid", async ({
+  page,
+}) => {
+  const broken = join(smokeState.workspace, "wiki", "topics", "broken.md");
+  writeFileSync(broken, "no front matter\n", "utf8");
+  try {
+    await page.reload();
+    const explorer = page.getByRole("complementary", { name: "Workspace" });
+    await expect(explorer.getByRole("status")).toContainText(
+      "1 wiki file is not a valid OKF document and is left out.",
+    );
+    await expect(page.getByRole("link", { name: "Agents" })).toBeVisible();
+
+    const scan = await new AxeBuilder({ page }).analyze();
+    expect(
+      scan.violations.filter(
+        ({ impact }) => impact === "serious" || impact === "critical",
+      ),
+    ).toEqual([]);
+
+    await explorer.getByRole("link", { name: "Run lint to find it." }).click();
+    await page.getByRole("button", { name: "Run lint" }).click();
+    await expect(page.getByText("topics/broken.md").first()).toBeVisible();
+  } finally {
+    rmSync(broken, { force: true });
+  }
 });

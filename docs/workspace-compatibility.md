@@ -56,8 +56,8 @@ reviewed design.
 ## Production-installed rehearsal boundary
 
 The production-installed lifecycle rehearsal is manually dispatched for an exact `0.4.0rcN`
-candidate on Ubuntu 24.04 and macOS 15 with Python 3.13 and Python 3.14. Windows remains
-experimental and is excluded from this certification matrix. For current format `1`, the rehearsal
+candidate on Ubuntu 24.04 and macOS 15 with Python 3.13 and Python 3.14. Windows is not supported
+and is not part of this certification matrix. For current format `1`, the rehearsal
 proves that upgrade is a byte-preserving no-op: it leaves the portable workspace tree unchanged
 and creates no upgrade backup. It is not a real migration rehearsal. The first production format
 transition must separately prove backup-before-mutation, migration, failure recovery, and rollback
@@ -73,10 +73,10 @@ A portable backup contains exactly:
 - the configured wiki directory and every descendant.
 
 Empty configured directories are preserved. `.bundlewalker/`, `.git/`, unrelated workspace-root
-files, editor files, and existing or prior backup archives are excluded. Backup refuses configured
-paths that overlap `.bundlewalker/`, never follows links, first performs authenticated recovery,
-and refuses to proceed while a pending review or stale review remains. The archive therefore
-captures accepted, quiescent durable state, not a private proposal.
+files, editor files, and existing or prior backup archives are excluded. Backup never follows
+links, first performs authenticated recovery, and refuses to proceed while a pending review or
+stale review remains. The archive therefore captures accepted, quiescent durable state, not a
+private proposal.
 
 The ZIP archive is **unencrypted** and may contain exact raw source bytes, including private,
 licensed, regulated, or secret material. Keep it at an encrypted destination or protect it with
@@ -129,6 +129,31 @@ the restore command's printed SHA-256 with the digest recorded at backup time. D
 is a separate health signal: archive verification preserves exact managed bytes even if manually
 edited OKF content has lint findings.
 
+## What backup and restore protect against
+
+Backup and restore are made for an archive that nobody vouches for, for other programs that work
+on the same files, and for an end at any moment:
+
+| What can happen | What BundleWalker does |
+| --- | --- |
+| The archive is damaged, or somebody made it to do harm. | Restore trusts nothing in it. Before it writes anything, it checks the structure of the ZIP, the name, type, and size of every member, and the SHA-256 of every file against the manifest. It then writes regular files and directories only, into a new private directory beside the target. Each file is checked again while it is written, and the whole tree is read back before it becomes the target. |
+| Another program changes the workspace during a backup. | A file has to be the same before and after it is read, and every entry the same at the end as at the start. Otherwise the backup fails, and there is no archive. |
+| Another program creates the output or fills the target in the meantime. | What it wrote stays, and the command fails. Nothing but an empty directory is ever replaced. |
+| The archive is replaced or changed during a restore. | Restore keeps to the file that it opened. It restores exactly the content that it verified and prints the SHA-256 of that, or it fails. |
+| The process ends, the disk is full, or the power fails. | The requested path holds the complete, verified result or what it held before, never a part of the result. |
+
+Both commands build their result beside the requested path, in a file named
+`.bundlewalker-backup-*` or a directory named `.bundlewalker-restore-*`. They remove it when they
+fail. It can only stay when the process is killed or the power fails. Nothing uses it again, so
+you can delete it. On a volume without hard links, such as exFAT, a backup that is killed in its
+last moment can also leave an empty file at the requested path.
+
+Not covered is a program that runs under your own account and works against BundleWalker on
+purpose. It can read and change the workspace, the archive, and the restored files before and after
+the command, so no check during the command would keep it out. The same holds for other users who
+may write to the directory of the output or of the target. Choose directories that only you can
+write to.
+
 ## Upgrade and rollback
 
 Check the workspace before requesting an upgrade:
@@ -166,19 +191,29 @@ bundlewalker workspace status [PATH]
 bundlewalker workspace backup OUTPUT [--workspace PATH]
 bundlewalker workspace restore ARCHIVE TARGET
 bundlewalker workspace upgrade [PATH] [--backup-dir DIRECTORY]
+bundlewalker workspace repair [PATH]
 ```
 
-`status` and `upgrade` default to normal workspace discovery. `backup` also defaults to discovery
-when `--workspace` is omitted. `restore` always requires both paths and works when no current
-workspace exists.
+`status`, `upgrade`, and `repair` default to normal workspace discovery. `backup` also defaults to
+discovery when `--workspace` is omitted. `restore` always requires both paths and works when no
+current workspace exists.
+
+`bundlewalker workspace repair` is the explicit way out when recovery refuses transaction state
+it cannot authenticate. It requires a current-format workspace, lets normal recovery finish what
+it can, and moves every entry that recovery still refuses, unchanged, to
+`.bundlewalker/quarantine/`. It deletes nothing, leaves a valid pending review alone, and changes
+nothing in a healthy workspace. If an interrupted commit left the wiki directory inside a
+transaction entry, repair moves that directory back; it refuses when the wiki is missing and no
+single directory can be identified. `.bundlewalker/`, including `quarantine/`, is never part of a
+portable backup: recover anything you need from quarantine before relying on a backup alone.
 
 ## Exit codes
 
 | Code | Lifecycle meaning |
 | --- | --- |
-| `0` | The lifecycle operation completed successfully, including a current-format upgrade no-op. |
+| `0` | The lifecycle operation completed successfully, including a current-format upgrade no-op and a repair that found nothing to do. |
 | `2` | Input, incompatible-target, incompatible-configuration, or unavailable-migration-path error. This includes an invalid restore target. |
-| `1` | Archive verification, backup I/O, restore I/O, migration execution, transaction, or post-upgrade verification failure. |
+| `1` | Archive verification, backup I/O, restore I/O, migration execution, transaction, post-upgrade verification, or refused-repair failure. |
 
 A pending review that blocks backup is a transaction failure and exits `1`; resolve it with the
 printed review commands before retrying.

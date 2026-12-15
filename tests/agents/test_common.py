@@ -19,10 +19,12 @@ from pydantic_ai.usage import RunUsage
 from bundlewalker.agents.common import (
     AgentDependencies,
     frame_untrusted_data,
+    resolve_model,
+)
+from bundlewalker.agents.tools import (
     list_concepts,
     read_concept,
     read_tools,
-    resolve_model,
     search_concepts,
 )
 from bundlewalker.domain import OkfDocument, OkfMetadata
@@ -122,6 +124,30 @@ def test_list_concepts_is_bounded_and_includes_child_directories(
     json.dumps(result)
 
 
+def test_list_concepts_scans_the_wiki_once(
+    dependencies: AgentDependencies,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    scans = 0
+    real_scan = OkfRepository.scan
+
+    def counted_scan(self: OkfRepository) -> dict[str, OkfDocument]:
+        nonlocal scans
+        scans += 1
+        return real_scan(self)
+
+    monkeypatch.setattr(OkfRepository, "scan", counted_scan)
+
+    root = list_concepts(_context(dependencies))
+    topics = list_concepts(_context(dependencies), "topics")
+
+    assert isinstance(root, list)
+    assert isinstance(topics, list)
+    assert {"kind": "directory", "path": "topics"} in root
+    assert topics[0] == {"kind": "directory", "path": "topics/nested"}
+    assert scans == 2
+
+
 def test_list_concepts_rejects_path_traversal(
     dependencies: AgentDependencies,
 ) -> None:
@@ -184,6 +210,19 @@ def test_read_concept_rejects_traversal_without_recording_it(
     dependencies: AgentDependencies,
 ) -> None:
     result = read_concept(_context(dependencies), "../raw/secret")
+
+    assert "error" in result
+    assert "unsafe" in result["error"]
+    assert dependencies.read_ids == set()
+
+
+@pytest.mark.parametrize("concept_id", ["topics\x00/large", "\ud800/large"])
+def test_read_concept_answers_an_id_that_no_file_system_takes_with_an_error(
+    dependencies: AgentDependencies,
+    concept_id: str,
+) -> None:
+    """A model can send any text as an ID, and the run has to survive it."""
+    result = read_concept(_context(dependencies), concept_id)
 
     assert "error" in result
     assert "unsafe" in result["error"]
@@ -289,7 +328,8 @@ from pydantic_ai import RunContext
 from pydantic_ai.models.test import TestModel
 from pydantic_ai.usage import RunUsage
 
-from bundlewalker.agents.common import AgentDependencies, read_concept
+from bundlewalker.agents.common import AgentDependencies
+from bundlewalker.agents.tools import read_concept
 from bundlewalker.okf.repository import OkfRepository
 from bundlewalker.retrieval import LexicalRetriever
 

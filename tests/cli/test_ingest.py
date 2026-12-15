@@ -15,7 +15,7 @@ from bundlewalker.agents.ingest import AgentModel
 from bundlewalker.cli import app
 from bundlewalker.domain import ChangeOperation, ChangeSet, Citation, ConceptType, DraftConcept
 from bundlewalker.okf.lint import has_errors, lint_bundle
-from bundlewalker.workspace import RawSource, initialize_workspace
+from bundlewalker.workspace import RawSource, discover_workspace, initialize_workspace
 
 runner = CliRunner()
 
@@ -145,7 +145,8 @@ def test_ingest_acceptance_commits_raw_wiki_indexes_and_log(
     assert (root / "wiki" / "topics" / "cli-notes.md").is_file()
     assert "CLI Notes" in (root / "wiki" / "topics" / "index.md").read_text()
     assert "Integrated CLI notes." in (root / "wiki" / "log.md").read_text()
-    assert not has_errors(lint_bundle(root / "wiki", root))
+    workspace = discover_workspace(root)
+    assert not has_errors(lint_bundle(workspace.wiki_dir, workspace))
 
 
 def test_invalid_ingest_output_exits_one_without_live_changes(
@@ -177,3 +178,28 @@ def test_invalid_ingest_output_exits_one_without_live_changes(
     assert "Apply these changes?" not in result.output
     assert _tree_bytes(root / "wiki") == before_wiki
     assert _tree_bytes(root / "raw") == before_raw
+
+
+def test_a_failure_names_its_cause_on_the_local_command_line(
+    cli_workspace: tuple[Path, Path],
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    _root, source = cli_workspace
+
+    async def uncited_runner(
+        model: AgentModel,
+        dependencies: AgentDependencies,
+        raw_source: RawSource,
+    ) -> tuple[ChangeSet, frozenset[str]]:
+        change_set, read_ids = await _runner(model, dependencies, raw_source)
+        uncited = [draft.model_copy(update={"citations": []}) for draft in change_set.drafts]
+        return change_set.model_copy(update={"drafts": uncited}), read_ids
+
+    monkeypatch.setattr(ingest_workflow, "run_ingestion_agent", uncited_runner)
+
+    result = runner.invoke(app, ["ingest", str(source), "--model", "test:model"])
+
+    assert result.exit_code == 1
+    error, detail = result.output.splitlines()
+    assert error == "Error: proposed change is invalid"
+    assert detail.startswith("Detail: citation markers do not match structured citations: sources/")

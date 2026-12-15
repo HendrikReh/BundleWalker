@@ -247,12 +247,25 @@ def test_release_versions_are_consistent() -> None:
 def test_current_dependency_policy_declares_supported_floors() -> None:
     locked = tomllib.loads((PROJECT_ROOT / "uv.lock").read_text(encoding="utf-8"))
     locked_names = {package["name"] for package in locked["package"]}
-    assert {"pydantic-ai", "typer", "ruff"} <= locked_names
+    assert {"pydantic-ai-slim", "typer", "ruff"} <= locked_names
 
     project = tomllib.loads((PROJECT_ROOT / "pyproject.toml").read_text(encoding="utf-8"))
-    assert "pydantic-ai>=2.10.0" in project["project"]["dependencies"]
-    assert "typer>=0.16.0" in project["project"]["dependencies"]
+    dependencies = project["project"]["dependencies"]
+    assert "pydantic-ai-slim[anthropic,google,openai]>=2.79.0" in dependencies
+    assert "typer>=0.16.0" in dependencies
     assert "ruff>=0.12.0" in project["dependency-groups"]["dev"]
+
+
+def test_the_model_library_comes_with_its_providers_and_without_what_is_never_imported() -> None:
+    locked = tomllib.loads((PROJECT_ROOT / "uv.lock").read_text(encoding="utf-8"))
+    locked_names = {package["name"] for package in locked["package"]}
+
+    # The provider packages that an installation had when it depended on the full package.
+    assert {"anthropic", "google-genai", "openai"} <= locked_names
+    # The full package adds a command line, evaluation tools, an MCP client and Logfire.
+    # BundleWalker imports none of them, and Logfire registers a Pydantic plugin that every
+    # process loads with its first model class, whether a model runs or not.
+    assert locked_names.isdisjoint({"pydantic-ai", "pydantic-evals", "fastmcp-slim", "logfire"})
 
 
 def test_active_documentation_local_links_and_anchors_resolve() -> None:
@@ -293,7 +306,7 @@ def test_performance_document_publishes_reviewed_capacity_derived_from_evidence_
     assert f"{_checkpoint_maximum(records, capacity):,} bytes" in performance
     assert "1-GiB free-space advisory" in performance
     assert "remote model-provider latency is excluded" in performance
-    assert "Windows remains experimental" in performance
+    assert "Windows is not supported" in performance
     assert "public beta" in performance
     assert "proof of concept" not in performance.casefold()
     assert "release candidate" not in performance.casefold()
@@ -748,7 +761,7 @@ def test_public_policy_documents_exist_and_are_linked() -> None:
     assert "security/advisories/new" in security
     assert "Do not report vulnerabilities in a public issue." in security
     assert "macOS and Linux" in support
-    assert "Windows is experimental" in support
+    assert "Windows is not supported" in support
     assert "no guaranteed response time" in support
 
 
@@ -773,7 +786,7 @@ def test_active_documentation_publishes_the_standard_local_web_contract() -> Non
             "127.0.0.1",
             "one workspace",
             "macOS and Linux",
-            "Windows is experimental",
+            "Windows is not supported",
         ):
             assert required in document
 
@@ -795,7 +808,12 @@ def test_active_documentation_publishes_the_standard_local_web_contract() -> Non
         .split("## [Unreleased]", maxsplit=1)[1]
         .split("\n## [", maxsplit=1)[0]
     )
-    assert unreleased.strip() == ""
+    normalized_unreleased = " ".join(unreleased.split()).casefold()
+    for released_claim in (
+        "final release verification remains pending",
+        "not part of the tagged",
+    ):
+        assert released_claim not in normalized_unreleased
 
     gui_release = (
         active["CHANGELOG.md"]
@@ -1092,14 +1110,8 @@ def test_lifecycle_rehearsal_metadata_agrees_across_current_workflow_and_guides(
     for python_version in workflow_matrix["python-version"]:
         assert f"Python {python_version}" in compatibility
 
-    assert (
-        "Windows remains experimental and is excluded from this certification matrix"
-        in normalized_releases
-    )
-    assert (
-        "Windows remains experimental and is excluded from this certification matrix"
-        in normalized_compatibility
-    )
+    for document in (normalized_releases, normalized_compatibility):
+        assert "Windows is not supported and is not part of this certification matrix" in document
 
 
 def test_production_lifecycle_evidence_records_inspected_live_gate() -> None:

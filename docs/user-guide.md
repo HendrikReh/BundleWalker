@@ -119,6 +119,18 @@ See the current [PydanticAI model documentation](https://ai.pydantic.dev/models/
 prefixes and credential variables. BundleWalker does not store model identifiers or credentials
 in the workspace.
 
+BundleWalker installs the provider packages for OpenAI, Anthropic, and Google models. The OpenAI
+package also serves providers that speak its protocol, such as OpenRouter, DeepSeek, and Ollama.
+Any other PydanticAI provider needs its package in the environment that runs BundleWalker. A
+model-backed command that lacks one says so, and its `Detail:` line names the extra of
+`pydantic-ai-slim` to install. For Groq, for example:
+
+```bash
+uv tool install bundlewalker --with "pydantic-ai-slim[groq]"
+```
+
+In a conventional environment, run `pip install "pydantic-ai-slim[groq]"` there instead.
+
 ### OpenAI example
 
 This is a labelled example, not a default or an availability claim. Choose a current model ID
@@ -365,11 +377,62 @@ interrupted during its commit. This recovery never authorizes new model output. 
 review is different: it remains inspectable and blocks another write preparation until an explicit
 apply or discard. Read-only work remains available while it is pending.
 
+An interruption cannot leave a half-written review or a half-deleted transaction behind. A review
+is staged in `.bundlewalker/scratch/` and enters `transactions/` complete, in one rename; a
+finished transaction leaves `transactions/` in one rename before its files are deleted. Whatever
+an interrupted process leaves in `scratch/` is disposable, and the next command removes it.
+
+A pending review is inert until you accept it, so damage to it never blocks the workspace. If its
+staged files or stored records are changed, removed, or unreadable, the review becomes stale just
+as it does after a live edit: it cannot apply, reading and recovery continue, and
+`bundlewalker review discard REVIEW_ID` removes it. When the stored records themselves are
+damaged, the review is shown with its summary and changed paths but without a diff.
+
 `.bundlewalker/` appears when the first reviewed write is staged. Completed and discarded work
 removes its per-operation transaction directory. In an idle workspace, `transaction.lock` may be
-the only retained file; `transactions/` may remain as an empty directory. The lock is normal
-coordination state, not a pending write. If recovery fails, stop and preserve `.bundlewalker/`
-for diagnosis rather than editing its manifests or staged trees.
+the only retained file; `transactions/` and `scratch/` may remain as empty directories. The lock
+is normal coordination state, not a pending write. Files that an operating system adds on its
+own, such as `.DS_Store`, are ignored there.
+
+Only one BundleWalker process works in a workspace at a time: the lock keeps commands, an MCP
+server, and the web cockpit apart. A model call does not hold it, so only the reading and writing
+of the workspace itself is ever waited for. An operation that finds the workspace in use waits
+for up to 30 seconds. If it is still in use then, the operation ends with
+`workspace is busy; try again`. No change is left half-done, and running it again is safe.
+
+#### Repair transaction state that recovery refuses
+
+Recovery fails closed: when it cannot authenticate an entry in `.bundlewalker/transactions/`, it
+changes nothing and every later command reports a transaction failure. Do not edit manifests or
+staged trees by hand. Run the explicit repair instead:
+
+```bash
+uv run bundlewalker doctor ./knowledge
+uv run bundlewalker workspace repair ./knowledge
+```
+
+An edit that you made in the wiki after an interrupted apply is one such case. When the apply had
+already replaced the wiki, recovery cannot tell your edit from damage: putting the old wiki back
+would lose the one, keeping the new wiki would hide the other. It changes nothing and says that the
+wiki has changed since. Repair then keeps the wiki as it is, and the entry that it sets aside holds
+the wiki from before the apply, in `backup-wiki/` or in `.retired-backup-<ID>/`.
+
+Another is the raw source of an apply that was interrupted before it replaced the wiki. If you
+delete or edit it then, recovery does not complete the apply. Repair leaves the wiki and `raw/` as
+they are, without the change. Remove an edited copy from `raw/` and ingest the source again.
+
+`workspace repair` first lets normal recovery finish everything it can. Each entry that recovery
+still refuses is then moved, unchanged, to `.bundlewalker/quarantine/<UTC time>-<entry>`, and the
+command prints the entry, the reason, and where it is kept. It deletes nothing, leaves valid
+pending reviews alone, and does nothing in a healthy workspace. If an interrupted commit had moved
+the wiki directory into a transaction entry and recovery could not verify it, repair puts that
+directory back first; it refuses when the wiki is missing and it cannot tell which single
+directory to put back.
+
+Afterwards run `bundlewalker lint`, and prepare an affected change again if needed. BundleWalker
+never removes `.bundlewalker/quarantine/`: inspect what it holds, recover any content you still
+need, and delete it yourself. Quarantined entries are private state, are not part of a workspace
+backup, and may contain staged knowledge and exact source bytes.
 
 ## Back up, restore, upgrade, and roll back
 
@@ -478,6 +541,9 @@ contains `doctor`, `init`, `ingest`, `ask`, `lint`, `review`, and `workspace`:
 uv run bundlewalker --help
 ```
 
+Two options go before any command: `--debug` turns on the [diagnostic log](#diagnostic-log), and
+`--version` prints the version and runs nothing.
+
 ### `doctor`
 
 ```text
@@ -503,10 +569,10 @@ bundlewalker doctor /path/to/workspace --report bundlewalker-support.json
 
 The JSON report has schema version `1`. Its target must be a new regular file: existing files,
 unsafe targets, and missing parents are rejected, and the command does not echo the destination.
-On POSIX systems BundleWalker creates the file with mode `0600`; filesystem behavior on Windows is
-experimental. If a write fails after creation, BundleWalker conservatively retains any partial
-file. Portable macOS and Linux pathname APIs cannot atomically prove that the destination still
-names the created inode, so automatic cleanup could delete an unrelated replacement.
+BundleWalker creates the file with mode `0600`. If a write fails after creation, BundleWalker
+conservatively retains any partial file. Portable macOS and Linux pathname APIs cannot atomically
+prove that the destination still names the created inode, so automatic cleanup could delete an
+unrelated replacement.
 Inspect and remove the newly created report target when appropriate before retrying.
 
 The report excludes credentials, model values, workspace content, filesystem paths, host identity,
@@ -514,9 +580,8 @@ review and transaction identifiers, and exception or provider payloads. This is 
 boundary, not a guarantee of zero disclosure risk: review even a redacted report before sharing
 it. The OpenAI check maps only the presence of `OPENAI_API_KEY` for an `openai:` model; it does
 not authenticate, verify a model, or test network reachability. Other providers receive an
-unknown-provider warning. macOS and Linux are supported; Windows is experimental. The storage
-check warns below the advisory 1-GiB free-space threshold and does not guarantee capacity for any
-operation.
+unknown-provider warning. The storage check warns below the advisory 1-GiB free-space threshold
+and does not guarantee capacity for any operation.
 
 For a pending review, use `bundlewalker review show`, then `bundlewalker review apply
 <REVIEW_ID>` or `bundlewalker review discard <REVIEW_ID>` after reviewing the result.
@@ -528,6 +593,7 @@ bundlewalker workspace status [PATH]
 bundlewalker workspace backup OUTPUT [--workspace PATH]
 bundlewalker workspace restore ARCHIVE TARGET
 bundlewalker workspace upgrade [PATH] [--backup-dir DIRECTORY]
+bundlewalker workspace repair [PATH]
 ```
 
 | Command | Arguments and options | Meaning |
@@ -536,6 +602,7 @@ bundlewalker workspace upgrade [PATH] [--backup-dir DIRECTORY]
 | `backup` | required `OUTPUT`; optional `--workspace PATH` | Create and verify one absent archive outside a current workspace. |
 | `restore` | required `ARCHIVE TARGET` | Verify and restore to a new or empty target without current-workspace discovery. |
 | `upgrade` | optional `PATH`; optional `--backup-dir DIRECTORY` | Request an explicit registered migration; current format `1` is a no-op. |
+| `repair` | optional `PATH` | Move transaction state that recovery refuses to `.bundlewalker/quarantine/` without deleting it; a healthy workspace is left unchanged. |
 
 Run `uv run bundlewalker workspace COMMAND --help` for the live signature. See
 [Back up, restore, upgrade, and roll back](#back-up-restore-upgrade-and-roll-back) for procedures
@@ -618,8 +685,12 @@ bundlewalker review [OPTIONS] COMMAND [ARGS]...
 
 Use these commands when an MCP host or an earlier process prepared a review, or when a process
 ended before it resolved one. A wrong review ID never resolves the current review. If live content
-changed after preparation, the review becomes stale: it remains inspectable but cannot apply;
-discard it explicitly and prepare a new review.
+changed after preparation, or the staged proposal itself was damaged, the review becomes stale: it
+remains inspectable but cannot apply; discard it explicitly and prepare a new review.
+
+`apply` also refuses, and changes nothing, when the wiki would not pass deterministic lint with the
+review applied, for example because the raw source of an earlier ingestion was deleted or edited.
+The review stays pending. Put right what `bundlewalker lint` names and apply it again, or discard it.
 
 ## Use BundleWalker through a local MCP host
 
@@ -659,8 +730,9 @@ For a command-and-arguments MCP configuration, the same launch is:
 
 The optional `--workspace` is resolved once at startup; omitting it uses normal workspace discovery
 from the server process's current directory. After startup, only MCP protocol messages use stdout.
-Diagnostics use stderr or MCP logging. The separately launched local web cockpit can open the same
-workspace and inspect or resolve the MCP server's one pending review.
+Diagnostics use stderr or MCP logging; set `BUNDLEWALKER_DEBUG=1` in the server's environment to
+add the [diagnostic log](#diagnostic-log) on stderr. The separately launched local web cockpit can
+open the same workspace and inspect or resolve the MCP server's one pending review.
 
 ### Resources and review lifecycle
 
@@ -670,6 +742,11 @@ most 100 concepts: follow `nextCursor` to continue, and do not expect the stable
 resource on later pages. When one exists, `bundlewalker://review/pending` is listed on the first
 page and returns its exact persisted complete diff, review ID, kind, status, and summary. Raw
 sources, arbitrary workspace files, transaction paths, and credentials are not resources.
+
+A wiki file that is not a valid OKF document is left out of resource listings and
+`search_concepts` results instead of failing them. `workspace_status` reports how many files are
+left out in `invalid_documents`, and the `lint` tool names each one. See
+[A wiki file is not a valid OKF document](#a-wiki-file-is-not-a-valid-okf-document).
 
 The required write sequence is:
 
@@ -718,7 +795,7 @@ The ten tools form three operational groups:
 
 | Tool | Strict input fields | Structured result | Provider use | State effect |
 | --- | --- | --- | --- | --- |
-| `workspace_status` | none | `WorkspaceStatus` (name, config version, concept counts, optional review summary) | Never | Read-only. |
+| `workspace_status` | none | `WorkspaceStatus` (name, config version, concept counts, optional review summary, number of invalid documents) | Never | Read-only. |
 | `search_concepts` | `query`; optional `concept_type`; optional `limit` 1–10 (default 10) | `ConceptSearchResult` (concept summaries and resource URIs) | Never | Read-only lexical search. |
 | `ask` | `question`; optional `model` | `AnswerResult` (validated cited answer and rendered Markdown) | Yes | Read-only. |
 | `lint` | optional `semantic` and `model` | `LintResult` (findings and deterministic-error flag) | Only when `semantic` is true | Read-only. |
@@ -763,12 +840,16 @@ Startup validates that one workspace before opening a browser. The process binds
 ephemeral port on `127.0.0.1`; there is no host or remote-bind option. It stays in the foreground,
 and Ctrl-C stops the server and invalidates every in-memory browser session.
 
-If the default browser cannot be opened, the terminal prints
-`Open this URL in your browser: ...`. Copy that complete URL into a browser on the same machine.
-Treat it as a single-use secret scoped to the lifetime of that server process: until exchanged,
-it remains valid for as long as the process runs. Do not paste it into chat, logs, an issue, or
-another person's browser. A successful first visit exchanges the bootstrap value for a
+If the default browser cannot be opened, or if you start the cockpit with `--no-browser`, the
+terminal prints `Open this URL in your browser: ...`. Copy that complete URL into a browser on the
+same machine. Treat it as a single-use secret scoped to the lifetime of that server process: until
+exchanged, it remains valid for as long as the process runs. Do not paste it into chat, logs, an
+issue, or another person's browser. A successful first visit exchanges the bootstrap value for a
 non-persistent browser session and redirects to a clean URL.
+
+Use `--no-browser` on a machine where other people have accounts. Depending on the system, a
+browser is started with the URL on its command line, and every account of the machine can read
+command lines. Until the page has opened, whoever reads the URL there can use it first.
 
 ### Browse, ask, lint, and prepare work
 
@@ -788,6 +869,17 @@ otherwise it opens Browse. The workbenches provide:
 Long-running model operations use one ordinary request. Their forms prevent duplicate submission
 and show progress, but closing the tab does not promise provider cancellation. Reopen the cockpit
 to reload authoritative workspace and pending-review state.
+
+If a wiki file is not a valid OKF document, the Explorer says how many files are left out and
+links to Lint, which names them. Browse and search keep working with the valid documents.
+
+The cockpit loads the current state when it opens, after each change it makes, and when its
+browser tab becomes visible again; a page also loads its own content when you open it. Work done
+meanwhile through the CLI or an MCP host shows up then, and reloading the page shows it at once.
+A request that fails is reported immediately. Only a busy workspace is asked for once more before
+`workspace is busy; try again` appears. The cockpit talks only to the BundleWalker process on the
+same machine, so browsing, deterministic lint, and review need no network connection;
+model-backed operations still have to reach their provider.
 
 ### Inspect and resolve the exact proposal
 
@@ -820,7 +912,7 @@ navigation attributes.
 
 This boundary is for one local user on one machine. The first release deliberately has no remote
 access, accounts, teams, multi-workspace switcher, daemon, background jobs, or web lifecycle
-administration. macOS and Linux are supported; Windows is experimental.
+administration.
 
 ## Workspace and process reference
 
@@ -845,8 +937,10 @@ my-knowledge/
 │       └── index.md
 └── .bundlewalker/                  # appears when a reviewed write is staged
     ├── transaction.lock            # may remain while idle
-    └── transactions/
-        └── <id>/                   # exists only while staged or recovering
+    ├── scratch/                    # disposable staging; emptied by the next command
+    ├── transactions/
+    │   └── <id>/                   # exists only while staged or recovering
+    └── quarantine/                 # only after `workspace repair`; never deleted for you
 ```
 
 | Path or setting | Meaning |
@@ -856,8 +950,67 @@ my-knowledge/
 | `raw/` | Exact accepted source bytes. |
 | `wiki/` | Portable OKF bundle and canonical compiled knowledge layer. |
 | `wiki/index.md` and category `index.md` files | Deterministically generated navigation. |
-| `wiki/log.md` | Newest-first record of accepted knowledge operations. |
+| `wiki/log.md` | Newest-first record of accepted knowledge operations. What you write below a date yourself stays there. |
 | `.bundlewalker/` | Coordination and temporary authenticated transaction state; exclude it from the portable bundle. |
+
+`wiki_dir`, `raw_dir`, and `conventions_file` are paths relative to the workspace, and you can
+change them. Neither of the directories can be the other one or lie in it, the conventions file
+cannot be in the wiki directory, and nothing can be in `.bundlewalker/`. Names that differ only in
+case count as the same. BundleWalker refuses a configuration that breaks one of these rules.
+
+### Files of other programs in `wiki/`
+
+A file manager, an editor, a note-taking app, or a synchronizer may keep files of its own next to
+the documents it works on: `.DS_Store`, `.obsidian/`, a lock or swap file for as long as a
+document is open. BundleWalker takes every entry below `wiki/` whose name starts with a dot to
+belong to another program, at any depth, and with it the files that operating systems add under
+other names: `Thumbs.db`, `ehthumbs.db`, and `desktop.ini`.
+
+Such an entry is not part of the wiki, whatever it holds. It is never read as a concept, listed,
+searched, or linted, a directory of this kind gets no `index.md` and no line in the index above
+it, and a link that leads into it is not checked. A document that you want in the wiki therefore
+needs a name, and directories above it, that do not start with a dot.
+
+It is not part of a review either. A review is prepared without these entries and does not show
+them, and they may appear, change, and disappear while it waits: only a change to the wiki itself
+makes a review stale. Applying a review replaces the directory `wiki/` with a new one, so
+BundleWalker first copies every such entry into the new wiki, as it is at that moment and without
+following links. Three limits follow from the copy:
+
+- A socket, a named pipe, or a device is not copied. The program that owns it makes a new one.
+- If an entry cannot be read, the review is not applied and stays pending. The error names the
+  entry.
+- A program that holds a file of its own open across an apply keeps writing to the old file,
+  which is then gone. Keep databases and other files that stay open out of `wiki/`.
+
+A portable backup still contains every file below `wiki/`, these entries included.
+
+### Citations in a document
+
+A claim carries a marker, a number in square brackets. Below the heading `# Citations`, which
+stands alone on its line, one line for each number names the cited concept, and for a Source it
+may name the raw lines that support the claim:
+
+```markdown
+Agents call tools through a typed interface [1].
+
+# Citations
+
+[1] [Tool calling](/sources/3f02617d30af-tool-calling.md) — raw lines 12–18
+```
+
+BundleWalker writes the heading and the lines below it itself, from citations that a model
+returns apart from its text. Proposals, answers, and `lint` hold a document to the same form:
+every marker has its line, every line its marker, and the numbers run from 1 without a gap.
+
+Markers and the heading are read from the Markdown of the document, so code is left alone. A
+bracketed number in a code span or a code block, such as `rows[0]`, is not a marker, and a line
+`# Citations` that a code block shows does not start the citations. To write a bracketed number
+in the text that is not a marker, escape the brackets: `\[1\]`.
+
+Two kinds of documents from earlier versions stay valid. A citation whose number stands in
+brackets only in code still counts as marked. And where a code block was never closed, so that
+the citations below it became part of the block, they are still read as the citations.
 
 ### Review outcomes
 
@@ -877,17 +1030,45 @@ may complete or roll back an already-reviewed interrupted transaction.
 | Code | Meaning |
 | --- | --- |
 | `0` | Success; duplicate-ingest or already-current refresh no-op; declined or interrupted review; or lint with only warnings and semantic advisories |
-| `1` | Model/provider failure, invalid model output, source or OKF validation error, deterministic lint error, archive/backup/restore failure, migration-execution or verification failure, transaction failure, or unrecoverable workspace state |
-| `2` | Command usage or configuration error, including a missing model, incompatible workspace/target, invalid restore target, or unavailable migration path |
+| `1` | Model/provider failure, invalid model output, source or OKF validation error, deterministic lint error, archive/backup/restore failure, migration-execution or verification failure, transaction failure, a workspace that stays busy, or unrecoverable workspace state |
+| `2` | Command usage or configuration error, including a missing model, a model that cannot be set up (unknown name, missing provider variable or package), incompatible workspace/target, invalid restore target, or unavailable migration path |
 
-Tracebacks are hidden by default. Errors report a concise primary cause without printing source
-content or provider credentials.
+Tracebacks are hidden by default. An error reports a concise primary cause on its first line. On
+the command line a second line, `Detail:`, may name the file, concept, or transaction state
+behind it:
+
+```text
+Error: transaction operation failed
+Detail: repair refused: the live wiki directory is missing and 0 displaced wiki trees were found
+where exactly one is required; restore the wiki directory before repairing
+```
+
+MCP tool errors and the web cockpit never carry the detail line, because it names local files.
+Neither line prints source content, provider responses, or provider credentials.
+
+### Diagnostic log
+
+To see where a failure came from, put the global `--debug` option before the command, or set
+`BUNDLEWALKER_DEBUG=1`:
+
+```bash
+uv run bundlewalker --debug lint
+```
+
+BundleWalker then writes its diagnostic log to standard error: the underlying failure with its
+traceback, followed by the usual `Error:` lines. `BUNDLEWALKER_DEBUG=1` does the same for
+`bundlewalker-mcp` and `bundlewalker-web`; the values `1`, `true`, `yes`, and `on` turn it on.
+
+The log is meant for the person at this machine. It names local files, and a traceback can quote
+the part of a wiki document that could not be parsed, so read it before you share it. It never
+contains provider responses, and it does not turn on the logs of HTTP or provider libraries,
+which would print request bodies.
 
 ## Limits and compatibility
 
-BundleWalker is a public beta for technical solo users. The current public beta is `0.5.0`. macOS
-and Linux are supported; Windows is experimental. The local web cockpit is included in the
-standard installation.
+BundleWalker is a public beta for technical solo users. The current public beta is `0.5.0`. It runs
+on macOS and Linux. Windows is not supported. The local web cockpit is included in the standard
+installation.
 
 The [workspace compatibility and portable-backup policy](workspace-compatibility.md) is
 authoritative for readable and writable formats, explicit upgrades, archive scope, restoration,
@@ -952,6 +1133,36 @@ Pass `--model '<pydantic-ai-model-string>'` or set `BUNDLEWALKER_MODEL`; the exp
 Check provider credentials without printing them. See
 [Model and provider setup](#model-and-provider-setup).
 
+### The model cannot be used
+
+BundleWalker sets the model up before it sends anything. A model that cannot be set up is a
+configuration error: the command exits with code `2`, changes nothing, and says what is missing.
+
+| Message | What to do |
+| --- | --- |
+| `the agent model needs the NAME environment variable` | Export the named provider variable in the shell, MCP host, or terminal that starts BundleWalker. |
+| `the agent model name is not known; check --model or BUNDLEWALKER_MODEL` | Use a `provider:model` string that your installed PydanticAI version supports. |
+| `the provider package for the agent model is not installed` | Install that provider's Python package into the environment that runs BundleWalker. The `Detail:` line names it; see [Model and provider setup](#model-and-provider-setup). |
+| `the agent model cannot be used; check the model name and the provider credentials` | Check both. `bundlewalker doctor` reports the local model configuration. |
+
+### A model call fails
+
+A model-backed operation that fails exits with code `1` and changes nothing. The message names the
+kind of failure; it never repeats a provider response, which could quote your sources.
+
+| Message | What to do |
+| --- | --- |
+| `the model provider rejected the credentials or denied access to the model` | Check the key and that the account may use this model. |
+| `the model provider does not know the agent model; check the model name` | Correct the model ID after the provider prefix. |
+| `the model provider is limiting requests; try again later` | Wait, then run the command again. |
+| `the model provider rejected the request` | The provider refused the request itself, for example because the input is too large for this model. Some OpenAI models refuse BundleWalker's tools under the prefix `openai-chat:`; use `openai:` for them. |
+| `the model provider reported a server error; try again later` | Run the command again later. If you set a custom provider address, check it: an answer that is not JSON, for example from a proxy, is reported like this too. |
+| `the model provider could not be reached; check the network connection` | Check connectivity, proxy settings, and any custom provider address. |
+| `the model did not return a usable result; try again or use another model` | The answer was empty, or it did not pass BundleWalker's validation within its retries. Run the command again or choose a more capable model. |
+| `model-backed operation failed` | The failure could not be classified. |
+
+MCP tool errors and the web cockpit report the same messages.
+
 ### The web command is unavailable
 
 The web runtime is part of the standard package. Do not add a separate feature suffix to the
@@ -978,7 +1189,8 @@ retry. The browser never stores provider credentials.
 Another CLI, MCP, browser process, or editor may have changed authoritative state. The cockpit
 does not retry a write silently; it reloads the current review or blocks resolution if
 reconciliation fails. Inspect the new state. A stale review cannot be applied, so Discard it by
-its exact ID and prepare a fresh proposal from current content.
+its exact ID and prepare a fresh proposal from current content. A review also becomes stale when
+its staged files or stored records were damaged; it is then shown without a diff.
 
 ### OpenAI returns 401 or 403
 
@@ -1004,6 +1216,18 @@ source, conventions, model, paths, citations, links, and producer bounds, then s
 command. See [Ingest and review a source](#ingest-and-review-a-source) and
 [Review outcomes](#review-outcomes).
 
+### A wiki file is not a valid OKF document
+
+A Markdown file under `wiki/` without valid front matter, for example one that was edited by hand
+or copied in, is not a concept. Run `bundlewalker lint`; finding `OKF001` names the file and the
+problem. Fix the front matter, or move the file out of `wiki/`.
+
+Until then, reading still works: resource listings, search, and the web cockpit's Browse leave
+the file out, and the workspace status counts it. `ask`, `ingest`, saved answers, and refreshes
+stop before they call a model with `a wiki file is not a valid OKF document; run lint to find
+it`, because they cite or rewrite the wiki as a whole. On the command line the `Detail:` line
+names the file.
+
 ### Semantic lint displays `ERROR` but exits `0`
 
 Semantic severities are advisory; only deterministic errors control the lint process status. Run
@@ -1022,6 +1246,44 @@ changed during the operation, start again from current content. See
 Run `ingest`, `ask`, or `lint` again to invoke authenticated recovery. Preserve
 `.bundlewalker/` and do not edit transaction manifests or staged trees by hand. See
 [Maintain and recover the bundle](#maintain-and-recover-the-bundle).
+
+### An apply failed
+
+Run `bundlewalker review show`. It completes or undoes whatever the apply left unfinished, and then
+shows the review if it is still pending. On the command line, the `Detail:` line of the error says
+what had happened by then:
+
+| `Detail:` begins with | What it means |
+| --- | --- |
+| `the change is applied, but a step of the apply failed` | The new wiki is in place. Do not prepare the change again. |
+| `the apply failed and was undone; prepare the change again` | The wiki is as it was before, and the review is gone. |
+| `the raw source could not be stored, and the review is still pending` | The wiki is as it was before. Apply the same review again. |
+| `live wiki changed during swap` | Somebody edited the wiki at that moment. It is as they left it, and the review is gone. Prepare the change again. |
+
+Where the line names a reason, such as `No space left on device`, remove that cause first. After any
+other detail, `review show` tells whether the review is still pending, and `wiki/log.md` has an
+entry for every change that was applied.
+
+### The workspace is busy
+
+`workspace is busy; try again` means that another BundleWalker process was still reading or
+writing the workspace after 30 seconds: a command in another terminal, an MCP server, or the web
+cockpit. No change is left half-done, so run the command again. If it was preparing a review that
+had already been stored, the second run names that pending review instead. MCP tool errors and
+the web API (HTTP 503) mark this error as retryable.
+
+If it keeps happening, a BundleWalker process is hanging or busy with a very large operation such
+as a backup. `bundlewalker doctor PATH` reports `The workspace is busy with another operation.`
+for as long as one holds the lock. The lock is released when that process ends; never delete
+`.bundlewalker/transaction.lock` to get past it.
+
+### Every command reports a transaction failure
+
+Recovery found transaction state it cannot authenticate and refuses to guess. Run
+`bundlewalker doctor PATH` to see the transaction check, then `bundlewalker workspace repair PATH`.
+Repair moves the refused state to `.bundlewalker/quarantine/` without deleting anything and prints
+where it is kept. See
+[Repair transaction state that recovery refuses](#repair-transaction-state-that-recovery-refuses).
 
 ### Git or publication may expose private material
 

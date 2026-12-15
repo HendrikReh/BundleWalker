@@ -12,17 +12,20 @@ from collections.abc import Mapping
 from contextlib import suppress
 from dataclasses import dataclass
 from datetime import UTC, datetime
-from pathlib import Path, PurePosixPath
+from pathlib import Path
 from typing import Literal, cast
 
 from bundlewalker.conventions import ConventionsStyle, load_conventions
 from bundlewalker.errors import BundleWalkerError, ConfigurationError, UsageError, WorkspaceError
+from bundlewalker.files import path_exists, path_is_dir, path_is_file, path_is_symlink
 from bundlewalker.okf.derived import prepend_log_entry, regenerate_indexes
 from bundlewalker.okf.lint import has_errors, lint_bundle
 from bundlewalker.okf.repository import OkfRepository
-from bundlewalker.paths import normalize_workspace_config_path
+from bundlewalker.paths import normalize_workspace_config_path, paths_overlap, relative_parts
 
 CONFIG_FILENAME = "bundlewalker.toml"
+# What BundleWalker keeps for itself in a workspace: pending reviews, its lock, leftovers.
+PRIVATE_DIRECTORY = ".bundlewalker"
 MAX_WORKSPACE_CONFIG_BYTES = 1_048_576
 DEFAULT_CONFIG_TEXT = (
     "version = 1\n"
@@ -37,6 +40,7 @@ _SHA256 = re.compile(r"^[0-9a-f]{64}$")
 _SLUG = re.compile(r"^[a-z0-9]+(?:-[a-z0-9]+)*$")
 _MINIMUM_DIGEST_PREFIX = 12
 _INLINE_SOURCE_NAME_MAX = 255
+_MAX_BYTES_OF_A_CHARACTER = 4
 
 
 @dataclass(frozen=True, slots=True)
@@ -86,11 +90,11 @@ def discover_workspace(start: Path | None = None) -> Workspace:
 
 def find_workspace_config(start: Path | None = None) -> Path:
     candidate = (start or Path.cwd()).expanduser().resolve(strict=False)
-    if candidate.is_file():
+    if path_is_file(candidate):
         candidate = candidate.parent
     for directory in (candidate, *candidate.parents):
         config_path = directory / CONFIG_FILENAME
-        if config_path.is_file() and not config_path.is_symlink():
+        if path_is_file(config_path) and not path_is_symlink(config_path):
             return config_path
     raise WorkspaceError(f"could not find {CONFIG_FILENAME} from {candidate}")
 
@@ -102,12 +106,13 @@ def initialize_workspace(
     occurred_at: datetime | None = None,
 ) -> Workspace:
     root = path.expanduser().resolve(strict=False)
-    created_root = not root.exists()
+    created_root = not path_exists(root)
     created_parents = _missing_parents(root.parent) if created_root else []
 
-    if root.is_symlink() or (root.exists() and not root.is_dir()):
+    # A link that leads to itself is all that is still a link after it was resolved.
+    if path_is_symlink(root) or (path_exists(root) and not path_is_dir(root)):
         raise UsageError(f"workspace target must be a new or empty directory: {root}")
-    if root.exists():
+    if path_exists(root):
         try:
             if any(root.iterdir()):
                 raise UsageError(f"workspace target must be empty: {root}")
@@ -132,7 +137,7 @@ def initialize_workspace(
             kind="Initialization",
         )
         workspace = Workspace(root=root, config=load_workspace_config(root / CONFIG_FILENAME))
-        findings = lint_bundle(workspace.wiki_dir, workspace.root)
+        findings = lint_bundle(workspace.wiki_dir, workspace)
         if has_errors(findings):
             codes = ", ".join(sorted({finding.code for finding in findings}))
             raise WorkspaceError(f"initialized workspace failed deterministic lint: {codes}")
@@ -177,8 +182,10 @@ def stable_source_paths(
         absolute_path = workspace.root / stored_path
         concept_id = f"sources/{prefix}-{slug}"
         concept_path = workspace.wiki_dir / f"{concept_id}.md"
-        raw_available = not absolute_path.exists() or _file_matches_digest(absolute_path, sha256)
-        concept_available = not concept_path.exists() and not concept_path.is_symlink()
+        raw_available = not path_exists(absolute_path) or _file_matches_digest(
+            absolute_path, sha256
+        )
+        concept_available = not path_exists(concept_path) and not path_is_symlink(concept_path)
         if raw_available and concept_available:
             return stored_path, concept_id
         if prefix_length == len(sha256):
@@ -188,16 +195,24 @@ def stable_source_paths(
 
 def load_raw_source(path: Path, workspace: Workspace) -> RawSource:
     candidate = path.expanduser()
-    if candidate.is_symlink() or not candidate.is_file():
+    if path_is_symlink(candidate) or not path_is_file(candidate):
         raise WorkspaceError(f"source must be a regular file: {candidate}")
     if candidate.suffix not in {".md", ".txt"}:
         raise WorkspaceError("source extension must be .md or .txt")
 
     try:
+        most_bytes = _MAX_BYTES_OF_A_CHARACTER * workspace.config.max_source_characters
+        if candidate.stat().st_size > most_bytes:
+            raise _source_too_long(workspace)
         content = candidate.read_bytes()
     except OSError as exc:
         raise WorkspaceError(f"could not read source file: {candidate}") from exc
     return _raw_source_from_content(candidate.resolve(strict=True), content, workspace)
+
+
+def _source_too_long(workspace: Workspace) -> WorkspaceError:
+    limit = workspace.config.max_source_characters
+    return WorkspaceError(f"source exceeds the configured limit of {limit} characters")
 
 
 def load_inline_source(source_name: str, content: str, workspace: Workspace) -> RawSource:
@@ -230,10 +245,7 @@ def _raw_source_from_content(
     except UnicodeDecodeError as exc:
         raise WorkspaceError(f"source must contain valid UTF-8: {input_path}") from exc
     if len(text) > workspace.config.max_source_characters:
-        raise WorkspaceError(
-            "source exceeds the configured limit of "
-            f"{workspace.config.max_source_characters} characters"
-        )
+        raise _source_too_long(workspace)
 
     digest = hashlib.sha256(content).hexdigest()
     slug = _slugify(input_path.stem)
@@ -295,6 +307,7 @@ def workspace_config_from_mapping(
         if normalized is None:
             raise ConfigurationError(f"{key} must be a safe workspace-relative path")
         path_values[key] = normalized
+    _require_paths_apart(path_values)
 
     return WorkspaceConfig(
         version=version,
@@ -303,6 +316,25 @@ def workspace_config_from_mapping(
         conventions_file=path_values["conventions_file"],
         max_source_characters=max_characters,
     )
+
+
+def _require_paths_apart(paths: Mapping[str, str]) -> None:
+    """Fail where configured paths get in the way of each other or of what BundleWalker keeps.
+
+    A review replaces the wiki directory as a whole, and everything in it is a document. So
+    neither the raw sources nor the conventions can be in there, nor can it be among the raw
+    sources, which no review changes. The conventions may be.
+    """
+    for key, path in paths.items():
+        for own in (PRIVATE_DIRECTORY, CONFIG_FILENAME):
+            if paths_overlap(path, own):
+                raise ConfigurationError(f"{key} must not be or be in {own}: {path}")
+    for key in ("raw_dir", "conventions_file"):
+        if paths_overlap(paths["wiki_dir"], paths[key]):
+            raise ConfigurationError(
+                f"wiki_dir and {key} must be apart, neither in the other: "
+                f"{paths['wiki_dir']} and {paths[key]}"
+            )
 
 
 def load_workspace_config(path: Path) -> WorkspaceConfig:
@@ -325,19 +357,9 @@ def _slugify(value: str) -> str:
     return slug or "source"
 
 
-def _safe_relative_path(value: str) -> bool:
-    path = PurePosixPath(value)
-    return bool(value) and not path.is_absolute() and ".." not in path.parts
-
-
 def _source_identities(workspace: Workspace) -> dict[str, tuple[Path, str]]:
     identities: dict[str, tuple[Path, str]] = {}
-    try:
-        documents = OkfRepository(workspace.wiki_dir).scan().values()
-    except BundleWalkerError as exc:
-        raise WorkspaceError("could not inspect existing source identities") from exc
-
-    for document in documents:
+    for document in OkfRepository(workspace.wiki_dir).scan().values():
         if document.metadata.type != "Source":
             continue
         extra = document.metadata.model_extra or {}
@@ -345,17 +367,18 @@ def _source_identities(workspace: Workspace) -> dict[str, tuple[Path, str]]:
         raw_path_value = extra.get("raw_path")
         if not isinstance(digest, str) or _SHA256.fullmatch(digest) is None:
             continue
-        if not isinstance(raw_path_value, str) or not _safe_relative_path(raw_path_value):
+        if not isinstance(raw_path_value, str) or relative_parts(raw_path_value) is None:
             continue
         identities.setdefault(digest, (Path(raw_path_value), document.concept_id))
     return identities
 
 
 def _file_matches_digest(path: Path, expected: str) -> bool:
-    if path.is_symlink() or not path.is_file():
+    if path_is_symlink(path) or not path_is_file(path):
         return False
     try:
-        return hashlib.sha256(path.read_bytes()).hexdigest() == expected
+        with path.open("rb") as file:
+            return hashlib.file_digest(file, "sha256").hexdigest() == expected
     except OSError:
         return False
 
@@ -363,7 +386,7 @@ def _file_matches_digest(path: Path, expected: str) -> bool:
 def _missing_parents(path: Path) -> list[Path]:
     missing: list[Path] = []
     current = path
-    while not current.exists():
+    while not path_exists(current):
         missing.append(current)
         current = current.parent
     return missing
@@ -376,10 +399,10 @@ def _rollback_initialization(
 ) -> None:
     if created_root:
         shutil.rmtree(root, ignore_errors=True)
-    elif root.is_dir():
+    elif path_is_dir(root):
         for name in (CONFIG_FILENAME, "conventions.md", "raw", "wiki"):
             created_path = root / name
-            if created_path.is_dir() and not created_path.is_symlink():
+            if path_is_dir(created_path) and not path_is_symlink(created_path):
                 shutil.rmtree(created_path, ignore_errors=True)
             else:
                 created_path.unlink(missing_ok=True)

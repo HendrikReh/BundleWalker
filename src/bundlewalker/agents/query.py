@@ -3,18 +3,15 @@
 
 from __future__ import annotations
 
-import re
 from importlib import resources
-from typing import Any
-
-from pydantic_ai import Agent
-from pydantic_ai.models import KnownModelName, Model
+from typing import TYPE_CHECKING, Any
 
 from bundlewalker.agents.common import (
     AgentDependencies,
+    AgentModel,
     frame_untrusted_data,
+    import_model_library,
     metadata_for_agent,
-    read_tools,
 )
 from bundlewalker.domain import (
     MAX_ANSWER_BODY_CHARACTERS,
@@ -23,15 +20,22 @@ from bundlewalker.domain import (
     CitedAnswer,
     OkfDocument,
 )
-from bundlewalker.errors import AgentRunError, UsageError
+from bundlewalker.errors import AgentFailure, AgentRunError, UsageError
+from bundlewalker.okf.citations import MarkerProblem, read_citations
 from bundlewalker.okf.repository import OkfRepository
 
-type AgentModel = Model | KnownModelName | str
+if TYPE_CHECKING:
+    # At run time the model library is reached through bundlewalker.agents.runtime, which
+    # the functions below import when they are called: see that module.
+    from pydantic_ai import Agent
 
-_CITATION_MARKER = re.compile(r"\[(\d+)]")
-_MAX_CITATION_NUMBER = MAX_CITATIONS
-_MAX_CITATION_DIGITS = len(str(_MAX_CITATION_NUMBER))
-_MAX_CITATION_MARKERS = 1_000
+_NOT_CONTIGUOUS = "query citation numbers must be contiguous starting at 1"
+_BROKEN_LIMIT = {
+    MarkerProblem.TOO_MANY: "query answer contains too many citation markers",
+    MarkerProblem.TOO_MANY_DIGITS: "query citation number exceeds the supported digit limit",
+    MarkerProblem.TOO_LARGE: "query citation number exceeds the supported value limit",
+    MarkerProblem.ZERO: _NOT_CONTIGUOUS,
+}
 
 
 def create_query_agent(
@@ -40,17 +44,12 @@ def create_query_agent(
     refresh: bool = False,
 ) -> Agent[AgentDependencies, CitedAnswer]:
     """Create the provider-neutral query agent with read-only knowledge tools."""
+    from bundlewalker.agents.runtime import create_agent
+
     instructions = _read_prompt("query.md")
     if refresh:
         instructions += "\n\n" + _read_prompt("query-refresh.md")
-    return Agent(
-        model,
-        deps_type=AgentDependencies,
-        output_type=CitedAnswer,
-        tools=read_tools,
-        retries=2,
-        instructions=instructions,
-    )
+    return create_agent(model, CitedAnswer, instructions)
 
 
 async def run_query_agent(
@@ -87,77 +86,87 @@ async def _run_query_agent(
     if not question.strip():
         raise UsageError("question must not be empty")
 
+    await import_model_library()
+    from bundlewalker.agents.runtime import run_agent
+
     previous_reads = frozenset(dependencies.read_ids)
+    agent = create_query_agent(model, refresh=refresh_target is not None)
+    answer = await run_agent(
+        agent,
+        _framed_prompt(dependencies, question, refresh_target),
+        dependencies,
+        model=model,
+        failure="query agent could not produce an answer",
+    )
+    run_reads = frozenset(dependencies.read_ids).difference(previous_reads)
+    validate_cited_answer(
+        answer,
+        dependencies.repository,
+        run_reads,
+        refreshed=refresh_target.concept_id if refresh_target is not None else None,
+    )
+    return answer, frozenset(run_reads)
+
+
+def _framed_prompt(
+    dependencies: AgentDependencies,
+    question: str,
+    refresh_target: OkfDocument | None,
+) -> str:
+    """Frame the context of a run."""
+    payload: dict[str, Any] = {
+        "workspace_conventions": _counted(dependencies.conventions),
+        "root_index": _counted(dependencies.root_index),
+        "question": _counted(question),
+    }
+    if refresh_target is None:
+        return frame_untrusted_data(payload)
     try:
-        payload: dict[str, Any] = {
-            "workspace_conventions": {
-                "character_count": len(dependencies.conventions),
-                "content": dependencies.conventions,
-            },
-            "root_index": {
-                "character_count": len(dependencies.root_index),
-                "content": dependencies.root_index,
-            },
-            "question": {
-                "character_count": len(question),
-                "content": question,
-            },
+        payload["refresh_target"] = {
+            "concept_id": refresh_target.concept_id,
+            "metadata": metadata_for_agent(refresh_target.metadata),
+            "body": _counted(refresh_target.body),
         }
-        if refresh_target is not None:
-            payload["refresh_target"] = {
-                "concept_id": refresh_target.concept_id,
-                "metadata": metadata_for_agent(refresh_target.metadata),
-                "body": {
-                    "character_count": len(refresh_target.body),
-                    "content": refresh_target.body,
-                },
-            }
-        result = await create_query_agent(model, refresh=refresh_target is not None).run(
-            frame_untrusted_data(payload),
-            deps=dependencies,
-        )
-    except Exception:
-        pass
-    else:
-        run_reads = frozenset(dependencies.read_ids).difference(previous_reads)
-        if refresh_target is not None:
-            _validate_no_refresh_self_citation(result.output, refresh_target.concept_id)
-        validate_cited_answer(result.output, dependencies.repository, run_reads)
-        return result.output, frozenset(run_reads)
-    raise AgentRunError("query agent could not produce an answer") from None
+        return frame_untrusted_data(payload)
+    except (TypeError, ValueError, RecursionError):
+        error = AgentRunError(f"concept could not be serialized: {refresh_target.concept_id}")
+    raise error
+
+
+def _counted(text: str) -> dict[str, int | str]:
+    return {"character_count": len(text), "content": text}
 
 
 def _read_prompt(name: str) -> str:
     return resources.files("bundlewalker.agents.prompts").joinpath(name).read_text(encoding="utf-8")
 
 
-def _validate_no_refresh_self_citation(answer: CitedAnswer, concept_id: str) -> None:
-    if any(citation.concept_id == concept_id for citation in answer.citations):
-        raise AgentRunError(f"refreshed synthesis cannot cite itself: {concept_id}")
-
-
 def validate_cited_answer(
     answer: CitedAnswer,
     repository: OkfRepository,
     read_ids: frozenset[str],
+    *,
+    refreshed: str | None = None,
 ) -> None:
-    """Reject malformed, nonexistent, or unread concept citations."""
-    error_message: str | None = None
+    """Reject an answer whose citations are malformed, lead nowhere or were not read.
+
+    ``refreshed`` is the synthesis that the answer revises. It cannot be a source of itself.
+    """
     try:
-        _validate_cited_answer(answer, repository, read_ids)
+        _require_supported_size(answer)
+        _require_matching_markers(answer)
+        _require_read_targets(answer, repository, read_ids, refreshed)
     except AgentRunError as exc:
-        error_message = str(exc)
-    except Exception:
-        error_message = "query citations could not be checked"
-    if error_message is not None:
-        raise AgentRunError(error_message) from None
+        error = AgentRunError(str(exc), reason=AgentFailure.OUTPUT_REJECTED)
+    except (AttributeError, TypeError):
+        # The model library checks the form of an answer. A runner of another kind may not.
+        error = AgentRunError("query citations could not be checked")
+    else:
+        return
+    raise error
 
 
-def _validate_cited_answer(
-    answer: CitedAnswer,
-    repository: OkfRepository,
-    read_ids: frozenset[str],
-) -> None:
+def _require_supported_size(answer: CitedAnswer) -> None:
     if len(answer.title) > MAX_TITLE_CHARACTERS or len(answer.body) > MAX_ANSWER_BODY_CHARACTERS:
         raise AgentRunError("query answer exceeds the supported output size")
     if len(answer.citations) > MAX_CITATIONS:
@@ -167,17 +176,17 @@ def _validate_cited_answer(
     if not answer.body.strip():
         raise AgentRunError("query answer body must not be empty")
 
-    marker_numbers = _bounded_marker_numbers(answer.body)
+
+def _require_matching_markers(answer: CitedAnswer) -> None:
+    marker_numbers = _marker_numbers(answer)
     if not marker_numbers and not answer.citations:
         raise AgentRunError("query answer must include at least one citation")
-    if len(answer.citations) > _MAX_CITATION_NUMBER:
-        raise AgentRunError("query answer contains too many structured citations")
 
     citation_numbers: set[int] = set()
     for citation in answer.citations:
         if citation.start_line is not None or citation.end_line is not None:
             raise AgentRunError("query answer citations cannot include raw line spans")
-        if citation.number > _MAX_CITATION_NUMBER:
+        if citation.number > MAX_CITATIONS:
             raise AgentRunError("query citation number exceeds the supported limit")
         if citation.number in citation_numbers:
             raise AgentRunError("query citation markers do not match structured citations")
@@ -185,33 +194,37 @@ def _validate_cited_answer(
     if marker_numbers != citation_numbers:
         raise AgentRunError("query citation markers do not match structured citations")
 
+
+def _require_read_targets(
+    answer: CitedAnswer,
+    repository: OkfRepository,
+    read_ids: frozenset[str],
+    refreshed: str | None,
+) -> None:
     documents = repository.scan()
     for citation in answer.citations:
+        if citation.concept_id == refreshed:
+            raise AgentRunError(f"refreshed synthesis cannot cite itself: {refreshed}")
         if citation.concept_id not in documents:
             raise AgentRunError(f"query citation target does not exist: {citation.concept_id}")
         if citation.concept_id not in read_ids:
             raise AgentRunError(f"query citation target was not read: {citation.concept_id}")
 
 
-def _bounded_marker_numbers(body: str) -> set[int]:
-    marker_numbers: set[int] = set()
-    expected_new_number = 1
-    marker_count = 0
-    for match in _CITATION_MARKER.finditer(body):
-        marker_count += 1
-        if marker_count > _MAX_CITATION_MARKERS:
-            raise AgentRunError("query answer contains too many citation markers")
+def _marker_numbers(answer: CitedAnswer) -> set[int]:
+    """Return the numbers that the markers of an answer use: 1, 2, 3 in the order of first use.
 
-        digits = match.group(1)
-        if len(digits) > _MAX_CITATION_DIGITS:
-            raise AgentRunError("query citation number exceeds the supported digit limit")
-        number = int(digits)
-        if number > _MAX_CITATION_NUMBER:
-            raise AgentRunError("query citation number exceeds the supported value limit")
+    The first marker that breaks a rule decides the error, whichever rule it is.
+    """
+    cited = {citation.number for citation in answer.citations}
+    scan = read_citations(answer.body).markers(cited)
+    marker_numbers: set[int] = set()
+    for number in scan.numbers:
         if number in marker_numbers:
             continue
-        if number != expected_new_number:
-            raise AgentRunError("query citation numbers must be contiguous starting at 1")
+        if number != len(marker_numbers) + 1:
+            raise AgentRunError(_NOT_CONTIGUOUS)
         marker_numbers.add(number)
-        expected_new_number += 1
+    if scan.problem is not None:
+        raise AgentRunError(_BROKEN_LIMIT[scan.problem])
     return marker_numbers

@@ -15,6 +15,7 @@ const workspace = {
   config_version: 1,
   concept_counts: { Topic: 1 },
   pending_review: null,
+  invalid_documents: 0,
   csrf_token: "csrf-token",
 };
 const synthesis = {

@@ -15,11 +15,13 @@ from bundlewalker.application import (
     CompatibilityResult,
     LifecycleApplication,
     LifecycleDependencies,
+    QuarantinedEntryResult,
+    RepairResult,
     RestoreResult,
     UpgradeResult,
 )
 from bundlewalker.compatibility import CompatibilityStatus, MigrationStep
-from bundlewalker.transactions import QuiescentWorkspace
+from bundlewalker.transactions import QuiescentWorkspace, recover_transactions
 from bundlewalker.workspace import initialize_workspace
 
 NOW = datetime(2026, 7, 18, 12, 0, tzinfo=UTC)
@@ -208,3 +210,58 @@ def test_lifecycle_failed_upgrade_retains_verified_backup_identity(tmp_path: Pat
     assert raised.value.backup_archive_sha256 is not None
     assert len(raised.value.backup_archive_sha256) == 64
     assert "private-cause" not in raised.value.safe_message
+
+
+def test_lifecycle_repair_reports_a_healthy_workspace_without_mutation(tmp_path: Path) -> None:
+    workspace = initialize_workspace(tmp_path / "knowledge", occurred_at=NOW)
+
+    result = LifecycleApplication().repair(workspace.root)
+
+    assert result == RepairResult(
+        status="clean",
+        workspace_path=str(workspace.root.resolve()),
+        restored_wiki=False,
+        quarantined=(),
+    )
+    assert not (workspace.root / ".bundlewalker").exists()
+
+
+def test_lifecycle_repair_sets_unrecoverable_state_aside_and_reports_it(tmp_path: Path) -> None:
+    workspace = initialize_workspace(tmp_path / "knowledge", occurred_at=NOW)
+    entry = workspace.root / ".bundlewalker" / "transactions" / ("a" * 32)
+    (entry / "prospective-wiki").mkdir(parents=True)
+    (entry / "prospective-wiki" / "index.md").write_text("staged\n", encoding="utf-8")
+
+    result = LifecycleApplication(LifecycleDependencies(clock=lambda: NOW)).repair(workspace.root)
+
+    kept = (
+        workspace.root.resolve() / ".bundlewalker" / "quarantine" / f"20260718T120000Z-{'a' * 32}"
+    )
+    assert result == RepairResult(
+        status="repaired",
+        workspace_path=str(workspace.root.resolve()),
+        restored_wiki=False,
+        quarantined=(
+            QuarantinedEntryResult(
+                name="a" * 32,
+                quarantine_path=str(kept),
+                reason="schema-v2 transaction authentication state is unavailable",
+            ),
+        ),
+    )
+    assert (kept / "prospective-wiki" / "index.md").read_text(encoding="utf-8") == "staged\n"
+    recover_transactions(workspace)
+
+
+def test_lifecycle_repair_refuses_a_workspace_format_it_does_not_own(tmp_path: Path) -> None:
+    root = tmp_path / "future"
+    entry = root / ".bundlewalker" / "transactions" / ("a" * 32)
+    entry.mkdir(parents=True)
+    (root / "bundlewalker.toml").write_text("version = 2\n", encoding="utf-8")
+
+    with pytest.raises(ApplicationError) as captured:
+        LifecycleApplication().repair(root)
+
+    assert captured.value.code is ApplicationErrorCode.WORKSPACE_INCOMPATIBLE
+    assert entry.is_dir()
+    assert not (root / ".bundlewalker" / "quarantine").exists()

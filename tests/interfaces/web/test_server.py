@@ -3,6 +3,7 @@
 
 """Loopback server lifecycle tests."""
 
+import sys
 from collections.abc import Callable
 from io import StringIO
 from pathlib import Path
@@ -12,6 +13,7 @@ import pytest
 from starlette.applications import Starlette
 
 from bundlewalker.application import ApplicationError, ApplicationErrorCode
+from bundlewalker.coordination import prompt_thread_switches
 from bundlewalker.interfaces.web import server as server_module
 from bundlewalker.interfaces.web.security import BrowserSessionStore
 from bundlewalker.interfaces.web.server import bind_loopback_socket, main, serve_web
@@ -84,9 +86,26 @@ async def test_serve_web_discovers_explicit_workspace_before_opening_browser(
     assert servers[0].sockets[0].fileno() == -1
 
 
+def _no_browser(_: str) -> bool:
+    return False
+
+
+def _browser_that_cannot_start(_: str) -> bool:
+    raise FileNotFoundError("no such browser")
+
+
+def _browser_setting_that_cannot_be_read(_: str) -> bool:
+    raise ValueError("No closing quotation")
+
+
+@pytest.mark.parametrize(
+    "browser_opener",
+    [_no_browser, _browser_that_cannot_start, _browser_setting_that_cannot_be_read],
+)
 async def test_browser_open_failure_prints_complete_url_and_still_serves(
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
+    browser_opener: Callable[[str], bool],
 ) -> None:
     workspace = initialize_workspace(tmp_path / "workspace")
     events: list[str] = []
@@ -100,7 +119,7 @@ async def test_browser_open_failure_prints_complete_url_and_still_serves(
 
     await serve_web(
         workspace.root,
-        browser_opener=lambda _: False,
+        browser_opener=browser_opener,
         error_output=error_output,
         server_factory=_server_factory(events, servers),
     )
@@ -205,6 +224,60 @@ async def test_invalid_assets_fail_before_binding_or_opening_or_serving(
     assert events == ["validate"]
 
 
+def test_main_serves_with_prompt_thread_switches_and_puts_the_setting_back(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    before = sys.getswitchinterval()
+    with prompt_thread_switches():
+        prompt = sys.getswitchinterval()
+    while_serving: list[float] = []
+
+    async def serve(_workspace_path: Path | None = None, **_: object) -> None:
+        while_serving.append(sys.getswitchinterval())
+
+    monkeypatch.setattr(server_module, "serve_web", serve)
+
+    main(["--workspace", str(tmp_path)])
+
+    # The thread that answers requests must not wait long for a thread that is busy with a wiki.
+    assert while_serving == [prompt]
+    assert sys.getswitchinterval() == pytest.approx(before)
+
+
+def test_main_opens_no_browser_when_asked_not_to(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    """What starts a browser may name the link, and the secret in it, on a command line."""
+    workspace = initialize_workspace(tmp_path / "workspace")
+    events: list[str] = []
+    servers: list[FakeServer] = []
+    opened: list[str] = []
+
+    def open_browser(url: str) -> bool:
+        opened.append(url)
+        return True
+
+    monkeypatch.setattr(server_module.webbrowser, "open", open_browser)
+    monkeypatch.setattr(server_module, "_create_uvicorn_server", _server_factory(events, servers))
+
+    main(["--workspace", str(workspace.root), "--no-browser"])
+
+    assert opened == []
+    host, port = servers[0].addresses[0]
+    output = capsys.readouterr().err
+    assert output.startswith(
+        f"Open this URL in your browser: http://{host}:{port}/bootstrap?token="
+    )
+
+    main(["--workspace", str(workspace.root)])
+
+    assert len(opened) == 1
+    assert capsys.readouterr().err == ""
+
+
 def test_main_prints_only_bounded_workspace_error(
     tmp_path: Path,
     capsys: pytest.CaptureFixture[str],
@@ -214,6 +287,25 @@ def test_main_prints_only_bounded_workspace_error(
 
     assert raised.value.code == 1
     assert capsys.readouterr().err == "Error: workspace operation failed\n"
+
+
+def test_main_adds_the_diagnostic_log_only_when_asked(
+    tmp_path: Path,
+    capsys: pytest.CaptureFixture[str],
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setenv("BUNDLEWALKER_DEBUG", "1")
+
+    with pytest.raises(SystemExit) as raised:
+        main(["--workspace", str(tmp_path / "missing")])
+
+    assert raised.value.code == 1
+    lines = capsys.readouterr().err.splitlines()
+    assert lines[0].startswith(
+        "DEBUG bundlewalker.application.errors: WorkspaceError: could not find bundlewalker.toml"
+    )
+    assert lines[1] == "Traceback (most recent call last):"
+    assert lines[-1] == "Error: workspace operation failed"
 
 
 def test_main_prints_only_bounded_web_asset_error(
@@ -268,6 +360,30 @@ def test_main_bounds_unexpected_socket_failure(
     error_output = capsys.readouterr().err
     assert error_output == "Error: local web server failed\n"
     assert str(private_path) not in error_output
+
+
+def test_main_shows_what_failed_only_when_the_diagnostic_log_is_on(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    workspace = initialize_workspace(tmp_path / "workspace")
+
+    def fail_bind() -> socket:
+        raise OSError("could not bind the loopback listener")
+
+    monkeypatch.setattr(server_module, "bind_loopback_socket", fail_bind)
+    monkeypatch.setenv("BUNDLEWALKER_DEBUG", "1")
+
+    with pytest.raises(SystemExit) as raised:
+        main(["--workspace", str(workspace.root)])
+
+    assert raised.value.code == 1
+    lines = capsys.readouterr().err.splitlines()
+    assert lines[0] == "DEBUG bundlewalker.interfaces.web.server: local web server failed"
+    assert lines[1] == "Traceback (most recent call last):"
+    assert lines[-2] == "OSError: could not bind the loopback listener"
+    assert lines[-1] == "Error: local web server failed"
 
 
 def test_main_bounds_unexpected_server_failure_and_cleans_up(

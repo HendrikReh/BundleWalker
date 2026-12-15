@@ -148,8 +148,9 @@ class WebSecurityMiddleware:
         if scope["path"] != "/bootstrap" and scope["method"].upper() in _MUTATING_METHODS:
             assert session is not None
             csrf_token = headers.get("x-bundlewalker-csrf", "")
+            # As bytes: two strings can only be compared if both are ASCII.
             if headers.get("origin") != self._expected_origin or not secrets.compare_digest(
-                csrf_token, session.csrf_token
+                csrf_token.encode(), session.csrf_token.encode()
             ):
                 await _error_response(403, scope, receive, send_hardened)
                 return

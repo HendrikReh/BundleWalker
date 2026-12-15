@@ -7,18 +7,19 @@ import os
 from collections.abc import Awaitable, Callable, Mapping
 from dataclasses import dataclass
 from datetime import UTC, datetime
+from functools import partial
 from pathlib import Path, PurePosixPath
 from typing import Literal
 
-from bundlewalker.agents.common import AgentDependencies, resolve_model
-from bundlewalker.agents.ingest import AgentModel, run_ingestion_agent
+from bundlewalker.agents.common import AgentDependencies, AgentModel, resolve_model
+from bundlewalker.agents.ingest import run_ingestion_agent
 from bundlewalker.changes import ChangeValidationContext, validate_change_set
-from bundlewalker.domain import ChangeSet
+from bundlewalker.coordination import off_event_loop
+from bundlewalker.domain import ChangeSet, ReviewKind
 from bundlewalker.okf.repository import OkfRepository
 from bundlewalker.retrieval import LexicalRetriever
 from bundlewalker.transactions import (
     PreparedTransaction,
-    ReviewKind,
     ensure_no_pending_review,
     prepare_transaction,
     recover_transactions,
@@ -46,6 +47,15 @@ class PreparedIngestion:
 type IngestionOutcome = DuplicateIngestion | PreparedIngestion
 
 
+@dataclass(frozen=True, slots=True)
+class _ModelRun:
+    """What a model needs to propose changes for one source."""
+
+    repository: OkfRepository
+    model: AgentModel
+    dependencies: AgentDependencies
+
+
 async def prepare_ingestion(
     workspace: Workspace,
     source_path: Path,
@@ -55,7 +65,7 @@ async def prepare_ingestion(
     runner: IngestionRunner | None = None,
     occurred_at: datetime | None = None,
 ) -> IngestionOutcome:
-    source = load_raw_source(source_path, workspace)
+    source = await off_event_loop(workspace, partial(load_raw_source, source_path, workspace))
     return await prepare_raw_ingestion(
         workspace,
         source,
@@ -75,12 +85,45 @@ async def prepare_raw_ingestion(
     runner: IngestionRunner | None = None,
     occurred_at: datetime | None = None,
 ) -> IngestionOutcome:
-    """Prepare a normalized source as a validated ingestion transaction."""
+    """Prepare a normalized source as a validated ingestion transaction.
+
+    Only the model call runs on the event loop. What reads the workspace before it and what
+    writes the review after it runs on a worker thread.
+    """
+    model_run = await off_event_loop(
+        workspace,
+        partial(_model_run, workspace, source, explicit_model, environment),
+    )
+    if model_run is None:
+        return DuplicateIngestion()
+    selected_runner = runner if runner is not None else run_ingestion_agent
+    change_set, read_ids = await selected_runner(model_run.model, model_run.dependencies, source)
+    return await off_event_loop(
+        workspace,
+        partial(
+            _prepare_proposal,
+            workspace,
+            source,
+            model_run.repository,
+            change_set,
+            read_ids,
+            occurred_at,
+        ),
+    )
+
+
+def _model_run(
+    workspace: Workspace,
+    source: RawSource,
+    explicit_model: str | None,
+    environment: Mapping[str, str] | None,
+) -> _ModelRun | None:
+    """Check that the source can be ingested now; ``None`` means it already was."""
     recover_transactions(workspace)
     validate_repository_path(workspace)
     repository = OkfRepository(workspace.wiki_dir)
     if _contains_source_digest(repository, source.sha256):
-        return DuplicateIngestion()
+        return None
     ensure_no_pending_review(workspace)
 
     conventions = read_context(
@@ -100,8 +143,17 @@ async def prepare_raw_ingestion(
         conventions=conventions,
         root_index=root_index,
     )
-    selected_runner = runner if runner is not None else run_ingestion_agent
-    change_set, read_ids = await selected_runner(model, dependencies, source)
+    return _ModelRun(repository=repository, model=model, dependencies=dependencies)
+
+
+def _prepare_proposal(
+    workspace: Workspace,
+    source: RawSource,
+    repository: OkfRepository,
+    change_set: ChangeSet,
+    read_ids: frozenset[str],
+    occurred_at: datetime | None,
+) -> PreparedIngestion:
     context = ChangeValidationContext(
         mode="ingest",
         repository=repository,

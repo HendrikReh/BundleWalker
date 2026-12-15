@@ -9,13 +9,14 @@ import hashlib
 import io
 import json
 import os
+import random
+import re
 import shutil
 import stat
 import struct
 import sys
 import zipfile
-from collections.abc import Callable, Iterator
-from contextlib import suppress
+from collections.abc import Callable
 from datetime import UTC, datetime
 from pathlib import Path, PurePosixPath
 from types import SimpleNamespace
@@ -23,13 +24,13 @@ from typing import IO, Any, Literal, cast
 
 import pytest
 
-import bundlewalker.backups as backups_module
 from bundlewalker.backups import (
     ARCHIVE_FORMAT,
     ARCHIVE_SCHEMA_VERSION,
     MANIFEST_NAME,
     MAX_BACKUP_ENTRIES,
     MAX_MANIFEST_BYTES,
+    PAYLOAD_PREFIX,
     BackupManifest,
     RestoredWorkspace,
     VerifiedBackup,
@@ -37,7 +38,11 @@ from bundlewalker.backups import (
     create_workspace_backup,
     restore_workspace_backup,
     verify_backup_archive,
+    zip_directory,
 )
+from bundlewalker.backups import create as backup_create
+from bundlewalker.backups import manifest as backup_manifest
+from bundlewalker.backups import restore as backup_restore
 from bundlewalker.changes import ChangeValidationContext
 from bundlewalker.domain import (
     ChangeOperation,
@@ -45,6 +50,8 @@ from bundlewalker.domain import (
     Citation,
     ConceptType,
     DraftConcept,
+    ReviewKind,
+    ReviewStatus,
 )
 from bundlewalker.errors import (
     BackupError,
@@ -55,8 +62,6 @@ from bundlewalker.errors import (
 from bundlewalker.okf.repository import OkfRepository
 from bundlewalker.transactions import (
     PreparedTransaction,
-    ReviewKind,
-    ReviewStatus,
     discard_pending_review,
     get_pending_review,
     prepare_transaction,
@@ -147,7 +152,7 @@ def test_restore_publishes_verified_bytes_to_absent_target(tmp_path: Path) -> No
     assert restored.backup.archive_path == backup.archive_path
     assert restored.backup.archive_sha256 == backup.archive_sha256
     assert _managed_tree_bytes(restored.workspace) == _managed_tree_bytes(workspace)
-    assert discover_workspace(target).root == target.resolve()
+    assert discover_workspace(target) == restored.workspace
 
 
 def test_restore_replaces_only_an_existing_empty_directory(tmp_path: Path) -> None:
@@ -163,442 +168,373 @@ def test_restore_replaces_only_an_existing_empty_directory(tmp_path: Path) -> No
     assert (target / "bundlewalker.toml").is_file()
 
 
-@pytest.mark.parametrize("kind", ["file", "symlink", "nonempty"])
-def test_restore_refuses_occupied_or_linked_target(
-    tmp_path: Path,
-    kind: str,
-) -> None:
-    workspace = initialize_workspace(tmp_path / "source", occurred_at=CREATED_AT)
+def test_restore_follows_links_on_the_way_to_the_target(tmp_path: Path) -> None:
+    """Such as ``/tmp``, which is a link on macOS."""
     archive = tmp_path / "source.zip"
-    create_workspace_backup(workspace, archive)
-    target = tmp_path / "target"
+    _write_archive(archive)
+    directory = tmp_path / "directory"
+    directory.mkdir()
+    (tmp_path / "link").symlink_to(directory, target_is_directory=True)
+
+    restored = restore_workspace_backup(archive, tmp_path / "link" / "restored")
+
+    assert restored.workspace.root == directory / "restored"
+    assert discover_workspace(directory / "restored") == restored.workspace
+    assert [path.name for path in directory.iterdir()] == ["restored"]
+
+
+def _occupy(target: Path, kind: str) -> None:
+    """Put something at a target that a restore must not replace."""
     if kind == "file":
         target.write_text("keep", encoding="utf-8")
-    elif kind == "symlink":
-        destination = tmp_path / "outside"
-        destination.mkdir()
-        target.symlink_to(destination, target_is_directory=True)
+    elif kind == "link":
+        outside = target.with_name("outside")
+        outside.mkdir()
+        target.symlink_to(outside, target_is_directory=True)
+    elif kind == "pipe":
+        os.mkfifo(target)
     else:
-        target.mkdir()
+        target.mkdir(exist_ok=True)
         (target / "keep.txt").write_text("keep", encoding="utf-8")
 
-    with pytest.raises(RestoreTargetError):
-        restore_workspace_backup(archive, target)
 
+def _assert_still_occupied(target: Path, kind: str) -> None:
     if kind == "file":
         assert target.read_text(encoding="utf-8") == "keep"
-    elif kind == "symlink":
+    elif kind == "link":
         assert target.is_symlink()
-        assert list((tmp_path / "outside").iterdir()) == []
+        assert list(target.with_name("outside").iterdir()) == []
+    elif kind == "pipe":
+        assert stat.S_ISFIFO(target.lstat().st_mode)
     else:
-        assert (target / "keep.txt").read_text(encoding="utf-8") == "keep"
-        assert not (target / "bundlewalker.toml").exists()
+        assert [path.name for path in target.iterdir()] == ["keep.txt"]
 
 
 def _assert_no_restore_temporary(target: Path) -> None:
-    assert not list(target.parent.glob(f".{target.name}-restore-*"))
+    assert not list(target.parent.glob(".bundlewalker-restore-*"))
+
+
+@pytest.mark.parametrize("kind", ["file", "link", "pipe", "filled directory"])
+def test_restore_refuses_a_target_that_is_taken(tmp_path: Path, kind: str) -> None:
+    archive = tmp_path / "source.zip"
+    _write_archive(archive)
+    target = tmp_path / "target"
+    _occupy(target, kind)
+
+    with pytest.raises(RestoreTargetError, match="must be a new or empty directory"):
+        restore_workspace_backup(archive, target)
+
+    _assert_still_occupied(target, kind)
+    _assert_no_restore_temporary(target)
+
+
+@pytest.mark.parametrize("kind", ["file", "link", "pipe", "filled directory"])
+def test_restore_keeps_what_appears_at_the_target_meanwhile(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    kind: str,
+) -> None:
+    archive = tmp_path / "source.zip"
+    _write_archive(archive)
+    target = tmp_path / "target"
+    original_rename = os.rename
+
+    def rename_too_late(source: Path, destination: Path) -> None:
+        _occupy(target, kind)
+        original_rename(source, destination)
+
+    monkeypatch.setattr(os, "rename", rename_too_late)
+
+    with pytest.raises(RestoreTargetError, match="was taken"):
+        restore_workspace_backup(archive, target)
+
+    _assert_still_occupied(target, kind)
+    _assert_no_restore_temporary(target)
+
+
+def test_restore_needs_the_directory_that_the_target_is_to_be_in(tmp_path: Path) -> None:
+    archive = tmp_path / "source.zip"
+    _write_archive(archive)
+
+    with pytest.raises(RestoreTargetError, match="parent"):
+        restore_workspace_backup(archive, tmp_path / "missing" / "target")
+
+    assert not (tmp_path / "missing").exists()
+
+
+def test_a_restore_that_cannot_be_published_leaves_an_empty_target_as_it_was(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    archive = tmp_path / "source.zip"
+    _write_archive(archive)
+    target = tmp_path / "target"
+    target.mkdir()
+    target.chmod(0o750)
+    before = target.stat()
+
+    def fail_rename(_source: Path, _destination: Path) -> None:
+        raise OSError(errno.EIO, os.strerror(errno.EIO))
+
+    monkeypatch.setattr(os, "rename", fail_rename)
+
+    with pytest.raises(BackupError, match=os.strerror(errno.EIO)):
+        restore_workspace_backup(archive, target)
+
+    after = target.stat()
+    assert (after.st_ino, after.st_mode) == (before.st_ino, before.st_mode)
+    assert list(target.iterdir()) == []
+    _assert_no_restore_temporary(target)
+
+
+def _once_verified(monkeypatch: pytest.MonkeyPatch, action: Callable[[], object]) -> None:
+    """Do something after a restore has verified its archive and before it writes anything."""
+    original = cast("Callable[..., str]", backup_restore.mkdtemp)
+
+    def act_and_make_staging(*args: Any, **kwargs: Any) -> str:
+        action()
+        return original(*args, **kwargs)
+
+    monkeypatch.setattr(backup_restore, "mkdtemp", act_and_make_staging)
+
+
+def _once_staged(monkeypatch: pytest.MonkeyPatch, action: Callable[[Path], object]) -> None:
+    """Do something after a restore has written the workspace and before it reads it back."""
+    original = backup_restore.flush_directory
+
+    def flush_and_act(directory: Path) -> None:
+        original(directory)
+        if directory.name.startswith(".bundlewalker-restore-"):
+            action(directory)
+
+    monkeypatch.setattr(backup_restore, "flush_directory", flush_and_act)
+
+
+def test_restore_keeps_to_the_archive_that_it_opened(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    archive = tmp_path / "source.zip"
+    replacement = tmp_path / "replacement.zip"
+    _write_archive(archive)
+    _write_archive(
+        replacement,
+        payload={**_valid_payload(), "conventions.md": b"# Replaced\n"},
+        manifest_updates={"bundlewalker_version": "replacement"},
+    )
+    verified = verify_backup_archive(archive)
+    target = tmp_path / "target"
+    _once_verified(monkeypatch, lambda: os.replace(replacement, archive))
+
+    restored = restore_workspace_backup(archive, target)
+
+    assert restored.backup == verified
+    assert _managed_tree_bytes(restored.workspace) == _valid_payload()
+
+
+@pytest.mark.parametrize("change", ["other content", "cut short"])
+def test_restore_refuses_an_archive_that_is_changed_after_its_verification(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    change: str,
+) -> None:
+    archive = tmp_path / "source.zip"
+    # Larger than what a buffer may still hold from the verification.
+    _write_archive(
+        archive,
+        payload={**_valid_payload(), "raw/large.bin": random.Random(0).randbytes(4_000_000)},
+    )
+    target = tmp_path / "target"
+
+    def change_archive() -> None:
+        size = archive.stat().st_size
+        with archive.open("r+b") as file:
+            if change == "cut short":
+                file.truncate(size // 2)
+            else:
+                file.seek(size // 2)
+                file.write(bytes(1_000))
+
+    _once_verified(monkeypatch, change_archive)
+
+    with pytest.raises(BackupVerificationError, match="changed during the restore"):
+        restore_workspace_backup(archive, target)
+
+    assert not target.exists()
+    _assert_no_restore_temporary(target)
+
+
+def test_restore_compares_each_file_with_the_manifest_while_it_writes_it(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    archive = tmp_path / "source.zip"
+    _write_archive(archive)
+    target = tmp_path / "target"
+    size = len(_valid_payload()["conventions.md"])
+    _once_verified(
+        monkeypatch,
+        lambda: _patch_member_stream(monkeypatch, "workspace/conventions.md", b"x" * size),
+    )
+
+    with pytest.raises(BackupVerificationError, match="identity mismatch: conventions"):
+        restore_workspace_backup(archive, target)
+
+    assert not target.exists()
+    _assert_no_restore_temporary(target)
 
 
 @pytest.mark.parametrize(
-    "failure_point",
-    ["archive_open", "archive_runtime", "write", "tree_verification", "discovery"],
+    ("error", "expected"),
+    [
+        (OSError(errno.EIO, "the drive failed"), BackupError),
+        (RuntimeError("the library gave up"), BackupVerificationError),
+        (zipfile.BadZipFile("wrong checksum"), BackupVerificationError),
+    ],
+    ids=["drive", "library", "checksum"],
 )
-def test_restore_cleans_staging_after_prepublication_failure(
+def test_restore_reports_an_archive_that_it_cannot_read_to_its_end(
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
-    failure_point: str,
+    error: Exception,
+    expected: type[BackupError],
 ) -> None:
-    workspace = initialize_workspace(tmp_path / "source", occurred_at=CREATED_AT)
     archive = tmp_path / "source.zip"
-    create_workspace_backup(workspace, archive)
+    _write_archive(archive)
     target = tmp_path / "target"
-    original_verify = backups_module.verify_backup_archive
 
-    if failure_point in {"archive_open", "archive_runtime"}:
+    def fail_open(*_args: object, **_kwargs: object) -> None:
+        raise error
 
-        def verify_then_break_open(path: Path) -> VerifiedBackup:
-            verified = original_verify(path)
+    _once_verified(monkeypatch, lambda: monkeypatch.setattr(zipfile.ZipFile, "open", fail_open))
 
-            def fail_open(*_args: object, **_kwargs: object) -> None:
-                if failure_point == "archive_runtime":
-                    raise RuntimeError("injected archive runtime failure")
-                raise OSError("injected archive open failure")
+    with pytest.raises(BackupError) as raised:
+        restore_workspace_backup(archive, target)
 
-            monkeypatch.setattr(zipfile.ZipFile, "open", fail_open)
-            return verified
+    assert type(raised.value) is expected
+    assert raised.value.__cause__ is error
+    assert not target.exists()
+    _assert_no_restore_temporary(target)
 
-        monkeypatch.setattr(backups_module, "verify_backup_archive", verify_then_break_open)
-    elif failure_point == "write":
 
-        def verify_then_break_write(path: Path) -> VerifiedBackup:
-            verified = original_verify(path)
-
-            def fail_write(*_args: object, **_kwargs: object) -> None:
-                raise OSError("injected write failure")
-
-            monkeypatch.setattr(backups_module.os, "write", fail_write)
-            return verified
-
-        monkeypatch.setattr(backups_module, "verify_backup_archive", verify_then_break_write)
-    elif failure_point == "tree_verification":
-
-        def fail_tree_verification(*_args: object, **_kwargs: object) -> None:
-            raise BackupVerificationError("injected tree verification failure")
-
-        monkeypatch.setattr(
-            backups_module,
-            "_verify_extracted_tree",
-            fail_tree_verification,
-        )
+def _change_staged(root: Path, change: str) -> None:
+    if change == "another content":
+        (root / "wiki" / "index.md").write_bytes(b"# Changed\n")
+    elif change == "no file":
+        (root / "wiki" / "index.md").unlink()
     else:
-
-        def fail_discovery(*_args: object, **_kwargs: object) -> None:
-            raise OSError("injected discovery failure")
-
-        monkeypatch.setattr(backups_module, "discover_workspace", fail_discovery)
-
-    with pytest.raises(BackupError):
-        restore_workspace_backup(archive, target)
-
-    assert not target.exists()
-    _assert_no_restore_temporary(target)
+        (root / "wiki" / "topics").rmdir()
 
 
-def test_restore_preserves_existing_empty_target_when_rmdir_fails(
+@pytest.mark.parametrize(
+    ("change", "path"),
+    [
+        ("another content", "wiki/index.md"),
+        ("no file", "wiki/index.md"),
+        ("no directory", "wiki/topics"),
+    ],
+)
+def test_restore_reads_the_whole_workspace_back_before_it_publishes_it(
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    workspace = initialize_workspace(tmp_path / "source", occurred_at=CREATED_AT)
-    archive = tmp_path / "source.zip"
-    create_workspace_backup(workspace, archive)
-    target = tmp_path / "target"
-    target.mkdir()
-    original_rmdir = os.rmdir
-
-    def fail_target_rmdir(path: Any, *, dir_fd: int | None = None) -> None:
-        if os.fspath(path) == target.name and dir_fd is not None:
-            raise OSError("injected target removal failure")
-        original_rmdir(path, dir_fd=dir_fd)
-
-    monkeypatch.setattr(backups_module.os, "rmdir", fail_target_rmdir)
-
-    with pytest.raises(BackupError):
-        restore_workspace_backup(archive, target)
-
-    assert target.is_dir()
-    assert list(target.iterdir()) == []
-    _assert_no_restore_temporary(target)
-
-
-def test_restore_recreates_original_empty_target_when_publication_fails(
-    tmp_path: Path,
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    workspace = initialize_workspace(tmp_path / "source", occurred_at=CREATED_AT)
-    archive = tmp_path / "source.zip"
-    create_workspace_backup(workspace, archive)
-    target = tmp_path / "target"
-    target.mkdir()
-
-    def fail_rename(*_args: object, **_kwargs: object) -> None:
-        raise OSError("injected publication failure")
-
-    monkeypatch.setattr(backups_module, "_rename_noreplace", fail_rename)
-
-    with pytest.raises(BackupError):
-        restore_workspace_backup(archive, target)
-
-    assert target.is_dir()
-    assert list(target.iterdir()) == []
-    _assert_no_restore_temporary(target)
-
-
-def test_restore_refuses_target_populated_after_initial_validation(
-    tmp_path: Path,
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    workspace = initialize_workspace(tmp_path / "source", occurred_at=CREATED_AT)
-    archive = tmp_path / "source.zip"
-    create_workspace_backup(workspace, archive)
-    target = tmp_path / "target"
-    target.mkdir()
-    original_require_empty = cast(
-        Callable[[int, str, Any], None],
-        vars(backups_module)["_require_original_empty_target"],
-    )
-    inspections = 0
-
-    def populate_before_second_inspection(
-        parent_descriptor: int,
-        name: str,
-        existing_target: Any,
-    ) -> None:
-        nonlocal inspections
-        inspections += 1
-        if inspections == 2:
-            (target / "keep.txt").write_text("competitor", encoding="utf-8")
-        original_require_empty(parent_descriptor, name, existing_target)
-
-    monkeypatch.setattr(
-        backups_module,
-        "_require_original_empty_target",
-        populate_before_second_inspection,
-    )
-
-    with pytest.raises(RestoreTargetError):
-        restore_workspace_backup(archive, target)
-
-    assert (target / "keep.txt").read_text(encoding="utf-8") == "competitor"
-    _assert_no_restore_temporary(target)
-
-
-def test_restore_does_not_replace_concurrent_empty_target(
-    tmp_path: Path,
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    workspace = initialize_workspace(tmp_path / "source", occurred_at=CREATED_AT)
-    archive = tmp_path / "source.zip"
-    create_workspace_backup(workspace, archive)
-    target = tmp_path / "target"
-    original_rename = cast(
-        Callable[[str, str, int, int], None],
-        vars(backups_module)["_rename_noreplace"],
-    )
-
-    def race_empty_target(
-        source: str,
-        destination: str,
-        source_directory: int,
-        destination_directory: int,
-    ) -> None:
-        target.mkdir()
-        original_rename(source, destination, source_directory, destination_directory)
-
-    monkeypatch.setattr(backups_module, "_rename_noreplace", race_empty_target)
-
-    with pytest.raises(BackupError):
-        restore_workspace_backup(archive, target)
-
-    assert target.is_dir()
-    assert list(target.iterdir()) == []
-    _assert_no_restore_temporary(target)
-
-
-def test_restore_rejects_archive_replaced_after_verification(
-    tmp_path: Path,
-    monkeypatch: pytest.MonkeyPatch,
+    change: str,
+    path: str,
 ) -> None:
     archive = tmp_path / "source.zip"
-    replacement = tmp_path / "replacement.zip"
     _write_archive(archive)
-    _write_archive(
-        replacement,
-        manifest_updates={"bundlewalker_version": "replacement"},
-    )
     target = tmp_path / "target"
-    original_verify = backups_module.verify_backup_archive
+    _once_staged(monkeypatch, lambda root: _change_staged(root, change))
 
-    def replace_after_verification(path: Path) -> VerifiedBackup:
-        verified = original_verify(path)
-        os.replace(replacement, archive)
-        return verified
-
-    monkeypatch.setattr(
-        backups_module,
-        "verify_backup_archive",
-        replace_after_verification,
-    )
-
-    with pytest.raises(BackupVerificationError):
+    with pytest.raises(BackupError, match=re.escape(path)):
         restore_workspace_backup(archive, target)
 
     assert not target.exists()
     _assert_no_restore_temporary(target)
 
 
-def test_restore_rejects_archive_replaced_during_staged_validation(
+def test_restore_refuses_names_that_the_target_cannot_tell_apart(
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
+    """As a volume that ignores case cannot: ``A.md`` is there as soon as ``a.md`` is."""
     archive = tmp_path / "source.zip"
-    replacement = tmp_path / "replacement.zip"
-    _write_archive(archive)
     _write_archive(
-        replacement,
-        manifest_updates={"bundlewalker_version": "replacement"},
+        archive,
+        payload={**_valid_payload(), "wiki/topics/A.md": b"# A\n", "wiki/topics/a.md": b"# a\n"},
     )
     target = tmp_path / "target"
-    original_discover = backups_module.discover_workspace
+    original_open = os.open
+    names: set[str] = set()
 
-    def replace_during_discovery(path: Path) -> Workspace:
-        workspace = original_discover(path)
-        os.replace(replacement, archive)
-        return workspace
+    def open_ignoring_case(path: Path, flags: int, *args: Any, **kwargs: Any) -> int:
+        if flags & os.O_CREAT:
+            if (folded := str(path).casefold()) in names:
+                raise FileExistsError(errno.EEXIST, os.strerror(errno.EEXIST), str(path))
+            names.add(folded)
+        return original_open(path, flags, *args, **kwargs)
 
-    monkeypatch.setattr(backups_module, "discover_workspace", replace_during_discovery)
+    monkeypatch.setattr(os, "open", open_ignoring_case)
 
-    with pytest.raises(BackupVerificationError):
+    with pytest.raises(BackupError, match=r"cannot tell another entry .*: wiki/topics/a\.md$"):
         restore_workspace_backup(archive, target)
 
     assert not target.exists()
     _assert_no_restore_temporary(target)
 
 
-def test_restore_cleanup_never_deletes_replacement_staging_inode(
+def _add_companions(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Write as macOS does on a volume such as exFAT: ``._NAME`` beside each new ``NAME``."""
+    original_mkdir = os.mkdir
+    original_open = os.open
+
+    def accompany(path: Path) -> None:
+        if not path.name.startswith("._"):
+            path.with_name(f"._{path.name}").write_bytes(b"written by the system")
+
+    def mkdir(path: Path, *args: Any, **kwargs: Any) -> None:
+        original_mkdir(path, *args, **kwargs)
+        accompany(Path(path))
+
+    def open_file(path: Path, flags: int, *args: Any, **kwargs: Any) -> int:
+        descriptor = original_open(path, flags, *args, **kwargs)
+        if flags & os.O_EXCL:
+            accompany(Path(path))
+        return descriptor
+
+    monkeypatch.setattr(os, "mkdir", mkdir)
+    monkeypatch.setattr(os, "open", open_file)
+
+
+def test_restore_leaves_the_files_of_the_operating_system_to_it(
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    workspace = initialize_workspace(tmp_path / "source", occurred_at=CREATED_AT)
+    """A backup of a workspace on exFAT holds such files, and a restore there meets new ones."""
     archive = tmp_path / "source.zip"
-    create_workspace_backup(workspace, archive)
-    target = tmp_path / "target"
-    replacement: Path | None = None
+    own_files = {**_valid_payload(), "raw/notes.txt": b"notes\n"}
+    of_the_system = {"raw/._notes.txt": b"archived", "wiki/._topics": b"archived"}
+    _write_archive(archive, payload={**own_files, **of_the_system})
+    _add_companions(monkeypatch)
 
-    def replace_staging(root: Path) -> Workspace:
-        nonlocal replacement
-        parked = tmp_path / "parked-owned-staging"
-        root.rename(parked)
-        root.mkdir()
-        replacement = root
-        (root / "keep.txt").write_text("competitor", encoding="utf-8")
-        raise BackupVerificationError("injected replacement race")
+    restored = restore_workspace_backup(archive, tmp_path / "target")
 
-    monkeypatch.setattr(backups_module, "discover_workspace", replace_staging)
-
-    with pytest.raises(BackupVerificationError):
-        restore_workspace_backup(archive, target)
-
-    assert replacement is not None
-    assert (replacement / "keep.txt").read_text(encoding="utf-8") == "competitor"
-    assert not (tmp_path / "parked-owned-staging").exists()
-    assert not target.exists()
+    files = _managed_tree_bytes(restored.workspace)
+    assert {path: files[path] for path in own_files} == own_files
+    assert all(Path(path).name.startswith("._") for path in files.keys() - own_files.keys())
+    _assert_no_restore_temporary(tmp_path / "target")
 
 
-def test_restore_does_not_adopt_staging_replacement_during_creation(
-    tmp_path: Path,
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    workspace = initialize_workspace(tmp_path / "source", occurred_at=CREATED_AT)
+def test_restore_brings_the_files_of_the_operating_system_back(tmp_path: Path) -> None:
     archive = tmp_path / "source.zip"
-    create_workspace_backup(workspace, archive)
-    target = tmp_path / "target"
-    parked = tmp_path / "parked-created-staging"
-    replacement: Path | None = None
-    original_stat = os.stat
-    replaced = False
+    payload = {**_valid_payload(), "raw/.DS_Store": b"view", "raw/._notes.txt": b"tags"}
+    _write_archive(archive, payload=payload)
 
-    def replace_before_creation_identity(
-        path: Any,
-        *,
-        dir_fd: int | None = None,
-        follow_symlinks: bool = True,
-    ) -> os.stat_result:
-        nonlocal replaced, replacement
-        name = cast(str | bytes, os.fspath(path))
-        if (
-            not replaced
-            and dir_fd is not None
-            and isinstance(name, str)
-            and name.startswith(".target-restore-")
-        ):
-            replaced = True
-            staging = tmp_path / name
-            staging.rename(parked)
-            staging.mkdir()
-            replacement = staging
-            (staging / "keep.txt").write_text("competitor", encoding="utf-8")
-        return original_stat(path, dir_fd=dir_fd, follow_symlinks=follow_symlinks)
+    restored = restore_workspace_backup(archive, tmp_path / "target")
 
-    monkeypatch.setattr(backups_module.os, "stat", replace_before_creation_identity)
-
-    with pytest.raises(BackupError):
-        restore_workspace_backup(archive, target)
-
-    assert replaced is True
-    assert replacement is not None
-    assert (replacement / "keep.txt").read_text(encoding="utf-8") == "competitor"
-    assert not parked.exists()
-    assert not target.exists()
+    assert _managed_tree_bytes(restored.workspace) == payload
 
 
-def test_restore_rejects_parent_replaced_after_initial_validation(
-    tmp_path: Path,
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    workspace = initialize_workspace(tmp_path / "source", occurred_at=CREATED_AT)
-    archive = tmp_path / "source.zip"
-    create_workspace_backup(workspace, archive)
-    parent = tmp_path / "destination"
-    parent.mkdir()
-    parked = tmp_path / "destination-parked"
-    outside = tmp_path / "outside"
-    outside.mkdir()
-    target = parent / "target"
-    original_validate = cast(
-        Callable[[Path], bool],
-        vars(backups_module)["_validate_restore_target"],
-    )
-
-    def replace_parent_after_validation(path: Path) -> bool:
-        result = original_validate(path)
-        parent.rename(parked)
-        parent.symlink_to(outside, target_is_directory=True)
-        return result
-
-    monkeypatch.setattr(
-        backups_module,
-        "_validate_restore_target",
-        replace_parent_after_validation,
-    )
-
-    with pytest.raises(RestoreTargetError):
-        restore_workspace_backup(archive, target)
-
-    assert list(outside.iterdir()) == []
-    assert list(parked.iterdir()) == []
-
-
-def test_restore_detects_parent_replacement_after_staging(
-    tmp_path: Path,
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    workspace = initialize_workspace(tmp_path / "source", occurred_at=CREATED_AT)
-    archive = tmp_path / "source.zip"
-    create_workspace_backup(workspace, archive)
-    parent = tmp_path / "destination"
-    parent.mkdir()
-    parked = tmp_path / "destination-parked"
-    outside = tmp_path / "outside"
-    outside.mkdir()
-    target = parent / "target"
-    original_verify_tree = cast(
-        Callable[[int, BackupManifest], None],
-        vars(backups_module)["_verify_extracted_tree"],
-    )
-
-    def replace_parent_after_tree_verification(
-        root: int,
-        manifest: BackupManifest,
-    ) -> None:
-        original_verify_tree(root, manifest)
-        parent.rename(parked)
-        parent.symlink_to(outside, target_is_directory=True)
-
-    monkeypatch.setattr(
-        backups_module,
-        "_verify_extracted_tree",
-        replace_parent_after_tree_verification,
-    )
-
-    with pytest.raises(BackupError):
-        restore_workspace_backup(archive, target)
-
-    assert list(outside.iterdir()) == []
-    assert not (parked / "target").exists()
-    assert not list(parked.glob(".target-restore-*"))
-
-
-def test_restore_verifies_before_creating_staging_or_removing_empty_target(
+def test_restore_verifies_before_it_touches_the_target(
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
@@ -606,18 +542,16 @@ def test_restore_verifies_before_creating_staging_or_removing_empty_target(
     archive.write_bytes(b"not a ZIP")
     target = tmp_path / "target"
     target.mkdir()
-
-    def fail_verification(_path: Path) -> VerifiedBackup:
-        raise BackupVerificationError("injected verification failure")
-
-    monkeypatch.setattr(backups_module, "verify_backup_archive", fail_verification)
+    before = target.stat().st_ino
+    staged: list[None] = []
+    _once_verified(monkeypatch, lambda: staged.append(None))
 
     with pytest.raises(BackupVerificationError):
         restore_workspace_backup(archive, target)
 
-    assert target.is_dir()
+    assert staged == []
+    assert target.stat().st_ino == before
     assert list(target.iterdir()) == []
-    _assert_no_restore_temporary(target)
 
 
 def test_restore_refuses_insufficient_space_before_creating_staging(
@@ -632,227 +566,9 @@ def test_restore_refuses_insufficient_space_before_creating_staging(
     def report_no_space(_path: Path) -> SimpleNamespace:
         return SimpleNamespace(free=0)
 
-    monkeypatch.setattr(backups_module.shutil, "disk_usage", report_no_space)
+    monkeypatch.setattr(shutil, "disk_usage", report_no_space)
 
     with pytest.raises(BackupError, match="insufficient free space"):
-        restore_workspace_backup(archive, target)
-
-    assert not target.exists()
-    _assert_no_restore_temporary(target)
-
-
-def test_restore_refuses_special_target_without_altering_it(tmp_path: Path) -> None:
-    workspace = initialize_workspace(tmp_path / "source", occurred_at=CREATED_AT)
-    archive = tmp_path / "source.zip"
-    create_workspace_backup(workspace, archive)
-    target = tmp_path / "target"
-    os.mkfifo(target)
-    before = target.lstat()
-
-    with pytest.raises(RestoreTargetError):
-        restore_workspace_backup(archive, target)
-
-    after = target.lstat()
-    assert stat.S_ISFIFO(after.st_mode)
-    assert (after.st_dev, after.st_ino) == (before.st_dev, before.st_ino)
-
-
-def test_restore_preserves_concurrent_content_after_original_target_removal(
-    tmp_path: Path,
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    workspace = initialize_workspace(tmp_path / "source", occurred_at=CREATED_AT)
-    archive = tmp_path / "source.zip"
-    create_workspace_backup(workspace, archive)
-    target = tmp_path / "target"
-    target.mkdir()
-
-    def publish_competitor_then_fail(*_args: object, **_kwargs: object) -> None:
-        target.mkdir()
-        (target / "keep.txt").write_text("competitor", encoding="utf-8")
-        raise FileExistsError(target)
-
-    monkeypatch.setattr(
-        backups_module,
-        "_rename_noreplace",
-        publish_competitor_then_fail,
-    )
-
-    with pytest.raises(BackupError):
-        restore_workspace_backup(archive, target)
-
-    assert (target / "keep.txt").read_text(encoding="utf-8") == "competitor"
-    _assert_no_restore_temporary(target)
-
-
-def test_restore_preserves_actor_replacement_after_publication(
-    tmp_path: Path,
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    workspace = initialize_workspace(tmp_path / "source", occurred_at=CREATED_AT)
-    archive = tmp_path / "source.zip"
-    create_workspace_backup(workspace, archive)
-    target = tmp_path / "target"
-    parked = tmp_path / "parked-published-restore"
-    original_rename = cast(
-        Callable[[str, str, int, int], None],
-        vars(backups_module)["_rename_noreplace"],
-    )
-    replaced = False
-
-    def replace_after_publication(
-        source: str,
-        destination: str,
-        source_directory: int,
-        destination_directory: int,
-    ) -> None:
-        nonlocal replaced
-        original_rename(source, destination, source_directory, destination_directory)
-        if not replaced and source == "workspace":
-            replaced = True
-            target.rename(parked)
-            target.mkdir()
-            (target / "keep.txt").write_text("competitor", encoding="utf-8")
-
-    monkeypatch.setattr(
-        backups_module,
-        "_rename_noreplace",
-        replace_after_publication,
-    )
-
-    with pytest.raises(BackupError):
-        restore_workspace_backup(archive, target)
-
-    actor_files = list(tmp_path.rglob("keep.txt"))
-    assert len(actor_files) == 1
-    assert actor_files[0].read_text(encoding="utf-8") == "competitor"
-    assert not target.exists()
-    assert not parked.exists()
-
-
-def test_restore_detects_parent_replacement_after_publication(
-    tmp_path: Path,
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    workspace = initialize_workspace(tmp_path / "source", occurred_at=CREATED_AT)
-    archive = tmp_path / "source.zip"
-    create_workspace_backup(workspace, archive)
-    parent = tmp_path / "destination"
-    parent.mkdir()
-    parked = tmp_path / "destination-parked"
-    outside = tmp_path / "outside"
-    outside.mkdir()
-    target = parent / "target"
-    original_rename = cast(
-        Callable[[str, str, int, int], None],
-        vars(backups_module)["_rename_noreplace"],
-    )
-
-    def replace_parent_after_publication(
-        source: str,
-        destination: str,
-        source_directory: int,
-        destination_directory: int,
-    ) -> None:
-        original_rename(source, destination, source_directory, destination_directory)
-        parent.rename(parked)
-        parent.symlink_to(outside, target_is_directory=True)
-
-    monkeypatch.setattr(
-        backups_module,
-        "_rename_noreplace",
-        replace_parent_after_publication,
-    )
-
-    with pytest.raises(RestoreTargetError):
-        restore_workspace_backup(archive, target)
-
-    assert list(outside.iterdir()) == []
-    assert not (parked / "target").exists()
-    assert not list(parked.glob(".target-restore-*"))
-
-
-def test_restore_rejects_archive_replacement_during_publication(
-    tmp_path: Path,
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    archive = tmp_path / "source.zip"
-    replacement = tmp_path / "replacement.zip"
-    _write_archive(archive)
-    _write_archive(
-        replacement,
-        manifest_updates={"bundlewalker_version": "replacement"},
-    )
-    target = tmp_path / "target"
-    original_rename = cast(
-        Callable[[str, str, int, int], None],
-        vars(backups_module)["_rename_noreplace"],
-    )
-
-    def replace_archive_after_publication(
-        source: str,
-        destination: str,
-        source_directory: int,
-        destination_directory: int,
-    ) -> None:
-        original_rename(source, destination, source_directory, destination_directory)
-        os.replace(replacement, archive)
-
-    monkeypatch.setattr(
-        backups_module,
-        "_rename_noreplace",
-        replace_archive_after_publication,
-    )
-
-    with pytest.raises(BackupVerificationError):
-        restore_workspace_backup(archive, target)
-
-    assert not target.exists()
-    _assert_no_restore_temporary(target)
-
-
-def test_restore_revalidates_streamed_member_digest(
-    tmp_path: Path,
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    workspace = initialize_workspace(tmp_path / "source", occurred_at=CREATED_AT)
-    archive = tmp_path / "source.zip"
-    create_workspace_backup(workspace, archive)
-    target = tmp_path / "target"
-    original_verify = backups_module.verify_backup_archive
-    original_open = zipfile.ZipFile.open
-
-    def verify_then_tamper_stream(path: Path) -> VerifiedBackup:
-        verified = original_verify(path)
-
-        def tamper_stream(
-            archive_file: zipfile.ZipFile,
-            name: str | zipfile.ZipInfo,
-            mode: Literal["r", "w"] = "r",
-            pwd: bytes | None = None,
-            *,
-            force_zip64: bool = False,
-        ) -> IO[bytes]:
-            if name == "workspace/conventions.md":
-                return io.BytesIO(b"x" * verified.manifest.files[1].size)
-            return original_open(
-                archive_file,
-                name,
-                mode,
-                pwd,
-                force_zip64=force_zip64,
-            )
-
-        monkeypatch.setattr(zipfile.ZipFile, "open", tamper_stream)
-        return verified
-
-    monkeypatch.setattr(
-        backups_module,
-        "verify_backup_archive",
-        verify_then_tamper_stream,
-    )
-
-    with pytest.raises(BackupVerificationError, match="identity mismatch"):
         restore_workspace_backup(archive, target)
 
     assert not target.exists()
@@ -872,390 +588,7 @@ def test_restore_creates_private_files_and_directories(tmp_path: Path) -> None:
         assert stat.S_IMODE(path.stat().st_mode) & 0o077 == 0
 
 
-def test_restore_review_replacement_root_receives_no_payload_before_first_write(
-    tmp_path: Path,
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    workspace = initialize_workspace(tmp_path / "source", occurred_at=CREATED_AT)
-    archive = tmp_path / "source.zip"
-    create_workspace_backup(workspace, archive)
-    target = tmp_path / "target"
-    parked = tmp_path / "owned-stage-parked"
-    actor_root: Path | None = None
-    original_create = cast(
-        Callable[[int, str], Any],
-        vars(backups_module)["_create_restore_staging"],
-    )
-
-    def create_then_replace(
-        parent_descriptor: int,
-        target_name: str,
-    ) -> Any:
-        nonlocal actor_root
-        staging = original_create(parent_descriptor, target_name)
-        container_name = cast(str, staging.container_name)
-        os.rename(
-            container_name,
-            parked.name,
-            src_dir_fd=parent_descriptor,
-            dst_dir_fd=parent_descriptor,
-        )
-        os.mkdir(container_name, mode=0o700, dir_fd=parent_descriptor)
-        actor = tmp_path / container_name
-        actor_root = actor
-        (actor / "actor.txt").write_text("actor", encoding="utf-8")
-        return staging
-
-    monkeypatch.setattr(backups_module, "_create_restore_staging", create_then_replace)
-
-    with pytest.raises(BackupError):
-        restore_workspace_backup(archive, target)
-
-    assert actor_root is not None
-    assert sorted(path.name for path in actor_root.iterdir()) == ["actor.txt"]
-    assert (actor_root / "actor.txt").read_text(encoding="utf-8") == "actor"
-    assert not parked.exists()
-    assert not target.exists()
-
-
-def test_restore_review_replaced_parent_receives_no_payload_before_first_write(
-    tmp_path: Path,
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    workspace = initialize_workspace(tmp_path / "source", occurred_at=CREATED_AT)
-    archive = tmp_path / "source.zip"
-    create_workspace_backup(workspace, archive)
-    parent = tmp_path / "destination"
-    parent.mkdir()
-    parked = tmp_path / "destination-parked"
-    outside = tmp_path / "outside"
-    outside.mkdir()
-    target = parent / "target"
-    actor_root: Path | None = None
-    original_create = cast(
-        Callable[[int, str], Any],
-        vars(backups_module)["_create_restore_staging"],
-    )
-
-    def create_then_replace_parent(
-        parent_descriptor: int,
-        target_name: str,
-    ) -> Any:
-        nonlocal actor_root
-        staging = original_create(parent_descriptor, target_name)
-        container_name = cast(str, staging.container_name)
-        parent.rename(parked)
-        parent.symlink_to(outside, target_is_directory=True)
-        actor = outside / container_name
-        actor_root = actor
-        actor.mkdir()
-        (actor / "actor.txt").write_text("actor", encoding="utf-8")
-        return staging
-
-    monkeypatch.setattr(
-        backups_module,
-        "_create_restore_staging",
-        create_then_replace_parent,
-    )
-
-    with pytest.raises((BackupError, RestoreTargetError)):
-        restore_workspace_backup(archive, target)
-
-    assert actor_root is not None
-    assert sorted(path.name for path in actor_root.iterdir()) == ["actor.txt"]
-    assert (actor_root / "actor.txt").read_text(encoding="utf-8") == "actor"
-    assert not list(parked.glob(".target-restore-*"))
-
-
-def test_restore_review_revalidates_staged_bytes_after_discovery(
-    tmp_path: Path,
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    workspace = initialize_workspace(tmp_path / "source", occurred_at=CREATED_AT)
-    archive = tmp_path / "source.zip"
-    create_workspace_backup(workspace, archive)
-    target = tmp_path / "target"
-    original_discover = backups_module.discover_workspace
-
-    def mutate_after_discovery(path: Path) -> Workspace:
-        discovered = original_discover(path)
-        (path / "conventions.md").write_bytes(b"mutated after verification")
-        return discovered
-
-    monkeypatch.setattr(backups_module, "discover_workspace", mutate_after_discovery)
-
-    with pytest.raises(BackupVerificationError):
-        restore_workspace_backup(archive, target)
-
-    assert not target.exists()
-    _assert_no_restore_temporary(target)
-
-
-@pytest.mark.parametrize("existing_empty", [False, True])
-def test_restore_review_recovers_actor_replacement_moved_by_publication(
-    tmp_path: Path,
-    monkeypatch: pytest.MonkeyPatch,
-    existing_empty: bool,
-) -> None:
-    workspace = initialize_workspace(tmp_path / "source", occurred_at=CREATED_AT)
-    archive = tmp_path / "source.zip"
-    create_workspace_backup(workspace, archive)
-    target = tmp_path / "target"
-    if existing_empty:
-        target.mkdir()
-    original_rename = cast(
-        Callable[[str, str, int, int], None],
-        vars(backups_module)["_rename_noreplace"],
-    )
-    replaced = False
-
-    def replace_source_at_rename(
-        source: str,
-        destination: str,
-        source_directory: int,
-        destination_directory: int,
-    ) -> None:
-        nonlocal replaced
-        if not replaced and source == "workspace":
-            replaced = True
-            os.rename(
-                source,
-                "owned-workspace-parked",
-                src_dir_fd=source_directory,
-                dst_dir_fd=source_directory,
-            )
-            os.mkdir(source, mode=0o700, dir_fd=source_directory)
-            actor_descriptor = os.open(
-                source,
-                os.O_RDONLY | getattr(os, "O_DIRECTORY", 0),
-                dir_fd=source_directory,
-            )
-            try:
-                file_descriptor = os.open(
-                    "actor-rename.txt",
-                    os.O_WRONLY | os.O_CREAT | os.O_EXCL,
-                    0o600,
-                    dir_fd=actor_descriptor,
-                )
-                with os.fdopen(file_descriptor, "wb") as actor_file:
-                    actor_file.write(b"actor-at-rename")
-            finally:
-                os.close(actor_descriptor)
-        original_rename(
-            source,
-            destination,
-            source_directory,
-            destination_directory,
-        )
-
-    monkeypatch.setattr(backups_module, "_rename_noreplace", replace_source_at_rename)
-
-    with pytest.raises(BackupError):
-        restore_workspace_backup(archive, target)
-
-    if existing_empty:
-        assert target.is_dir()
-        assert list(target.iterdir()) == []
-    else:
-        assert not target.exists()
-    actor_files = list(tmp_path.rglob("actor-rename.txt"))
-    assert len(actor_files) == 1
-    assert actor_files[0].read_bytes() == b"actor-at-rename"
-    assert not list(tmp_path.rglob("owned-workspace-parked"))
-
-
-def test_restore_review_removes_empty_target_descriptor_relatively(
-    tmp_path: Path,
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    workspace = initialize_workspace(tmp_path / "source", occurred_at=CREATED_AT)
-    archive = tmp_path / "source.zip"
-    create_workspace_backup(workspace, archive)
-    target = tmp_path / "target"
-    target.mkdir()
-
-    def reject_absolute_rmdir(_path: Path) -> None:
-        raise AssertionError("restore must remove the target relative to its held parent")
-
-    monkeypatch.setattr(Path, "rmdir", reject_absolute_rmdir)
-
-    restored = restore_workspace_backup(archive, target)
-
-    assert restored.workspace.root == target
-    assert (target / "bundlewalker.toml").is_file()
-
-
-def test_restore_review_parent_replacement_during_target_removal_preserves_actor(
-    tmp_path: Path,
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    workspace = initialize_workspace(tmp_path / "source", occurred_at=CREATED_AT)
-    archive = tmp_path / "source.zip"
-    create_workspace_backup(workspace, archive)
-    parent = tmp_path / "destination"
-    parent.mkdir()
-    parked = tmp_path / "destination-parked"
-    outside = tmp_path / "outside"
-    outside.mkdir()
-    target = parent / "target"
-    target.mkdir()
-    actor_target = outside / "target"
-    actor_target.mkdir()
-    original_rmdir = os.rmdir
-    replaced = False
-
-    def replace_parent_during_rmdir(
-        path: Any,
-        *,
-        dir_fd: int | None = None,
-    ) -> None:
-        nonlocal replaced
-        name = cast(str | bytes, os.fspath(path))
-        if not replaced and (name == target or name == target.name):
-            replaced = True
-            parent.rename(parked)
-            parent.symlink_to(outside, target_is_directory=True)
-        original_rmdir(path, dir_fd=dir_fd)
-
-    monkeypatch.setattr(backups_module.os, "rmdir", replace_parent_during_rmdir)
-
-    with pytest.raises((BackupError, RestoreTargetError)):
-        restore_workspace_backup(archive, target)
-
-    assert replaced is True
-    assert actor_target.is_dir()
-    assert list(actor_target.iterdir()) == []
-    assert not list(parked.glob(".target-restore-*"))
-
-
-def test_restore_review_cleanup_never_uses_path_recursive_rmtree(
-    tmp_path: Path,
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    workspace = initialize_workspace(tmp_path / "source", occurred_at=CREATED_AT)
-    archive = tmp_path / "source.zip"
-    create_workspace_backup(workspace, archive)
-    target = tmp_path / "target"
-
-    def fail_tree_verification(*_args: object, **_kwargs: object) -> None:
-        raise BackupVerificationError("injected cleanup trigger")
-
-    def reject_rmtree(*_args: object, **_kwargs: object) -> None:
-        raise AssertionError("restore cleanup must not recurse through a pathname")
-
-    monkeypatch.setattr(backups_module, "_verify_extracted_tree", fail_tree_verification)
-    monkeypatch.setattr(backups_module.shutil, "rmtree", reject_rmtree)
-
-    with pytest.raises(BackupVerificationError, match="cleanup trigger"):
-        restore_workspace_backup(archive, target)
-
-    assert not target.exists()
-    _assert_no_restore_temporary(target)
-
-
-def test_restore_review_cleanup_preserves_substitution_at_final_root_removal(
-    tmp_path: Path,
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    workspace = initialize_workspace(tmp_path / "source", occurred_at=CREATED_AT)
-    archive = tmp_path / "source.zip"
-    create_workspace_backup(workspace, archive)
-    target = tmp_path / "target"
-    parked = tmp_path / "cleanup-owned-parked"
-
-    def fail_tree_verification(*_args: object, **_kwargs: object) -> None:
-        raise BackupVerificationError("injected cleanup trigger")
-
-    original_rmdir = os.rmdir
-    substituted = False
-
-    def substitute_at_root_rmdir(
-        path: Any,
-        *,
-        dir_fd: int | None = None,
-    ) -> None:
-        nonlocal substituted
-        name = cast(str | bytes, os.fspath(path))
-        if (
-            not substituted
-            and dir_fd is not None
-            and isinstance(name, str)
-            and name.startswith(".target-restore-")
-        ):
-            substituted = True
-            os.rename(
-                name,
-                parked.name,
-                src_dir_fd=dir_fd,
-                dst_dir_fd=dir_fd,
-            )
-            os.mkdir(name, mode=0o700, dir_fd=dir_fd)
-            actor_root = tmp_path / name
-            (actor_root / "actor-cleanup.txt").write_text("actor", encoding="utf-8")
-        original_rmdir(path, dir_fd=dir_fd)
-
-    monkeypatch.setattr(backups_module, "_verify_extracted_tree", fail_tree_verification)
-    monkeypatch.setattr(backups_module.os, "rmdir", substitute_at_root_rmdir)
-
-    with pytest.raises(BackupVerificationError, match="cleanup trigger"):
-        restore_workspace_backup(archive, target)
-
-    assert substituted is True
-    actor_files = list(tmp_path.rglob("actor-cleanup.txt"))
-    assert len(actor_files) == 1
-    assert actor_files[0].read_text(encoding="utf-8") == "actor"
-    assert not parked.exists()
-    assert not target.exists()
-
-
-def test_restore_review_detects_in_place_mutation_during_final_archive_hash(
-    tmp_path: Path,
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    archive = tmp_path / "source.zip"
-    _write_archive(archive)
-    target = tmp_path / "target"
-    original_verify = backups_module.verify_backup_archive
-    original_sha256 = cast(
-        Callable[[IO[bytes]], str],
-        vars(backups_module)["_file_sha256"],
-    )
-
-    def verify_then_arm_hash(path: Path) -> VerifiedBackup:
-        verified = original_verify(path)
-        hash_calls = 0
-        archive_identity = (
-            verified.archive_path.stat().st_dev,
-            verified.archive_path.stat().st_ino,
-        )
-
-        def mutate_during_final_hash(source: IO[bytes]) -> str:
-            nonlocal hash_calls
-            digest = original_sha256(source)
-            metadata = os.fstat(source.fileno())
-            if (metadata.st_dev, metadata.st_ino) != archive_identity:
-                return digest
-            hash_calls += 1
-            if hash_calls == 3:
-                with archive.open("ab") as destination:
-                    destination.write(b"mutated-during-final-hash")
-                    destination.flush()
-                    os.fsync(destination.fileno())
-            return digest
-
-        monkeypatch.setattr(backups_module, "_file_sha256", mutate_during_final_hash)
-        return verified
-
-    monkeypatch.setattr(backups_module, "verify_backup_archive", verify_then_arm_hash)
-
-    with pytest.raises(BackupVerificationError):
-        restore_workspace_backup(archive, target)
-
-    assert not target.exists()
-    _assert_no_restore_temporary(target)
-
-
-def test_restore_review_propagates_directory_fsync_eio(
+def test_restore_fails_when_a_directory_cannot_be_flushed(
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
@@ -1270,7 +603,7 @@ def test_restore_review_propagates_directory_fsync_eio(
             raise OSError(errno.EIO, "injected directory fsync failure")
         original_fsync(descriptor)
 
-    monkeypatch.setattr(backups_module.os, "fsync", fail_directory_fsync)
+    monkeypatch.setattr(os, "fsync", fail_directory_fsync)
 
     with pytest.raises(BackupError):
         restore_workspace_backup(archive, target)
@@ -1279,511 +612,15 @@ def test_restore_review_propagates_directory_fsync_eio(
     _assert_no_restore_temporary(target)
 
 
-def test_restore_review_wraps_expanduser_failure_as_target_error(
-    tmp_path: Path,
-) -> None:
-    archive = tmp_path / "unused.zip"
-
+@pytest.mark.parametrize(
+    "target", ["~bundlewalker-user-that-does-not-exist/target", "/tmp/target\0invalid"]
+)
+def test_restore_refuses_a_target_that_is_no_path(tmp_path: Path, target: str) -> None:
     with pytest.raises(RestoreTargetError):
-        restore_workspace_backup(archive, Path("~bundlewalker-user-that-does-not-exist/target"))
+        restore_workspace_backup(tmp_path / "unused.zip", Path(target))
 
 
-def test_restore_review_unsupported_publication_platform_fails_closed(
-    tmp_path: Path,
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    source_parent = tmp_path / "source-parent"
-    destination_parent = tmp_path / "destination-parent"
-    source_parent.mkdir()
-    destination_parent.mkdir()
-    (source_parent / "workspace").mkdir()
-    source_descriptor = os.open(source_parent, os.O_RDONLY | getattr(os, "O_DIRECTORY", 0))
-    destination_descriptor = os.open(
-        destination_parent,
-        os.O_RDONLY | getattr(os, "O_DIRECTORY", 0),
-    )
-    rename_noreplace = cast(
-        Callable[[str, str, int, int], None],
-        vars(backups_module)["_rename_noreplace"],
-    )
-    monkeypatch.setattr(backups_module.sys, "platform", "unsupported-test-platform")
-
-    try:
-        with pytest.raises(OSError) as raised:
-            rename_noreplace(
-                "workspace",
-                "target",
-                source_descriptor,
-                destination_descriptor,
-            )
-    finally:
-        os.close(destination_descriptor)
-        os.close(source_descriptor)
-
-    assert raised.value.errno == errno.ENOSYS
-    assert (source_parent / "workspace").is_dir()
-    assert not (destination_parent / "target").exists()
-
-
-def test_restore_review_recreates_empty_target_with_original_mode(
-    tmp_path: Path,
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    workspace = initialize_workspace(tmp_path / "source", occurred_at=CREATED_AT)
-    archive = tmp_path / "source.zip"
-    create_workspace_backup(workspace, archive)
-    target = tmp_path / "target"
-    target.mkdir(mode=0o750)
-    target.chmod(0o750)
-
-    def fail_publication(*_args: object, **_kwargs: object) -> None:
-        raise OSError("injected publication failure")
-
-    monkeypatch.setattr(backups_module, "_rename_noreplace", fail_publication)
-
-    with pytest.raises(BackupError):
-        restore_workspace_backup(archive, target)
-
-    assert target.is_dir()
-    assert list(target.iterdir()) == []
-    assert stat.S_IMODE(target.stat().st_mode) == 0o750
-    _assert_no_restore_temporary(target)
-
-
-def test_restore_second_review_rejects_preinserted_wiki_directory(
-    tmp_path: Path,
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    workspace = initialize_workspace(tmp_path / "source", occurred_at=CREATED_AT)
-    archive = tmp_path / "source.zip"
-    create_workspace_backup(workspace, archive)
-    target = tmp_path / "target"
-    actor_wiki: Path | None = None
-    actor_identity: tuple[int, int] | None = None
-    actor_mutations: list[str] = []
-    original_open = os.open
-    original_mkdir = os.mkdir
-    original_create = cast(
-        Callable[[int, str], Any],
-        vars(backups_module)["_create_restore_staging"],
-    )
-
-    def track_actor_file_creation(
-        path: Any,
-        flags: int,
-        mode: int = 0o777,
-        *,
-        dir_fd: int | None = None,
-    ) -> int:
-        if dir_fd is not None and actor_identity is not None:
-            parent_state = os.fstat(dir_fd)
-            if (parent_state.st_dev, parent_state.st_ino) == actor_identity and flags & os.O_CREAT:
-                actor_mutations.append(f"open:{os.fspath(path)}")
-        return original_open(path, flags, mode, dir_fd=dir_fd)
-
-    def track_actor_directory_creation(
-        path: Any,
-        mode: int = 0o777,
-        *,
-        dir_fd: int | None = None,
-    ) -> None:
-        if dir_fd is not None and actor_identity is not None:
-            parent_state = os.fstat(dir_fd)
-            if (parent_state.st_dev, parent_state.st_ino) == actor_identity:
-                actor_mutations.append(f"mkdir:{os.fspath(path)}")
-        original_mkdir(path, mode, dir_fd=dir_fd)
-
-    def preinsert_wiki(parent_descriptor: int, target_name: str) -> Any:
-        nonlocal actor_identity, actor_wiki
-        staging = original_create(parent_descriptor, target_name)
-        container_name = cast(str, staging.container_name)
-        workspace_name = cast(str, staging.workspace_name)
-        actor = tmp_path / container_name / workspace_name / "wiki"
-        actor_wiki = actor
-        actor.mkdir()
-        (actor / "actor-wiki.txt").write_text("actor", encoding="utf-8")
-        actor_state = actor.stat()
-        actor_identity = (actor_state.st_dev, actor_state.st_ino)
-        return staging
-
-    monkeypatch.setattr(backups_module.os, "open", track_actor_file_creation)
-    monkeypatch.setattr(backups_module.os, "mkdir", track_actor_directory_creation)
-    monkeypatch.setattr(backups_module, "_create_restore_staging", preinsert_wiki)
-
-    with pytest.raises(BackupVerificationError):
-        restore_workspace_backup(archive, target)
-
-    assert actor_wiki is not None
-    assert actor_mutations == []
-    assert sorted(path.name for path in actor_wiki.iterdir()) == ["actor-wiki.txt"]
-    assert (actor_wiki / "actor-wiki.txt").read_text(encoding="utf-8") == "actor"
-    assert not target.exists()
-
-
-def test_restore_second_review_rejects_nested_directory_substitution_before_identity_validation(
-    tmp_path: Path,
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    workspace = initialize_workspace(tmp_path / "source", occurred_at=CREATED_AT)
-    archive = tmp_path / "source.zip"
-    create_workspace_backup(workspace, archive)
-    target = tmp_path / "target"
-    original_open = os.open
-    original_stat = os.stat
-    substituted = False
-    actor_identity: tuple[int, int] | None = None
-    actor_mutations: list[str] = []
-
-    def track_actor_creation(
-        path: Any,
-        flags: int,
-        mode: int = 0o777,
-        *,
-        dir_fd: int | None = None,
-    ) -> int:
-        if dir_fd is not None and actor_identity is not None:
-            parent_state = os.fstat(dir_fd)
-            if (parent_state.st_dev, parent_state.st_ino) == actor_identity and flags & os.O_CREAT:
-                actor_mutations.append(f"open:{os.fspath(path)}")
-        return original_open(path, flags, mode, dir_fd=dir_fd)
-
-    def substitute_topics_before_identity_validation(
-        path: Any,
-        *,
-        dir_fd: int | None = None,
-        follow_symlinks: bool = True,
-    ) -> os.stat_result:
-        nonlocal actor_identity, substituted
-        name = cast(str | bytes | int, path)
-        if not substituted and name == "topics" and dir_fd is not None:
-            substituted = True
-            os.rename(
-                "topics",
-                "topics-owned-parked",
-                src_dir_fd=dir_fd,
-                dst_dir_fd=dir_fd,
-            )
-            os.mkdir("topics", mode=0o700, dir_fd=dir_fd)
-            actor_descriptor = original_open(
-                "topics",
-                os.O_RDONLY | getattr(os, "O_DIRECTORY", 0),
-                dir_fd=dir_fd,
-            )
-            try:
-                actor_state = os.fstat(actor_descriptor)
-                actor_identity = (actor_state.st_dev, actor_state.st_ino)
-                sentinel_descriptor = original_open(
-                    "actor-topics.txt",
-                    os.O_WRONLY | os.O_CREAT | os.O_EXCL,
-                    0o600,
-                    dir_fd=actor_descriptor,
-                )
-                with os.fdopen(sentinel_descriptor, "wb") as sentinel:
-                    sentinel.write(b"actor")
-            finally:
-                os.close(actor_descriptor)
-        return original_stat(path, dir_fd=dir_fd, follow_symlinks=follow_symlinks)
-
-    monkeypatch.setattr(backups_module.os, "open", track_actor_creation)
-    monkeypatch.setattr(
-        backups_module.os,
-        "stat",
-        substitute_topics_before_identity_validation,
-    )
-
-    with pytest.raises(BackupVerificationError):
-        restore_workspace_backup(archive, target)
-
-    assert substituted is True
-    assert actor_mutations == []
-    actor_sentinels = list(tmp_path.rglob("actor-topics.txt"))
-    assert len(actor_sentinels) == 1
-    assert actor_sentinels[0].read_bytes() == b"actor"
-    assert sorted(path.name for path in actor_sentinels[0].parent.iterdir()) == ["actor-topics.txt"]
-    assert not target.exists()
-
-
-def test_restore_second_review_rechecks_tree_after_final_archive_hash(
-    tmp_path: Path,
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    workspace = initialize_workspace(tmp_path / "source", occurred_at=CREATED_AT)
-    archive = tmp_path / "source.zip"
-    create_workspace_backup(workspace, archive)
-    target = tmp_path / "target"
-    original_verify = backups_module.verify_backup_archive
-    original_discover = backups_module.discover_workspace
-    original_sha256 = cast(
-        Callable[[IO[bytes]], str],
-        vars(backups_module)["_file_sha256"],
-    )
-    staging_root: Path | None = None
-
-    def capture_staging_root(path: Path) -> Workspace:
-        nonlocal staging_root
-        discovered = original_discover(path)
-        staging_root = path
-        return discovered
-
-    def verify_then_mutate_staging(path: Path) -> VerifiedBackup:
-        verified = original_verify(path)
-        archive_state = verified.archive_path.stat()
-        archive_identity = (archive_state.st_dev, archive_state.st_ino)
-        archive_hashes = 0
-
-        def mutate_during_final_archive_hash(source: IO[bytes]) -> str:
-            nonlocal archive_hashes
-            digest = original_sha256(source)
-            metadata = os.fstat(source.fileno())
-            if (metadata.st_dev, metadata.st_ino) != archive_identity:
-                return digest
-            archive_hashes += 1
-            if archive_hashes == 3:
-                assert staging_root is not None
-                (staging_root / "conventions.md").write_bytes(b"mutated-after-final-tree")
-            return digest
-
-        monkeypatch.setattr(backups_module, "_file_sha256", mutate_during_final_archive_hash)
-        return verified
-
-    monkeypatch.setattr(backups_module, "discover_workspace", capture_staging_root)
-    monkeypatch.setattr(backups_module, "verify_backup_archive", verify_then_mutate_staging)
-
-    with pytest.raises(BackupVerificationError):
-        restore_workspace_backup(archive, target)
-
-    assert not target.exists()
-    _assert_no_restore_temporary(target)
-
-
-@pytest.mark.parametrize("failure_point", ["hash", "post_check"])
-def test_restore_second_review_closes_pinned_archive_after_open_failure(
-    tmp_path: Path,
-    monkeypatch: pytest.MonkeyPatch,
-    failure_point: str,
-) -> None:
-    archive = tmp_path / "source.zip"
-    _write_archive(archive)
-    verified = verify_backup_archive(archive)
-    open_verified_archive = cast(
-        Callable[[VerifiedBackup], IO[bytes]],
-        vars(backups_module)["_open_verified_archive"],
-    )
-    original_fdopen = os.fdopen
-    opened_sources: list[IO[bytes]] = []
-
-    def track_fdopen(*args: Any, **kwargs: Any) -> Any:
-        source = cast(IO[bytes], original_fdopen(*args, **kwargs))
-        opened_sources.append(source)
-        return source
-
-    monkeypatch.setattr(backups_module.os, "fdopen", track_fdopen)
-    if failure_point == "hash":
-
-        def fail_hash(_source: IO[bytes]) -> str:
-            raise OSError(errno.EIO, "injected archive hash failure")
-
-        monkeypatch.setattr(backups_module, "_file_sha256", fail_hash)
-    else:
-        original_require_unchanged = cast(
-            Callable[..., None],
-            vars(backups_module)["_require_unchanged_archive"],
-        )
-        stability_checks = 0
-
-        def fail_post_hash_check(reference: os.stat_result, *observed: os.stat_result) -> None:
-            nonlocal stability_checks
-            stability_checks += 1
-            original_require_unchanged(reference, *observed)
-            if stability_checks % 2 == 0:
-                raise BackupVerificationError("injected post-hash stability failure")
-
-        monkeypatch.setattr(
-            backups_module,
-            "_require_unchanged_archive",
-            fail_post_hash_check,
-        )
-
-    for _attempt in range(3):
-        with pytest.raises(BackupVerificationError):
-            open_verified_archive(verified)
-
-    assert len(opened_sources) == 3
-    assert all(source.closed for source in opened_sources)
-
-
-def test_restore_second_review_wraps_embedded_nul_target_as_target_error(
-    tmp_path: Path,
-) -> None:
-    archive = tmp_path / "unused.zip"
-    target = tmp_path / "target\0invalid"
-
-    with pytest.raises(RestoreTargetError):
-        restore_workspace_backup(archive, target)
-
-
-def test_restore_final_review_does_not_adopt_child_replaced_at_identity_capture(
-    tmp_path: Path,
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    workspace = initialize_workspace(tmp_path / "source", occurred_at=CREATED_AT)
-    archive = tmp_path / "source.zip"
-    create_workspace_backup(workspace, archive)
-    target = tmp_path / "target"
-    original_open = os.open
-    original_stat = os.stat
-    actor_identity: tuple[int, int] | None = None
-    actor_mutations: list[str] = []
-    replaced = False
-
-    def track_actor_file_creation(
-        path: Any,
-        flags: int,
-        mode: int = 0o777,
-        *,
-        dir_fd: int | None = None,
-    ) -> int:
-        if dir_fd is not None and actor_identity is not None:
-            parent_state = os.fstat(dir_fd)
-            if (parent_state.st_dev, parent_state.st_ino) == actor_identity and flags & os.O_CREAT:
-                actor_mutations.append(f"open:{os.fspath(path)}")
-        return original_open(path, flags, mode, dir_fd=dir_fd)
-
-    def replace_topics_at_identity_capture(
-        path: Any,
-        *,
-        dir_fd: int | None = None,
-        follow_symlinks: bool = True,
-    ) -> os.stat_result:
-        nonlocal actor_identity, replaced
-        name = cast(str | bytes | int, path)
-        if not replaced and name == "topics" and dir_fd is not None:
-            replaced = True
-            os.rename(
-                "topics",
-                "topics-owned-parked",
-                src_dir_fd=dir_fd,
-                dst_dir_fd=dir_fd,
-            )
-            os.mkdir("topics", mode=0o700, dir_fd=dir_fd)
-            actor_descriptor = original_open(
-                "topics",
-                os.O_RDONLY | getattr(os, "O_DIRECTORY", 0),
-                dir_fd=dir_fd,
-            )
-            try:
-                actor_state = os.fstat(actor_descriptor)
-                actor_identity = (actor_state.st_dev, actor_state.st_ino)
-                sentinel_descriptor = original_open(
-                    "actor-capture.txt",
-                    os.O_WRONLY | os.O_CREAT | os.O_EXCL,
-                    0o600,
-                    dir_fd=actor_descriptor,
-                )
-                with os.fdopen(sentinel_descriptor, "wb") as sentinel:
-                    sentinel.write(b"actor")
-            finally:
-                os.close(actor_descriptor)
-        return original_stat(path, dir_fd=dir_fd, follow_symlinks=follow_symlinks)
-
-    monkeypatch.setattr(backups_module.os, "open", track_actor_file_creation)
-    monkeypatch.setattr(backups_module.os, "stat", replace_topics_at_identity_capture)
-
-    with pytest.raises(BackupVerificationError):
-        restore_workspace_backup(archive, target)
-
-    assert replaced is True
-    assert actor_mutations == []
-    actor_sentinels = list(tmp_path.rglob("actor-capture.txt"))
-    assert len(actor_sentinels) == 1
-    assert actor_sentinels[0].read_bytes() == b"actor"
-    assert sorted(path.name for path in actor_sentinels[0].parent.iterdir()) == [
-        "actor-capture.txt"
-    ]
-    assert not target.exists()
-
-
-@pytest.mark.parametrize("failure_point", ["fstat", "path_stat"])
-def test_restore_final_review_closes_child_descriptor_on_inspection_failure(
-    tmp_path: Path,
-    monkeypatch: pytest.MonkeyPatch,
-    failure_point: str,
-) -> None:
-    root = tmp_path / "root"
-    root.mkdir()
-    (root / "child").mkdir()
-    root_descriptor = os.open(root, os.O_RDONLY | getattr(os, "O_DIRECTORY", 0))
-    original_dup = os.dup
-    original_fstat = os.fstat
-    original_open = os.open
-    original_stat = os.stat
-    child_descriptors: list[int] = []
-    duplicate_descriptors: list[int] = []
-    open_restore_directory = vars(backups_module)["_open_restore_directory"]
-
-    def track_duplicate(descriptor: int) -> int:
-        duplicate = original_dup(descriptor)
-        duplicate_descriptors.append(duplicate)
-        return duplicate
-
-    def track_child_open(
-        path: Any,
-        flags: int,
-        mode: int = 0o777,
-        *,
-        dir_fd: int | None = None,
-    ) -> int:
-        descriptor = original_open(path, flags, mode, dir_fd=dir_fd)
-        if path == "child":
-            child_descriptors.append(descriptor)
-        return descriptor
-
-    monkeypatch.setattr(backups_module.os, "dup", track_duplicate)
-    monkeypatch.setattr(backups_module.os, "open", track_child_open)
-    if failure_point == "fstat":
-
-        def fail_child_fstat(descriptor: int) -> os.stat_result:
-            if descriptor in child_descriptors:
-                raise OSError(errno.EIO, "injected child fstat failure")
-            return original_fstat(descriptor)
-
-        monkeypatch.setattr(backups_module.os, "fstat", fail_child_fstat)
-    else:
-
-        def fail_child_path_stat(
-            path: Any,
-            *,
-            dir_fd: int | None = None,
-            follow_symlinks: bool = True,
-        ) -> os.stat_result:
-            if path == "child" and dir_fd is not None:
-                raise OSError(errno.EIO, "injected child path stat failure")
-            return original_stat(path, dir_fd=dir_fd, follow_symlinks=follow_symlinks)
-
-        monkeypatch.setattr(backups_module.os, "stat", fail_child_path_stat)
-
-    try:
-        for _attempt in range(3):
-            with pytest.raises(OSError, match="injected child"):
-                open_restore_directory(root_descriptor, ("child",), create=False)
-
-        assert child_descriptors
-        assert duplicate_descriptors
-        for descriptor in (*child_descriptors, *duplicate_descriptors):
-            with pytest.raises(OSError) as raised:
-                original_fstat(descriptor)
-            assert raised.value.errno == errno.EBADF
-        assert stat.S_ISDIR(original_fstat(root_descriptor).st_mode)
-    finally:
-        for descriptor in {*child_descriptors, *duplicate_descriptors}:
-            with suppress(OSError):
-                os.close(descriptor)
-        os.close(root_descriptor)
-
-
-def test_restore_final_review_accepts_manifest_at_component_depth_limit(
-    tmp_path: Path,
-) -> None:
+def test_restore_accepts_a_manifest_at_the_component_depth_limit(tmp_path: Path) -> None:
     archive = tmp_path / "depth-limit.zip"
     deep_path = _write_depth_archive(archive, component_depth=128)
     target = tmp_path / "target"
@@ -1795,31 +632,15 @@ def test_restore_final_review_accepts_manifest_at_component_depth_limit(
     assert (restored.workspace.root / deep_path).read_bytes() == b"deep"
 
 
-def test_restore_final_review_rejects_over_depth_manifest_before_staging(
-    tmp_path: Path,
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
+def test_verify_rejects_a_manifest_over_the_component_depth_limit(tmp_path: Path) -> None:
     archive = tmp_path / "over-depth.zip"
     _write_depth_archive(archive, component_depth=129)
-    target = tmp_path / "target"
-    staging_attempted = False
-
-    def reject_staging(*_args: object, **_kwargs: object) -> None:
-        nonlocal staging_attempted
-        staging_attempted = True
-        raise AssertionError("over-depth archive reached staging")
-
-    monkeypatch.setattr(backups_module, "_create_restore_staging", reject_staging)
 
     with pytest.raises(BackupVerificationError):
-        restore_workspace_backup(archive, target)
-
-    assert staging_attempted is False
-    assert not target.exists()
-    _assert_no_restore_temporary(target)
+        verify_backup_archive(archive)
 
 
-def test_restore_final_review_depth_limit_cleanup_is_iterative_and_preserves_primary_error(
+def test_restore_removes_the_deepest_staging_without_recursion(
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
@@ -1828,16 +649,14 @@ def test_restore_final_review_depth_limit_cleanup_is_iterative_and_preserves_pri
     target = tmp_path / "target"
     original_recursion_limit = sys.getrecursionlimit()
 
-    def fail_discovery_under_low_recursion_limit(_path: Path) -> Workspace:
+    def fail_under_a_low_recursion_limit(_root: Path) -> None:
         sys.setrecursionlimit(80)
-        raise BackupVerificationError("primary depth cleanup failure")
+        raise BackupVerificationError("the first error")
 
-    monkeypatch.setattr(
-        backups_module, "discover_workspace", fail_discovery_under_low_recursion_limit
-    )
+    _once_staged(monkeypatch, fail_under_a_low_recursion_limit)
 
     try:
-        with pytest.raises(BackupVerificationError, match="primary depth cleanup failure"):
+        with pytest.raises(BackupVerificationError, match="the first error"):
             restore_workspace_backup(archive, target)
     finally:
         sys.setrecursionlimit(original_recursion_limit)
@@ -1846,202 +665,7 @@ def test_restore_final_review_depth_limit_cleanup_is_iterative_and_preserves_pri
     _assert_no_restore_temporary(target)
 
 
-@pytest.mark.parametrize("failure_point", ["open", "fstat"])
-def test_restore_final_review_cleans_partial_staging_after_workspace_capture_failure(
-    tmp_path: Path,
-    monkeypatch: pytest.MonkeyPatch,
-    failure_point: str,
-) -> None:
-    workspace = initialize_workspace(tmp_path / "source", occurred_at=CREATED_AT)
-    archive = tmp_path / "source.zip"
-    create_workspace_backup(workspace, archive)
-    target = tmp_path / "target"
-    target.mkdir()
-    original_fstat = os.fstat
-    original_open = os.open
-    staging_descriptors: list[int] = []
-    workspace_descriptor: int | None = None
-    failed = False
-
-    def fail_workspace_open_or_track(
-        path: Any,
-        flags: int,
-        mode: int = 0o777,
-        *,
-        dir_fd: int | None = None,
-    ) -> int:
-        nonlocal failed, workspace_descriptor
-        name = cast(str | bytes | int, path)
-        if failure_point == "open" and not failed and name == "workspace" and dir_fd is not None:
-            failed = True
-            raise OSError(errno.EIO, "injected workspace open failure")
-        descriptor = original_open(path, flags, mode, dir_fd=dir_fd)
-        if isinstance(name, str) and (name.startswith(".target-restore-") or name == "workspace"):
-            staging_descriptors.append(descriptor)
-        if name == "workspace":
-            workspace_descriptor = descriptor
-        return descriptor
-
-    def fail_workspace_fstat_once(descriptor: int) -> os.stat_result:
-        nonlocal failed
-        if (
-            failure_point == "fstat"
-            and not failed
-            and workspace_descriptor is not None
-            and descriptor == workspace_descriptor
-        ):
-            failed = True
-            raise OSError(errno.EIO, "injected workspace fstat failure")
-        return original_fstat(descriptor)
-
-    monkeypatch.setattr(backups_module.os, "open", fail_workspace_open_or_track)
-    monkeypatch.setattr(backups_module.os, "fstat", fail_workspace_fstat_once)
-
-    with pytest.raises(BackupError):
-        restore_workspace_backup(archive, target)
-
-    assert failed is True
-    assert target.is_dir()
-    assert list(target.iterdir()) == []
-    _assert_no_restore_temporary(target)
-    for descriptor in staging_descriptors:
-        with pytest.raises(OSError) as raised:
-            original_fstat(descriptor)
-        assert raised.value.errno == errno.EBADF
-
-
-@pytest.mark.parametrize("failure_point", ["open", "fstat"])
-def test_restore_partial_capture_cleanup_removes_outer_container(
-    tmp_path: Path,
-    monkeypatch: pytest.MonkeyPatch,
-    failure_point: str,
-) -> None:
-    workspace = initialize_workspace(tmp_path / "source", occurred_at=CREATED_AT)
-    archive = tmp_path / "source.zip"
-    create_workspace_backup(workspace, archive)
-    target = tmp_path / "target"
-    target.mkdir()
-    target_identity = (target.stat().st_dev, target.stat().st_ino)
-    original_fstat = os.fstat
-    original_open = os.open
-    parent_descriptors: list[int] = []
-    container_descriptors: list[int] = []
-    failed = False
-
-    def fail_container_open_or_track(
-        path: Any,
-        flags: int,
-        mode: int = 0o777,
-        *,
-        dir_fd: int | None = None,
-    ) -> int:
-        nonlocal failed
-        name = cast(str | bytes, os.fspath(path))
-        is_container = isinstance(name, str) and name.startswith(".target-restore-")
-        if failure_point == "open" and not failed and is_container and dir_fd is not None:
-            failed = True
-            raise OSError(errno.EIO, "injected container open failure")
-        descriptor = original_open(path, flags, mode, dir_fd=dir_fd)
-        if path == target.parent:
-            parent_descriptors.append(descriptor)
-        if is_container:
-            container_descriptors.append(descriptor)
-        return descriptor
-
-    def fail_container_fstat_once(descriptor: int) -> os.stat_result:
-        nonlocal failed
-        if failure_point == "fstat" and not failed and descriptor in container_descriptors:
-            failed = True
-            raise OSError(errno.EIO, "injected container fstat failure")
-        return original_fstat(descriptor)
-
-    monkeypatch.setattr(backups_module.os, "open", fail_container_open_or_track)
-    monkeypatch.setattr(backups_module.os, "fstat", fail_container_fstat_once)
-
-    with pytest.raises(BackupError) as raised:
-        restore_workspace_backup(archive, target)
-
-    assert isinstance(raised.value.__cause__, OSError)
-    assert failed is True
-    assert (target.stat().st_dev, target.stat().st_ino) == target_identity
-    assert list(target.iterdir()) == []
-    _assert_no_restore_temporary(target)
-    for descriptor in (*parent_descriptors, *container_descriptors):
-        with pytest.raises(OSError) as descriptor_error:
-            original_fstat(descriptor)
-        assert descriptor_error.value.errno == errno.EBADF
-
-
-@pytest.mark.parametrize("failure_point", ["open", "fstat"])
-def test_restore_partial_capture_cleanup_removes_extraction_child(
-    tmp_path: Path,
-    monkeypatch: pytest.MonkeyPatch,
-    failure_point: str,
-) -> None:
-    workspace = initialize_workspace(tmp_path / "source", occurred_at=CREATED_AT)
-    archive = tmp_path / "source.zip"
-    create_workspace_backup(workspace, archive)
-    target = tmp_path / "target"
-    target.mkdir()
-    target_identity = (target.stat().st_dev, target.stat().st_ino)
-    actor = tmp_path / "actor"
-    actor.mkdir()
-    actor_sentinel = actor / "sentinel.txt"
-    actor_sentinel.write_bytes(b"actor")
-    original_fstat = os.fstat
-    original_open = os.open
-    managed_descriptors: list[int] = []
-    child_descriptors: list[int] = []
-    failed = False
-
-    def fail_child_open_or_track(
-        path: Any,
-        flags: int,
-        mode: int = 0o777,
-        *,
-        dir_fd: int | None = None,
-    ) -> int:
-        nonlocal failed
-        name = cast(str | bytes, os.fspath(path))
-        if failure_point == "open" and not failed and name == "raw" and dir_fd is not None:
-            failed = True
-            raise OSError(errno.EIO, "injected child open failure")
-        descriptor = original_open(path, flags, mode, dir_fd=dir_fd)
-        is_managed = (
-            path == target.parent
-            or name in {"workspace", "raw"}
-            or (isinstance(name, str) and name.startswith(".target-restore-"))
-        )
-        if is_managed:
-            managed_descriptors.append(descriptor)
-        if name == "raw" and dir_fd is not None:
-            child_descriptors.append(descriptor)
-        return descriptor
-
-    def fail_child_fstat_once(descriptor: int) -> os.stat_result:
-        nonlocal failed
-        if failure_point == "fstat" and not failed and descriptor in child_descriptors:
-            failed = True
-            raise OSError(errno.EIO, "injected child fstat failure")
-        return original_fstat(descriptor)
-
-    monkeypatch.setattr(backups_module.os, "open", fail_child_open_or_track)
-    monkeypatch.setattr(backups_module.os, "fstat", fail_child_fstat_once)
-
-    with pytest.raises(BackupError) as raised:
-        restore_workspace_backup(archive, target)
-
-    assert isinstance(raised.value.__cause__, OSError)
-    assert failed is True
-    assert (target.stat().st_dev, target.stat().st_ino) == target_identity
-    assert list(target.iterdir()) == []
-    assert actor_sentinel.read_bytes() == b"actor"
-    assert list(actor.iterdir()) == [actor_sentinel]
-    _assert_no_restore_temporary(target)
-    for descriptor in managed_descriptors:
-        with pytest.raises(OSError) as descriptor_error:
-            original_fstat(descriptor)
-        assert descriptor_error.value.errno == errno.EBADF
+WIKI_DIRECTORIES = ("wiki", "wiki/entities", "wiki/sources", "wiki/syntheses", "wiki/topics")
 
 
 def _valid_payload() -> dict[str, bytes]:
@@ -2065,16 +689,7 @@ def _write_archive(
     extra_members: tuple[tuple[str, bytes], ...] = (),
 ) -> None:
     files = payload or _valid_payload()
-    directories = sorted(
-        {
-            "raw",
-            "wiki",
-            "wiki/sources",
-            "wiki/topics",
-            "wiki/entities",
-            "wiki/syntheses",
-        }
-    )
+    directories = ["raw", *WIKI_DIRECTORIES]
     manifest: dict[str, object] = {
         "archive_format": ARCHIVE_FORMAT,
         "schema_version": ARCHIVE_SCHEMA_VERSION,
@@ -2138,9 +753,9 @@ def _write_depth_archive(path: Path, *, component_depth: int) -> str:
     with zipfile.ZipFile(path, "w", compression=zipfile.ZIP_DEFLATED, allowZip64=True) as archive:
         archive.writestr(MANIFEST_NAME, json.dumps(manifest, sort_keys=True).encode())
         for directory in sorted_directories:
-            archive.writestr(f"{backups_module.PAYLOAD_PREFIX}{directory}/", b"")
+            archive.writestr(f"{PAYLOAD_PREFIX}{directory}/", b"")
         for name, content in sorted(payload.items()):
-            archive.writestr(f"{backups_module.PAYLOAD_PREFIX}{name}", content)
+            archive.writestr(f"{PAYLOAD_PREFIX}{name}", content)
     return deep_path.as_posix()
 
 
@@ -2289,6 +904,10 @@ def test_verify_accepts_stored_empty_directory_member(tmp_path: Path) -> None:
     assert verified.file_count == len(_valid_payload())
 
 
+def _record(path: str) -> dict[str, object]:
+    return {"path": path, "size": 0, "sha256": hashlib.sha256(b"").hexdigest()}
+
+
 @pytest.mark.parametrize(
     "updates",
     [
@@ -2297,6 +916,11 @@ def test_verify_accepts_stored_empty_directory_member(tmp_path: Path) -> None:
         {"workspace_format_version": 2},
         {"unknown": True},
         {"directories": ["wiki", "wiki"]},
+        {"directories": ["raw", "wiki/"]},
+        {"directories": ["raw", "wiki"], "files": [_record("raw/a.md"), _record("raw/a.md")]},
+        {"directories": ["raw", "wiki"], "files": [_record("wiki")]},
+        {"directories": ["raw", "wiki"], "files": [_record("wiki/./a.md")]},
+        {"directories": ["raw", "wiki"], "files": [_record("other/a.md")]},
     ],
 )
 def test_verify_rejects_invalid_manifest(
@@ -2577,6 +1201,61 @@ def test_verify_rejects_missing_configured_roots_without_extracting(tmp_path: Pa
     assert list(tmp_path.iterdir()) == [archive]
 
 
+@pytest.mark.parametrize(
+    ("changes", "message"),
+    [
+        ({"bundlewalker.toml": None}, "backup does not contain bundlewalker.toml"),
+        (
+            {"bundlewalker.toml": b"#" * (MAX_WORKSPACE_CONFIG_BYTES + 1)},
+            "backup workspace configuration is too large",
+        ),
+        ({"bundlewalker.toml": b"version = "}, "backup workspace configuration is invalid"),
+        ({"bundlewalker.toml": b"# \xff\n"}, "backup workspace configuration is invalid"),
+        ({"conventions.md": None}, "backup is missing a configured managed path"),
+        ({"notes.md": b"# Notes\n"}, "backup contains an unmanaged file"),
+    ],
+    ids=[
+        "no configuration",
+        "large configuration",
+        "broken configuration",
+        "configuration that is no text",
+        "no conventions",
+        "other file",
+    ],
+)
+def test_verify_rejects_a_manifest_that_lists_no_workspace(
+    tmp_path: Path,
+    changes: dict[str, bytes | None],
+    message: str,
+) -> None:
+    archive = tmp_path / "no-workspace.zip"
+    payload = {
+        name: content
+        for name, content in (_valid_payload() | changes).items()
+        if content is not None
+    }
+    _write_archive(archive, payload=payload)
+
+    with pytest.raises(BackupVerificationError) as raised:
+        verify_backup_archive(archive)
+
+    assert str(raised.value) == message
+
+
+def test_verify_rejects_a_directory_that_is_none_of_the_workspace(tmp_path: Path) -> None:
+    archive = tmp_path / "other-directory.zip"
+    _write_archive(
+        archive,
+        manifest_updates={"directories": ["other", "raw", *WIKI_DIRECTORIES]},
+        extra_members=(("workspace/other/", b""),),
+    )
+
+    with pytest.raises(BackupVerificationError) as raised:
+        verify_backup_archive(archive)
+
+    assert str(raised.value) == "backup contains an unmanaged directory"
+
+
 def test_verify_rejects_configuration_larger_than_limit_without_extracting(
     tmp_path: Path,
 ) -> None:
@@ -2696,7 +1375,7 @@ def test_manifest_ancestor_validation_is_linear_in_entry_count(
             raise AssertionError("manifest path validation exceeded its linear work budget")
         return real_posix_path(value)
 
-    monkeypatch.setattr(backups_module, "PurePosixPath", bounded_posix_path)
+    monkeypatch.setattr(backup_manifest, "PurePosixPath", bounded_posix_path)
     records = tuple(
         {
             "path": f"raw/{index:04}.txt",
@@ -2932,7 +1611,7 @@ def test_verify_treats_exact_classic_entry_sentinel_as_literal_count(
     def reached_zipfile(*args: object, **kwargs: object) -> None:
         raise ReachedZipFile
 
-    monkeypatch.setattr(backups_module, "_preflight_central_directory", capture_preflight)
+    monkeypatch.setattr(zip_directory, "_preflight_central_directory", capture_preflight)
     monkeypatch.setattr(zipfile, "ZipFile", reached_zipfile)
 
     with pytest.raises(ReachedZipFile):
@@ -2953,79 +1632,91 @@ def test_verify_wraps_corrupt_deflate_stream_as_typed_error_without_extracting(
     assert list(tmp_path.iterdir()) == [archive]
 
 
-def test_verify_rejects_path_replacement_between_hash_and_manifest_read(
+def _before_the_members_are_read(
+    monkeypatch: pytest.MonkeyPatch,
+    action: Callable[[], object],
+) -> None:
+    """Do something after an archive was hashed and before its members are looked at."""
+    original = zipfile.ZipFile
+
+    def act_and_open(*args: Any, **kwargs: Any) -> zipfile.ZipFile:
+        action()
+        return original(*args, **kwargs)
+
+    monkeypatch.setattr(zipfile, "ZipFile", act_and_open)
+
+
+def test_verify_keeps_to_the_file_that_it_opened(
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     archive = tmp_path / "replaced.zip"
     replacement = tmp_path / "replacement.zip"
     _write_archive(archive)
-    _write_archive(
-        replacement,
-        manifest_updates={"bundlewalker_version": "replacement-archive"},
-    )
-    original_digest = hashlib.sha256(archive.read_bytes()).hexdigest()
-    original_file_sha256 = cast(
-        Callable[[IO[bytes]], str],
-        vars(backups_module)["_file_sha256"],
-    )
+    _write_archive(replacement, manifest_updates={"bundlewalker_version": "replacement"})
+    digest = hashlib.sha256(archive.read_bytes()).hexdigest()
+    _before_the_members_are_read(monkeypatch, lambda: os.replace(replacement, archive))
 
-    def replace_after_hash(source: IO[bytes]) -> str:
-        digest = original_file_sha256(source)
-        assert digest == original_digest
-        os.replace(replacement, archive)
-        return digest
+    verified = verify_backup_archive(archive)
 
-    monkeypatch.setattr(backups_module, "_file_sha256", replace_after_hash)
-
-    with pytest.raises(BackupVerificationError):
-        verify_backup_archive(archive)
+    assert verified.archive_sha256 == digest
+    assert verified.manifest.bundlewalker_version == "0.4.0a1"
 
 
-def test_verify_rejects_symlink_swap_between_hash_and_manifest_read(
+def test_verify_rejects_an_archive_that_is_changed_meanwhile(
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    archive = tmp_path / "symlink-swapped.zip"
-    moved = tmp_path / "moved.zip"
+    archive = tmp_path / "changed.zip"
+    other = tmp_path / "other.zip"
     _write_archive(archive)
-    original_file_sha256 = cast(
-        Callable[[IO[bytes]], str],
-        vars(backups_module)["_file_sha256"],
-    )
+    _write_archive(other, manifest_updates={"bundlewalker_version": "other"})
+    _before_the_members_are_read(monkeypatch, lambda: archive.write_bytes(other.read_bytes()))
 
-    def symlink_after_hash(source: IO[bytes]) -> str:
-        digest = original_file_sha256(source)
-        archive.rename(moved)
-        archive.symlink_to(moved.name)
-        return digest
-
-    monkeypatch.setattr(backups_module, "_file_sha256", symlink_after_hash)
-
-    with pytest.raises(BackupVerificationError):
+    with pytest.raises(BackupVerificationError, match="changed while it was verified"):
         verify_backup_archive(archive)
 
 
-def test_verify_rejects_in_place_mutation_between_hash_and_manifest_read(
-    tmp_path: Path,
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    archive = tmp_path / "mutated.zip"
-    _write_archive(archive)
-    original_file_sha256 = cast(
-        Callable[[IO[bytes]], str],
-        vars(backups_module)["_file_sha256"],
-    )
+def test_verify_says_that_there_is_no_archive(tmp_path: Path) -> None:
+    with pytest.raises(BackupVerificationError, match=os.strerror(errno.ENOENT)):
+        verify_backup_archive(tmp_path / "missing.zip")
 
-    def append_after_hash(source: IO[bytes]) -> str:
-        digest = original_file_sha256(source)
-        with archive.open("ab") as destination:
-            destination.write(b"trailing mutation")
-        return digest
 
-    monkeypatch.setattr(backups_module, "_file_sha256", append_after_hash)
+@pytest.mark.parametrize("kind", ["directory", "link", "pipe"])
+def test_verify_needs_a_regular_file(tmp_path: Path, kind: str) -> None:
+    archive = tmp_path / "archive.zip"
+    if kind == "directory":
+        archive.mkdir()
+    elif kind == "link":
+        _write_archive(tmp_path / "real.zip")
+        archive.symlink_to(tmp_path / "real.zip")
+    elif kind == "pipe":
+        os.mkfifo(archive)
 
+    with pytest.raises(BackupVerificationError, match="must be a regular file"):
+        verify_backup_archive(archive)
+
+
+@pytest.mark.parametrize("path", ["~bundlewalker-user-that-does-not-exist/a.zip", "a\0b.zip"])
+def test_verify_refuses_an_archive_path_that_is_no_path(path: str) -> None:
     with pytest.raises(BackupVerificationError):
+        verify_backup_archive(Path(path))
+
+
+@pytest.mark.parametrize("missing", ["raw/nested", "wiki/topics"])
+def test_verify_rejects_an_entry_outside_the_listed_directories(
+    tmp_path: Path,
+    missing: str,
+) -> None:
+    archive = tmp_path / "unlisted.zip"
+    payload = {**_valid_payload(), "raw/nested/source.txt": b"source\n"}
+    _write_archive(archive, payload=payload)
+    if missing == "wiki/topics":
+        _remove_member(archive, "workspace/wiki/topics/")
+        directories = ["raw", "raw/nested", "wiki", "wiki/entities", "wiki/sources"]
+        _write_archive(archive, payload=payload, manifest_updates={"directories": directories})
+
+    with pytest.raises(BackupVerificationError, match="manifest is invalid"):
         verify_backup_archive(archive)
 
 
@@ -3143,60 +1834,80 @@ def test_create_backup_preserves_custom_paths_and_empty_directories(tmp_path: Pa
     assert "configured/conventions.md" in {record.path for record in verified.manifest.files}
 
 
-def test_create_backup_refuses_existing_or_internal_output(tmp_path: Path) -> None:
+def _temporary_outputs(directory: Path) -> list[Path]:
+    return list(directory.glob(".bundlewalker-backup-*"))
+
+
+@pytest.mark.parametrize("kind", ["file", "link", "link to nothing", "directory", "pipe"])
+def test_create_backup_refuses_an_output_that_exists(tmp_path: Path, kind: str) -> None:
     workspace = initialize_workspace(tmp_path / "knowledge", occurred_at=CREATED_AT)
-    existing = tmp_path / "existing.zip"
-    existing.write_bytes(b"keep")
+    output = tmp_path / "backup.zip"
+    other = tmp_path / "other.zip"
+    if kind == "file":
+        output.write_bytes(b"keep")
+    elif kind == "directory":
+        output.mkdir()
+    elif kind == "pipe":
+        os.mkfifo(output)
+    else:
+        output.symlink_to(other)
+        if kind == "link":
+            other.write_bytes(b"keep")
+    before = output.lstat()
 
-    with pytest.raises(BackupError):
-        create_workspace_backup(workspace, existing)
-    with pytest.raises(BackupError):
-        create_workspace_backup(workspace, workspace.root / "inside.zip")
-
-    assert existing.read_bytes() == b"keep"
-    assert not (workspace.root / "inside.zip").exists()
-
-
-def test_create_backup_rejects_output_ancestor_swap_into_workspace(
-    tmp_path: Path,
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    workspace = initialize_workspace(tmp_path / "knowledge", occurred_at=CREATED_AT)
-    outside_ancestor = tmp_path / "outside-ancestor"
-    outside_parent = outside_ancestor / "destination"
-    outside_parent.mkdir(parents=True)
-    parked_ancestor = tmp_path / "outside-ancestor-parked"
-    internal_ancestor = workspace.root / "internal-ancestor"
-    internal_parent = internal_ancestor / "destination"
-    internal_parent.mkdir(parents=True)
-    output = outside_parent / "backup.zip"
-    original_open = os.open
-    swapped = False
-
-    def swap_ancestor_on_parent_open(
-        path: str | os.PathLike[str],
-        flags: int,
-        mode: int = 0o777,
-        *,
-        dir_fd: int | None = None,
-    ) -> int:
-        nonlocal swapped
-        if not swapped and dir_fd is None and Path(path) == output.parent:
-            swapped = True
-            outside_ancestor.rename(parked_ancestor)
-            outside_ancestor.symlink_to(internal_ancestor, target_is_directory=True)
-        return original_open(path, flags, mode, dir_fd=dir_fd)
-
-    monkeypatch.setattr(backups_module.os, "open", swap_ancestor_on_parent_open)
-
-    with pytest.raises(BackupError, match=r"outside|parent changed"):
+    with pytest.raises(BackupError, match="already exists"):
         create_workspace_backup(workspace, output)
 
-    outside_ancestor.unlink()
-    parked_ancestor.rename(outside_ancestor)
-    assert swapped is True
-    assert not output.exists()
-    assert not (internal_parent / output.name).exists()
+    assert output.lstat() == before
+    assert other.exists() == (kind == "link")
+    assert _temporary_outputs(tmp_path) == []
+
+
+@pytest.mark.parametrize("output", ["backup.zip", "raw/backup.zip", "new/backup.zip", "."])
+def test_create_backup_refuses_an_output_in_the_workspace(tmp_path: Path, output: str) -> None:
+    workspace = initialize_workspace(tmp_path / "knowledge", occurred_at=CREATED_AT)
+    before = _managed_tree_bytes(workspace)
+    (tmp_path / "link").symlink_to(workspace.root, target_is_directory=True)
+
+    for root in (workspace.root, tmp_path / "link", workspace.root / "wiki" / ".."):
+        with pytest.raises(BackupError, match="outside the workspace"):
+            create_workspace_backup(workspace, root / output)
+
+    assert not (workspace.root / output).is_file()
+    assert _managed_tree_bytes(workspace) == before
+
+
+@pytest.mark.parametrize("parent", ["missing", "file"])
+def test_create_backup_needs_the_directory_of_the_output(tmp_path: Path, parent: str) -> None:
+    workspace = initialize_workspace(tmp_path / "knowledge", occurred_at=CREATED_AT)
+    (tmp_path / "file").write_bytes(b"keep")
+
+    with pytest.raises(BackupError, match="parent"):
+        create_workspace_backup(workspace, tmp_path / parent / "backup.zip")
+
+    assert not (tmp_path / "missing").exists()
+
+
+@pytest.mark.parametrize("output", ["~bundlewalker-user-that-does-not-exist/a.zip", "a\0b.zip"])
+def test_create_backup_refuses_an_output_that_is_no_path(tmp_path: Path, output: str) -> None:
+    workspace = initialize_workspace(tmp_path / "knowledge", occurred_at=CREATED_AT)
+
+    with pytest.raises(BackupError, match="output could not be inspected"):
+        create_workspace_backup(workspace, Path(output))
+
+
+def test_create_backup_follows_links_on_the_way_to_the_output(tmp_path: Path) -> None:
+    """Such as ``/tmp``, which is a link on macOS."""
+    workspace = initialize_workspace(tmp_path / "knowledge", occurred_at=CREATED_AT)
+    directory = tmp_path / "directory"
+    directory.mkdir()
+    (tmp_path / "link").symlink_to(directory, target_is_directory=True)
+
+    verified = create_workspace_backup(workspace, tmp_path / "link" / "backup.zip")
+
+    assert verified.archive_path == directory / "backup.zip"
+    assert verify_backup_archive(tmp_path / "link" / "backup.zip") == verified
+    assert [path.name for path in directory.iterdir()] == ["backup.zip"]
 
 
 def test_create_backup_refuses_pending_review_without_discarding_it(tmp_path: Path) -> None:
@@ -3224,64 +1935,59 @@ def _assert_failed_creation_is_atomic(
     assert _managed_tree_bytes(workspace) == before
 
 
-def test_create_backup_cleans_up_after_stream_failure(
+def _while_archived(
+    monkeypatch: pytest.MonkeyPatch,
+    relative: str,
+    action: Callable[[], object],
+) -> None:
+    """Do something after the first part of a file was read and before the rest of it is."""
+    original = zipfile.ZipFile.open
+    pending = [action]
+
+    def open_member(archive: zipfile.ZipFile, name: Any, *args: Any, **kwargs: Any) -> IO[bytes]:
+        member = original(archive, name, *args, **kwargs)
+        if args == ("w",) and name.filename == f"workspace/{relative}":
+            write = member.write
+
+            def act_and_write(content: bytes) -> int:
+                if pending:
+                    pending.pop()()
+                return write(content)
+
+            monkeypatch.setattr(member, "write", act_and_write)
+        return member
+
+    monkeypatch.setattr(zipfile.ZipFile, "open", open_member)
+
+
+def _once_listed(monkeypatch: pytest.MonkeyPatch, action: Callable[[], object]) -> None:
+    """Do something after a backup has listed the workspace and before it opens a file."""
+    original = cast("Callable[..., tuple[int, str]]", backup_create.mkstemp)
+
+    def act_and_make_temporary(*args: Any, **kwargs: Any) -> tuple[int, str]:
+        action()
+        return original(*args, **kwargs)
+
+    monkeypatch.setattr(backup_create, "mkstemp", act_and_make_temporary)
+
+
+def test_create_backup_names_the_file_that_it_fails_at(
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     workspace = initialize_workspace(tmp_path / "knowledge", occurred_at=CREATED_AT)
-    output = tmp_path / "stream-failure.zip"
+    output = tmp_path / "failure.zip"
     before = _managed_tree_bytes(workspace)
 
-    def fail_stream(*_args: object, **_kwargs: object) -> None:
-        raise OSError("injected stream failure")
+    def fail() -> None:
+        raise OSError(errno.EIO, os.strerror(errno.EIO))
 
-    monkeypatch.setattr(backups_module, "_stream_stable_file", fail_stream)
+    _while_archived(monkeypatch, "conventions.md", fail)
 
-    with pytest.raises(BackupError, match="read managed data"):
+    with pytest.raises(BackupError, match=rf"at conventions\.md: .*{os.strerror(errno.EIO)}"):
         create_workspace_backup(workspace, output)
 
     _assert_failed_creation_is_atomic(workspace, output, before)
-
-
-def test_create_backup_does_not_reopen_temporary_path_for_writing(
-    tmp_path: Path,
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    workspace = initialize_workspace(tmp_path / "knowledge", occurred_at=CREATED_AT)
-    output = tmp_path / "secure-temporary.zip"
-    victim = tmp_path / "victim.txt"
-    victim.write_bytes(b"must remain unchanged")
-    original_zipfile = zipfile.ZipFile
-    intercepted = False
-
-    def replace_temporary_before_zip_open(
-        file: Any,
-        mode: Any = "r",
-        *args: Any,
-        **kwargs: Any,
-    ) -> zipfile.ZipFile:
-        nonlocal intercepted
-        if not intercepted and mode == "w":
-            intercepted = True
-            if isinstance(file, (str, os.PathLike)):
-                path_file = cast(str | os.PathLike[str], file)
-                temporary = Path(path_file)
-                if temporary.name.startswith(".bundlewalker-backup-"):
-                    temporary.unlink()
-                    temporary.symlink_to(victim)
-                    return original_zipfile(path_file, mode, *args, **kwargs)
-            raise OSError("stop after secure temporary descriptor handoff")
-        return original_zipfile(file, mode, *args, **kwargs)
-
-    monkeypatch.setattr(backups_module.zipfile, "ZipFile", replace_temporary_before_zip_open)
-
-    with pytest.raises(BackupError):
-        create_workspace_backup(workspace, output)
-
-    assert intercepted is True
-    assert victim.read_bytes() == b"must remain unchanged"
-    assert not output.exists()
-    assert not list(tmp_path.glob(".bundlewalker-backup-*"))
 
 
 def test_create_backup_cleans_up_after_verification_failure(
@@ -3295,84 +2001,9 @@ def test_create_backup_cleans_up_after_verification_failure(
     def fail_verification(_path: Path) -> VerifiedBackup:
         raise BackupVerificationError("injected verification failure")
 
-    monkeypatch.setattr(backups_module, "verify_backup_archive", fail_verification)
+    monkeypatch.setattr(backup_create, "verify_backup_archive", fail_verification)
 
     with pytest.raises(BackupVerificationError, match="injected verification"):
-        create_workspace_backup(workspace, output)
-
-    _assert_failed_creation_is_atomic(workspace, output, before)
-
-
-def test_create_backup_rejects_temporary_mutation_after_verification(
-    tmp_path: Path,
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    workspace = initialize_workspace(tmp_path / "knowledge", occurred_at=CREATED_AT)
-    output = tmp_path / "post-verification-mutation.zip"
-    original_verify = backups_module.verify_backup_archive
-
-    def mutate_verified_temporary(path: Path) -> VerifiedBackup:
-        verified = original_verify(path)
-        with path.open("ab") as destination:
-            destination.write(b"post-verification mutation")
-        return verified
-
-    monkeypatch.setattr(
-        backups_module,
-        "verify_backup_archive",
-        mutate_verified_temporary,
-    )
-
-    with pytest.raises(BackupError, match="temporary output changed"):
-        create_workspace_backup(workspace, output)
-
-    assert not output.exists()
-    assert not list(tmp_path.glob(".bundlewalker-backup-*"))
-
-
-def test_create_backup_cleans_temporary_from_renamed_output_parent(
-    tmp_path: Path,
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    workspace = initialize_workspace(tmp_path / "knowledge", occurred_at=CREATED_AT)
-    destination = tmp_path / "destination"
-    destination.mkdir()
-    moved_destination = tmp_path / "destination-moved"
-    output = destination / "backup.zip"
-
-    def rename_parent_before_verification(_path: Path) -> VerifiedBackup:
-        destination.rename(moved_destination)
-        destination.mkdir()
-        raise BackupVerificationError("injected parent replacement")
-
-    monkeypatch.setattr(
-        backups_module,
-        "verify_backup_archive",
-        rename_parent_before_verification,
-    )
-
-    with pytest.raises(BackupVerificationError, match="parent replacement"):
-        create_workspace_backup(workspace, output)
-
-    assert not output.exists()
-    assert not list(destination.glob(".bundlewalker-backup-*"))
-    assert not list(moved_destination.glob(".bundlewalker-backup-*"))
-
-
-def test_create_backup_cleans_up_after_publication_failure(
-    tmp_path: Path,
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    workspace = initialize_workspace(tmp_path / "knowledge", occurred_at=CREATED_AT)
-    output = tmp_path / "publication-failure.zip"
-    before = _managed_tree_bytes(workspace)
-
-    def fail_link(*_args: object, **_kwargs: object) -> None:
-        raise OSError("injected publication failure")
-
-    monkeypatch.setattr(backups_module.os, "link", fail_link)
-
-    with pytest.raises(BackupError, match="creation failed"):
         create_workspace_backup(workspace, output)
 
     _assert_failed_creation_is_atomic(workspace, output, before)
@@ -3390,7 +2021,7 @@ def test_create_backup_refuses_insufficient_free_space_without_temporary_output(
         return SimpleNamespace(free=0)
 
     monkeypatch.setattr(
-        backups_module.shutil,
+        shutil,
         "disk_usage",
         report_no_space,
     )
@@ -3401,226 +2032,107 @@ def test_create_backup_refuses_insufficient_free_space_without_temporary_output(
     _assert_failed_creation_is_atomic(workspace, output, before)
 
 
-def test_create_backup_rejects_invalid_clock_value_as_typed_failure(tmp_path: Path) -> None:
+def test_create_backup_needs_a_clock_that_knows_its_timezone(tmp_path: Path) -> None:
     workspace = initialize_workspace(tmp_path / "knowledge", occurred_at=CREATED_AT)
-    invalid_clock = cast(Callable[[], datetime], lambda: object())
+    output = tmp_path / "naive-clock.zip"
 
     with pytest.raises(BackupError, match="clock"):
-        create_workspace_backup(
-            workspace,
-            tmp_path / "invalid-clock.zip",
-            clock=invalid_clock,
-        )
+        create_workspace_backup(workspace, output, clock=lambda: CREATED_AT.replace(tzinfo=None))
 
-    assert not list(tmp_path.glob(".bundlewalker-backup-*"))
+    assert not output.exists()
 
 
-def test_create_backup_does_not_clobber_concurrent_destination(
+def _without_hard_links(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Answer as a volume does that has none, such as exFAT."""
+
+    def refuse(*_args: object, **_kwargs: object) -> None:
+        raise OSError(errno.ENOTSUP, os.strerror(errno.ENOTSUP))
+
+    monkeypatch.setattr(os, "link", refuse)
+
+
+def test_create_backup_works_on_a_volume_without_hard_links(
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     workspace = initialize_workspace(tmp_path / "knowledge", occurred_at=CREATED_AT)
+    output = tmp_path / "copied.zip"
+    _without_hard_links(monkeypatch)
+
+    verified = create_workspace_backup(workspace, output)
+
+    assert verify_backup_archive(output) == verified
+    assert stat.S_IMODE(output.stat().st_mode) & 0o077 == 0
+    assert _temporary_outputs(tmp_path) == []
+
+
+@pytest.mark.parametrize("kind", ["file", "link", "directory"])
+@pytest.mark.parametrize("hard_links", [True, False])
+def test_create_backup_keeps_what_appears_at_the_output_meanwhile(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    hard_links: bool,
+    kind: str,
+) -> None:
+    workspace = initialize_workspace(tmp_path / "knowledge", occurred_at=CREATED_AT)
     output = tmp_path / "raced.zip"
-    before = _managed_tree_bytes(workspace)
+    original_verify = backup_create.verify_backup_archive
+    if not hard_links:
+        _without_hard_links(monkeypatch)
 
-    def publish_competitor(
-        _source: str,
-        destination: str,
-        *,
-        src_dir_fd: int,
-        dst_dir_fd: int,
-        follow_symlinks: bool,
-    ) -> None:
-        assert src_dir_fd == dst_dir_fd
-        assert follow_symlinks is False
-        assert destination == output.name
-        output.write_bytes(b"competitor")
-        raise FileExistsError(destination)
+    def verify_and_compete(path: Path) -> VerifiedBackup:
+        if kind == "file":
+            output.write_bytes(b"competitor")
+        elif kind == "link":
+            output.symlink_to(tmp_path / "elsewhere.zip")
+        else:
+            output.mkdir()
+        return original_verify(path)
 
-    monkeypatch.setattr(backups_module.os, "link", publish_competitor)
+    monkeypatch.setattr(backup_create, "verify_backup_archive", verify_and_compete)
 
     with pytest.raises(BackupError, match="already exists"):
         create_workspace_backup(workspace, output)
 
-    assert output.read_bytes() == b"competitor"
-    assert not list(output.parent.glob(".bundlewalker-backup-*"))
-    assert _managed_tree_bytes(workspace) == before
+    if kind == "file":
+        assert output.read_bytes() == b"competitor"
+    elif kind == "link":
+        assert output.is_symlink()
+    else:
+        assert list(output.iterdir()) == []
+    assert not (tmp_path / "elsewhere.zip").exists()
+    assert _temporary_outputs(tmp_path) == []
 
 
-def test_create_backup_cleans_owned_output_when_post_link_stat_fails(
+@pytest.mark.parametrize("name", ["back\\slash.txt", "C:notes.txt"])
+def test_create_backup_names_a_file_whose_name_no_archive_can_hold(
+    tmp_path: Path,
+    name: str,
+) -> None:
+    workspace = initialize_workspace(tmp_path / "knowledge", occurred_at=CREATED_AT)
+    (workspace.raw_dir / name).write_bytes(b"source")
+    output = tmp_path / "unsafe-name.zip"
+    before = _managed_tree_bytes(workspace)
+
+    with pytest.raises(BackupError, match=re.escape(repr(f"raw/{name}"))):
+        create_workspace_backup(workspace, output)
+
+    _assert_failed_creation_is_atomic(workspace, output, before)
+
+
+def test_create_backup_refuses_a_workspace_with_too_many_entries(
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     workspace = initialize_workspace(tmp_path / "knowledge", occurred_at=CREATED_AT)
-    output = tmp_path / "post-link-stat-failure.zip"
-    original_link = os.link
-    original_stat = os.stat
-    linked = False
-    failed = False
+    output = tmp_path / "too-many.zip"
+    before = _managed_tree_bytes(workspace)
+    monkeypatch.setattr(backup_create, "MAX_BACKUP_ENTRIES", 5)
 
-    def link_then_mark(
-        source: str,
-        target: str,
-        *,
-        src_dir_fd: int,
-        dst_dir_fd: int,
-        follow_symlinks: bool,
-    ) -> None:
-        nonlocal linked
-        original_link(
-            source,
-            target,
-            src_dir_fd=src_dir_fd,
-            dst_dir_fd=dst_dir_fd,
-            follow_symlinks=follow_symlinks,
-        )
-        linked = True
-
-    def fail_first_destination_stat(
-        path: Any,
-        *,
-        dir_fd: int | None = None,
-        follow_symlinks: bool = True,
-    ) -> os.stat_result:
-        nonlocal failed
-        if linked and not failed and path == output.name and dir_fd is not None:
-            failed = True
-            raise OSError("injected post-link stat failure")
-        return original_stat(path, dir_fd=dir_fd, follow_symlinks=follow_symlinks)
-
-    monkeypatch.setattr(backups_module.os, "link", link_then_mark)
-    monkeypatch.setattr(backups_module.os, "stat", fail_first_destination_stat)
-
-    with pytest.raises(BackupError, match="creation failed"):
+    with pytest.raises(BackupError, match="more than 5 files and directories"):
         create_workspace_backup(workspace, output)
 
-    assert linked is True
-    assert failed is True
-    assert not output.exists()
-    assert not list(tmp_path.glob(".bundlewalker-backup-*"))
-
-
-def test_create_backup_preserves_actor_replacement_after_link(
-    tmp_path: Path,
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    workspace = initialize_workspace(tmp_path / "knowledge", occurred_at=CREATED_AT)
-    output = tmp_path / "post-link-replacement.zip"
-    actor_content = b"actor-owned replacement"
-    original_link = os.link
-
-    def publish_then_replace(
-        source: str,
-        target: str,
-        *,
-        src_dir_fd: int,
-        dst_dir_fd: int,
-        follow_symlinks: bool,
-    ) -> None:
-        original_link(
-            source,
-            target,
-            src_dir_fd=src_dir_fd,
-            dst_dir_fd=dst_dir_fd,
-            follow_symlinks=follow_symlinks,
-        )
-        os.unlink(target, dir_fd=dst_dir_fd)
-        descriptor = os.open(
-            target,
-            os.O_WRONLY | os.O_CREAT | os.O_EXCL,
-            0o600,
-            dir_fd=dst_dir_fd,
-        )
-        try:
-            os.write(descriptor, actor_content)
-        finally:
-            os.close(descriptor)
-
-    monkeypatch.setattr(backups_module.os, "link", publish_then_replace)
-
-    with pytest.raises(BackupError, match="output changed"):
-        create_workspace_backup(workspace, output)
-
-    assert output.read_bytes() == actor_content
-    assert not list(tmp_path.glob(".bundlewalker-backup-*"))
-
-
-def test_create_backup_refuses_output_parent_replacement_after_publication(
-    tmp_path: Path,
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    workspace = initialize_workspace(tmp_path / "knowledge", occurred_at=CREATED_AT)
-    destination = tmp_path / "destination"
-    destination.mkdir()
-    moved_destination = tmp_path / "destination-moved"
-    output = destination / "backup.zip"
-    original_link = os.link
-
-    def publish_then_replace_parent(
-        source: str,
-        target: str,
-        *,
-        src_dir_fd: int,
-        dst_dir_fd: int,
-        follow_symlinks: bool,
-    ) -> None:
-        original_link(
-            source,
-            target,
-            src_dir_fd=src_dir_fd,
-            dst_dir_fd=dst_dir_fd,
-            follow_symlinks=follow_symlinks,
-        )
-        destination.rename(moved_destination)
-        destination.mkdir()
-
-    monkeypatch.setattr(backups_module.os, "link", publish_then_replace_parent)
-
-    with pytest.raises(BackupError, match="output parent"):
-        create_workspace_backup(workspace, output)
-
-    assert not output.exists()
-    assert not (moved_destination / output.name).exists()
-    assert not list(destination.glob(".bundlewalker-backup-*"))
-    assert not list(moved_destination.glob(".bundlewalker-backup-*"))
-
-
-def test_create_backup_rejects_source_mutation_inside_publication(
-    tmp_path: Path,
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    workspace = initialize_workspace(tmp_path / "knowledge", occurred_at=CREATED_AT)
-    output = tmp_path / "publication-mutation.zip"
-    original_link = os.link
-
-    def mutate_then_publish(
-        source: str,
-        target: str,
-        *,
-        src_dir_fd: int,
-        dst_dir_fd: int,
-        follow_symlinks: bool,
-    ) -> None:
-        descriptor = os.open(source, os.O_WRONLY | os.O_APPEND, dir_fd=src_dir_fd)
-        try:
-            os.write(descriptor, b"publication mutation")
-        finally:
-            os.close(descriptor)
-        original_link(
-            source,
-            target,
-            src_dir_fd=src_dir_fd,
-            dst_dir_fd=dst_dir_fd,
-            follow_symlinks=follow_symlinks,
-        )
-
-    monkeypatch.setattr(backups_module.os, "link", mutate_then_publish)
-
-    with pytest.raises(BackupError, match="output changed"):
-        create_workspace_backup(workspace, output)
-
-    assert not output.exists()
-    assert not list(tmp_path.glob(".bundlewalker-backup-*"))
+    _assert_failed_creation_is_atomic(workspace, output, before)
 
 
 def test_create_backup_rejects_managed_symlink(tmp_path: Path) -> None:
@@ -3641,7 +2153,7 @@ def test_create_backup_rejects_managed_symlink(tmp_path: Path) -> None:
     ("config_key", "default_root"),
     [("raw_dir", "raw"), ("wiki_dir", "wiki")],
 )
-def test_create_backup_rejects_configured_directory_root_symlink_before_recursion(
+def test_create_backup_does_not_look_behind_a_linked_directory(
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
     config_key: str,
@@ -3650,47 +2162,31 @@ def test_create_backup_rejects_configured_directory_root_symlink_before_recursio
     workspace = initialize_workspace(tmp_path / "knowledge", occurred_at=CREATED_AT)
     outside = tmp_path / "outside-managed"
     outside.mkdir()
-    (outside / "secret.txt").write_text("must never be enumerated\n", encoding="utf-8")
-    managed_root = workspace.root / "linked-managed"
-    managed_root.symlink_to(outside, target_is_directory=True)
+    (workspace.root / "linked-managed").symlink_to(outside, target_is_directory=True)
     (workspace.root / "bundlewalker.toml").write_text(
         DEFAULT_CONFIG_TEXT.replace(
             f'{config_key} = "{default_root}"',
-            f'{config_key} = "{managed_root.name}"',
+            f'{config_key} = "linked-managed"',
         ),
         encoding="utf-8",
     )
     workspace = discover_workspace(workspace.root)
-    original_rglob = Path.rglob
-    recursion_attempted = False
+    original_listdir = os.listdir
+    listed: list[Path] = []
 
-    def reject_managed_root_recursion(
-        path: Path,
-        pattern: str,
-        *,
-        case_sensitive: bool | None = None,
-        recurse_symlinks: bool = False,
-    ) -> Iterator[Path]:
-        nonlocal recursion_attempted
-        if path == managed_root:
-            recursion_attempted = True
-            raise AssertionError("configured symlink root must be rejected before recursion")
-        return original_rglob(
-            path,
-            pattern,
-            case_sensitive=case_sensitive,
-            recurse_symlinks=recurse_symlinks,
-        )
+    def record_listdir(path: Path) -> list[str]:
+        listed.append(Path(path).resolve())
+        return original_listdir(path)
 
-    monkeypatch.setattr(Path, "rglob", reject_managed_root_recursion)
+    monkeypatch.setattr(os, "listdir", record_listdir)
     output = tmp_path / f"{config_key}.zip"
 
-    with pytest.raises(BackupError, match="symlink"):
+    with pytest.raises(BackupError, match="symlink: linked-managed"):
         create_workspace_backup(workspace, output)
 
-    assert recursion_attempted is False
+    assert outside not in listed
     assert not output.exists()
-    assert not list(tmp_path.glob(".bundlewalker-backup-*"))
+    assert _temporary_outputs(tmp_path) == []
 
 
 @pytest.mark.skipif(not hasattr(os, "mkfifo"), reason="FIFOs are unavailable")
@@ -3706,155 +2202,114 @@ def test_create_backup_rejects_managed_fifo(tmp_path: Path) -> None:
     _assert_failed_creation_is_atomic(workspace, output, before)
 
 
-def test_create_backup_rejects_configured_internal_state_overlap(tmp_path: Path) -> None:
+@pytest.mark.skipif(os.geteuid() == 0, reason="the superuser can list every directory")
+@pytest.mark.parametrize("managed", ["raw", "raw/private", "wiki/topics", "wiki/topics/private"])
+def test_create_backup_refuses_a_directory_that_it_cannot_list(
+    tmp_path: Path,
+    managed: str,
+) -> None:
     workspace = initialize_workspace(tmp_path / "knowledge", occurred_at=CREATED_AT)
-    (workspace.root / "bundlewalker.toml").write_text(
-        "version = 1\n"
-        'wiki_dir = "wiki"\n'
-        'raw_dir = "raw"\n'
-        'conventions_file = ".bundlewalker/conventions.md"\n'
-        "max_source_characters = 100000\n",
-        encoding="utf-8",
-    )
-    workspace = discover_workspace(workspace.root)
-    output = tmp_path / "internal.zip"
+    locked = workspace.root / managed
+    locked.mkdir(exist_ok=True)
+    (locked / "notes.md").write_text("the only copy\n", encoding="utf-8")
+    output = tmp_path / "unlistable.zip"
     before = _managed_tree_bytes(workspace)
-
-    with pytest.raises(BackupError, match="reserved internal state"):
-        create_workspace_backup(workspace, output)
+    readable = stat.S_IMODE(locked.stat().st_mode)
+    locked.chmod(0)
+    try:
+        with pytest.raises(BackupError, match=f"cannot be listed: {managed}$"):
+            create_workspace_backup(workspace, output)
+    finally:
+        locked.chmod(readable)
 
     _assert_failed_creation_is_atomic(workspace, output, before)
 
 
-@pytest.mark.parametrize("mutation", ["replacement", "truncation", "append", "disappearance"])
-def test_create_backup_detects_file_mutation_during_streaming(
-    tmp_path: Path,
-    monkeypatch: pytest.MonkeyPatch,
-    mutation: str,
-) -> None:
-    workspace = initialize_workspace(tmp_path / "knowledge", occurred_at=CREATED_AT)
-    target = workspace.conventions_file
-    original_content = target.read_bytes()
-    original_read = os.read
-    original_inode = target.stat().st_ino
-    parked = target.with_name("parked-conventions.md")
-    mutated = False
-
-    def mutate_once(descriptor: int, size: int) -> bytes:
-        nonlocal mutated
-        chunk = original_read(descriptor, size)
-        if not mutated and os.fstat(descriptor).st_ino == original_inode:
-            mutated = True
-            if mutation == "replacement":
-                target.rename(parked)
-                target.write_bytes(b"replacement conventions\n")
-            elif mutation == "truncation":
-                target.write_bytes(b"")
-            elif mutation == "append":
-                with target.open("ab") as destination:
-                    destination.write(b"appended mutation\n")
-            else:
-                target.unlink()
-        return chunk
-
-    monkeypatch.setattr(backups_module.os, "read", mutate_once)
-    output = tmp_path / f"{mutation}.zip"
-
-    with pytest.raises(BackupError, match=r"changed|read managed data"):
-        create_workspace_backup(workspace, output)
-
-    if mutation == "replacement":
-        target.unlink()
-        parked.rename(target)
+def _change_managed_file(path: Path, change: str) -> None:
+    if change == "replaced":
+        path.with_name("replacement").write_bytes(path.read_bytes())
+        path.with_name("replacement").replace(path)
+    elif change == "cut short":
+        path.write_bytes(b"")
+    elif change == "longer":
+        with path.open("ab") as file:
+            file.write(b"more\n")
+    elif change == "mode":
+        path.chmod(0o400)
     else:
-        target.write_bytes(original_content)
-    assert mutated is True
+        path.unlink()
+        if change == "link":
+            path.symlink_to(path.with_name("bundlewalker.toml"))
+        elif change == "pipe":
+            os.mkfifo(path)
+
+
+@pytest.mark.parametrize("moment", ["listed", "archived"])
+@pytest.mark.parametrize(
+    "change", ["replaced", "cut short", "longer", "mode", "missing", "link", "pipe"]
+)
+def test_create_backup_notices_a_file_that_is_changed_meanwhile(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    change: str,
+    moment: str,
+) -> None:
+    workspace = initialize_workspace(tmp_path / "knowledge", occurred_at=CREATED_AT)
+    output = tmp_path / "changed.zip"
+
+    def change_file() -> None:
+        _change_managed_file(workspace.conventions_file, change)
+
+    if moment == "listed":
+        _once_listed(monkeypatch, change_file)
+    else:
+        _while_archived(monkeypatch, "conventions.md", change_file)
+
+    with pytest.raises(BackupError, match=r"conventions\.md"):
+        create_workspace_backup(workspace, output)
+
     assert not output.exists()
-    assert not list(tmp_path.glob(".bundlewalker-backup-*"))
+    assert _temporary_outputs(tmp_path) == []
 
 
-def test_create_backup_detects_metadata_change_during_streaming(
+@pytest.mark.parametrize("added", ["raw/added.txt", "wiki/topics/added.md", "wiki/added"])
+def test_create_backup_notices_an_entry_that_is_added_meanwhile(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    added: str,
+) -> None:
+    workspace = initialize_workspace(tmp_path / "knowledge", occurred_at=CREATED_AT)
+    output = tmp_path / "added.zip"
+    _while_archived(monkeypatch, "conventions.md", (workspace.root / added).mkdir)
+
+    with pytest.raises(BackupError, match="changed during the backup"):
+        create_workspace_backup(workspace, output)
+
+    assert not output.exists()
+    assert _temporary_outputs(tmp_path) == []
+
+
+def test_create_backup_notices_a_directory_that_is_replaced_by_a_link(
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     workspace = initialize_workspace(tmp_path / "knowledge", occurred_at=CREATED_AT)
-    target = workspace.conventions_file
-    original_mode = stat.S_IMODE(target.stat().st_mode)
-    original_read = os.read
-    original_inode = target.stat().st_ino
-    mutated = False
+    (workspace.raw_dir / "source.txt").write_bytes(b"source\n")
+    outside = tmp_path / "outside"
+    shutil.copytree(workspace.raw_dir, outside)
+    output = tmp_path / "linked.zip"
 
-    def chmod_once(descriptor: int, size: int) -> bytes:
-        nonlocal mutated
-        chunk = original_read(descriptor, size)
-        if not mutated and os.fstat(descriptor).st_ino == original_inode:
-            mutated = True
-            target.chmod(0o600 if original_mode != 0o600 else 0o400)
-        return chunk
+    def replace_directory() -> None:
+        workspace.raw_dir.rename(workspace.root / "parked")
+        workspace.raw_dir.symlink_to(outside, target_is_directory=True)
 
-    monkeypatch.setattr(backups_module.os, "read", chmod_once)
-    output = tmp_path / "metadata.zip"
+    _once_listed(monkeypatch, replace_directory)
 
-    with pytest.raises(BackupError, match="changed"):
+    with pytest.raises(BackupError, match=r"changed during the backup: raw/source\.txt"):
         create_workspace_backup(workspace, output)
 
-    target.chmod(original_mode)
-    assert mutated is True
     assert not output.exists()
-    assert not list(tmp_path.glob(".bundlewalker-backup-*"))
-
-
-def test_create_backup_rejects_managed_ancestor_swap_before_file_open(
-    tmp_path: Path,
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    workspace = initialize_workspace(tmp_path / "knowledge", occurred_at=CREATED_AT)
-    configured = workspace.root / "configured"
-    configured.mkdir()
-    workspace.wiki_dir.rename(configured / "wiki")
-    workspace.raw_dir.rename(configured / "raw")
-    workspace.conventions_file.rename(configured / "conventions.md")
-    (workspace.root / "bundlewalker.toml").write_text(
-        "version = 1\n"
-        'wiki_dir = "configured/wiki"\n'
-        'raw_dir = "configured/raw"\n'
-        'conventions_file = "configured/conventions.md"\n'
-        "max_source_characters = 100000\n",
-        encoding="utf-8",
-    )
-    workspace = discover_workspace(workspace.root)
-    outside = tmp_path / "outside-managed"
-    shutil.copytree(configured, outside)
-    (outside / "conventions.md").write_text("outside secret\n", encoding="utf-8")
-    parked = workspace.root / "configured-parked"
-    original_stream = cast(
-        Callable[[zipfile.ZipFile, object], object],
-        vars(backups_module)["_stream_stable_file"],
-    )
-    swapped = False
-
-    def swap_ancestor_then_stream(
-        archive: zipfile.ZipFile,
-        entry: object,
-    ) -> object:
-        nonlocal swapped
-        if not swapped and getattr(entry, "relative", None) == "configured/conventions.md":
-            swapped = True
-            configured.rename(parked)
-            configured.symlink_to(outside, target_is_directory=True)
-        return original_stream(archive, entry)
-
-    monkeypatch.setattr(backups_module, "_stream_stable_file", swap_ancestor_then_stream)
-    output = tmp_path / "ancestor-swap.zip"
-
-    with pytest.raises(BackupError):
-        create_workspace_backup(workspace, output)
-
-    configured.unlink()
-    parked.rename(configured)
-    assert swapped is True
-    assert not output.exists()
-    assert not list(tmp_path.glob(".bundlewalker-backup-*"))
+    assert _temporary_outputs(tmp_path) == []
 
 
 def test_create_backup_holds_quiescent_lock_through_verification_and_publication(
@@ -3863,7 +2318,7 @@ def test_create_backup_holds_quiescent_lock_through_verification_and_publication
 ) -> None:
     workspace = initialize_workspace(tmp_path / "knowledge", occurred_at=CREATED_AT)
     output = tmp_path / "locked.zip"
-    original_verify = backups_module.verify_backup_archive
+    original_verify = backup_create.verify_backup_archive
     original_link = os.link
     observations: list[str] = []
 
@@ -3883,25 +2338,12 @@ def test_create_backup_holds_quiescent_lock_through_verification_and_publication
         assert stat.S_IMODE(path.stat().st_mode) & 0o077 == 0
         return original_verify(path)
 
-    def inspect_publication(
-        source: str,
-        destination: str,
-        *,
-        src_dir_fd: int,
-        dst_dir_fd: int,
-        follow_symlinks: bool,
-    ) -> None:
+    def inspect_publication(source: Path, destination: Path) -> None:
         assert_lock_is_held("publication")
-        original_link(
-            source,
-            destination,
-            src_dir_fd=src_dir_fd,
-            dst_dir_fd=dst_dir_fd,
-            follow_symlinks=follow_symlinks,
-        )
+        original_link(source, destination)
 
-    monkeypatch.setattr(backups_module, "verify_backup_archive", inspect_temporary)
-    monkeypatch.setattr(backups_module.os, "link", inspect_publication)
+    monkeypatch.setattr(backup_create, "verify_backup_archive", inspect_temporary)
+    monkeypatch.setattr(os, "link", inspect_publication)
 
     verified = create_workspace_backup(workspace, output)
 

@@ -6,18 +6,18 @@ from __future__ import annotations
 import os
 import re
 import stat
-import tomllib
-from collections.abc import Iterable
+from collections.abc import Iterable, Mapping
 from dataclasses import dataclass
 from datetime import date
+from functools import cache, partial
 from hashlib import sha256
 from itertools import pairwise
 from pathlib import Path, PurePosixPath
+from types import MappingProxyType
+from typing import Protocol
 from urllib.parse import unquote, urlsplit
 
 from bundlewalker.domain import (
-    MAX_CITATION_LINE,
-    MAX_CITATIONS,
     MAX_LINT_MESSAGE_CHARACTERS,
     MAX_LINT_PATH_CHARACTERS,
     ConceptType,
@@ -27,9 +27,12 @@ from bundlewalker.domain import (
     Severity,
 )
 from bundlewalker.errors import OkfError
+from bundlewalker.files import path_is_dir, path_is_file, path_is_symlink
+from bundlewalker.okf.citations import parse_references, read_citations
 from bundlewalker.okf.derived import render_index
-from bundlewalker.okf.documents import RESERVED_NAMES, parse_document
-from bundlewalker.paths import normalize_workspace_config_path
+from bundlewalker.okf.documents import RESERVED_NAMES, document_links, parse_document
+from bundlewalker.okf.tree import bundle_entries
+from bundlewalker.paths import belongs_to_another_program, relative_parts
 
 _SEVERITY_ORDER = {
     Severity.ERROR: 0,
@@ -39,16 +42,7 @@ _SEVERITY_ORDER = {
 _LOG_HEADING = re.compile(r"^## (?P<date>.+)$")
 _SHA256 = re.compile(r"^[0-9a-f]{64}$")
 _SOURCE_RESOURCE = re.compile(r"^urn:bundlewalker:source:sha256:[0-9a-f]{64}$")
-_CITATION_HEADING = re.compile(r"^# Citations[ \t]*$", re.MULTILINE)
-_CITATION_MARKER = re.compile(r"\[(\d+)]")
-_CITATION_REFERENCE_PREFIX = re.compile(r"^\[(\d+)]")
-_CITATION_REFERENCE = re.compile(
-    r"^\[(?P<number>\d+)]\s+\[[^]]+]\((?P<target>[^)]+)\)"
-    r"(?:\s+[—-]\s+raw lines (?P<start>\d+)[\u2013-](?P<end>\d+))?\s*$"
-)
-_MAX_CITATION_DIGITS = len(str(MAX_CITATIONS))
-_MAX_LINE_DIGITS = len(str(MAX_CITATION_LINE))
-_MAX_CITATION_MARKERS = 1_000
+_NOTHING_STAGED: Mapping[str, Path] = MappingProxyType({})
 
 
 @dataclass(frozen=True, slots=True)
@@ -56,16 +50,35 @@ class _RawSource:
     line_count: int
 
 
-@dataclass(frozen=True, slots=True)
-class _CitationReference:
-    number: int
-    target: str
-    start_line: int | None
-    end_line: int | None
+class BundleWorkspace(Protocol):
+    """The workspace that a bundle is the wiki of, as far as lint has to know it."""
+
+    @property
+    def root(self) -> Path:
+        """The directory that the raw paths of Source documents are relative to."""
+        ...
+
+    @property
+    def raw_dir(self) -> Path:
+        """The directory that keeps the raw sources."""
+        ...
 
 
-def lint_bundle(wiki_root: Path, workspace_root: Path | None = None) -> list[LintFinding]:
-    """Return all deterministic conformance and health findings for an OKF bundle."""
+def lint_bundle(
+    wiki_root: Path,
+    workspace: BundleWorkspace | None = None,
+    *,
+    staged_raw: Mapping[str, Path] = _NOTHING_STAGED,
+) -> list[LintFinding]:
+    """Return all deterministic conformance and health findings for an OKF bundle.
+
+    With a workspace, the Source documents and the citations are checked against the raw
+    sources that the workspace keeps. Where it keeps them is what the workspace says: lint
+    reads no configuration, so an operation works with the one reading that its caller made.
+
+    ``staged_raw`` gives the raw sources that are about to be added: for each raw path, as a
+    Source document names it, the file that has its content now.
+    """
     try:
         root_mode = wiki_root.lstat().st_mode
     except OSError:
@@ -96,11 +109,12 @@ def lint_bundle(wiki_root: Path, workspace_root: Path | None = None) -> list[Lin
     findings.extend(link_findings)
     findings.extend(_lint_orphans(wiki_root, documents, inbound_counts))
 
-    if workspace_root is not None:
+    if workspace is not None:
         raw_sources, source_findings = _lint_sources(
             wiki_root,
-            workspace_root,
+            workspace,
             documents,
+            staged_raw,
         )
         findings.extend(source_findings)
         findings.extend(
@@ -127,7 +141,10 @@ def has_errors(findings: Iterable[LintFinding]) -> bool:
 
 
 def _lint_path_structure(root: Path) -> list[LintFinding]:
-    """Inspect entries with lstat semantics so links and special files are never followed."""
+    """Inspect entries with lstat semantics so links and special files are never followed.
+
+    What another program keeps in the bundle is not inspected: it is not part of the bundle.
+    """
     findings: list[LintFinding] = []
     pending = [root]
     while pending:
@@ -146,6 +163,8 @@ def _lint_path_structure(root: Path) -> list[LintFinding]:
             )
             continue
         for entry in entries:
+            if belongs_to_another_program(entry.name):
+                continue
             relative = entry.relative_to(root).as_posix()
             try:
                 mode = entry.lstat().st_mode
@@ -186,11 +205,11 @@ def _parse_documents(root: Path) -> tuple[list[OkfDocument], list[LintFinding]]:
         paths = sorted(
             (
                 path
-                for path in root.rglob("*")
-                if not path.is_symlink()
-                and path.is_file()
-                and path.suffix.casefold() == ".md"
+                for path in bundle_entries(root)
+                if path.suffix.casefold() == ".md"
                 and path.name.casefold() not in RESERVED_NAMES
+                and not path_is_symlink(path)
+                and path_is_file(path)
             ),
             key=lambda path: path.relative_to(root).as_posix(),
         )
@@ -231,7 +250,7 @@ def _lint_indexes(root: Path, documents: list[OkfDocument]) -> list[LintFinding]
     try:
         directories = {root}
         directories.update(
-            path for path in root.rglob("*") if not path.is_symlink() and path.is_dir()
+            path for path in bundle_entries(root) if not path_is_symlink(path) and path_is_dir(path)
         )
     except OSError:
         return [_finding(Severity.ERROR, "INDEX001", "cannot scan bundle directories")]
@@ -264,38 +283,20 @@ def _lint_indexes(root: Path, documents: list[OkfDocument]) -> list[LintFinding]
             child_directories,
             child_documents,
         )
-        if not index_path.is_file() or index_path.is_symlink():
-            findings.append(
-                _finding(
-                    Severity.ERROR,
-                    "INDEX001",
-                    "missing generated index",
-                    relative_index,
-                )
-            )
-            continue
-        try:
-            actual = index_path.read_text(encoding="utf-8")
-        except (OSError, UnicodeDecodeError):
-            findings.append(
-                _finding(
-                    Severity.ERROR,
-                    "INDEX001",
-                    "generated index is not readable UTF-8",
-                    relative_index,
-                )
-            )
-            continue
-        if actual != expected:
-            findings.append(
-                _finding(
-                    Severity.ERROR,
-                    "INDEX001",
-                    "stale generated index",
-                    relative_index,
-                )
-            )
+        problem = _index_problem(index_path, expected)
+        if problem is not None:
+            findings.append(_finding(Severity.ERROR, "INDEX001", problem, relative_index))
     return findings
+
+
+def _index_problem(path: Path, expected: str) -> str | None:
+    try:
+        if not path_is_file(path) or path_is_symlink(path):
+            return "missing generated index"
+        actual = path.read_text(encoding="utf-8")
+    except (OSError, UnicodeDecodeError):
+        return "generated index is not readable UTF-8"
+    return None if actual == expected else "stale generated index"
 
 
 def _lint_logs(root: Path) -> list[LintFinding]:
@@ -304,8 +305,10 @@ def _lint_logs(root: Path) -> list[LintFinding]:
         log_paths = sorted(
             (
                 path
-                for path in root.rglob("*")
-                if not path.is_symlink() and path.is_file() and path.name.casefold() == "log.md"
+                for path in bundle_entries(root)
+                if path.name.casefold() == "log.md"
+                and not path_is_symlink(path)
+                and path_is_file(path)
             ),
             key=lambda path: path.relative_to(root).as_posix(),
         )
@@ -314,7 +317,7 @@ def _lint_logs(root: Path) -> list[LintFinding]:
 
     for path in log_paths:
         relative_path = path.relative_to(root).as_posix()
-        if path.is_symlink() or not path.resolve(strict=False).is_relative_to(
+        if path_is_symlink(path) or not path.resolve(strict=False).is_relative_to(
             root.resolve(strict=False)
         ):
             findings.append(
@@ -372,16 +375,19 @@ def _lint_links(
 ) -> tuple[list[LintFinding], dict[str, int]]:
     findings: list[LintFinding] = []
     inbound_counts = {document.concept_id: 0 for document in documents}
-    documents_by_path = {document.path.resolve(strict=False): document for document in documents}
+    documents_by_path = _by_path(root, documents)
     reported_broken_links: set[tuple[str, str]] = set()
+    absolute_root = os.path.abspath(root)
+    is_file = cache(partial(_is_regular_file, root))
 
-    for document in documents:
-        relative_path = document.path.relative_to(root).as_posix()
-        for href in document.links:
-            internal, target = _resolve_internal_link(root, document.path, href)
+    for relative_path, document in documents_by_path.items():
+        for href in document_links(document):
+            internal, target = _resolve_internal_link(absolute_root, relative_path, href)
             if not internal:
                 continue
-            if target is None or target.is_symlink() or not target.is_file():
+            if target is not None and (linked_document := documents_by_path.get(target)):
+                inbound_counts[linked_document.concept_id] += 1
+            elif target is None or not is_file(target):
                 key = (document.concept_id, href)
                 if key not in reported_broken_links:
                     findings.append(
@@ -393,9 +399,6 @@ def _lint_links(
                         )
                     )
                     reported_broken_links.add(key)
-                continue
-            if linked_document := documents_by_path.get(target):
-                inbound_counts[linked_document.concept_id] += 1
     return findings, inbound_counts
 
 
@@ -419,13 +422,15 @@ def _lint_orphans(
 
 def _lint_sources(
     wiki_root: Path,
-    workspace_root: Path,
+    workspace: BundleWorkspace,
     documents: list[OkfDocument],
+    staged_raw: Mapping[str, Path],
 ) -> tuple[dict[str, _RawSource], list[LintFinding]]:
     sources: dict[str, _RawSource] = {}
     findings: list[LintFinding] = []
+    workspace_root = workspace.root
+    raw_directory = workspace.raw_dir
     resolved_workspace = workspace_root.resolve(strict=False)
-    configured_raw_directory = _configured_raw_directory(workspace_root)
 
     for document in documents:
         if document.metadata.type != "Source":
@@ -479,12 +484,13 @@ def _lint_sources(
                 )
             )
             continue
-        if not raw_relative.is_relative_to(configured_raw_directory):
+        raw_path = workspace_root.joinpath(*raw_relative.parts)
+        if not raw_path.is_relative_to(raw_directory):
             findings.append(
                 _finding(
                     Severity.ERROR,
                     "SOURCE001",
-                    (f"raw_path must be below {configured_raw_directory.as_posix()}/"),
+                    f"raw_path must be below {_name_in(workspace_root, raw_directory)}/",
                     relative_document,
                 )
             )
@@ -500,7 +506,6 @@ def _lint_sources(
             )
             continue
 
-        raw_path = workspace_root.joinpath(*raw_relative.parts)
         resolved_raw_path = raw_path.resolve(strict=False)
         if not resolved_raw_path.is_relative_to(resolved_workspace):
             findings.append(
@@ -512,7 +517,8 @@ def _lint_sources(
                 )
             )
             continue
-        if raw_path.is_symlink() or not raw_path.is_file():
+        raw_path = staged_raw.get(raw_relative.as_posix(), raw_path)
+        if path_is_symlink(raw_path) or not path_is_file(raw_path):
             findings.append(
                 _finding(
                     Severity.ERROR,
@@ -567,28 +573,27 @@ def _lint_citations(
     raw_sources: dict[str, _RawSource],
 ) -> list[LintFinding]:
     findings: list[LintFinding] = []
-    documents_by_path = {document.path.resolve(strict=False): document for document in documents}
+    documents_by_path = _by_path(root, documents)
+    absolute_root = os.path.abspath(root)
 
-    for document in documents:
-        relative_path = document.path.relative_to(root).as_posix()
-        heading = _CITATION_HEADING.search(document.body)
-        claims = document.body if heading is None else document.body[: heading.start()]
-        references_text = "" if heading is None else document.body[heading.end() :]
-        marker_numbers, marker_overflow = _bounded_marker_numbers(claims)
-        references, malformed_numbers = _parse_citation_references(references_text)
+    for relative_path, document in documents_by_path.items():
+        layout = read_citations(document.body)
+        references, malformed_numbers = parse_references(layout.references)
         reference_numbers = [reference.number for reference in references]
+        markers = layout.claim_markers(cited=frozenset(reference_numbers))
+        marker_numbers = markers.numbers
 
-        for number in malformed_numbers:
-            findings.append(
-                _finding(
-                    Severity.ERROR,
-                    "CITATION001",
-                    f"citation reference {number} is malformed",
-                    relative_path,
-                )
+        findings.extend(
+            _finding(
+                Severity.ERROR,
+                "CITATION001",
+                f"citation reference {number} is malformed",
+                relative_path,
             )
+            for number in malformed_numbers
+        )
 
-        if marker_overflow:
+        if markers.problem is not None:
             findings.append(
                 _finding(
                     Severity.ERROR,
@@ -619,8 +624,8 @@ def _lint_citations(
             )
 
         for reference in references:
-            internal, target_path = _resolve_internal_link(root, document.path, reference.target)
-            target = documents_by_path.get(target_path) if internal and target_path else None
+            internal, path = _resolve_internal_link(absolute_root, relative_path, reference.target)
+            target = documents_by_path.get(path) if internal and path is not None else None
             if target is None:
                 findings.append(
                     _finding(
@@ -674,128 +679,66 @@ def _lint_citations(
     return findings
 
 
-def _parse_citation_references(
-    text: str,
-) -> tuple[list[_CitationReference], list[str]]:
-    references: list[_CitationReference] = []
-    malformed_numbers: list[str] = []
-    for line in text.splitlines():
-        prefix = _CITATION_REFERENCE_PREFIX.match(line)
-        if prefix is None:
-            continue
-        match = _CITATION_REFERENCE.fullmatch(line)
-        if match is None:
-            malformed_numbers.append(_bounded_label(prefix.group(1)))
-            continue
-        number = _bounded_positive_int(match.group("number"), MAX_CITATIONS, _MAX_CITATION_DIGITS)
-        start = match.group("start")
-        end = match.group("end")
-        start_line = (
-            _bounded_positive_int(start, MAX_CITATION_LINE, _MAX_LINE_DIGITS)
-            if start is not None
-            else None
-        )
-        end_line = (
-            _bounded_positive_int(end, MAX_CITATION_LINE, _MAX_LINE_DIGITS)
-            if end is not None
-            else None
-        )
-        if number is None or (start is not None and (start_line is None or end_line is None)):
-            malformed_numbers.append(_bounded_label(match.group("number")))
-            continue
-        references.append(
-            _CitationReference(
-                number=number,
-                target=match.group("target"),
-                start_line=start_line,
-                end_line=end_line,
-            )
-        )
-    return references, malformed_numbers
+def _by_path(root: Path, documents: list[OkfDocument]) -> dict[str, OkfDocument]:
+    return {document.path.relative_to(root).as_posix(): document for document in documents}
 
 
-def _bounded_marker_numbers(text: str) -> tuple[list[int], bool]:
-    numbers: list[int] = []
-    for count, match in enumerate(_CITATION_MARKER.finditer(text), start=1):
-        if count > _MAX_CITATION_MARKERS:
-            return numbers, True
-        number = _bounded_positive_int(match.group(1), MAX_CITATIONS, _MAX_CITATION_DIGITS)
-        if number is None:
-            return numbers, True
-        numbers.append(number)
-    return numbers, False
+def _resolve_internal_link(root: str, source: str, href: str) -> tuple[bool, str | None]:
+    """Follow a link in a document by its text alone, whether there is something or not.
 
-
-def _bounded_positive_int(digits: str, maximum: int, max_digits: int) -> int | None:
-    if len(digits) > max_digits:
-        return None
-    value = int(digits)
-    return value if 1 <= value <= maximum else None
-
-
-def _bounded_label(digits: str) -> str:
-    return digits if len(digits) <= _MAX_CITATION_DIGITS else f"{digits[:3]}..."
-
-
-def _resolve_internal_link(
-    root: Path,
-    source_path: Path,
-    href: str,
-) -> tuple[bool, Path | None]:
+    Returns whether the link stays with the bundle, and the path in the bundle that it leads to.
+    There is none if the link is malformed or leaves the directory of the bundle.
+    """
     try:
         parsed = urlsplit(href)
         if parsed.scheme or parsed.netloc or not parsed.path:
             return False, None
-        target_value = unquote(parsed.path)
-        relative = PurePosixPath(target_value.lstrip("/"))
-        candidate = (
-            root.joinpath(*relative.parts)
-            if target_value.startswith("/")
-            else source_path.parent.joinpath(*relative.parts)
-        )
-        if target_value.endswith("/"):
-            candidate /= "index.md"
-        absolute_root = root.absolute()
-        normalized_candidate = Path(os.path.normpath(candidate.absolute()))
-        relative_candidate = normalized_candidate.relative_to(absolute_root)
-    except (ValueError, OSError, RuntimeError):
+        target = unquote(parsed.path)
+        if target.endswith("/"):
+            target += "index.md"
+        if not target.startswith("/"):
+            target = f"{os.path.dirname(source)}/{target}"
+        path = os.path.normpath(f"{root}/{target.lstrip('/')}")
+    except ValueError:
         return True, None
-    current = absolute_root
-    for part in relative_candidate.parts:
-        current /= part
-        try:
+    inside = os.path.join(root, "")
+    if not path.startswith(inside):
+        return True, None
+    path = path.removeprefix(inside)
+    if any(belongs_to_another_program(part) for part in path.split("/")):
+        # What another program keeps in the bundle is not part of it, so a link into it
+        # leaves the bundle as a link to another site does, and is checked as little.
+        return False, None
+    return True, path
+
+
+def _is_regular_file(root: Path, path: str) -> bool:
+    """Return whether a path in a bundle leads to a regular file, and there through no link."""
+    current = root
+    mode = 0
+    try:
+        for part in path.split("/"):
+            current /= part
             mode = current.lstat().st_mode
-        except FileNotFoundError:
-            break
-        except (OSError, ValueError):
-            return True, None
-        if stat.S_ISLNK(mode):
-            return True, None
-    return True, normalized_candidate
+            if stat.S_ISLNK(mode):
+                return False
+    except (OSError, ValueError):
+        return False
+    return stat.S_ISREG(mode)
 
 
 def _workspace_relative_path(value: object) -> PurePosixPath | None:
-    if not isinstance(value, str) or not value:
+    if not isinstance(value, str) or relative_parts(value) is None:
         return None
-    relative = PurePosixPath(value)
-    if (
-        relative.is_absolute()
-        or ".." in relative.parts
-        or relative == PurePosixPath(".")
-        or relative.as_posix() != value
-    ):
-        return None
-    return relative
+    return PurePosixPath(value)
 
 
-def _configured_raw_directory(workspace_root: Path) -> PurePosixPath:
+def _name_in(workspace_root: Path, path: Path) -> str:
+    """Name a path the way the documents of the workspace would: relative to its root."""
     try:
-        with (workspace_root / "bundlewalker.toml").open("rb") as config_file:
-            values = tomllib.load(config_file)
-    except (OSError, tomllib.TOMLDecodeError):
-        return PurePosixPath("raw")
-    configured = normalize_workspace_config_path(values.get("raw_dir"))
-    return PurePosixPath(configured or "raw")
+        return path.relative_to(workspace_root).as_posix()
+    except ValueError:
+        return path.as_posix()
 
 
 def _finding(

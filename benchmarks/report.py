@@ -103,11 +103,11 @@ def render_report(
         record.capacity_stop for record in ordered if record.capacity_stop is not None
     )
     if capacity_stops:
-        for stop in capacity_stops:
-            lines.append(
-                f"Capacity stop: {_label(stop.profile)} / {stop.scenario.value} "
-                f"at {stop.deadline_ns} ns"
-            )
+        lines.extend(
+            f"Capacity stop: {_label(stop.profile)} / {stop.scenario.value} "
+            f"at {stop.deadline_ns} ns"
+            for stop in capacity_stops
+        )
     else:
         lines.append("Capacity stop: none")
     lines.extend(
@@ -136,11 +136,11 @@ def render_report(
             "|---|---:|---:|---:|",
         ]
     )
-    for profile in ordered[0].profiles:
-        lines.append(
-            f"| {_label(profile.name)} | {profile.document_count} | "
-            f"{profile.target_wiki_bytes} | {profile.source_characters} |"
-        )
+    lines.extend(
+        f"| {_label(profile.name)} | {profile.document_count} | "
+        f"{profile.target_wiki_bytes} | {profile.source_characters} |"
+        for profile in ordered[0].profiles
+    )
 
     lines.extend(
         [
@@ -151,11 +151,11 @@ def render_report(
             "|---|---:|---:|---|",
         ]
     )
-    for fixture in ordered[0].fixtures:
-        lines.append(
-            f"| {_label(fixture.profile)} | {fixture.exact_wiki_bytes} | "
-            f"{fixture.exact_workspace_bytes} | `{fixture.tree_sha256}` |"
-        )
+    lines.extend(
+        f"| {_label(fixture.profile)} | {fixture.exact_wiki_bytes} | "
+        f"{fixture.exact_workspace_bytes} | `{fixture.tree_sha256}` |"
+        for fixture in ordered[0].fixtures
+    )
 
     lines.extend(
         [
@@ -229,9 +229,11 @@ def render_report(
             "|---|---|---|---:|---:|---:|---|---|---|",
         ]
     )
-    for record in ordered:
-        for scenario in sorted(record.scenarios, key=_scenario_sort_key):
-            lines.append(_scenario_row(record, scenario))
+    lines.extend(
+        _scenario_row(record, scenario)
+        for record in ordered
+        for scenario in sorted(record.scenarios, key=_scenario_sort_key)
+    )
 
     measured_candidates = [
         name
@@ -250,16 +252,15 @@ def render_report(
             "|---|---|",
         ]
     )
-    for name in candidate_names:
-        lines.append(f"| {_label(name)} | {candidate_statuses[name]} |")
+    lines.extend(f"| {_label(name)} | {candidate_statuses[name]} |" for name in candidate_names)
     if supported_profile is not None:
         supported_index = _PROFILE_ORDER[supported_profile.name]
-        for profile in ordered[0].profiles:
-            if _PROFILE_ORDER[profile.name] > supported_index:
-                lines.append(
-                    f"Unsupported boundary evidence: {_label(profile.name)} "
-                    f"({_candidate_status(ordered, profile.name)})."
-                )
+        lines.extend(
+            f"Unsupported boundary evidence: {_label(profile.name)} "
+            f"({_candidate_status(ordered, profile.name)})."
+            for profile in ordered[0].profiles
+            if _PROFILE_ORDER[profile.name] > supported_index
+        )
     lines.extend(
         [
             "",

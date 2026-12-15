@@ -112,7 +112,7 @@ is exploratory, not a promise of successful operation at that size.
 ## Platforms and exclusions
 
 macOS and Linux are the official supported platforms for the evidence workflow on Python 3.13 and
-3.14. Windows remains experimental, so it is not part of this envelope. The evidence does not
+3.14. Windows is not supported and is not part of this envelope. The evidence does not
 cover hosted operation, remote MCP transport, multi-user synchronization, a web UI, embeddings,
 vector databases, additional source formats, automatic Git operations, or remote-model behavior.
 
