@@ -3,6 +3,7 @@
 
 from __future__ import annotations
 
+import errno
 import fcntl
 import hashlib
 import json
@@ -81,6 +82,8 @@ _PROSPECTIVE_NAME = "prospective-wiki"
 _BACKUP_NAME = "backup-wiki"
 _VALIDATION_WORKSPACE_NAME = "validation-workspace"
 _RAW_PAYLOAD_NAME = "raw-source"
+# The raw source on its way to its place, on a volume that has no hard links.
+_RAW_COPY_NAME = "raw-source.copy"
 _QUARANTINE_PREFIX = ".retired-backup-"
 _SHA256 = re.compile(r"^[0-9a-f]{64}$")
 _REVIEW_ID = re.compile(r"^[0-9a-f]{32}$")
@@ -214,6 +217,10 @@ class _RawDestinationCompatibilityError(TransactionError):
 
 class _RawPersistenceAmbiguityError(TransactionError):
     pass
+
+
+class _ReviewReopenedError(TransactionError):
+    """The raw source of an accepted review could not be stored, so the review is pending again."""
 
 
 def inspect_transaction_state(workspace: Workspace) -> TransactionDiagnosticStatus:
@@ -662,7 +669,14 @@ def _accept_and_commit_locked(
     _carry_over_other_programs_entries(workspace, prospective)
     manifest = replace(manifest, phase="accepted")
     _write_manifest(transaction_dir, manifest)
-    _resume_accepted_commit_locked(workspace, transaction_dir, manifest)
+    try:
+        _resume_accepted_commit_locked(workspace, transaction_dir, manifest)
+    except _ReviewReopenedError as exc:
+        if _raw_destination(workspace, manifest) is RawDestination.TAKEN:
+            raise ReviewStaleError(f"pending review is stale because {exc}") from exc
+        raise TransactionError(
+            f"the raw source could not be stored, and the review is still pending: {exc}"
+        ) from exc
 
 
 def _resume_accepted_commit_locked(
@@ -679,8 +693,8 @@ def _resume_accepted_commit_locked(
         try:
             _persist_raw_source(workspace, transaction_dir, manifest)
         except _RawDestinationCompatibilityError as exc:
-            _reopen_review(workspace, transaction_dir, manifest)
-            raise ReviewStaleError(f"pending review is stale because {exc}") from exc
+            _reopen_review(transaction_dir, manifest)
+            raise _ReviewReopenedError(str(exc)) from exc
         manifest = replace(manifest, phase="raw-persisted")
         _write_manifest(transaction_dir, manifest)
     else:
@@ -1365,9 +1379,11 @@ def _recover_accepted_transaction(
     plan = plan_recovery(manifest.phase, trees, _raw_destination(workspace, manifest))
     match plan:
         case Step.RESUME:
-            _resume_accepted_commit_locked(workspace, transaction_dir, manifest)
+            # A review that is pending again is nothing that recovery has failed at.
+            with suppress(_ReviewReopenedError):
+                _resume_accepted_commit_locked(workspace, transaction_dir, manifest)
         case Step.REOPEN:
-            _reopen_review(workspace, transaction_dir, manifest)
+            _reopen_review(transaction_dir, manifest)
         case Step.STORE_RAW_SOURCE:
             _persist_raw_source(workspace, transaction_dir, manifest)
             _cleanup_transaction(workspace, transaction_dir)
@@ -1375,15 +1391,13 @@ def _recover_accepted_transaction(
             _settle_swap(workspace, transaction_dir, plan)
 
 
-def _reopen_review(workspace: Workspace, transaction_dir: Path, manifest: _Manifest) -> None:
+def _reopen_review(transaction_dir: Path, manifest: _Manifest) -> None:
     """Make an accepted review pending again because its raw source cannot be stored.
 
-    A pending review is inert, and what makes it stale is found out where it is used. All
-    that counts here is that nothing was written for it: the raw source comes before the
-    wiki, and the one hard link to its payload is the payload itself.
+    The raw source comes first, so nothing at all was written for the review, provided the
+    one hard link to its payload is the payload itself. A pending review is inert, and
+    whether it is stale is found out where it is used.
     """
-    if _raw_destination(workspace, manifest) is not RawDestination.TAKEN:
-        raise TransactionError("accepted transaction raw persistence is ambiguous")
     _require_authenticated_raw_payload_links(transaction_dir, manifest, expected_links=1)
     _write_manifest(transaction_dir, replace(manifest, phase="prepared"))
 
@@ -1862,26 +1876,59 @@ def _compatible_raw_destination_stat_at(
     return metadata
 
 
-def _raw_persistence_live_error(
-    transaction_dir: Path,
-    manifest: _Manifest,
-    *,
-    mutation_may_exist: bool,
-) -> TransactionError:
-    if not mutation_may_exist:
-        try:
-            _require_authenticated_raw_payload_links(
-                transaction_dir,
-                manifest,
-                expected_links=1,
-            )
-        except TransactionError:
-            mutation_may_exist = True
-    if mutation_may_exist:
-        return _RawPersistenceAmbiguityError(
-            "raw persistence may have created an unaccounted hard link"
+def _payload_has_one_link(transaction_dir: Path, manifest: _Manifest) -> bool:
+    try:
+        _require_authenticated_raw_payload_links(transaction_dir, manifest, expected_links=1)
+    except TransactionError:
+        return False
+    return True
+
+
+# How the systems say that a volume has no hard links: exFAT and network shares among them.
+_NO_HARD_LINKS = frozenset({errno.ENOTSUP, errno.EOPNOTSUPP, errno.EPERM, errno.ENOSYS})
+
+
+def _link_raw_source(transaction_dir: Path, name: str, parent_descriptor: int) -> bool:
+    """Put the raw source in its place, and return whether it is a hard link to the payload.
+
+    It is none if another process was faster, or if the volume has no hard links.
+    """
+    try:
+        os.link(
+            transaction_dir / _RAW_PAYLOAD_NAME,
+            name,
+            dst_dir_fd=parent_descriptor,
+            follow_symlinks=False,
         )
-    return _RawDestinationCompatibilityError("raw destination could not be safely persisted")
+    except FileExistsError:
+        return False
+    except OSError as exc:
+        if exc.errno not in _NO_HARD_LINKS:
+            raise
+        _store_raw_copy(transaction_dir, name, parent_descriptor)
+        return False
+    return True
+
+
+def _store_raw_copy(transaction_dir: Path, name: str, parent_descriptor: int) -> None:
+    """Store the raw source as a file of its own, on a volume that has no hard links.
+
+    The copy is written within the transaction and takes its place in one rename, so that an
+    interruption never leaves a part of it among the raw sources. The caller holds the lock
+    and has just found the place free.
+    """
+    copy = transaction_dir / _RAW_COPY_NAME
+    copy.unlink(missing_ok=True)
+    descriptor = os.open(
+        copy,
+        os.O_WRONLY | os.O_CREAT | os.O_EXCL | getattr(os, "O_NOFOLLOW", 0),
+        0o644,
+    )
+    with os.fdopen(descriptor, "wb") as copy_file:
+        copy_file.write((transaction_dir / _RAW_PAYLOAD_NAME).read_bytes())
+        copy_file.flush()
+        os.fsync(copy_file.fileno())
+    os.rename(copy, name, dst_dir_fd=parent_descriptor)
 
 
 def _persist_raw_source(
@@ -1901,7 +1948,6 @@ def _persist_raw_source(
     if manifest.raw_sha256 is None:
         raise TransactionError("transaction raw identity is incomplete")
 
-    payload = transaction_dir / _RAW_PAYLOAD_NAME
     initial_payload = _authenticated_raw_payload_stat(transaction_dir, manifest)
     relative_value = _validated_raw_manifest_relative(workspace, Path(manifest.raw_path))
     relative = PurePosixPath(relative_value)
@@ -1933,38 +1979,16 @@ def _persist_raw_source(
                     raise _RawPersistenceAmbiguityError(
                         "transaction raw payload identity changed during persistence"
                     )
-                try:
-                    os.link(
-                        payload,
-                        relative.name,
-                        dst_dir_fd=parent_descriptor,
-                        follow_symlinks=False,
-                    )
-                except FileExistsError:
-                    destination_stat = _compatible_raw_destination_stat_at(
-                        parent_descriptor,
-                        relative.name,
-                        manifest.raw_sha256,
-                    )
-                    if destination_stat is None:
-                        raise _RawDestinationCompatibilityError(
-                            "raw destination disappeared during persistence"
-                        ) from None
-                except OSError as exc:
+                link_created = _link_raw_source(transaction_dir, relative.name, parent_descriptor)
+                destination_stat = _compatible_raw_destination_stat_at(
+                    parent_descriptor,
+                    relative.name,
+                    manifest.raw_sha256,
+                )
+                if destination_stat is None:
                     raise _RawDestinationCompatibilityError(
-                        "raw destination could not be linked"
-                    ) from exc
-                else:
-                    link_created = True
-                    destination_stat = _compatible_raw_destination_stat_at(
-                        parent_descriptor,
-                        relative.name,
-                        manifest.raw_sha256,
+                        "raw destination disappeared during persistence"
                     )
-                    if destination_stat is None:
-                        raise _RawPersistenceAmbiguityError(
-                            "created raw destination is no longer reachable"
-                        )
 
             destination_uses_payload = _same_file_identity(
                 initial_payload,
@@ -2019,18 +2043,20 @@ def _persist_raw_source(
     except _RawPersistenceAmbiguityError:
         raise
     except (OSError, TransactionError) as exc:
+        if (
+            link_created
+            or destination_uses_payload
+            or not _payload_has_one_link(transaction_dir, manifest)
+        ):
+            raise _RawPersistenceAmbiguityError(
+                "raw persistence may have created an unaccounted hard link"
+            ) from exc
         if isinstance(exc, _RawDestinationCompatibilityError):
-            compatibility_error = exc
-        else:
-            compatibility_error = _RawDestinationCompatibilityError(
-                "raw destination could not be safely persisted"
-            )
-        failure = _raw_persistence_live_error(
-            transaction_dir,
-            manifest,
-            mutation_may_exist=link_created or destination_uses_payload,
-        )
-        raise failure from compatibility_error
+            raise
+        reason = exc.strerror if isinstance(exc, OSError) and exc.strerror else str(exc)
+        raise _RawDestinationCompatibilityError(
+            f"raw destination could not be safely persisted: {reason}"
+        ) from exc
 
 
 def _file_digest_at(directory_descriptor: int, name: str) -> str:

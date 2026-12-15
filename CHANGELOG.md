@@ -166,6 +166,12 @@ All notable BundleWalker releases are recorded here.
 - Fixed an apply that puts the old wiki back, because it was edited during the swap, leaving
   a half-deleted wiki if it is interrupted at that moment. The new wiki is now moved out, not
   deleted in place, and the next command completes the step instead of refusing it.
+- Fixed `ingest` reviews on volumes that have no hard links, such as exFAT drives and some
+  network shares. Applying one always failed there, and every later command with it. The raw
+  source is now copied into place where it cannot be linked.
+- Fixed an apply that cannot store its raw source, because the disk is full or `raw/` is not
+  writable, making every later command fail until `workspace repair`. The review now stays
+  pending, and the `Detail:` line gives the reason.
 - When recovery refuses an interrupted apply, the `Detail:` line now says what does not fit,
   for example that the wiki has changed since or that the staged wiki is missing.
 
