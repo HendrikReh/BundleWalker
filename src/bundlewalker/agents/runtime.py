@@ -19,7 +19,10 @@ from typing import cast
 from pydantic_ai import Agent, ModelRetry
 from pydantic_ai.exceptions import (
     ModelAPIError,
+    ModelConnectionError,
     ModelHTTPError,
+    ModelRequestRejectedError,
+    ModelRequestTimeout,
     UnexpectedModelBehavior,
     UserError,
 )
@@ -170,7 +173,12 @@ def _failure_label(error: Exception) -> str:
 
 
 def _failure_kind(error: Exception) -> AgentFailure:
-    """Classify a failed run by exception type and status code only."""
+    """Classify a failed run by exception type and status code only.
+
+    Every error of a provider is a ``ModelAPIError``, also an answer that came but cannot be
+    used and a request that the library knows to be hopeless and never sends. So what is left
+    for the general type at the end is an error the library cannot place any better.
+    """
     if isinstance(error, ModelHTTPError):
         status = _status_code(error)
         if status in {401, 403}:
@@ -182,8 +190,15 @@ def _failure_kind(error: Exception) -> AgentFailure:
         if status >= 500:
             return AgentFailure.PROVIDER_FAILED
         return AgentFailure.REQUEST_REJECTED
-    if isinstance(error, (ModelAPIError, TimeoutError, ConnectionError)):
-        return AgentFailure.PROVIDER_UNREACHABLE
     if isinstance(error, UnexpectedModelBehavior):
         return AgentFailure.OUTPUT_REJECTED
+    if isinstance(error, ModelRequestRejectedError):
+        return AgentFailure.REQUEST_REJECTED
+    if isinstance(
+        error,
+        (ModelConnectionError, ModelRequestTimeout, TimeoutError, ConnectionError),
+    ):
+        return AgentFailure.PROVIDER_UNREACHABLE
+    if isinstance(error, ModelAPIError):
+        return AgentFailure.PROVIDER_FAILED
     return AgentFailure.UNKNOWN

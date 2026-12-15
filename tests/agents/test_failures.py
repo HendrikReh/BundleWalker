@@ -15,7 +15,14 @@ import pytest
 from pydantic_ai.exceptions import (
     ContentFilterError,
     ModelAPIError,
+    ModelConnectionError,
+    ModelEmptyResponseError,
     ModelHTTPError,
+    ModelInvalidResponseError,
+    ModelRateLimitError,
+    ModelRequestRejectedError,
+    ModelRequestTimeout,
+    ModelTimeoutError,
     UnexpectedModelBehavior,
     UserError,
 )
@@ -308,9 +315,34 @@ def _label(failure: Exception) -> str:
         pytest.param(_http(500), AgentFailure.PROVIDER_FAILED, id="500"),
         pytest.param(_http(529), AgentFailure.PROVIDER_FAILED, id="529"),
         pytest.param(
-            lambda: ModelAPIError("provider-model", f"Connection error for {SECRET}"),
+            lambda: ModelHTTPError.for_category(
+                ModelRateLimitError,
+                status_code=429,
+                model_name="provider-model",
+                body={"echo": SECRET},
+            ),
+            AgentFailure.RATE_LIMITED,
+            id="429-with-its-category",
+        ),
+        pytest.param(
+            lambda: ModelRequestRejectedError("provider-model", f"never sent: {SECRET}"),
+            AgentFailure.REQUEST_REJECTED,
+            id="refused-before-it-is-sent",
+        ),
+        pytest.param(
+            lambda: ModelConnectionError("provider-model", f"Connection error for {SECRET}"),
             AgentFailure.PROVIDER_UNREACHABLE,
             id="connection",
+        ),
+        pytest.param(
+            lambda: ModelTimeoutError("provider-model", f"Timed out with {SECRET}"),
+            AgentFailure.PROVIDER_UNREACHABLE,
+            id="one-attempt-timed-out",
+        ),
+        pytest.param(
+            lambda: ModelRequestTimeout("provider-model", 30.0),
+            AgentFailure.PROVIDER_UNREACHABLE,
+            id="all-attempts-timed-out",
         ),
         pytest.param(
             lambda: TimeoutError(SECRET),
@@ -331,6 +363,21 @@ def _label(failure: Exception) -> str:
             lambda: ContentFilterError(f"filtered {SECRET}"),
             AgentFailure.OUTPUT_REJECTED,
             id="content-filter",
+        ),
+        pytest.param(
+            lambda: ModelEmptyResponseError("provider-model", f"no choices {SECRET}", body=SECRET),
+            AgentFailure.OUTPUT_REJECTED,
+            id="empty-response",
+        ),
+        pytest.param(
+            lambda: ModelInvalidResponseError("provider-model", f"no id {SECRET}", body=SECRET),
+            AgentFailure.OUTPUT_REJECTED,
+            id="invalid-response",
+        ),
+        pytest.param(
+            lambda: ModelAPIError("provider-model", f"not JSON: {SECRET}"),
+            AgentFailure.PROVIDER_FAILED,
+            id="undecodable-response",
         ),
         pytest.param(lambda: RuntimeError(SECRET), AgentFailure.UNKNOWN, id="unknown"),
     ],
