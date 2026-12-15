@@ -12,6 +12,7 @@ import tempfile
 from pathlib import Path
 
 from bundlewalker.errors import TransactionError
+from bundlewalker.files import flush_directory
 from bundlewalker.paths import belongs_to_another_program, names_of_other_programs
 
 
@@ -189,10 +190,6 @@ def _remove_tree_if_safe(path: Path) -> None:
 
 def sync_directory(path: Path) -> None:
     try:
-        descriptor = os.open(path, os.O_RDONLY)
-        try:
-            os.fsync(descriptor)
-        finally:
-            os.close(descriptor)
+        flush_directory(path)
     except OSError as exc:
         raise TransactionError(f"could not sync directory: {path}") from exc

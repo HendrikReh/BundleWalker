@@ -12,6 +12,7 @@ from __future__ import annotations
 import errno
 import json
 import os
+import stat
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
@@ -122,6 +123,34 @@ def test_a_raw_source_is_stored_on_a_volume_without_hard_links(
     assert _tree_bytes(workspace.wiki_dir) == new_wiki
     assert not has_errors(lint_bundle(workspace.wiki_dir, workspace))
     assert get_pending_review(workspace) is None
+    assert not prepared.transaction_dir.exists()
+
+
+@pytest.mark.parametrize(
+    "error_number", [errno.EINVAL, errno.ENOTSUP], ids=errno.errorcode.__getitem__
+)
+def test_a_review_is_applied_on_a_volume_that_cannot_flush_a_directory(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    error_number: int,
+) -> None:
+    """As some network shares answer. There, the change is as lasting as the share makes it."""
+    real_fsync = os.fsync
+
+    def fsync(descriptor: int) -> None:
+        if stat.S_ISDIR(os.fstat(descriptor).st_mode):
+            raise OSError(error_number, os.strerror(error_number))
+        real_fsync(descriptor)
+
+    monkeypatch.setattr(os, "fsync", fsync)
+    prepared, source = _prepare(tmp_path)
+    workspace = prepared.workspace
+    new_wiki = _tree_bytes(prepared.prospective_wiki)
+
+    apply_pending_review(workspace, prepared.transaction_id)
+
+    assert _raw_files(workspace) == {source.stored_relative_path.name: source.content}
+    assert _tree_bytes(workspace.wiki_dir) == new_wiki
     assert not prepared.transaction_dir.exists()
 
 

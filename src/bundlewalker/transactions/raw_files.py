@@ -5,7 +5,6 @@
 
 from __future__ import annotations
 
-import errno
 import hashlib
 import os
 import stat
@@ -13,6 +12,7 @@ from pathlib import Path, PurePosixPath
 
 from bundlewalker.coordination import open_workspace_directory
 from bundlewalker.errors import TransactionError
+from bundlewalker.files import NO_HARD_LINKS, flush_directory
 from bundlewalker.transactions import disk, journal
 from bundlewalker.transactions.journal import Manifest
 from bundlewalker.transactions.plan import RawDestination
@@ -20,8 +20,6 @@ from bundlewalker.workspace import RawSource, Workspace
 
 # The raw source on its way to its place, on a volume that has no hard links.
 _RAW_COPY_NAME = "raw-source.copy"
-# How the systems say that a volume has no hard links: exFAT and network shares among them.
-_NO_HARD_LINKS = frozenset({errno.ENOTSUP, errno.EOPNOTSUPP, errno.EPERM, errno.ENOSYS})
 
 
 class RawDestinationCompatibilityError(TransactionError):
@@ -164,7 +162,7 @@ def _link_raw_source(transaction_dir: Path, name: str, parent_descriptor: int) -
     except FileExistsError:
         return False
     except OSError as exc:
-        if exc.errno not in _NO_HARD_LINKS:
+        if exc.errno not in NO_HARD_LINKS:
             raise
         _store_raw_copy(transaction_dir, name, parent_descriptor)
         return False
@@ -269,7 +267,7 @@ def persist_raw_source(
                 raise _RawPersistenceAmbiguityError(
                     "transaction raw payload identity changed during persistence"
                 )
-            os.fsync(parent_descriptor)
+            flush_directory(parent_descriptor)
 
         with open_workspace_directory(
             workspace,
@@ -300,7 +298,7 @@ def persist_raw_source(
                 raise _RawPersistenceAmbiguityError(
                     "transaction raw payload identity changed during persistence"
                 )
-            os.fsync(current_parent_descriptor)
+            flush_directory(current_parent_descriptor)
     except _RawPersistenceAmbiguityError:
         raise
     except (OSError, TransactionError) as exc:

@@ -17,6 +17,7 @@ from dataclasses import dataclass
 from weakref import WeakValueDictionary
 
 from bundlewalker.errors import TransactionError, WorkspaceBusyError
+from bundlewalker.files import flush_directory
 from bundlewalker.workspace import Workspace
 
 LOCK_NAME = "transaction.lock"
@@ -176,7 +177,7 @@ def open_workspace_directory(
                     raise
                 with suppress(FileExistsError):
                     os.mkdir(part, 0o700, dir_fd=current)
-                os.fsync(current)
+                flush_directory(current)
                 child = os.open(part, flags, dir_fd=current)
             descriptors.append(child)
             current = child
@@ -220,7 +221,7 @@ def workspace_lock(workspace: Workspace) -> Generator[None]:
                         0o600,
                         dir_fd=parent_descriptor,
                     )
-                    os.fsync(parent_descriptor)
+                    flush_directory(parent_descriptor)
                 except FileExistsError:
                     descriptor = os.open(LOCK_NAME, flags, dir_fd=parent_descriptor)
                 metadata = os.fstat(descriptor)

@@ -13,6 +13,7 @@ from pathlib import Path
 
 from bundlewalker.coordination import open_workspace_directory
 from bundlewalker.errors import TransactionError
+from bundlewalker.files import flush_directory
 from bundlewalker.paths import relative_parts
 from bundlewalker.transactions import disk
 from bundlewalker.workspace import Workspace
@@ -119,8 +120,8 @@ def rename_workspace_entries(
                     dst_dir_fd=target_parent,
                 )
             for source_parent, target_parent in parents:
-                os.fsync(source_parent)
-                os.fsync(target_parent)
+                flush_directory(source_parent)
+                flush_directory(target_parent)
     except OSError as exc:
         raise TransactionError(f"could not rename workspace entry: {moving}") from exc
     for source, target in renames:

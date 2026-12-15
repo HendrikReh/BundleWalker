@@ -51,8 +51,8 @@ completed or rolled back by authenticated recovery without authorizing new model
 The parts of the package form layers, and a module imports only from its own part and from the
 layers below it. From the outside in: interfaces, application, workflows, upgrades, backups,
 compatibility, agents and transactions, changes and retrieval, coordination, workspace, OKF,
-conventions, domain, and at the bottom errors, logs, and paths. An interface reaches what lies
-between the application and coordination through the application only.
+conventions, domain, and at the bottom errors, files, logs, and paths. An interface reaches what
+lies between the application and coordination through the application only.
 `tests/test_architecture.py` holds both rules and names the import that breaks one.
 
 Importing PydanticAI takes most of a second, far longer than everything else that a command

@@ -187,6 +187,8 @@ All notable BundleWalker releases are recorded here.
 - Fixed the command line ending in a traceback where the file system refuses something: a folder
   without permission, a full disk, a drive that was pulled out. It now prints an error, and the
   `Detail:` line names the file.
+- Fixed ingestion, reviews, and `workspace backup` failing on a volume that cannot flush a
+  directory, as some network shares cannot.
 
 ## [v0.5.0] - 2026-07-30
 
