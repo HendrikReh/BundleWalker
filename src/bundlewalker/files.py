@@ -8,13 +8,17 @@ file is for, and says so.
 """
 
 import errno
+import fcntl
 import os
+from contextlib import suppress
 from pathlib import Path
 
 # How the systems say that a volume has no hard links: exFAT and network shares among them.
 NO_HARD_LINKS = frozenset({errno.ENOTSUP, errno.EOPNOTSUPP, errno.EPERM, errno.ENOSYS})
 # How they say that a volume has no way to flush a directory, as some network shares do.
 _NO_DIRECTORY_FLUSH = frozenset({errno.EINVAL, errno.ENOTSUP, errno.EOPNOTSUPP})
+# Only macOS has this request.
+_FULL_FLUSH: int | None = getattr(fcntl, "F_FULLFSYNC", None)
 
 
 def flush_directory(directory: Path | int) -> None:
@@ -33,3 +37,23 @@ def flush_directory(directory: Path | int) -> None:
     finally:
         if isinstance(directory, Path):
             os.close(descriptor)
+
+
+def flush_drive(directory: Path) -> None:
+    """Have the drive of a directory write down all that it was handed before.
+
+    On macOS, flushing a file hands it to the drive, and the drive writes it when it likes and
+    in the order it likes. After a power failure, a directory can then have its new name and
+    the file behind it no content. This asks the drive to write its cache down, which takes
+    it some milliseconds. It belongs where a step relies on everything before it, not after
+    every file. On Linux, flushing a file does this already.
+    """
+    descriptor = os.open(directory, os.O_RDONLY)
+    try:
+        flush_directory(descriptor)
+        if _FULL_FLUSH is not None:
+            # A volume that does not know the request has been flushed as far as it can be.
+            with suppress(OSError):
+                fcntl.fcntl(descriptor, _FULL_FLUSH)
+    finally:
+        os.close(descriptor)

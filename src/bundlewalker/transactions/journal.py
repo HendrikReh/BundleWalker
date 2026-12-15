@@ -240,6 +240,9 @@ def write_manifest(transaction_dir: Path, manifest: Manifest) -> None:
             manifest_file.write(_content(manifest))
             manifest_file.flush()
             os.fsync(manifest_file.fileno())
+        # The phase counts from the next line on. What it says was done has to be on the
+        # drive by then, and not only on its way there.
+        disk.sync_drive(transaction_dir)
         os.replace(temporary, transaction_dir / MANIFEST_NAME)
         temporary = None
         disk.sync_directory(transaction_dir)

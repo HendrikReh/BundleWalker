@@ -120,7 +120,7 @@ def _retire_transaction_directory(workspace: Workspace, transaction_dir: Path) -
     # The rename must be durable before any content disappears; otherwise a power loss could
     # resurrect the journal entry with part of its files already gone.
     disk.sync_directory(transaction_dir.parent)
-    disk.sync_directory(scratch_root)
+    disk.sync_drive(scratch_root)
     remove_scratch_entry(tombstone)
 
 

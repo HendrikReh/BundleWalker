@@ -12,7 +12,7 @@ import tempfile
 from pathlib import Path
 
 from bundlewalker.errors import TransactionError
-from bundlewalker.files import flush_directory
+from bundlewalker.files import flush_directory, flush_drive
 from bundlewalker.paths import belongs_to_another_program, names_of_other_programs
 
 
@@ -193,3 +193,11 @@ def sync_directory(path: Path) -> None:
         flush_directory(path)
     except OSError as exc:
         raise TransactionError(f"could not sync directory: {path}") from exc
+
+
+def sync_drive(directory: Path) -> None:
+    """Flush a directory, and have its drive write down all that it was handed before."""
+    try:
+        flush_drive(directory)
+    except OSError as exc:
+        raise TransactionError(f"could not flush the drive of directory: {directory}") from exc

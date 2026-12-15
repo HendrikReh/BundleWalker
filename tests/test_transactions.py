@@ -1621,7 +1621,10 @@ def _record_swap_events(monkeypatch: pytest.MonkeyPatch) -> list[tuple[str, str]
         return ""
 
     record(os, "rename", "rename", moved)
+    record(os, "replace", "replace", moved)
     record(os, "fsync", "fsync", nothing)
+    record(shutil, "rmtree", "rmtree", tree)
+    record(disk, "sync_drive", "sync-drive", tree)
     record(disk, "sync_tree", "sync-tree", tree)
     record(disk, "materialized_tree_digest", "digest", tree)
     return events
@@ -1643,10 +1646,39 @@ def test_commit_moves_the_new_wiki_in_right_after_it_moves_the_old_one_out(
     assert moved_in == moved_out + 1
     # Both trees are on disk and the live one is known to be the reviewed base before either
     # of them moves, so that a crash in between finds two trees it can identify.
-    passes_before = [event for event in events[:moved_out] if event[0] != "fsync"]
+    passes_before = [event for event in events[:moved_out] if event[0] in {"sync-tree", "digest"}]
     assert ("sync-tree", "prospective-wiki") in passes_before
     assert passes_before[-2:] == [("sync-tree", "wiki"), ("digest", "wiki")]
     assert ("sync-tree", "wiki") in events[moved_in + 1 :]
+
+
+def test_the_drive_writes_down_what_a_phase_and_a_deletion_rely_on(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """After a power failure, no phase may stand for work that the drive had not written yet."""
+    recorded = _record_swap_events(monkeypatch)
+
+    prepared, _ = _prepare(tmp_path)
+    apply_pending_review(prepared.workspace, prepared.transaction_id)
+
+    events = [event for event in recorded if event[0] != "fsync"]
+    phases = [index for index, (label, _file) in enumerate(events) if label == "replace"]
+    # Prepared, accepted, raw source stored, swapping, new wiki in place.
+    assert len(phases) == 5
+    for index in phases:
+        assert events[index - 1][0] == "sync-drive"
+    retired = next(
+        index
+        for index, (label, names) in enumerate(events)
+        if label == "rename" and f"/{prepared.transaction_id} -> " in names
+    )
+    deleted = next(
+        index
+        for index, (label, name) in enumerate(events)
+        if label == "rmtree" and prepared.transaction_id in name
+    )
+    assert "sync-drive" in [label for label, _name in events[retired:deleted]]
 
 
 def test_an_edit_found_before_the_swap_moves_neither_wiki(

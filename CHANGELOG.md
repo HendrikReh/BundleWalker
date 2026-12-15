@@ -189,6 +189,9 @@ All notable BundleWalker releases are recorded here.
   `Detail:` line names the file.
 - Fixed ingestion, reviews, and `workspace backup` failing on a volume that cannot flush a
   directory, as some network shares cannot.
+- On macOS, a review now has the drive write its cache down before a step that relies on what
+  was written before, so that a power failure cannot leave a review or a new wiki with empty
+  files.
 
 ## [v0.5.0] - 2026-07-30
 
