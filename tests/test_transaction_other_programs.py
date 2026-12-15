@@ -10,9 +10,11 @@ An apply does not lose it: the new wiki gets every such entry as it is when the 
 from __future__ import annotations
 
 import os
+import shutil
 import stat
 from datetime import UTC, datetime
 from pathlib import Path
+from typing import Any
 
 import pytest
 
@@ -291,6 +293,41 @@ def test_a_file_that_changes_while_it_is_carried_over_is_carried_over_again(
 
     assert len(written) == 2
     assert layout.read_bytes() == written[-1]
+    assert _status(workspace) is None
+
+
+@pytest.mark.parametrize("gone", [".obsidian/workspace.json", ".obsidian/plugins"])
+def test_what_is_removed_while_it_is_copied_leaves_no_part_of_itself(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    gone: str,
+) -> None:
+    workspace = _workspace(tmp_path)
+    add_files_of_other_programs(workspace.wiki_dir)
+    prepared = _prepare(workspace)
+    entry = workspace.wiki_dir / gone
+    copy_file, make_directory = shutil.copy2, Path.mkdir
+
+    def copy_a_file_that_is_gone(source: Path, *arguments: Any, **options: Any) -> Any:
+        if source == entry:
+            source.unlink(missing_ok=True)
+        return copy_file(source, *arguments, **options)
+
+    def make_the_copy_of_a_directory_that_is_gone(
+        self: Path, *arguments: Any, **options: Any
+    ) -> None:
+        make_directory(self, *arguments, **options)
+        if self.name == entry.name and entry.is_dir():
+            shutil.rmtree(entry)
+
+    with monkeypatch.context() as while_it_is_removed:
+        while_it_is_removed.setattr(shutil, "copy2", copy_a_file_that_is_gone)
+        while_it_is_removed.setattr(Path, "mkdir", make_the_copy_of_a_directory_that_is_gone)
+        apply_pending_review(workspace, prepared.transaction_id)
+
+    kept = _kept_by_other_programs(workspace.wiki_dir)
+    assert not any(path.startswith(gone) for path in kept)
+    assert ".obsidian/app.json" in kept
     assert _status(workspace) is None
 
 

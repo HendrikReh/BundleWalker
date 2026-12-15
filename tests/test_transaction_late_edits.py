@@ -11,6 +11,7 @@ even one that only reads, then recovers the transaction.
 from __future__ import annotations
 
 import os
+import shutil
 from collections.abc import Callable
 from datetime import UTC, datetime
 from pathlib import Path
@@ -95,15 +96,19 @@ def _crash_right_after_the_swap(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(journal, "write_manifest", crash_before_recording_it)
 
 
-def _crash_after_recording_the_swap(monkeypatch: pytest.MonkeyPatch) -> None:
+def _crash_after_recording(phase: str, monkeypatch: pytest.MonkeyPatch) -> None:
     write_manifest = journal.write_manifest
 
     def record_then_crash(transaction_dir: Path, manifest: Any) -> None:
         write_manifest(transaction_dir, manifest)
-        if manifest.phase == "new-live":
+        if manifest.phase == phase:
             raise _SimulatedCrash
 
     monkeypatch.setattr(journal, "write_manifest", record_then_crash)
+
+
+def _crash_after_recording_the_swap(monkeypatch: pytest.MonkeyPatch) -> None:
+    _crash_after_recording("new-live", monkeypatch)
 
 
 def _crash_before_the_cleanup(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -187,15 +192,8 @@ def test_an_edit_made_after_an_apply_that_had_not_replaced_the_wiki_is_kept(
     workspace = initialize_workspace(tmp_path / "knowledge", occurred_at=NOW)
     prepared = _prepare(workspace, "notes")
     new_wiki = _tree_bytes(prepared.prospective_wiki)
-    write_manifest = journal.write_manifest
-
-    def record_then_crash(transaction_dir: Path, manifest: Any) -> None:
-        write_manifest(transaction_dir, manifest)
-        if manifest.phase == recorded:
-            raise _SimulatedCrash
-
     with monkeypatch.context() as crash:
-        crash.setattr(journal, "write_manifest", record_then_crash)
+        _crash_after_recording(recorded, crash)
         with pytest.raises(_SimulatedCrash):
             apply_pending_review(workspace, prepared.transaction_id)
     _add_a_page(workspace)
@@ -248,4 +246,47 @@ def test_an_interrupted_rollback_of_a_concurrent_edit_is_completed(
     recover_transactions(workspace)
 
     assert _tree_bytes(workspace.wiki_dir) == edited_wiki
+    assert not prepared.transaction_dir.exists()
+
+
+def test_an_apply_that_somebody_completed_by_hand_only_lacks_its_raw_source(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Whoever finds the new wiki in the journal may have put it in place themselves."""
+    workspace = initialize_workspace(tmp_path / "knowledge", occurred_at=NOW)
+    prepared = _prepare(workspace, "notes")
+    with monkeypatch.context() as crash:
+        _crash_after_recording("accepted", crash)
+        with pytest.raises(_SimulatedCrash):
+            apply_pending_review(workspace, prepared.transaction_id)
+    new_wiki = _tree_bytes(prepared.prospective_wiki)
+    shutil.rmtree(workspace.wiki_dir)
+    shutil.copytree(prepared.prospective_wiki, workspace.wiki_dir)
+    assert _tree_bytes(workspace.raw_dir) == {}
+
+    recover_transactions(workspace)
+
+    assert _tree_bytes(workspace.wiki_dir) == new_wiki
+    (raw_source,) = _tree_bytes(workspace.raw_dir).values()
+    assert raw_source == b"notes first line\nnotes second line\n"
+    assert not prepared.transaction_dir.exists()
+
+
+def test_the_new_wiki_takes_the_place_of_an_old_one_that_is_gone(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    workspace = initialize_workspace(tmp_path / "knowledge", occurred_at=NOW)
+    prepared = _prepare(workspace, "notes")
+    new_wiki = _tree_bytes(prepared.prospective_wiki)
+    with monkeypatch.context() as crash:
+        _crash_after_recording("swapping", crash)
+        with pytest.raises(_SimulatedCrash):
+            apply_pending_review(workspace, prepared.transaction_id)
+    shutil.rmtree(workspace.wiki_dir)
+
+    recover_transactions(workspace)
+
+    assert _tree_bytes(workspace.wiki_dir) == new_wiki
     assert not prepared.transaction_dir.exists()
