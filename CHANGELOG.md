@@ -87,6 +87,9 @@ going back to `0.5.0`, read `docs/workspace-compatibility.md`.
 - The MCP server and the web cockpit keep answering while they work on a large wiki. A lint of 1,000
   to 4,000 documents stopped every other request for 1.5 to 4 seconds; a ping sent during it is now
   answered within about 60 ms.
+- Checked the installed package through the client of MCP SDK 1.30: all ten tools, the resources, and
+  a restart with a pending review. The certification of Visual Studio Code with GitHub Copilot
+  dates from `0.4.0rc2` and was not repeated.
 - Commands that run no model start without the model library. `bundlewalker lint` in a new workspace
   takes 0.18 s where it took 0.69 s on the machine that measured it.
 - Work on a large wiki is faster. Front matter and Markdown are parsed once for each text, not on
