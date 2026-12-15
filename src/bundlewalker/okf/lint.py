@@ -29,7 +29,7 @@ from bundlewalker.okf.citations import parse_references, read_citations
 from bundlewalker.okf.derived import render_index
 from bundlewalker.okf.documents import RESERVED_NAMES, document_links, parse_document
 from bundlewalker.okf.tree import bundle_entries
-from bundlewalker.paths import belongs_to_another_program
+from bundlewalker.paths import belongs_to_another_program, relative_parts
 
 _SEVERITY_ORDER = {
     Severity.ERROR: 0,
@@ -722,17 +722,9 @@ def _resolve_internal_link(
 
 
 def _workspace_relative_path(value: object) -> PurePosixPath | None:
-    if not isinstance(value, str) or not value:
+    if not isinstance(value, str) or relative_parts(value) is None:
         return None
-    relative = PurePosixPath(value)
-    if (
-        relative.is_absolute()
-        or ".." in relative.parts
-        or relative == PurePosixPath(".")
-        or relative.as_posix() != value
-    ):
-        return None
-    return relative
+    return PurePosixPath(value)
 
 
 def _name_in(workspace_root: Path, path: Path) -> str:

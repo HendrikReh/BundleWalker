@@ -580,3 +580,23 @@ def test_a_scan_does_not_look_into_the_directories_of_other_programs(
     OkfRepository(wiki_root).scan()
 
     assert sorted(listed) == [".", "topics", "topics/nested"]
+
+
+@pytest.mark.parametrize(
+    "concept_id",
+    ["topics\x00/python", "topics/py\x00thon", "\ud800/python", "topics/\udfff"],
+)
+def test_an_id_that_no_file_system_takes_is_unsafe(wiki_root: Path, concept_id: str) -> None:
+    """Asking the operating system for such a name fails with an error that is no ``OSError``."""
+    repository = OkfRepository(wiki_root)
+
+    with pytest.raises(OkfError, match="unsafe concept id"):
+        repository.get(concept_id)
+    with pytest.raises(OkfError, match="unsafe concept id"):
+        repository.find_readable(concept_id)
+
+
+@pytest.mark.parametrize("directory", ["topics\x00", "\ud800"])
+def test_a_directory_that_no_file_system_takes_is_unsafe(wiki_root: Path, directory: str) -> None:
+    with pytest.raises(OkfError, match="unsafe concept directory"):
+        OkfRepository(wiki_root).children(directory)

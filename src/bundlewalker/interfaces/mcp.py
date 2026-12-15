@@ -7,10 +7,9 @@ import argparse
 import asyncio
 import os
 import sys
-import unicodedata
 from collections.abc import AsyncGenerator, Sequence
 from contextlib import asynccontextmanager
-from pathlib import Path, PurePosixPath
+from pathlib import Path
 from urllib.parse import unquote, urlsplit
 
 import anyio
@@ -30,7 +29,7 @@ from bundlewalker.application import (
     translate_error,
 )
 from bundlewalker.coordination import prompt_thread_switches
-from bundlewalker.domain import MAX_CONCEPT_ID_CHARACTERS
+from bundlewalker.domain import is_concept_id
 from bundlewalker.errors import BundleWalkerError
 from bundlewalker.interfaces.mcp_tools import register_mcp_tools
 from bundlewalker.logs import debug_requested, enable_debug_log
@@ -127,7 +126,7 @@ def create_mcp_server(application: WorkspaceApplication) -> Server[None]:
                 concept_id = unquote(parsed.path.removeprefix("/"), errors="strict")
             except UnicodeDecodeError as error:
                 raise ValueError("invalid resource URI") from error
-            if not _is_safe_concept_id(concept_id):
+            if not is_concept_id(concept_id):
                 raise ValueError("invalid resource URI")
             try:
                 concept = await application.read_concept(concept_id)
@@ -236,19 +235,6 @@ def _pending_review_resource() -> types.Resource:
         uri=AnyUrl(_PENDING_REVIEW_URI),
         description="Read the exact pending review diff for the bound BundleWalker workspace.",
         mimeType="text/markdown",
-    )
-
-
-def _is_safe_concept_id(concept_id: str) -> bool:
-    path = PurePosixPath(concept_id)
-    return (
-        1 <= len(concept_id) <= MAX_CONCEPT_ID_CHARACTERS
-        and "\\" not in concept_id
-        and not any(unicodedata.category(character) == "Cc" for character in concept_id)
-        and not path.is_absolute()
-        and path != PurePosixPath(".")
-        and not any(part in {".", ".."} for part in path.parts)
-        and path.as_posix() == concept_id
     )
 
 

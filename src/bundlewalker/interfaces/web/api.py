@@ -3,11 +3,9 @@
 
 """Capability-shaped JSON routes for the local web interface."""
 
-import unicodedata
 from collections.abc import Awaitable, Callable
 from functools import wraps
 from json import JSONDecodeError
-from pathlib import PurePosixPath
 from typing import Final
 
 from pydantic import BaseModel, ValidationError
@@ -22,6 +20,7 @@ from bundlewalker.application import (
     InlineSource,
     WorkspaceApplication,
 )
+from bundlewalker.domain import is_concept_id
 from bundlewalker.interfaces.web.contracts import (
     WebAskRequest,
     WebIngestionRequest,
@@ -128,9 +127,8 @@ def create_api_routes(application: WorkspaceApplication) -> tuple[Route, ...]:
     @_bounded
     async def concept(request: Request) -> Response:
         concept_id = request.path_params["concept_id"]
-        if not isinstance(concept_id, str):
+        if not isinstance(concept_id, str) or not is_concept_id(concept_id):
             raise _invalid_concept_id()
-        _require_safe_concept_id(concept_id)
         result = await application.read_concept(concept_id)
         return _json_response(to_web_concept(result))
 
@@ -245,20 +243,6 @@ def _bounded_integer(
             f"{label} must be between {minimum} and {maximum}",
         )
     return parsed
-
-
-def _require_safe_concept_id(concept_id: str) -> None:
-    path = PurePosixPath(concept_id)
-    if (
-        not concept_id
-        or "\\" in concept_id
-        or any(unicodedata.category(character) == "Cc" for character in concept_id)
-        or path.is_absolute()
-        or path == PurePosixPath(".")
-        or any(part in {".", ".."} for part in path.parts)
-        or path.as_posix() != concept_id
-    ):
-        raise _invalid_concept_id()
 
 
 def _invalid_concept_id() -> ApplicationError:

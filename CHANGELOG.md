@@ -142,6 +142,14 @@ All notable BundleWalker releases are recorded here.
 - An operation now works with one reading of `bundlewalker.toml`. Lint read the file again to
   find the raw directory and assumed `raw` when it could not read it, so a configuration file
   that changed while a review was being prepared could fail the review with `SOURCE001`.
+- Fixed a NUL character, or a character that cannot be encoded, in a stored or configured path
+  ending commands in a traceback. In a `raw_path` of a Source document it stopped `lint`; in
+  `bundlewalker.toml` it stopped every command; in a transaction manifest it stopped every
+  command including `workspace repair`; as a concept ID from a model it ended the model run.
+  Such text is now refused where it is read: lint reports the document, the configuration is
+  invalid, the transaction entry can be set aside by `workspace repair`, and the model is told
+  that the ID is unsafe. Concept IDs and relative paths are now checked by one rule in all
+  interfaces and in transaction records.
 
 ## [v0.5.0] - 2026-07-30
 

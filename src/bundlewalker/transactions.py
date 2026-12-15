@@ -30,6 +30,7 @@ from bundlewalker.domain import (
     ChangeSet,
     ReviewKind,
     ReviewStatus,
+    is_concept_id,
 )
 from bundlewalker.errors import (
     OkfError,
@@ -46,6 +47,7 @@ from bundlewalker.paths import (
     belongs_to_another_program,
     is_os_metadata_name,
     names_of_other_programs,
+    relative_parts,
 )
 from bundlewalker.workspace import RawSource, Workspace
 
@@ -2973,14 +2975,20 @@ def _required_int(values: dict[str, object], key: str) -> int:
 
 
 def _canonical_concept_id(value: str) -> str:
+    """Return the concept ID that a draft path of a manifest names, or fail if it names none.
+
+    A manifest has always been read leniently here: a ``.md`` suffix and doubled or trailing
+    slashes are dropped. What comes out has to be a concept ID by the rule of the package.
+    """
     without_suffix = value[:-3] if value.endswith(".md") else value
     relative = PurePosixPath(without_suffix)
     if (
         not without_suffix
         or relative.is_absolute()
         or any(part in {".", ".."} for part in without_suffix.split("/"))
+        or not is_concept_id(relative.as_posix())
     ):
-        raise TransactionError(f"unsafe draft path in transaction manifest: {value}")
+        raise TransactionError(f"unsafe draft path in transaction manifest: {value!r}")
     return relative.as_posix()
 
 
@@ -2994,13 +3002,8 @@ def _validated_raw_manifest_relative(workspace: Workspace, value: Path) -> str:
     relative = PurePosixPath(value.as_posix())
     configured_raw = PurePosixPath(workspace.config.raw_dir)
     if (
-        configured_raw.is_absolute()
-        or configured_raw == PurePosixPath(".")
-        or ".." in configured_raw.parts
-        or configured_raw.as_posix() != workspace.config.raw_dir
-        or relative.is_absolute()
-        or relative.as_posix() != value.as_posix()
-        or ".." in relative.parts
+        relative_parts(workspace.config.raw_dir) is None
+        or relative_parts(value.as_posix()) is None
         or not relative.is_relative_to(configured_raw)
         or relative == configured_raw
     ):
@@ -3025,15 +3028,10 @@ def _configured_raw_root(workspace: Workspace) -> Path:
 
 
 def _configured_wiki_parts(workspace: Workspace) -> tuple[str, ...]:
-    relative = PurePosixPath(workspace.config.wiki_dir)
-    if (
-        relative.is_absolute()
-        or relative == PurePosixPath(".")
-        or ".." in relative.parts
-        or relative.as_posix() != workspace.config.wiki_dir
-    ):
+    parts = relative_parts(workspace.config.wiki_dir)
+    if parts is None:
         raise TransactionError("configured wiki path is not workspace-relative")
-    return relative.parts
+    return parts
 
 
 def _validate_configured_wiki(
@@ -3165,16 +3163,11 @@ def _workspace_relative(workspace: Workspace, path: Path) -> str:
 
 
 def _resolve_workspace_relative(workspace: Workspace, value: str) -> Path:
-    relative = PurePosixPath(value)
-    if (
-        not value
-        or relative.is_absolute()
-        or relative.as_posix() != value
-        or ".." in relative.parts
-    ):
-        raise TransactionError(f"path is not a safe workspace-relative path: {value}")
+    parts = relative_parts(value)
+    if parts is None:
+        raise TransactionError(f"path is not a safe workspace-relative path: {value!r}")
     resolved_root = workspace.root.resolve(strict=False)
-    candidate = workspace.root.joinpath(*relative.parts)
+    candidate = workspace.root.joinpath(*parts)
     if not candidate.resolve(strict=False).is_relative_to(resolved_root):
         raise TransactionError(f"path is not a safe workspace-relative path: {value}")
     return candidate

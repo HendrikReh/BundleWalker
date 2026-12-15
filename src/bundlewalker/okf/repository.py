@@ -14,7 +14,7 @@ from bundlewalker.domain import OkfDocument
 from bundlewalker.errors import InvalidDocumentError, OkfError
 from bundlewalker.okf.documents import RESERVED_NAMES, concept_path, parse_document
 from bundlewalker.okf.tree import bundle_entries
-from bundlewalker.paths import belongs_to_another_program
+from bundlewalker.paths import belongs_to_another_program, can_name_a_file, relative_parts
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -183,10 +183,8 @@ class OkfRepository:
         """
         if not self.root.is_dir():
             raise OkfError(f"bundle root is not a directory: {self.root}")
-        parts = PurePosixPath(concept_id).parts
-        if not parts or "/".join(parts) != concept_id:
-            return None
-        if any(belongs_to_another_program(part) for part in parts):
+        parts = relative_parts(concept_id)
+        if parts is None or any(belongs_to_another_program(part) for part in parts):
             return None
 
         directory = self.root
@@ -255,7 +253,8 @@ def _differs_only_by_case(name: str, names: Iterable[str]) -> bool:
 def _concept_directory(directory: str) -> PurePosixPath:
     if directory in {"", "."}:
         return PurePosixPath(".")
-    path = PurePosixPath(directory)
-    if path.is_absolute() or ".." in path.parts or path.as_posix() != directory:
+    if not can_name_a_file(directory):
+        raise OkfError(f"unsafe concept directory: {directory!r}")
+    if relative_parts(directory) is None:
         raise OkfError(f"unsafe concept directory: {directory}")
-    return path
+    return PurePosixPath(directory)

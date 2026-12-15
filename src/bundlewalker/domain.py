@@ -1,12 +1,15 @@
 # Copyright (C) 2026 Hendrik Reh
 # SPDX-License-Identifier: GPL-3.0-or-later
 
+import unicodedata
 from datetime import datetime
 from enum import StrEnum
 from pathlib import Path
 from typing import Annotated, Self
 
 from pydantic import BaseModel, ConfigDict, Field, model_validator
+
+from bundlewalker.paths import relative_parts
 
 # Producer boundaries are intentionally generous for a filesystem wiki whose normal scale is
 # hundreds of pages. They still keep a malformed model response from becoming an unbounded
@@ -33,6 +36,25 @@ MAX_SEMANTIC_FINDINGS = 100
 
 Tag = Annotated[str, Field(min_length=1, max_length=MAX_TAG_CHARACTERS)]
 EvidencePath = Annotated[str, Field(min_length=1, max_length=MAX_LINT_PATH_CHARACTERS)]
+
+
+def is_concept_id(text: str) -> bool:
+    """Return whether text is a concept ID in the form that is accepted from outside.
+
+    A concept ID is the path of a document below the wiki without its ``.md``: a relative
+    path in its one normal form, see ``bundlewalker.paths.relative_parts``. No ID that
+    BundleWalker writes has a backslash or a control character, so none is accepted, and an
+    ID is at most ``MAX_CONCEPT_ID_CHARACTERS`` long.
+
+    Every interface asks this function, and so does a transaction for the paths that its
+    records name. Whether a concept with the ID exists is another question.
+    """
+    return (
+        len(text) <= MAX_CONCEPT_ID_CHARACTERS
+        and relative_parts(text) is not None
+        and "\\" not in text
+        and not any(unicodedata.category(character) == "Cc" for character in text)
+    )
 
 
 class ConceptType(StrEnum):

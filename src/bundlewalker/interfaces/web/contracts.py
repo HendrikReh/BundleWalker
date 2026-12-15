@@ -44,7 +44,9 @@ from bundlewalker.domain import (
     ReviewKind,
     ReviewStatus,
     Severity,
+    is_concept_id,
 )
+from bundlewalker.paths import relative_parts
 
 MAX_WEB_SOURCE_BYTES: Final = 4_000_000
 MAX_WEB_REQUEST_BYTES: Final = 4_100_000
@@ -406,23 +408,11 @@ def _require_relative_path(value: str) -> None:
     control characters or a drive-like prefix. Such a file must stay reportable, so only what
     would leave the wiki is rejected: an absolute path or an empty, ``.`` or ``..`` segment.
     """
-    if not value or any(segment in {"", ".", ".."} for segment in value.split("/")):
+    if relative_parts(value) is None:
         raise ValueError("web paths must be relative paths inside the wiki")
 
 
 def _require_safe_relative_path(value: str) -> None:
-    """Require a canonical path of the kind BundleWalker itself writes."""
-    segments = value.split("/")
-    if (
-        not value
-        or value.startswith("/")
-        or "\\" in value
-        or _WINDOWS_DRIVE_PATH.match(value) is not None
-        or _contains_control_character(value)
-        or any(segment in {"", ".", ".."} for segment in segments)
-    ):
+    """Require a path of the kind BundleWalker itself writes: a concept ID, and no drive."""
+    if not is_concept_id(value) or _WINDOWS_DRIVE_PATH.match(value) is not None:
         raise ValueError("web paths must be safe relative paths")
-
-
-def _contains_control_character(value: str) -> bool:
-    return any(unicodedata.category(character) == "Cc" for character in value)

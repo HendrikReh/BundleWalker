@@ -40,6 +40,7 @@ from bundlewalker.transactions import (
     get_pending_review,
     prepare_transaction,
     recover_transactions,
+    repair_transactions,
 )
 from bundlewalker.workflows.ask import (
     AnsweredQuestion,
@@ -301,3 +302,64 @@ def test_a_pending_entry_that_holds_a_displaced_wiki_still_fails_closed(tmp_path
         discard_pending_review(workspace, prepared.transaction_id)
 
     assert prepared.backup_wiki.is_dir()
+
+
+def _edit_manifest(
+    prepared: PreparedTransaction, edit: Callable[[dict[str, object]], None]
+) -> None:
+    manifest_path = prepared.transaction_dir / "manifest.json"
+    values = json.loads(manifest_path.read_text(encoding="utf-8"))
+    edit(values)
+    manifest_path.write_text(json.dumps(values, indent=2, sort_keys=True) + "\n", encoding="utf-8")
+
+
+def _set_draft_path(values: dict[str, object], path: str) -> None:
+    drafts = values["drafts"]
+    assert isinstance(drafts, list)
+    drafts[0]["path"] = path
+
+
+_NO_FILE_SYSTEM_TAKES: dict[str, Callable[[dict[str, object]], None]] = {
+    "a NUL character in the staged path": lambda values: values.update(
+        prospective_path=f"{values['prospective_path']}\x00"
+    ),
+    "a NUL character in the backup path": lambda values: values.update(
+        backup_path=f"{values['backup_path']}\x00"
+    ),
+    "a NUL character in the raw path": lambda values: values.update(raw_path="raw/no\x00tes.txt"),
+    "a NUL character in a draft path": lambda values: _set_draft_path(values, "sources/no\x00tes"),
+    "a surrogate in the staged path": lambda values: values.update(
+        prospective_path=f"\ud800/{values['prospective_path']}"
+    ),
+    "a surrogate in the raw path": lambda values: values.update(raw_path="raw/\udfff.txt"),
+    "a surrogate in a draft path": lambda values: _set_draft_path(values, "sources/\ud800"),
+}
+
+
+@pytest.mark.parametrize("edit", _NO_FILE_SYSTEM_TAKES.values(), ids=_NO_FILE_SYSTEM_TAKES.keys())
+def test_a_manifest_path_that_no_file_system_takes_is_refused_and_can_be_set_aside(
+    tmp_path: Path,
+    edit: Callable[[dict[str, object]], None],
+) -> None:
+    """Such a path ended every command, repair included, in an error of the operating system.
+
+    The error is no ``OSError``, so nothing caught it: the workspace was locked out until the
+    entry was removed by hand.
+    """
+    workspace = _workspace(tmp_path / "knowledge")
+    live_wiki = _tree_bytes(workspace.wiki_dir)
+    prepared = _prepare_ingestion(workspace)
+    _edit_manifest(prepared, edit)
+
+    with pytest.raises(TransactionError):
+        recover_transactions(workspace)
+    with pytest.raises(TransactionError):
+        get_pending_review(workspace)
+
+    repair = repair_transactions(workspace, occurred_at=NOW)
+
+    assert [item.name for item in repair.quarantined] == [prepared.transaction_id]
+    recover_transactions(workspace)
+    assert get_pending_review(workspace) is None
+    assert _tree_bytes(workspace.wiki_dir) == live_wiki
+    apply_pending_review(workspace, _prepare_ingestion(workspace, "other").transaction_id)

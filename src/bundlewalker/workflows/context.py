@@ -7,9 +7,9 @@ import os
 import stat
 from collections.abc import Generator
 from contextlib import contextmanager, suppress
-from pathlib import PurePosixPath
 
 from bundlewalker.errors import WorkspaceError
+from bundlewalker.paths import relative_parts
 from bundlewalker.workspace import Workspace
 
 
@@ -22,16 +22,10 @@ def validate_repository_path(workspace: Workspace) -> None:
 
 def safe_configured_parts(value: str, description: str) -> tuple[str, ...]:
     """Split one canonical, workspace-relative configured path."""
-    relative = PurePosixPath(value)
-    if (
-        not value
-        or relative.is_absolute()
-        or relative == PurePosixPath(".")
-        or relative.as_posix() != value
-        or any(part in {"", ".", ".."} for part in relative.parts)
-    ):
+    parts = relative_parts(value)
+    if parts is None:
         raise WorkspaceError(f"{description} is not a safe workspace-relative path")
-    return relative.parts
+    return parts
 
 
 @contextmanager

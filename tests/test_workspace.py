@@ -386,3 +386,23 @@ def test_lint_uses_the_workspace_configured_raw_directory(
 
     assert not has_errors(findings)
     assert not any(finding.code == "SOURCE001" for finding in findings)
+
+
+@pytest.mark.parametrize("key", ["wiki_dir", "raw_dir", "conventions_file"])
+@pytest.mark.parametrize("escape", ["\\u0000", "\\uD800"], ids=["a NUL character", "a surrogate"])
+def test_a_configured_path_that_no_file_system_takes_is_refused_when_it_is_loaded(
+    tmp_path: Path,
+    key: str,
+    escape: str,
+) -> None:
+    """Such a path made every later command end in an error of the operating system."""
+    workspace = initialize_workspace(tmp_path / "knowledge")
+    values = {"wiki_dir": "wiki", "raw_dir": "raw", "conventions_file": "conventions.md"}
+    config_path = workspace.root / "bundlewalker.toml"
+    config_path.write_text(
+        DEFAULT_CONFIG_TEXT.replace(f'{key} = "{values[key]}"', f'{key} = "x{escape}y"'),
+        encoding="utf-8",
+    )
+
+    with pytest.raises(ConfigurationError):
+        discover_workspace(workspace.root)

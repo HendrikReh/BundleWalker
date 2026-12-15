@@ -216,6 +216,19 @@ def test_read_concept_rejects_traversal_without_recording_it(
     assert dependencies.read_ids == set()
 
 
+@pytest.mark.parametrize("concept_id", ["topics\x00/large", "\ud800/large"])
+def test_read_concept_answers_an_id_that_no_file_system_takes_with_an_error(
+    dependencies: AgentDependencies,
+    concept_id: str,
+) -> None:
+    """A model can send any text as an ID, and the run has to survive it."""
+    result = read_concept(_context(dependencies), concept_id)
+
+    assert "error" in result
+    assert "unsafe" in result["error"]
+    assert dependencies.read_ids == set()
+
+
 def test_read_concept_converts_nested_binary_metadata_to_url_safe_base64(
     tmp_path: Path,
 ) -> None:

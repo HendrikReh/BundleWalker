@@ -12,7 +12,7 @@ from collections.abc import Mapping
 from contextlib import suppress
 from dataclasses import dataclass
 from datetime import UTC, datetime
-from pathlib import Path, PurePosixPath
+from pathlib import Path
 from typing import Literal, cast
 
 from bundlewalker.conventions import ConventionsStyle, load_conventions
@@ -20,7 +20,7 @@ from bundlewalker.errors import BundleWalkerError, ConfigurationError, UsageErro
 from bundlewalker.okf.derived import prepend_log_entry, regenerate_indexes
 from bundlewalker.okf.lint import has_errors, lint_bundle
 from bundlewalker.okf.repository import OkfRepository
-from bundlewalker.paths import normalize_workspace_config_path
+from bundlewalker.paths import normalize_workspace_config_path, relative_parts
 
 CONFIG_FILENAME = "bundlewalker.toml"
 MAX_WORKSPACE_CONFIG_BYTES = 1_048_576
@@ -325,11 +325,6 @@ def _slugify(value: str) -> str:
     return slug or "source"
 
 
-def _safe_relative_path(value: str) -> bool:
-    path = PurePosixPath(value)
-    return bool(value) and not path.is_absolute() and ".." not in path.parts
-
-
 def _source_identities(workspace: Workspace) -> dict[str, tuple[Path, str]]:
     identities: dict[str, tuple[Path, str]] = {}
     for document in OkfRepository(workspace.wiki_dir).scan().values():
@@ -340,7 +335,7 @@ def _source_identities(workspace: Workspace) -> dict[str, tuple[Path, str]]:
         raw_path_value = extra.get("raw_path")
         if not isinstance(digest, str) or _SHA256.fullmatch(digest) is None:
             continue
-        if not isinstance(raw_path_value, str) or not _safe_relative_path(raw_path_value):
+        if not isinstance(raw_path_value, str) or relative_parts(raw_path_value) is None:
             continue
         identities.setdefault(digest, (Path(raw_path_value), document.concept_id))
     return identities

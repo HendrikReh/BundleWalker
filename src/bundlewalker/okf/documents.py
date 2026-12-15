@@ -13,6 +13,7 @@ from bundlewalker.domain import OkfDocument, OkfMetadata
 from bundlewalker.errors import InvalidDocumentError, OkfError
 from bundlewalker.okf.cache import BoundedCache
 from bundlewalker.okf.markdown import forget_readings, read_markdown
+from bundlewalker.paths import can_name_a_file
 
 RESERVED_NAMES = frozenset({"index.md", "log.md"})
 
@@ -25,6 +26,15 @@ _METADATA_BY_FRONTMATTER = BoundedCache[str, OkfMetadata](budget=64 * 1024 * 102
 
 
 def concept_path(root: Path, concept_id: str) -> Path:
+    """Return where the document of a concept is kept, or fail if the ID could leave the bundle.
+
+    This is the last guard before the file system. It refuses what could name a file outside
+    the bundle and what the operating system does not take as a path; whether an ID is in
+    its normal form is for ``OkfRepository`` to say, which finds no concept under any other.
+    """
+    if not can_name_a_file(concept_id):
+        # Shown escaped: the text holds what a terminal or an encoder may not take either.
+        raise OkfError(f"unsafe concept id: {concept_id!r}")
     relative = PurePosixPath(f"{concept_id}.md")
     if relative.is_absolute() or ".." in relative.parts:
         raise OkfError(f"unsafe concept id: {concept_id}")

@@ -628,6 +628,29 @@ def test_a_raw_directory_outside_the_workspace_is_named_as_it_is(tmp_path: Path)
     assert [finding.message for finding in findings] == [f"raw_path must be below {outside}/"]
 
 
+@pytest.mark.parametrize(
+    "raw_path",
+    ["raw/sou\x00rce.txt", "raw\x00/source.txt", "raw/\x00"],
+)
+def test_a_raw_path_that_no_file_system_takes_is_a_finding(tmp_path: Path, raw_path: str) -> None:
+    """Lint ended in an error of the operating system, so nothing named the document."""
+    workspace, wiki, metadata = _make_workspace_bundle(tmp_path)
+    metadata["raw_path"] = raw_path
+    _write_concept(
+        wiki,
+        "sources/source",
+        metadata,
+        "\n# Source\n\nSee [Agents](/topics/agents.md).\n",
+    )
+    regenerate_indexes(wiki)
+
+    findings = _findings_with_code(lint_bundle(wiki, _Workspace(workspace)), "SOURCE001")
+
+    assert [(finding.path, finding.message) for finding in findings] == [
+        ("sources/source.md", "raw_path must be a normalized workspace-relative path")
+    ]
+
+
 def test_source_digest_must_match_raw_bytes(tmp_path: Path) -> None:
     workspace, wiki, metadata = _make_workspace_bundle(tmp_path)
     wrong_digest = "0" * 64

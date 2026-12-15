@@ -9,7 +9,6 @@ other requests while one of them is busy with a large wiki.
 """
 
 import binascii
-import unicodedata
 from base64 import b64decode, urlsafe_b64encode
 from collections import Counter
 from collections.abc import Callable, Mapping
@@ -45,7 +44,7 @@ from bundlewalker.application.errors import (
     translate_error,
 )
 from bundlewalker.coordination import off_event_loop
-from bundlewalker.domain import MAX_CONCEPT_ID_CHARACTERS, CitedAnswer, OkfDocument
+from bundlewalker.domain import CitedAnswer, OkfDocument, is_concept_id
 from bundlewalker.errors import BundleWalkerError, TransactionError
 from bundlewalker.okf.repository import ConceptSummary, OkfRepository, SkippedDocument
 from bundlewalker.retrieval import search_documents
@@ -498,17 +497,7 @@ def _cursor_start(ordered_ids: list[str], cursor: str | None) -> int:
 
 
 def _validate_public_concept_id(concept_id: str) -> None:
-    path = PurePosixPath(concept_id)
-    if (
-        not concept_id
-        or len(concept_id) > MAX_CONCEPT_ID_CHARACTERS
-        or "\\" in concept_id
-        or any(unicodedata.category(character) == "Cc" for character in concept_id)
-        or path.is_absolute()
-        or path == PurePosixPath(".")
-        or any(part in {".", ".."} for part in path.parts)
-        or path.as_posix() != concept_id
-    ):
+    if not is_concept_id(concept_id):
         raise ApplicationError(ApplicationErrorCode.INVALID_INPUT, _INVALID_CONCEPT_ID_MESSAGE)
 
 
