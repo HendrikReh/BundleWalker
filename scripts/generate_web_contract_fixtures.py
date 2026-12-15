@@ -22,7 +22,15 @@ from bundlewalker.application import (
     SynthesisResult,
     WorkspaceStatus,
 )
-from bundlewalker.domain import Citation, CitedAnswer, FindingOrigin, LintFinding, Severity
+from bundlewalker.domain import (
+    Citation,
+    CitedAnswer,
+    FindingOrigin,
+    LintFinding,
+    ReviewKind,
+    ReviewStatus,
+    Severity,
+)
 from bundlewalker.interfaces.web.contracts import (
     WebErrorDetail,
     WebErrorResponse,
@@ -38,7 +46,6 @@ from bundlewalker.interfaces.web.contracts import (
     to_web_synthesis,
     to_web_workspace,
 )
-from bundlewalker.transactions import ReviewKind, ReviewStatus
 
 OUTPUT = (
     Path(__file__).resolve().parents[1]

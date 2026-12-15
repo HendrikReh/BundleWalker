@@ -23,12 +23,11 @@ from typing import cast
 import pytest
 
 from bundlewalker import transactions
-from bundlewalker.domain import Citation, CitedAnswer, OkfMetadata
+from bundlewalker.domain import Citation, CitedAnswer, OkfMetadata, ReviewStatus
 from bundlewalker.errors import ReviewStaleError
 from bundlewalker.okf.derived import regenerate_indexes
 from bundlewalker.okf.documents import render_document
 from bundlewalker.transactions import (
-    ReviewStatus,
     TransactionDiagnosticStatus,
     apply_pending_review,
     get_pending_review,

@@ -28,6 +28,7 @@ from bundlewalker.domain import (
     ConceptType,
     DraftConcept,
     OkfDocument,
+    ReviewKind,
 )
 from bundlewalker.errors import (
     AgentFailure,
@@ -43,7 +44,6 @@ from bundlewalker.okf.repository import OkfRepository
 from bundlewalker.retrieval import LexicalRetriever
 from bundlewalker.transactions import (
     PreparedTransaction,
-    ReviewKind,
     ensure_no_pending_review,
     prepare_transaction,
     recover_transactions,

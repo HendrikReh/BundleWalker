@@ -20,13 +20,19 @@ import pytest
 
 from bundlewalker import changes, transactions
 from bundlewalker.changes import ChangeValidationContext
-from bundlewalker.domain import ChangeOperation, ChangeSet, Citation, ConceptType, DraftConcept
+from bundlewalker.domain import (
+    ChangeOperation,
+    ChangeSet,
+    Citation,
+    ConceptType,
+    DraftConcept,
+    ReviewKind,
+    ReviewStatus,
+)
 from bundlewalker.errors import TransactionError
 from bundlewalker.okf.repository import OkfRepository
 from bundlewalker.transactions import (
     PreparedTransaction,
-    ReviewKind,
-    ReviewStatus,
     apply_pending_review,
     commit_transaction,
     get_pending_review,

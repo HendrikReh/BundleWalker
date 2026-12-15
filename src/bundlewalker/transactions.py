@@ -28,6 +28,8 @@ from bundlewalker.domain import (
     MAX_CHANGESET_SUMMARY_CHARACTERS,
     ChangeOperation,
     ChangeSet,
+    ReviewKind,
+    ReviewStatus,
 )
 from bundlewalker.errors import (
     OkfError,
@@ -112,17 +114,6 @@ class QuiescentWorkspace:
     """Proof that recovery and review checks passed while the workspace lock is held."""
 
     workspace: Workspace
-
-
-class ReviewKind(StrEnum):
-    INGESTION = "ingestion"
-    SYNTHESIS = "synthesis"
-    REFRESH = "refresh"
-
-
-class ReviewStatus(StrEnum):
-    PENDING = "pending"
-    STALE = "stale"
 
 
 class TransactionDiagnosticStatus(StrEnum):

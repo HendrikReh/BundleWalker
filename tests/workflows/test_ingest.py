@@ -16,15 +16,17 @@ import pytest
 import bundlewalker.workflows.ingest as ingest_workflow
 from bundlewalker.agents.common import AgentDependencies
 from bundlewalker.agents.ingest import AgentModel
-from bundlewalker.domain import ChangeOperation, ChangeSet, Citation, ConceptType, DraftConcept
+from bundlewalker.domain import (
+    ChangeOperation,
+    ChangeSet,
+    Citation,
+    ConceptType,
+    DraftConcept,
+    ReviewKind,
+)
 from bundlewalker.errors import ChangeSetError, ReviewPendingError, WorkspaceError
 from bundlewalker.okf.repository import OkfRepository
-from bundlewalker.transactions import (
-    ReviewKind,
-    commit_transaction,
-    discard_transaction,
-    get_pending_review,
-)
+from bundlewalker.transactions import commit_transaction, discard_transaction, get_pending_review
 from bundlewalker.workflows.ingest import (
     DuplicateIngestion,
     PreparedIngestion,

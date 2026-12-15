@@ -33,16 +33,12 @@ from bundlewalker.domain import (
     FindingOrigin,
     LintFinding,
     OkfDocument,
+    ReviewKind,
     Severity,
 )
 from bundlewalker.okf.lint import has_errors, lint_bundle
 from bundlewalker.okf.repository import OkfRepository
-from bundlewalker.transactions import (
-    PreparedTransaction,
-    ReviewKind,
-    prepare_transaction,
-    recover_transactions,
-)
+from bundlewalker.transactions import PreparedTransaction, prepare_transaction, recover_transactions
 from bundlewalker.workflows.ask import AnsweredQuestion, prepare_synthesis
 from bundlewalker.workspace import (
     RawSource,

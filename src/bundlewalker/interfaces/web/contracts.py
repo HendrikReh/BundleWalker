@@ -41,9 +41,10 @@ from bundlewalker.domain import (
     MAX_LINT_REMEDIATION_CHARACTERS,
     MAX_TITLE_CHARACTERS,
     FindingOrigin,
+    ReviewKind,
+    ReviewStatus,
     Severity,
 )
-from bundlewalker.transactions import ReviewKind, ReviewStatus
 
 MAX_WEB_SOURCE_BYTES: Final = 4_000_000
 MAX_WEB_REQUEST_BYTES: Final = 4_100_000

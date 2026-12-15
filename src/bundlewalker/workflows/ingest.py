@@ -15,12 +15,11 @@ from bundlewalker.agents.common import AgentDependencies, AgentModel, resolve_mo
 from bundlewalker.agents.ingest import run_ingestion_agent
 from bundlewalker.changes import ChangeValidationContext, validate_change_set
 from bundlewalker.coordination import off_event_loop
-from bundlewalker.domain import ChangeSet
+from bundlewalker.domain import ChangeSet, ReviewKind
 from bundlewalker.okf.repository import OkfRepository
 from bundlewalker.retrieval import LexicalRetriever
 from bundlewalker.transactions import (
     PreparedTransaction,
-    ReviewKind,
     ensure_no_pending_review,
     prepare_transaction,
     recover_transactions,

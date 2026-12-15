@@ -27,6 +27,8 @@ from bundlewalker.domain import (
     Citation,
     ConceptType,
     DraftConcept,
+    ReviewKind,
+    ReviewStatus,
 )
 from bundlewalker.errors import (
     ReviewMismatchError,
@@ -40,8 +42,6 @@ from bundlewalker.okf.lint import has_errors, lint_bundle
 from bundlewalker.okf.repository import OkfRepository
 from bundlewalker.transactions import (
     PreparedTransaction,
-    ReviewKind,
-    ReviewStatus,
     apply_pending_review,
     commit_transaction,
     discard_pending_review,

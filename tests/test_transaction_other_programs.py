@@ -18,7 +18,15 @@ import pytest
 
 from bundlewalker import paths, transactions
 from bundlewalker.changes import ChangeValidationContext
-from bundlewalker.domain import ChangeOperation, ChangeSet, Citation, ConceptType, DraftConcept
+from bundlewalker.domain import (
+    ChangeOperation,
+    ChangeSet,
+    Citation,
+    ConceptType,
+    DraftConcept,
+    ReviewKind,
+    ReviewStatus,
+)
 from bundlewalker.errors import ReviewStaleError, TransactionError
 from bundlewalker.okf import lint as okf_lint
 from bundlewalker.okf import repository as okf_repository
@@ -28,8 +36,6 @@ from bundlewalker.okf.repository import OkfRepository
 from bundlewalker.paths import belongs_to_another_program
 from bundlewalker.transactions import (
     PreparedTransaction,
-    ReviewKind,
-    ReviewStatus,
     apply_pending_review,
     discard_pending_review,
     get_pending_review,

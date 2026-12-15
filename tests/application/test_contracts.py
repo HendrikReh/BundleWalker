@@ -43,6 +43,7 @@ from bundlewalker.backups import (
     VerifiedBackup,
 )
 from bundlewalker.compatibility import CompatibilityStatus
+from bundlewalker.domain import ReviewKind, ReviewStatus
 from bundlewalker.errors import (
     AgentConfigurationError,
     AgentFailure,
@@ -67,7 +68,6 @@ from bundlewalker.errors import (
     WorkspaceCompatibilityError,
     WorkspaceError,
 )
-from bundlewalker.transactions import ReviewKind, ReviewStatus
 
 
 def _diagnostic_checks(

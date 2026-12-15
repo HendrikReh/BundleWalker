@@ -26,6 +26,8 @@ from bundlewalker.domain import (
     ConceptType,
     DraftConcept,
     OkfMetadata,
+    ReviewKind,
+    ReviewStatus,
 )
 from bundlewalker.errors import ReviewPendingError, ReviewStaleError, TransactionError
 from bundlewalker.okf.derived import regenerate_indexes
@@ -33,8 +35,6 @@ from bundlewalker.okf.documents import render_document
 from bundlewalker.okf.repository import OkfRepository
 from bundlewalker.transactions import (
     PreparedTransaction,
-    ReviewKind,
-    ReviewStatus,
     apply_pending_review,
     discard_pending_review,
     get_pending_review,

@@ -45,6 +45,8 @@ from bundlewalker.domain import (
     Citation,
     ConceptType,
     DraftConcept,
+    ReviewKind,
+    ReviewStatus,
 )
 from bundlewalker.errors import (
     BackupError,
@@ -55,8 +57,6 @@ from bundlewalker.errors import (
 from bundlewalker.okf.repository import OkfRepository
 from bundlewalker.transactions import (
     PreparedTransaction,
-    ReviewKind,
-    ReviewStatus,
     discard_pending_review,
     get_pending_review,
     prepare_transaction,

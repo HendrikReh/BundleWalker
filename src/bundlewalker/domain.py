@@ -47,6 +47,21 @@ class ChangeOperation(StrEnum):
     REPLACE = "replace"
 
 
+class ReviewKind(StrEnum):
+    """What a review proposes: the changes of a source, a new Synthesis, or a refreshed one."""
+
+    INGESTION = "ingestion"
+    SYNTHESIS = "synthesis"
+    REFRESH = "refresh"
+
+
+class ReviewStatus(StrEnum):
+    """Whether a review can still be applied to the wiki that it was prepared for."""
+
+    PENDING = "pending"
+    STALE = "stale"
+
+
 class FindingOrigin(StrEnum):
     DETERMINISTIC = "deterministic"
     SEMANTIC = "semantic"

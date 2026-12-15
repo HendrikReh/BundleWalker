@@ -48,6 +48,13 @@ content. Plain `ask` and both lint modes do not authorize persistence of new mod
 a new review. Read operations preserve a pending review; accepted interrupted transactions may be
 completed or rolled back by authenticated recovery without authorizing new model output.
 
+The parts of the package form layers, and a module imports only from its own part and from the
+layers below it. From the outside in: interfaces, application, workflows, upgrades, backups,
+compatibility, agents and transactions, changes and retrieval, coordination, workspace, OKF,
+conventions, and at the bottom domain, errors, logs, and paths. An interface reaches what lies
+between the application and coordination through the application only.
+`tests/test_architecture.py` holds both rules and names the import that breaks one.
+
 Importing PydanticAI takes most of a second, far longer than everything else that a command
 imports. Only `src/bundlewalker/agents/runtime.py` and `src/bundlewalker/agents/tools.py` import
 it, and no module imports either of them at module level: the functions that build or run an

@@ -18,8 +18,7 @@ from pydantic import (
 )
 
 from bundlewalker.compatibility import CompatibilityStatus
-from bundlewalker.domain import CitedAnswer, LintFinding
-from bundlewalker.transactions import ReviewKind, ReviewStatus
+from bundlewalker.domain import CitedAnswer, LintFinding, ReviewKind, ReviewStatus
 
 MAX_QUESTION_CHARACTERS = 20_000
 MAX_SEARCH_CHARACTERS = 2_000

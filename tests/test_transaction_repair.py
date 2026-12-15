@@ -17,14 +17,13 @@ from pathlib import Path
 
 import pytest
 
-from bundlewalker.domain import Citation, CitedAnswer, OkfMetadata
+from bundlewalker.domain import Citation, CitedAnswer, OkfMetadata, ReviewStatus
 from bundlewalker.errors import TransactionError
 from bundlewalker.okf.derived import regenerate_indexes
 from bundlewalker.okf.documents import render_document
 from bundlewalker.okf.lint import has_errors, lint_bundle
 from bundlewalker.transactions import (
     PreparedTransaction,
-    ReviewStatus,
     apply_pending_review,
     get_pending_review,
     recover_transactions,

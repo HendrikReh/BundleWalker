@@ -19,11 +19,12 @@ from bundlewalker.domain import (
     ConceptType,
     DraftConcept,
     OkfMetadata,
+    ReviewKind,
 )
 from bundlewalker.okf.derived import regenerate_indexes
 from bundlewalker.okf.documents import render_document
 from bundlewalker.okf.repository import OkfRepository
-from bundlewalker.transactions import ReviewKind, prepare_transaction
+from bundlewalker.transactions import prepare_transaction
 from bundlewalker.workflows.ask import AnsweredQuestion, prepare_synthesis
 from bundlewalker.workspace import Workspace, initialize_workspace, load_inline_source
 from tests.locks import workspace_held_elsewhere

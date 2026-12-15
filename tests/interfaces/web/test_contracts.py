@@ -26,7 +26,15 @@ from bundlewalker.application import (
     SynthesisResult,
     WorkspaceStatus,
 )
-from bundlewalker.domain import Citation, CitedAnswer, FindingOrigin, LintFinding, Severity
+from bundlewalker.domain import (
+    Citation,
+    CitedAnswer,
+    FindingOrigin,
+    LintFinding,
+    ReviewKind,
+    ReviewStatus,
+    Severity,
+)
 from bundlewalker.interfaces.mcp_schemas import MAX_MODEL_NAME_CHARACTERS
 from bundlewalker.interfaces.web.contracts import (
     MAX_WEB_MODEL_NAME_CHARACTERS,
@@ -49,7 +57,6 @@ from bundlewalker.interfaces.web.contracts import (
     to_web_synthesis,
     to_web_workspace,
 )
-from bundlewalker.transactions import ReviewKind, ReviewStatus
 
 REVIEW_ID = "a" * 32
 CREATED_AT = datetime(2026, 7, 25, 12, 0, tzinfo=UTC)
