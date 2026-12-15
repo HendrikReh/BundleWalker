@@ -16,6 +16,8 @@ from bundlewalker import files
 from bundlewalker.errors import TransactionError
 from bundlewalker.paths import belongs_to_another_program, names_of_other_programs
 
+_CHUNK_BYTES = 256 * 1024
+
 
 class _TreeContainsSymlinkError(TransactionError):
     """A tree that was to be hashed where it is holds a symbolic link."""
@@ -56,12 +58,16 @@ def tree_digest(root: Path) -> str:
                 digest.update(len(name).to_bytes(8, "big"))
                 digest.update(name)
             elif entry.is_file(follow_symlinks=False):
-                content = Path(entry.path).read_bytes()
                 digest.update(b"F")
                 digest.update(len(name).to_bytes(8, "big"))
                 digest.update(name)
-                digest.update(len(content).to_bytes(8, "big"))
-                digest.update(content)
+                with open(entry.path, "rb", buffering=0) as file:
+                    size = os.fstat(file.fileno()).st_size
+                    digest.update(size.to_bytes(8, "big"))
+                    while chunk := file.read(_CHUNK_BYTES):
+                        digest.update(chunk)
+                    if file.tell() != size:
+                        raise OSError(f"file changed while it was read: {entry.path}")
             else:
                 raise TransactionError(f"wiki tree contains a special file: {entry.path}")
     except OSError as exc:
@@ -162,7 +168,8 @@ def sync_file(path: Path) -> None:
 
 def file_digest(path: Path) -> str:
     try:
-        return hashlib.sha256(path.read_bytes()).hexdigest()
+        with path.open("rb") as file:
+            return hashlib.file_digest(file, "sha256").hexdigest()
     except OSError as exc:
         raise TransactionError(f"could not verify file digest: {path}") from exc
 

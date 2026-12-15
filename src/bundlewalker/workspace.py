@@ -39,6 +39,7 @@ _SHA256 = re.compile(r"^[0-9a-f]{64}$")
 _SLUG = re.compile(r"^[a-z0-9]+(?:-[a-z0-9]+)*$")
 _MINIMUM_DIGEST_PREFIX = 12
 _INLINE_SOURCE_NAME_MAX = 255
+_MAX_BYTES_OF_A_CHARACTER = 4
 
 
 @dataclass(frozen=True, slots=True)
@@ -107,6 +108,7 @@ def initialize_workspace(
     created_root = not root.exists()
     created_parents = _missing_parents(root.parent) if created_root else []
 
+    # A link that leads to itself is all that is still a link after it was resolved.
     if root.is_symlink() or (root.exists() and not root.is_dir()):
         raise UsageError(f"workspace target must be a new or empty directory: {root}")
     if root.exists():
@@ -196,10 +198,18 @@ def load_raw_source(path: Path, workspace: Workspace) -> RawSource:
         raise WorkspaceError("source extension must be .md or .txt")
 
     try:
+        most_bytes = _MAX_BYTES_OF_A_CHARACTER * workspace.config.max_source_characters
+        if candidate.stat().st_size > most_bytes:
+            raise _source_too_long(workspace)
         content = candidate.read_bytes()
     except OSError as exc:
         raise WorkspaceError(f"could not read source file: {candidate}") from exc
     return _raw_source_from_content(candidate.resolve(strict=True), content, workspace)
+
+
+def _source_too_long(workspace: Workspace) -> WorkspaceError:
+    limit = workspace.config.max_source_characters
+    return WorkspaceError(f"source exceeds the configured limit of {limit} characters")
 
 
 def load_inline_source(source_name: str, content: str, workspace: Workspace) -> RawSource:
@@ -232,10 +242,7 @@ def _raw_source_from_content(
     except UnicodeDecodeError as exc:
         raise WorkspaceError(f"source must contain valid UTF-8: {input_path}") from exc
     if len(text) > workspace.config.max_source_characters:
-        raise WorkspaceError(
-            "source exceeds the configured limit of "
-            f"{workspace.config.max_source_characters} characters"
-        )
+        raise _source_too_long(workspace)
 
     digest = hashlib.sha256(content).hexdigest()
     slug = _slugify(input_path.stem)
@@ -367,7 +374,8 @@ def _file_matches_digest(path: Path, expected: str) -> bool:
     if path.is_symlink() or not path.is_file():
         return False
     try:
-        return hashlib.sha256(path.read_bytes()).hexdigest() == expected
+        with path.open("rb") as file:
+            return hashlib.file_digest(file, "sha256").hexdigest() == expected
     except OSError:
         return False
 

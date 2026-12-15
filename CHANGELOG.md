@@ -217,6 +217,8 @@ All notable BundleWalker releases are recorded here.
 - Added `bundlewalker-web --no-browser`. It prints the URL of the cockpit instead of opening a
   browser. On some systems a browser is started with that URL, and the single-use secret in it,
   on a command line that every account of the machine can read.
+- `ingest` refuses a file that is too large before it reads it, and the files of a wiki are hashed
+  in pieces. A large file was read into memory as a whole, also an attachment in `wiki/`.
 - Fixed `doctor` reporting `FAIL mcp.entrypoint` when BundleWalker was started by its absolute path.
   It looked for `bundlewalker-mcp` only on the search path, not beside its own interpreter.
 

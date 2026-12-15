@@ -10,7 +10,7 @@ import pytest
 
 import bundlewalker.workspace as workspace_module
 from bundlewalker.conventions import ConventionsStyle, load_conventions
-from bundlewalker.errors import ConfigurationError, WorkspaceError
+from bundlewalker.errors import ConfigurationError, UsageError, WorkspaceError
 from bundlewalker.okf.derived import regenerate_indexes
 from bundlewalker.okf.lint import has_errors, lint_bundle
 from bundlewalker.workspace import (
@@ -119,6 +119,16 @@ def test_discovery_rejects_paths_outside_a_workspace(tmp_path: Path) -> None:
         discover_workspace(tmp_path)
 
 
+def test_initialize_refuses_a_link_that_leads_to_itself(tmp_path: Path) -> None:
+    target = tmp_path / "knowledge"
+    target.symlink_to(target)
+
+    with pytest.raises(UsageError, match="new or empty directory"):
+        initialize_workspace(target)
+
+    assert target.is_symlink()
+
+
 def test_workspace_configuration_has_a_bounded_parser(tmp_path: Path) -> None:
     root = tmp_path / "knowledge"
     root.mkdir()
@@ -193,6 +203,29 @@ def test_load_raw_source_enforces_character_limit_not_byte_limit(tmp_path: Path)
     assert len(load_raw_source(accepted, workspace).text) == 100_000
     with pytest.raises(WorkspaceError, match="100000"):
         load_raw_source(rejected, workspace)
+
+
+def test_load_raw_source_does_not_read_a_file_that_is_too_large_in_any_case(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """The whole file was read into memory, whatever its size, and refused afterwards."""
+    workspace = initialize_workspace(tmp_path / "knowledge")
+    source = tmp_path / "notes.txt"
+    source.write_text("\N{OPEN BOOK}" * 100_000, encoding="utf-8")
+    assert source.stat().st_size == 400_000
+    assert len(load_raw_source(source, workspace).text) == 100_000
+
+    with source.open("ab") as file:
+        file.write(b"x")
+
+    def read_bytes(path: Path) -> bytes:
+        raise AssertionError(f"read {path}")
+
+    monkeypatch.setattr(Path, "read_bytes", read_bytes)
+
+    with pytest.raises(WorkspaceError, match="configured limit of 100000 characters"):
+        load_raw_source(source, workspace)
 
 
 def test_load_raw_source_hashes_exact_bytes_and_derives_stable_identity(

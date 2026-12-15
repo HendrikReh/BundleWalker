@@ -323,7 +323,7 @@ def _file_digest_at(directory_descriptor: int, name: str) -> str:
     try:
         descriptor = os.open(name, flags, dir_fd=directory_descriptor)
         with os.fdopen(descriptor, "rb") as source_file:
-            return hashlib.sha256(source_file.read()).hexdigest()
+            return hashlib.file_digest(source_file, "sha256").hexdigest()
     except OSError as exc:
         raise TransactionError(f"could not verify raw file descriptor: {name}") from exc
 

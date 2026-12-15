@@ -8,6 +8,7 @@ from __future__ import annotations
 import os
 import shutil
 import tempfile
+import tracemalloc
 from pathlib import Path
 
 import pytest
@@ -247,3 +248,47 @@ def test_the_root_must_be_a_real_directory(
         disk.tree_digest(root)
     with pytest.raises(TransactionError, match="is not a regular directory"):
         disk.materialized_tree_digest(root, transaction_dir)
+
+
+def test_a_large_file_is_hashed_without_holding_it_in_memory(tmp_path: Path) -> None:
+    """A wiki may hold attachments, and each was read as a whole several times for a review."""
+    tree = tmp_path / "wiki"
+    tree.mkdir()
+    attachment = tree / "recording.bin"
+    with attachment.open("wb") as file:
+        file.truncate(32 * 1024 * 1024)
+
+    tracemalloc.start()
+    try:
+        disk.tree_digest(tree)
+        disk.file_digest(attachment)
+        _, peak = tracemalloc.get_traced_memory()
+    finally:
+        tracemalloc.stop()
+
+    assert peak < 2 * 1024 * 1024
+
+
+def test_a_file_that_grows_while_it_is_hashed_gives_no_digest(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Its size is a part of the digest, so one of the two would be wrong."""
+    tree = tmp_path / "wiki"
+    tree.mkdir()
+    page = tree / "page.md"
+    page.write_text("First line.\n", encoding="utf-8")
+    fstat = os.fstat
+
+    def write_after_the_size_is_known(descriptor: int) -> os.stat_result:
+        result = fstat(descriptor)
+        with page.open("a", encoding="utf-8") as file:
+            file.write("Second line.\n")
+        return result
+
+    monkeypatch.setattr(disk.os, "fstat", write_after_the_size_is_known)
+
+    with pytest.raises(TransactionError, match="could not hash wiki tree") as raised:
+        disk.tree_digest(tree)
+
+    assert "changed while it was read" in str(raised.value.__cause__)
