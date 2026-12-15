@@ -133,7 +133,7 @@ def no_provider_configuration(monkeypatch: pytest.MonkeyPatch) -> None:
             id="missing-openai-key",
         ),
         pytest.param(
-            "anthropic:claude-sonnet-4-5",
+            "anthropic:example-model",
             ModelSetupProblem.MISSING_VARIABLE,
             "ANTHROPIC_API_KEY",
             id="missing-anthropic-key",
