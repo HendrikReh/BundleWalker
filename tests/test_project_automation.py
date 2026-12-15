@@ -143,15 +143,31 @@ def test_ci_has_the_required_matrix_of_the_supported_systems() -> None:
 
     required = workflow["jobs"]["required"]
     assert required["if"] == "always()"
-    assert required["needs"] == [
-        "supported",
-        "frontend",
-        "build",
-        "artifact-smoke",
-        "sdist-smoke",
-        "dependency-audit",
-    ]
+    assert {*required["needs"], "required"} == set(workflow["jobs"])
+    required_commands = _run_commands(workflow, "required")
+    for job in required["needs"]:
+        assert f'test "${{{{ needs.{job}.result }}}}" = "success"' in required_commands
     _assert_actions_are_sha_pinned(workflow)
+
+
+def test_ci_measures_what_the_tests_reach() -> None:
+    workflow = _yaml(".github/workflows/ci.yml")
+    commands = _run_commands(workflow, "coverage")
+    for command in (
+        "uv sync --locked",
+        "uv run coverage run -m pytest -m 'not eval' -q",
+        "uv run coverage combine",
+        'uv run coverage report --format=markdown >> "$GITHUB_STEP_SUMMARY"',
+    ):
+        assert command in commands
+
+    project = tomllib.loads((PROJECT_ROOT / "pyproject.toml").read_text(encoding="utf-8"))
+    coverage = project["tool"]["coverage"]
+    assert coverage["run"]["source_pkgs"] == ["bundlewalker"]
+    assert coverage["run"]["branch"] is True
+    # Most of what starts and what is interrupted runs in processes that the tests start.
+    assert coverage["run"]["patch"] == ["subprocess"]
+    assert coverage["report"]["fail_under"] == 90
 
 
 def test_frontend_publish_policy_rejects_missing_contract_diff() -> None:
@@ -304,14 +320,6 @@ def test_ci_requires_dependency_audit() -> None:
         '"$RUNNER_TEMP/bundlewalker-audit-requirements.txt" --require-hashes --disable-pip'
         in audit_commands
     )
-    assert workflow["jobs"]["required"]["needs"] == [
-        "supported",
-        "frontend",
-        "build",
-        "artifact-smoke",
-        "sdist-smoke",
-        "dependency-audit",
-    ]
 
 
 def test_dependabot_updates_python_actions_and_the_frontend_weekly() -> None:

@@ -196,6 +196,17 @@ uv run python scripts/run_web_smoke.py -- npm --prefix frontend run test:e2e
 Run the smallest relevant focused test before this standard verification gate; for example,
 `uv run pytest tests/workflows/test_ask.py -q` when changing the ask workflow.
 
+To see which lines and branches no test reaches, also in the programs that the tests start:
+
+```bash
+uv run coverage run -m pytest -m 'not eval' -q
+uv run coverage combine
+uv run coverage report
+```
+
+CI puts this report into the summary of its run and fails below the `fail_under` in
+`pyproject.toml`. That is a floor, not a goal: look at what is missing, not at the number.
+
 Live quality evaluation is optional. Running
 `BUNDLEWALKER_EVAL_MODEL='<pydantic-ai-model-string>' uv run pytest -m eval -v` uses the named
 provider and may cost money. It complements the offline suite; it never replaces deterministic,

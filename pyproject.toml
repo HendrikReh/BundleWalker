@@ -57,6 +57,7 @@ bundlewalker-web = "bundlewalker.interfaces.web.server:main"
 
 [dependency-groups]
 dev = [
+    "coverage>=7.10,<8",
     "pip-audit>=2.9,<3",
     "pyright>=1.1.400",
     "pytest>=8.4.0",
@@ -118,6 +119,20 @@ testpaths = ["tests"]
 markers = [
     "eval: opt-in live-model quality evaluations (requires BUNDLEWALKER_EVAL_MODEL)",
 ]
+
+[tool.coverage.run]
+branch = true
+source_pkgs = ["bundlewalker"]
+# The tests also start the installed programs, and those that are killed on the way.
+parallel = true
+patch = ["subprocess"]
+
+[tool.coverage.report]
+# A floor below what the tests reach, so that a part without any shows up. Not a goal.
+fail_under = 90
+exclude_also = ["if TYPE_CHECKING:"]
+show_missing = true
+skip_covered = true
 
 [tool.ruff]
 extend-exclude = [

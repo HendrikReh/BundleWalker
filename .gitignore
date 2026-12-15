@@ -12,6 +12,8 @@ __pycache__/
 /benchmark-results/
 /benchmark-work/
 /dist/
+/.coverage
+/.coverage.*
 /.benchmark-*.json
 /.benchmark-*.md
 *.partial
