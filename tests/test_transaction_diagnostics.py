@@ -22,9 +22,8 @@ from typing import cast
 
 import pytest
 
-from bundlewalker import transactions
 from bundlewalker.domain import Citation, CitedAnswer, OkfMetadata, ReviewStatus
-from bundlewalker.errors import ReviewStaleError
+from bundlewalker.errors import ReviewStaleError, TransactionError
 from bundlewalker.okf.derived import regenerate_indexes
 from bundlewalker.okf.documents import render_document
 from bundlewalker.transactions import (
@@ -33,8 +32,10 @@ from bundlewalker.transactions import (
     get_pending_review,
     inspect_transaction_state,
     journal,
+    operations,
     recover_transactions,
     recovery,
+    repair,
     storage,
 )
 from bundlewalker.workflows.ask import AnsweredQuestion, prepare_synthesis
@@ -300,7 +301,7 @@ def test_diagnostics_and_recovery_require_manifest_digest_identity(
         _assert_damaged_pending_review_is_inert_and_stale(workspace, before)
         return
     with pytest.raises(
-        transactions.TransactionError,
+        TransactionError,
         match=r"manifest identities do not match transaction(?: review)? identity",
     ):
         recover_transactions(workspace)
@@ -369,7 +370,7 @@ def test_transaction_diagnostics_enforces_schema_identity_rules_in_every_phase(
     if (schema_version, phase) == (2, "prepared"):
         _assert_damaged_pending_review_is_inert_and_stale(workspace, before)
         return
-    with pytest.raises(transactions.TransactionError):
+    with pytest.raises(TransactionError):
         recover_transactions(workspace)
     assert _tree_snapshot(workspace.root) == before
 
@@ -404,7 +405,7 @@ def test_schema_v2_identity_requires_a_non_null_sha256_review_digest_in_every_ph
     if phase == "prepared":
         _assert_damaged_pending_review_is_inert_and_stale(workspace, before)
         return
-    with pytest.raises(transactions.TransactionError):
+    with pytest.raises(TransactionError):
         recover_transactions(workspace)
     assert _tree_snapshot(workspace.root) == before
 
@@ -1335,8 +1336,9 @@ def test_transaction_diagnostics_never_enters_recovery_or_mutation_paths(
 
     with monkeypatch.context() as guarded:
         for module, name in (
-            (transactions, "workspace_lock"),
-            (transactions, "recover_transactions"),
+            (operations, "workspace_lock"),
+            (repair, "workspace_lock"),
+            (operations, "recover_transactions"),
             (recovery, "recover_transactions_locked"),
             (recovery, "recover_transaction"),
             (storage, "ensure_transactions_root"),

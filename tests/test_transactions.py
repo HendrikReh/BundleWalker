@@ -19,7 +19,6 @@ from typing import Any, cast
 
 import pytest
 
-import bundlewalker.transactions as transactions
 from bundlewalker.changes import ChangeValidationContext
 from bundlewalker.domain import (
     ChangeOperation,
@@ -53,6 +52,7 @@ from bundlewalker.transactions import (
     journal,
     prepare,
     prepare_transaction,
+    quiescent_workspace,
     raw_files,
     recover_transactions,
 )
@@ -2284,7 +2284,7 @@ def test_discard_syncs_the_transaction_parent_after_owned_cleanup(
 def test_quiescent_workspace_yields_only_after_recovery(tmp_path: Path) -> None:
     workspace = initialize_workspace(tmp_path / "knowledge", occurred_at=NOW)
 
-    with transactions.quiescent_workspace(workspace) as quiescent:
+    with quiescent_workspace(workspace) as quiescent:
         assert quiescent.workspace == workspace
         assert (workspace.root / ".bundlewalker/transaction.lock").is_file()
 
@@ -2294,7 +2294,7 @@ def test_quiescent_workspace_preserves_and_rejects_pending_review(tmp_path: Path
 
     with (
         pytest.raises(ReviewPendingError) as raised,
-        transactions.quiescent_workspace(prepared.workspace),
+        quiescent_workspace(prepared.workspace),
     ):
         pytest.fail("pending review must prevent a quiescent snapshot")
 
