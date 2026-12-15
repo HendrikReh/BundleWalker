@@ -36,7 +36,7 @@ change should begin with an explicit design decision, not an incidental implemen
 | Changes | `src/bundlewalker/changes.py` | Operation validation, citation validation, rendering, and prospective wiki construction |
 | OKF | `src/bundlewalker/okf/` | Document parsing/rendering, repository reads, indexes/logs/diffs, and deterministic lint |
 | Retrieval | `src/bundlewalker/retrieval.py` | Local lexical concept ranking used by read-only agent tools |
-| Transactions | `src/bundlewalker/transactions.py` | Durable one-at-a-time pending reviews, staging, locked apply/discard/recovery, digest revalidation, and authenticated recovery |
+| Transactions | `src/bundlewalker/transactions/` | Durable one-at-a-time pending reviews, staging, locked apply/discard/recovery, digest revalidation, and authenticated recovery |
 | Workspace | `src/bundlewalker/workspace.py` | Initialization, discovery, configuration, source identities, and safe paths |
 
 The write flow is `CLI or MCP -> application facade -> workflow -> agent proposal -> deterministic

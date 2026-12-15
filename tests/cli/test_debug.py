@@ -66,7 +66,7 @@ def test_debug_shows_where_the_core_failure_came_from(
         "schema-v2 transaction authentication state is unavailable"
     )
     assert lines[1] == "Traceback (most recent call last):"
-    assert any("transactions.py" in line for line in lines)
+    assert any("bundlewalker/transactions/" in line for line in lines)
     assert "Error: transaction operation failed" in lines
     assert lines.index("Error: transaction operation failed") > 1
 
