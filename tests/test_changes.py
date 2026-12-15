@@ -511,6 +511,33 @@ def test_validation_rejects_missing_extra_and_noncontiguous_citations(
         validate_change_set(_valid_ingest(source, topic), context)
 
 
+@pytest.mark.parametrize(
+    ("markers", "message"),
+    [
+        ("[1] and [0]", "citation number exceeds supported limits: topics/agents"),
+        ("[1] and [101]", "citation number exceeds supported limits: topics/agents"),
+        (f"[1] and [{'9' * 5_000}]", "citation number exceeds supported limits: topics/agents"),
+        ("[1] " * 1_001, "too many citation markers: topics/agents"),
+    ],
+    ids=["zero", "above-the-largest-number", "5000-digits", "1001-markers"],
+)
+def test_validation_rejects_markers_beyond_the_limits(
+    tmp_path: Path,
+    markers: str,
+    message: str,
+) -> None:
+    _, source, context = _ingest_context(tmp_path)
+    topic = _draft(
+        body=f"# Agents\n\nClaims {markers}.\n",
+        citations=[Citation(number=1, concept_id=source.concept_id)],
+    )
+
+    with pytest.raises(ChangeSetError) as caught:
+        validate_change_set(_valid_ingest(source, topic), context)
+
+    assert str(caught.value) == message
+
+
 def test_validation_rejects_nonexistent_citation_targets(tmp_path: Path) -> None:
     _, source, context = _ingest_context(tmp_path)
     topic = _draft(

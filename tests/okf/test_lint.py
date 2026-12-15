@@ -602,6 +602,30 @@ def test_citation_markers_must_match_references(tmp_path: Path) -> None:
     assert "markers" in findings[0].message and "references" in findings[0].message
 
 
+@pytest.mark.parametrize(
+    "markers",
+    ["[1] and [0]", "[1] and [101]", f"[1] and [{'9' * 5_000}]", "[1] " * 1_001],
+    ids=["zero", "above-the-largest-number", "5000-digits", "1001-markers"],
+)
+def test_citation_markers_beyond_the_limits_are_one_finding(tmp_path: Path, markers: str) -> None:
+    workspace, wiki, _ = _make_workspace_bundle(tmp_path)
+    topic = wiki / "topics" / "agents.md"
+    topic.write_text(
+        topic.read_text(encoding="utf-8").replace("A claim [1].", f"A claim {markers}."),
+        encoding="utf-8",
+    )
+
+    findings = _findings_with_code(lint_bundle(wiki, workspace), "CITATION001")
+
+    assert [(finding.severity, finding.path, finding.message) for finding in findings] == [
+        (
+            Severity.ERROR,
+            "topics/agents.md",
+            "citation markers exceed supported numeric or count limits",
+        )
+    ]
+
+
 def test_malformed_citation_target_is_a_link_warning_and_citation_error(
     tmp_path: Path,
 ) -> None:

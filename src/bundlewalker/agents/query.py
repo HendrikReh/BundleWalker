@@ -3,7 +3,6 @@
 
 from __future__ import annotations
 
-import re
 from importlib import resources
 from typing import Any
 
@@ -26,14 +25,18 @@ from bundlewalker.domain import (
     OkfDocument,
 )
 from bundlewalker.errors import AgentFailure, AgentRunError, UsageError
+from bundlewalker.okf.citations import MarkerProblem, read_citations
 from bundlewalker.okf.repository import OkfRepository
 
 type AgentModel = Model | KnownModelName | str
 
-_CITATION_MARKER = re.compile(r"\[(\d+)]")
-_MAX_CITATION_NUMBER = MAX_CITATIONS
-_MAX_CITATION_DIGITS = len(str(_MAX_CITATION_NUMBER))
-_MAX_CITATION_MARKERS = 1_000
+_NOT_CONTIGUOUS = "query citation numbers must be contiguous starting at 1"
+_BROKEN_LIMIT = {
+    MarkerProblem.TOO_MANY: "query answer contains too many citation markers",
+    MarkerProblem.TOO_MANY_DIGITS: "query citation number exceeds the supported digit limit",
+    MarkerProblem.TOO_LARGE: "query citation number exceeds the supported value limit",
+    MarkerProblem.ZERO: _NOT_CONTIGUOUS,
+}
 
 
 def create_query_agent(
@@ -184,17 +187,15 @@ def _validate_cited_answer(
     if not answer.body.strip():
         raise AgentRunError("query answer body must not be empty")
 
-    marker_numbers = _bounded_marker_numbers(answer.body)
+    marker_numbers = _marker_numbers(answer.body)
     if not marker_numbers and not answer.citations:
         raise AgentRunError("query answer must include at least one citation")
-    if len(answer.citations) > _MAX_CITATION_NUMBER:
-        raise AgentRunError("query answer contains too many structured citations")
 
     citation_numbers: set[int] = set()
     for citation in answer.citations:
         if citation.start_line is not None or citation.end_line is not None:
             raise AgentRunError("query answer citations cannot include raw line spans")
-        if citation.number > _MAX_CITATION_NUMBER:
+        if citation.number > MAX_CITATIONS:
             raise AgentRunError("query citation number exceeds the supported limit")
         if citation.number in citation_numbers:
             raise AgentRunError("query citation markers do not match structured citations")
@@ -210,25 +211,19 @@ def _validate_cited_answer(
             raise AgentRunError(f"query citation target was not read: {citation.concept_id}")
 
 
-def _bounded_marker_numbers(body: str) -> set[int]:
-    marker_numbers: set[int] = set()
-    expected_new_number = 1
-    marker_count = 0
-    for match in _CITATION_MARKER.finditer(body):
-        marker_count += 1
-        if marker_count > _MAX_CITATION_MARKERS:
-            raise AgentRunError("query answer contains too many citation markers")
+def _marker_numbers(body: str) -> set[int]:
+    """Return the numbers that the markers of an answer use: 1, 2, 3 in the order of first use.
 
-        digits = match.group(1)
-        if len(digits) > _MAX_CITATION_DIGITS:
-            raise AgentRunError("query citation number exceeds the supported digit limit")
-        number = int(digits)
-        if number > _MAX_CITATION_NUMBER:
-            raise AgentRunError("query citation number exceeds the supported value limit")
+    The first marker that breaks a rule decides the error, whichever rule it is.
+    """
+    scan = read_citations(body).markers()
+    marker_numbers: set[int] = set()
+    for number in scan.numbers:
         if number in marker_numbers:
             continue
-        if number != expected_new_number:
-            raise AgentRunError("query citation numbers must be contiguous starting at 1")
+        if number != len(marker_numbers) + 1:
+            raise AgentRunError(_NOT_CONTIGUOUS)
         marker_numbers.add(number)
-        expected_new_number += 1
+    if scan.problem is not None:
+        raise AgentRunError(_BROKEN_LIMIT[scan.problem])
     return marker_numbers

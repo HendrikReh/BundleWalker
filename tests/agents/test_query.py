@@ -27,9 +27,10 @@ from bundlewalker.agents.query import (
     create_query_agent,
     run_query_agent,
     run_refresh_query_agent,
+    validate_cited_answer,
 )
 from bundlewalker.domain import Citation, CitedAnswer, OkfDocument, OkfMetadata
-from bundlewalker.errors import AgentRunError, UsageError
+from bundlewalker.errors import AgentFailure, AgentRunError, UsageError
 from bundlewalker.okf.derived import regenerate_indexes
 from bundlewalker.okf.documents import render_document
 from bundlewalker.okf.repository import OkfRepository
@@ -449,6 +450,60 @@ async def test_query_runner_rejects_raw_line_spans_with_sanitized_error(tmp_path
 
     assert caught.value.__cause__ is None
     assert caught.value.__context__ is None
+
+
+@pytest.mark.parametrize(
+    ("body", "message"),
+    [
+        ("Tools [0].", "query citation numbers must be contiguous starting at 1"),
+        ("Tools [2] then [1].", "query citation numbers must be contiguous starting at 1"),
+        ("Tools [1] and [101].", "query citation number exceeds the supported value limit"),
+        ("Tools [1] and [1000].", "query citation number exceeds the supported digit limit"),
+        ("[1] " * 1_001, "query answer contains too many citation markers"),
+        ("Tools [3] and [101].", "query citation numbers must be contiguous starting at 1"),
+        ("Tools [101] and [3].", "query citation number exceeds the supported value limit"),
+        ("Tools [1] and [0] and [101].", "query citation numbers must be contiguous starting at 1"),
+    ],
+    ids=[
+        "zero",
+        "out-of-order",
+        "above-the-largest-number",
+        "four-digits",
+        "1001-markers",
+        "a-gap-before-a-large-number",
+        "a-large-number-before-a-gap",
+        "zero-before-a-large-number",
+    ],
+)
+def test_the_first_marker_that_breaks_a_rule_decides_the_error(
+    tmp_path: Path,
+    body: str,
+    message: str,
+) -> None:
+    dependencies = _dependencies(tmp_path)
+
+    with pytest.raises(AgentRunError) as caught:
+        validate_cited_answer(
+            _answer(body=body),
+            dependencies.repository,
+            frozenset({"topics/agents"}),
+        )
+
+    assert str(caught.value) == message
+    assert caught.value.reason is AgentFailure.OUTPUT_REJECTED
+
+
+def test_a_number_may_be_used_again_after_a_later_one(tmp_path: Path) -> None:
+    dependencies = _dependencies(tmp_path)
+    answer = _answer(
+        body="Tools [1], more [2], and the first again [1].",
+        citations=[
+            Citation(number=1, concept_id="topics/agents"),
+            Citation(number=2, concept_id="topics/agents"),
+        ],
+    )
+
+    validate_cited_answer(answer, dependencies.repository, frozenset({"topics/agents"}))
 
 
 @pytest.mark.parametrize(

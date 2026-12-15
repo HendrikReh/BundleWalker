@@ -10,12 +10,10 @@ from dataclasses import dataclass
 from datetime import datetime
 from pathlib import Path, PurePosixPath
 from typing import Literal
-from urllib.parse import quote
 
 from pydantic import ValidationError
 
 from bundlewalker.domain import (
-    MAX_CITATIONS,
     ChangeOperation,
     ChangeSet,
     Citation,
@@ -25,6 +23,12 @@ from bundlewalker.domain import (
     OkfMetadata,
 )
 from bundlewalker.errors import ChangeSetError, OkfError
+from bundlewalker.okf.citations import (
+    MarkerProblem,
+    read_citations,
+    render_reference,
+    with_references,
+)
 from bundlewalker.okf.derived import prepend_log_entry, regenerate_indexes
 from bundlewalker.okf.documents import concept_path, render_document
 from bundlewalker.okf.lint import has_errors, lint_bundle
@@ -33,8 +37,6 @@ from bundlewalker.okf.tree import bundle_entries
 from bundlewalker.paths import names_of_other_programs
 from bundlewalker.workspace import RawSource, Workspace
 
-_CITATION_MARKER = re.compile(r"\[(\d+)]")
-_CITATION_HEADING = re.compile(r"^# Citations[ \t]*$", re.MULTILINE)
 _CATEGORY_BY_TYPE = {
     ConceptType.SOURCE: "sources",
     ConceptType.TOPIC: "topics",
@@ -45,8 +47,6 @@ _SOURCE_EXTENSION_FIELDS = frozenset({"source_sha256", "raw_path"})
 _CANONICAL_DRAFT_PATH = re.compile(
     r"^(?:sources|topics|entities|syntheses)/[a-z0-9]+(?:-[a-z0-9]+)*$"
 )
-_MAX_CITATION_DIGITS = len(str(MAX_CITATIONS))
-_MAX_CITATION_MARKERS = 1_000
 
 
 @dataclass(frozen=True, slots=True)
@@ -144,17 +144,19 @@ def render_draft(
         )
 
     metadata = OkfMetadata.model_validate(metadata_values)
-    body = _claims_body(draft.body).rstrip()
+    body = read_citations(draft.body).claims.rstrip()
     if draft.citations:
-        references = [
-            _render_citation(
-                citation,
-                live_documents=live_documents,
-                prospective_drafts=prospective_by_id,
-            )
-            for citation in sorted(draft.citations, key=lambda item: item.number)
-        ]
-        body = f"{body}\n\n# Citations\n\n" + "\n".join(references)
+        body = with_references(
+            body,
+            (
+                _render_citation(
+                    citation,
+                    live_documents=live_documents,
+                    prospective_drafts=prospective_by_id,
+                )
+                for citation in sorted(draft.citations, key=lambda item: item.number)
+            ),
+        )
     return render_document(metadata, f"{body}\n")
 
 
@@ -303,8 +305,7 @@ def _validate_citations(
     }
 
     for concept_id, draft in normalized_drafts.items():
-        claims = _claims_body(draft.body)
-        markers = _bounded_marker_numbers(claims, concept_id)
+        markers = _claim_markers(draft.body, concept_id)
         marker_order = list(dict.fromkeys(markers))
         citation_numbers = [citation.number for citation in draft.citations]
         all_numbers = sorted(set(markers) | set(citation_numbers))
@@ -353,24 +354,13 @@ def _validate_citations(
                     )
 
 
-def _claims_body(body: str) -> str:
-    heading = _CITATION_HEADING.search(body)
-    return body if heading is None else body[: heading.start()]
-
-
-def _bounded_marker_numbers(body: str, concept_id: str) -> list[int]:
-    numbers: list[int] = []
-    for count, match in enumerate(_CITATION_MARKER.finditer(body), start=1):
-        if count > _MAX_CITATION_MARKERS:
-            raise ChangeSetError(f"too many citation markers: {concept_id}")
-        digits = match.group(1)
-        if len(digits) > _MAX_CITATION_DIGITS:
-            raise ChangeSetError(f"citation number exceeds supported limits: {concept_id}")
-        number = int(digits)
-        if number < 1 or number > MAX_CITATIONS:
-            raise ChangeSetError(f"citation number exceeds supported limits: {concept_id}")
-        numbers.append(number)
-    return numbers
+def _claim_markers(body: str, concept_id: str) -> tuple[int, ...]:
+    scan = read_citations(body).claim_markers()
+    if scan.problem is MarkerProblem.TOO_MANY:
+        raise ChangeSetError(f"too many citation markers: {concept_id}")
+    if scan.problem is not None:
+        raise ChangeSetError(f"citation number exceeds supported limits: {concept_id}")
+    return scan.numbers
 
 
 def _render_citation(
@@ -387,13 +377,7 @@ def _render_citation(
         title = existing.metadata.title or PurePosixPath(citation.concept_id).name
     else:
         raise ChangeSetError(f"citation target does not exist: {citation.concept_id}")
-    escaped_title = title.replace("\\", "\\\\").replace("[", r"\[").replace("]", r"\]")
-    target = quote(f"/{citation.concept_id}.md", safe="/")
-    rendered = f"[{citation.number}] [{escaped_title}]({target})"
-    if citation.start_line is not None:
-        assert citation.end_line is not None
-        rendered += f" — raw lines {citation.start_line}\u2013{citation.end_line}"
-    return rendered
+    return render_reference(citation, title)
 
 
 def _require_empty_destination(destination: Path) -> None:

@@ -16,8 +16,6 @@ from pathlib import Path, PurePosixPath
 from urllib.parse import unquote, urlsplit
 
 from bundlewalker.domain import (
-    MAX_CITATION_LINE,
-    MAX_CITATIONS,
     MAX_LINT_MESSAGE_CHARACTERS,
     MAX_LINT_PATH_CHARACTERS,
     ConceptType,
@@ -27,6 +25,7 @@ from bundlewalker.domain import (
     Severity,
 )
 from bundlewalker.errors import OkfError
+from bundlewalker.okf.citations import parse_references, read_citations
 from bundlewalker.okf.derived import render_index
 from bundlewalker.okf.documents import RESERVED_NAMES, document_links, parse_document
 from bundlewalker.okf.tree import bundle_entries
@@ -40,29 +39,11 @@ _SEVERITY_ORDER = {
 _LOG_HEADING = re.compile(r"^## (?P<date>.+)$")
 _SHA256 = re.compile(r"^[0-9a-f]{64}$")
 _SOURCE_RESOURCE = re.compile(r"^urn:bundlewalker:source:sha256:[0-9a-f]{64}$")
-_CITATION_HEADING = re.compile(r"^# Citations[ \t]*$", re.MULTILINE)
-_CITATION_MARKER = re.compile(r"\[(\d+)]")
-_CITATION_REFERENCE_PREFIX = re.compile(r"^\[(\d+)]")
-_CITATION_REFERENCE = re.compile(
-    r"^\[(?P<number>\d+)]\s+\[[^]]+]\((?P<target>[^)]+)\)"
-    r"(?:\s+[—-]\s+raw lines (?P<start>\d+)[\u2013-](?P<end>\d+))?\s*$"
-)
-_MAX_CITATION_DIGITS = len(str(MAX_CITATIONS))
-_MAX_LINE_DIGITS = len(str(MAX_CITATION_LINE))
-_MAX_CITATION_MARKERS = 1_000
 
 
 @dataclass(frozen=True, slots=True)
 class _RawSource:
     line_count: int
-
-
-@dataclass(frozen=True, slots=True)
-class _CitationReference:
-    number: int
-    target: str
-    start_line: int | None
-    end_line: int | None
 
 
 def lint_bundle(wiki_root: Path, workspace_root: Path | None = None) -> list[LintFinding]:
@@ -577,11 +558,10 @@ def _lint_citations(
 
     for document in documents:
         relative_path = document.path.relative_to(root).as_posix()
-        heading = _CITATION_HEADING.search(document.body)
-        claims = document.body if heading is None else document.body[: heading.start()]
-        references_text = "" if heading is None else document.body[heading.end() :]
-        marker_numbers, marker_overflow = _bounded_marker_numbers(claims)
-        references, malformed_numbers = _parse_citation_references(references_text)
+        layout = read_citations(document.body)
+        markers = layout.claim_markers()
+        marker_numbers = markers.numbers
+        references, malformed_numbers = parse_references(layout.references)
         reference_numbers = [reference.number for reference in references]
 
         for number in malformed_numbers:
@@ -594,7 +574,7 @@ def _lint_citations(
                 )
             )
 
-        if marker_overflow:
+        if markers.problem is not None:
             findings.append(
                 _finding(
                     Severity.ERROR,
@@ -678,69 +658,6 @@ def _lint_citations(
                     )
                 )
     return findings
-
-
-def _parse_citation_references(
-    text: str,
-) -> tuple[list[_CitationReference], list[str]]:
-    references: list[_CitationReference] = []
-    malformed_numbers: list[str] = []
-    for line in text.splitlines():
-        prefix = _CITATION_REFERENCE_PREFIX.match(line)
-        if prefix is None:
-            continue
-        match = _CITATION_REFERENCE.fullmatch(line)
-        if match is None:
-            malformed_numbers.append(_bounded_label(prefix.group(1)))
-            continue
-        number = _bounded_positive_int(match.group("number"), MAX_CITATIONS, _MAX_CITATION_DIGITS)
-        start = match.group("start")
-        end = match.group("end")
-        start_line = (
-            _bounded_positive_int(start, MAX_CITATION_LINE, _MAX_LINE_DIGITS)
-            if start is not None
-            else None
-        )
-        end_line = (
-            _bounded_positive_int(end, MAX_CITATION_LINE, _MAX_LINE_DIGITS)
-            if end is not None
-            else None
-        )
-        if number is None or (start is not None and (start_line is None or end_line is None)):
-            malformed_numbers.append(_bounded_label(match.group("number")))
-            continue
-        references.append(
-            _CitationReference(
-                number=number,
-                target=match.group("target"),
-                start_line=start_line,
-                end_line=end_line,
-            )
-        )
-    return references, malformed_numbers
-
-
-def _bounded_marker_numbers(text: str) -> tuple[list[int], bool]:
-    numbers: list[int] = []
-    for count, match in enumerate(_CITATION_MARKER.finditer(text), start=1):
-        if count > _MAX_CITATION_MARKERS:
-            return numbers, True
-        number = _bounded_positive_int(match.group(1), MAX_CITATIONS, _MAX_CITATION_DIGITS)
-        if number is None:
-            return numbers, True
-        numbers.append(number)
-    return numbers, False
-
-
-def _bounded_positive_int(digits: str, maximum: int, max_digits: int) -> int | None:
-    if len(digits) > max_digits:
-        return None
-    value = int(digits)
-    return value if 1 <= value <= maximum else None
-
-
-def _bounded_label(digits: str) -> str:
-    return digits if len(digits) <= _MAX_CITATION_DIGITS else f"{digits[:3]}..."
 
 
 def _resolve_internal_link(

@@ -10,7 +10,6 @@ from collections.abc import Awaitable, Callable, Mapping
 from dataclasses import dataclass
 from datetime import UTC, datetime
 from pathlib import PurePosixPath
-from urllib.parse import quote
 
 from pydantic import ValidationError
 
@@ -39,6 +38,7 @@ from bundlewalker.errors import (
     UsageError,
     WorkspaceError,
 )
+from bundlewalker.okf.citations import render_reference, with_references
 from bundlewalker.okf.documents import document_digest
 from bundlewalker.okf.repository import OkfRepository
 from bundlewalker.retrieval import LexicalRetriever
@@ -312,14 +312,8 @@ def render_cited_answer(answer: CitedAnswer, repository: OkfRepository) -> str:
                 reason=AgentFailure.OUTPUT_REJECTED,
             )
         title = document.metadata.title or PurePosixPath(citation.concept_id).name
-        escaped_title = title.replace("\\", "\\\\").replace("[", r"\[").replace("]", r"\]")
-        target = quote(f"/{citation.concept_id}.md", safe="/")
-        reference = f"[{citation.number}] [{escaped_title}]({target})"
-        if citation.start_line is not None:
-            assert citation.end_line is not None
-            reference += f" — raw lines {citation.start_line}\u2013{citation.end_line}"
-        references.append(reference)
-    return f"{answer.body.rstrip()}\n\n# Citations\n\n" + "\n".join(references) + "\n"
+        references.append(render_reference(citation, title))
+    return with_references(answer.body, references) + "\n"
 
 
 def _available_synthesis_slug(workspace: Workspace, title: str) -> str:
