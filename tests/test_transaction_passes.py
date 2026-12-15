@@ -36,6 +36,7 @@ from bundlewalker.okf.repository import OkfRepository
 from bundlewalker.transactions import (
     PreparedTransaction,
     apply_pending_review,
+    disk,
     get_pending_review,
     prepare_transaction,
 )
@@ -56,9 +57,9 @@ class _Passes:
         self.counts: Counter[str] = Counter()
         self._monkeypatch = monkeypatch
         self._count(OkfRepository, "scan", "scan")
-        self._count(transactions, "_tree_digest", "digest")
-        self._count(transactions, "_copy_tree_materialized", "copy")
-        self._count(transactions, "_sync_tree", "sync")
+        self._count(disk, "tree_digest", "digest")
+        self._count(disk, "copy_tree_materialized", "copy")
+        self._count(disk, "sync_tree", "sync")
         self._count(transactions, "lint_bundle", "lint")
         self._count(changes, "lint_bundle", "lint")
         self._count(changes, "regenerate_indexes", "index")

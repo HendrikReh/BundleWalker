@@ -46,8 +46,10 @@ from bundlewalker.transactions import (
     PreparedTransaction,
     apply_pending_review,
     discard_pending_review,
+    disk,
     ensure_no_pending_review,
     get_pending_review,
+    journal,
     prepare_transaction,
     recover_transactions,
 )
@@ -400,7 +402,7 @@ def test_load_review_authenticates_the_same_bytes_it_parses(
 
     monkeypatch.setattr(Path, "read_text", replace_after_text_read)
 
-    review = transactions._load_review(  # pyright: ignore[reportPrivateUsage]
+    review = journal.load_review(
         prepared.transaction_dir,
         expected_digest,
     )
@@ -702,7 +704,7 @@ def test_commit_persists_accepted_before_raw_source(
     def observe_persist(
         workspace: Workspace,
         transaction_dir: Path,
-        manifest: transactions._Manifest,  # pyright: ignore[reportPrivateUsage]
+        manifest: journal.Manifest,
     ) -> None:
         observed_phases.append(_manifest(prepared)["phase"])
         original_persist(workspace, transaction_dir, manifest)
@@ -922,16 +924,16 @@ def test_later_accepted_recovery_only_publishes_monotonic_phases(
     _persist_raw(prepared, source)
     _set_phase(prepared, phase)
     writes: list[str] = []
-    original_write = transactions._write_manifest  # pyright: ignore[reportPrivateUsage]
+    original_write = journal.write_manifest
 
     def record_write(
         transaction_dir: Path,
-        manifest: transactions._Manifest,  # pyright: ignore[reportPrivateUsage]
+        manifest: journal.Manifest,
     ) -> None:
         writes.append(manifest.phase)
         original_write(transaction_dir, manifest)
 
-    monkeypatch.setattr(transactions, "_write_manifest", record_write)
+    monkeypatch.setattr(journal, "write_manifest", record_write)
 
     recover_transactions(prepared.workspace)
 
@@ -962,7 +964,7 @@ def test_accepted_recovery_refuses_an_edited_wiki_once_the_raw_source_is_stored(
 ) -> None:
     prepared, source = _prepare(tmp_path)
     _set_phase(prepared, "accepted")
-    manifest = transactions._load_manifest(  # pyright: ignore[reportPrivateUsage]
+    manifest = journal.load_manifest(
         prepared.workspace,
         prepared.transaction_dir,
     )
@@ -1036,7 +1038,7 @@ def test_accepted_raw_link_with_unreadable_identity_preserves_journal(
     prepared, source = _prepare(tmp_path)
     live_wiki = _tree_bytes(prepared.workspace.wiki_dir)
     _set_phase(prepared, "accepted")
-    manifest = transactions._load_manifest(  # pyright: ignore[reportPrivateUsage]
+    manifest = journal.load_manifest(
         prepared.workspace,
         prepared.transaction_dir,
     )
@@ -1062,7 +1064,7 @@ def test_accepted_raw_link_with_unreadable_manifest_preserves_journal(
     prepared, source = _prepare(tmp_path)
     live_wiki = _tree_bytes(prepared.workspace.wiki_dir)
     _set_phase(prepared, "accepted")
-    manifest = transactions._load_manifest(  # pyright: ignore[reportPrivateUsage]
+    manifest = journal.load_manifest(
         prepared.workspace,
         prepared.transaction_dir,
     )
@@ -1289,7 +1291,7 @@ def test_raw_conflict_after_accepted_rolls_back_to_stale_review(
     def race_after_acceptance(
         workspace: Workspace,
         transaction_dir: Path,
-        manifest: transactions._Manifest,  # pyright: ignore[reportPrivateUsage]
+        manifest: journal.Manifest,
     ) -> None:
         assert manifest.phase == "accepted"
         assert _manifest(prepared)["phase"] == "accepted"
@@ -1387,7 +1389,7 @@ def test_link_then_raw_parent_move_retains_accepted_journal_and_parked_link(
         original_link(*args, **kwargs)  # pyright: ignore[reportArgumentType]
         prepared.workspace.raw_dir.rename(parked_raw)
 
-    monkeypatch.setattr(transactions.os, "link", link_then_move_parent)
+    monkeypatch.setattr(os, "link", link_then_move_parent)
 
     with pytest.raises(TransactionError):
         apply_pending_review(prepared.workspace, pending.review_id)
@@ -1427,7 +1429,7 @@ def test_link_then_exact_parent_replacement_retains_accepted_journal(
         prepared.workspace.raw_dir.mkdir()
         destination.write_bytes(source.content)
 
-    monkeypatch.setattr(transactions.os, "link", link_then_replace_parent)
+    monkeypatch.setattr(os, "link", link_then_replace_parent)
 
     with pytest.raises(TransactionError):
         apply_pending_review(prepared.workspace, pending.review_id)
@@ -1571,14 +1573,14 @@ def test_prepare_fsyncs_the_transactions_parent_after_directory_creation(
     workspace, source, change_set, context = _ingestion(tmp_path)
     transactions_root = workspace.root / ".bundlewalker" / "transactions"
     observations: list[bool] = []
-    original_sync = transactions._sync_directory  # pyright: ignore[reportPrivateUsage]
+    original_sync = disk.sync_directory
 
     def recording_sync(path: Path) -> None:
         if path == transactions_root:
             observations.append(any(path.iterdir()))
         original_sync(path)
 
-    monkeypatch.setattr(transactions, "_sync_directory", recording_sync)
+    monkeypatch.setattr(disk, "sync_directory", recording_sync)
 
     prepared = prepare_transaction(
         workspace,
@@ -1617,8 +1619,8 @@ def _record_swap_events(monkeypatch: pytest.MonkeyPatch) -> list[tuple[str, str]
 
     record(os, "rename", "rename", moved)
     record(os, "fsync", "fsync", nothing)
-    record(transactions, "_sync_tree", "sync-tree", tree)
-    record(transactions, "_materialized_tree_digest", "digest", tree)
+    record(disk, "sync_tree", "sync-tree", tree)
+    record(disk, "materialized_tree_digest", "digest", tree)
     return events
 
 
@@ -1906,7 +1908,7 @@ def test_parent_fsync_failure_after_cleanup_recognizes_the_valid_live_tree(
 ) -> None:
     prepared, _ = _prepare(tmp_path)
     new_tree = _tree_bytes(prepared.prospective_wiki)
-    original_sync = transactions._sync_directory  # pyright: ignore[reportPrivateUsage]
+    original_sync = disk.sync_directory
     failed = False
 
     def fail_once_after_cleanup(path: Path) -> None:
@@ -1920,7 +1922,7 @@ def test_parent_fsync_failure_after_cleanup_recognizes_the_valid_live_tree(
             raise TransactionError("injected parent fsync failure")
         original_sync(path)
 
-    monkeypatch.setattr(transactions, "_sync_directory", fail_once_after_cleanup)
+    monkeypatch.setattr(disk, "sync_directory", fail_once_after_cleanup)
 
     with pytest.raises(TransactionError, match="filesystem state was recovered"):
         apply_pending_review(prepared.workspace, prepared.transaction_id)
@@ -1976,7 +1978,7 @@ def test_prepare_recovers_an_incomplete_transaction_before_allocating_its_id(
     def return_fixed_uuid() -> uuid.UUID:
         return fixed_uuid
 
-    monkeypatch.setattr(transactions.uuid, "uuid4", return_fixed_uuid)
+    monkeypatch.setattr(uuid, "uuid4", return_fixed_uuid)
 
     prepared = prepare_transaction(
         workspace,
@@ -2112,7 +2114,7 @@ def test_backup_change_immediately_after_final_digest_is_preserved_and_aborts(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     prepared, _ = _prepare(tmp_path)
-    original_digest = transactions._materialized_tree_digest  # pyright: ignore[reportPrivateUsage]
+    original_digest = disk.materialized_tree_digest
     injected = False
 
     def digest_then_change(path: Path, transaction_dir: Path) -> str:
@@ -2134,7 +2136,7 @@ def test_backup_change_immediately_after_final_digest_is_preserved_and_aborts(
             injected = True
         return digest
 
-    monkeypatch.setattr(transactions, "_materialized_tree_digest", digest_then_change)
+    monkeypatch.setattr(disk, "materialized_tree_digest", digest_then_change)
 
     with pytest.raises(TransactionError, match="changed during swap"):
         apply_pending_review(prepared.workspace, prepared.transaction_id)
@@ -2187,7 +2189,7 @@ def test_nested_wiki_commit_syncs_live_parent_after_the_swap(
     )
     events: list[tuple[str, str, str | None]] = []
     original_rename = os.rename
-    original_sync = transactions._sync_directory  # pyright: ignore[reportPrivateUsage]
+    original_sync = disk.sync_directory
 
     def recording_rename(
         source_path: os.PathLike[str] | str,
@@ -2209,7 +2211,7 @@ def test_nested_wiki_commit_syncs_live_parent_after_the_swap(
         original_sync(path)
 
     monkeypatch.setattr(os, "rename", recording_rename)
-    monkeypatch.setattr(transactions, "_sync_directory", recording_sync)
+    monkeypatch.setattr(disk, "sync_directory", recording_sync)
 
     apply_pending_review(prepared.workspace, prepared.transaction_id)
 
@@ -2261,14 +2263,14 @@ def test_discard_syncs_the_transaction_parent_after_owned_cleanup(
 ) -> None:
     prepared, _ = _prepare(tmp_path)
     observations: list[bool] = []
-    original_sync = transactions._sync_directory  # pyright: ignore[reportPrivateUsage]
+    original_sync = disk.sync_directory
 
     def recording_sync(path: Path) -> None:
         if path == prepared.transaction_dir.parent:
             observations.append(prepared.transaction_dir.exists())
         original_sync(path)
 
-    monkeypatch.setattr(transactions, "_sync_directory", recording_sync)
+    monkeypatch.setattr(disk, "sync_directory", recording_sync)
 
     discard_pending_review(prepared.workspace, prepared.transaction_id)
 

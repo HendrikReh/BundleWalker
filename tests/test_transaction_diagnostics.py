@@ -32,6 +32,7 @@ from bundlewalker.transactions import (
     apply_pending_review,
     get_pending_review,
     inspect_transaction_state,
+    journal,
     recover_transactions,
 )
 from bundlewalker.workflows.ask import AnsweredQuestion, prepare_synthesis
@@ -1136,7 +1137,7 @@ def test_transaction_diagnostics_rejects_oversized_manifest_without_parsing(
         pytest.fail("oversized manifest was parsed")
 
     with monkeypatch.context() as guarded:
-        guarded.setattr(transactions, "_parse_manifest_bytes", unexpected_parse)
+        guarded.setattr(journal, "parse_manifest_bytes", unexpected_parse)
         result = inspect_transaction_state(workspace)
 
     assert result is TransactionDiagnosticStatus.MALFORMED
@@ -1350,7 +1351,7 @@ def test_transaction_diagnostics_holds_shared_lock_while_reading_manifest(
 ) -> None:
     workspace = _workspace_with_review(tmp_path)
     lock_path = workspace.root / ".bundlewalker" / "transaction.lock"
-    original_parse_manifest = transactions._parse_manifest_bytes  # pyright: ignore[reportPrivateUsage]
+    original_parse_manifest = journal.parse_manifest_bytes
     writer_acquired = False
 
     def competing_parse_manifest(content: bytes) -> object:
@@ -1369,7 +1370,7 @@ def test_transaction_diagnostics_holds_shared_lock_while_reading_manifest(
         return original_parse_manifest(content)
 
     with monkeypatch.context() as guarded:
-        guarded.setattr(transactions, "_parse_manifest_bytes", competing_parse_manifest)
+        guarded.setattr(journal, "parse_manifest_bytes", competing_parse_manifest)
         result = inspect_transaction_state(workspace)
 
     assert result is TransactionDiagnosticStatus.PENDING

@@ -7,12 +7,13 @@ from __future__ import annotations
 
 import os
 import shutil
+import tempfile
 from pathlib import Path
 
 import pytest
 
-from bundlewalker import transactions
 from bundlewalker.errors import TransactionError
+from bundlewalker.transactions import disk
 from tests.other_programs import add_files_of_other_programs
 
 # Digests of the tree that _build_tree() writes, computed while every entry of a tree was
@@ -20,17 +21,6 @@ from tests.other_programs import add_files_of_other_programs
 # every review that was prepared earlier look stale.
 PLAIN_TREE_DIGEST = "76c5c376de7779e8f9bb0dca9979c7ccd73f3f049a7e288a4f366f454ad76545"
 LINKED_TREE_DIGEST = "d610df0b6b97291e3b3bef8a6a1b0a46aa29715c28695142cccd651059060f34"
-
-
-def _tree_digest(root: Path) -> str:
-    return transactions._tree_digest(root)  # pyright: ignore[reportPrivateUsage]
-
-
-def _materialized_tree_digest(root: Path, transaction_dir: Path) -> str:
-    return transactions._materialized_tree_digest(  # pyright: ignore[reportPrivateUsage]
-        root,
-        transaction_dir,
-    )
 
 
 def _build_tree(root: Path) -> Path:
@@ -64,12 +54,12 @@ def transaction_dir(tmp_path: Path) -> Path:
 
 
 def test_the_digest_of_a_tree_has_not_changed(tree: Path, transaction_dir: Path) -> None:
-    assert _tree_digest(tree) == PLAIN_TREE_DIGEST
-    assert _materialized_tree_digest(tree, transaction_dir) == PLAIN_TREE_DIGEST
+    assert disk.tree_digest(tree) == PLAIN_TREE_DIGEST
+    assert disk.materialized_tree_digest(tree, transaction_dir) == PLAIN_TREE_DIGEST
 
     _add_links(tree)
 
-    assert _materialized_tree_digest(tree, transaction_dir) == LINKED_TREE_DIGEST
+    assert disk.materialized_tree_digest(tree, transaction_dir) == LINKED_TREE_DIGEST
 
 
 def test_what_other_programs_keep_in_a_tree_is_not_part_of_its_identity(
@@ -86,29 +76,29 @@ def test_what_other_programs_keep_in_a_tree_is_not_part_of_its_identity(
         raise AssertionError(f"a link of another program is no reason to copy: {source}")
 
     with monkeypatch.context() as hashed_in_place:
-        hashed_in_place.setattr(transactions, "_copy_tree_materialized", unexpected_copy)
-        assert _tree_digest(tree) == PLAIN_TREE_DIGEST
-        assert _materialized_tree_digest(tree, transaction_dir) == PLAIN_TREE_DIGEST
+        hashed_in_place.setattr(disk, "copy_tree_materialized", unexpected_copy)
+        assert disk.tree_digest(tree) == PLAIN_TREE_DIGEST
+        assert disk.materialized_tree_digest(tree, transaction_dir) == PLAIN_TREE_DIGEST
 
     _add_links(tree)
 
-    assert _materialized_tree_digest(tree, transaction_dir) == LINKED_TREE_DIGEST
+    assert disk.materialized_tree_digest(tree, transaction_dir) == LINKED_TREE_DIGEST
     assert list(transaction_dir.iterdir()) == []
 
 
 def test_a_changed_file_of_another_program_leaves_the_identity_as_it_is(tree: Path) -> None:
     add_files_of_other_programs(tree)
-    before = _tree_digest(tree)
+    before = disk.tree_digest(tree)
 
     (tree / ".obsidian" / "workspace.json").write_bytes(b"{}")
     (tree / "topics" / ".DS_Store").unlink()
     (tree / "a" / ".DS_Store").write_bytes(b"new")
 
-    assert _tree_digest(tree) == before
+    assert disk.tree_digest(tree) == before
 
     (tree / "a" / "y.md").write_bytes(b"three")
 
-    assert _tree_digest(tree) != before
+    assert disk.tree_digest(tree) != before
 
 
 def test_a_tree_is_synced_without_what_other_programs_keep_in_it(
@@ -127,7 +117,7 @@ def test_a_tree_is_synced_without_what_other_programs_keep_in_it(
 
     monkeypatch.setattr(os, "open", recording_open)
 
-    transactions._sync_tree(tree)  # pyright: ignore[reportPrivateUsage]
+    disk.sync_tree(tree)
 
     assert sorted(opened) == [
         ".",
@@ -155,10 +145,10 @@ def test_a_tree_without_links_is_hashed_where_it_is(
     def unexpected_directory(*_args: object, **_kwargs: object) -> str:
         raise AssertionError("a tree without links needs no staging directory")
 
-    monkeypatch.setattr(transactions, "_copy_tree_materialized", unexpected_copy)
-    monkeypatch.setattr(transactions.tempfile, "mkdtemp", unexpected_directory)
+    monkeypatch.setattr(disk, "copy_tree_materialized", unexpected_copy)
+    monkeypatch.setattr(tempfile, "mkdtemp", unexpected_directory)
 
-    assert _materialized_tree_digest(tree, transaction_dir) == PLAIN_TREE_DIGEST
+    assert disk.materialized_tree_digest(tree, transaction_dir) == PLAIN_TREE_DIGEST
     assert list(transaction_dir.iterdir()) == []
 
 
@@ -172,7 +162,7 @@ def test_hashing_in_place_agrees_with_hashing_a_copy(
     copy = tmp_path / "copy"
     shutil.copytree(tree, copy, symlinks=False)
 
-    assert _materialized_tree_digest(tree, transaction_dir) == _tree_digest(copy)
+    assert disk.materialized_tree_digest(tree, transaction_dir) == disk.tree_digest(copy)
 
 
 def test_a_tree_with_links_is_hashed_as_if_the_links_were_their_targets(
@@ -184,10 +174,10 @@ def test_a_tree_with_links_is_hashed_as_if_the_links_were_their_targets(
     copy = tmp_path / "copy"
     shutil.copytree(tree, copy, symlinks=False)
 
-    assert _materialized_tree_digest(tree, transaction_dir) == _tree_digest(copy)
+    assert disk.materialized_tree_digest(tree, transaction_dir) == disk.tree_digest(copy)
     assert list(transaction_dir.iterdir()) == []
     with pytest.raises(TransactionError, match="wiki tree contains a symlink"):
-        _tree_digest(tree)
+        disk.tree_digest(tree)
 
 
 def test_a_link_that_leaves_the_tree_is_refused(
@@ -200,7 +190,7 @@ def test_a_link_that_leaves_the_tree_is_refused(
     (tree / "topics" / "escape.md").symlink_to(outside)
 
     with pytest.raises(TransactionError, match="symlink escapes its tree"):
-        _materialized_tree_digest(tree, transaction_dir)
+        disk.materialized_tree_digest(tree, transaction_dir)
     assert list(transaction_dir.iterdir()) == []
 
 
@@ -208,7 +198,7 @@ def test_a_link_to_nothing_is_refused(tree: Path, transaction_dir: Path) -> None
     (tree / "topics" / "dangling.md").symlink_to(tree / "topics" / "missing.md")
 
     with pytest.raises(TransactionError):
-        _materialized_tree_digest(tree, transaction_dir)
+        disk.materialized_tree_digest(tree, transaction_dir)
     assert list(transaction_dir.iterdir()) == []
 
 
@@ -222,22 +212,22 @@ def test_a_directory_that_cannot_be_listed_is_an_error_and_not_an_empty_director
     locked.chmod(0o000)
     try:
         with pytest.raises(TransactionError, match="could not hash wiki tree"):
-            _tree_digest(tree)
+            disk.tree_digest(tree)
         with pytest.raises(TransactionError, match="could not hash wiki tree"):
-            _materialized_tree_digest(tree, transaction_dir)
+            disk.materialized_tree_digest(tree, transaction_dir)
     finally:
         locked.chmod(0o755)
 
-    assert _tree_digest(tree) != PLAIN_TREE_DIGEST
+    assert disk.tree_digest(tree) != PLAIN_TREE_DIGEST
 
 
 def test_a_special_file_is_refused(tree: Path, transaction_dir: Path) -> None:
     os.mkfifo(tree / "topics" / "pipe")
 
     with pytest.raises(TransactionError, match="wiki tree contains a special file"):
-        _tree_digest(tree)
+        disk.tree_digest(tree)
     with pytest.raises(TransactionError, match="wiki tree contains a special file"):
-        _materialized_tree_digest(tree, transaction_dir)
+        disk.materialized_tree_digest(tree, transaction_dir)
 
 
 @pytest.mark.parametrize("kind", ["missing", "file", "link"])
@@ -254,6 +244,6 @@ def test_the_root_must_be_a_real_directory(
         root.symlink_to(tree, target_is_directory=True)
 
     with pytest.raises(TransactionError, match="is not a regular directory"):
-        _tree_digest(root)
+        disk.tree_digest(root)
     with pytest.raises(TransactionError, match="is not a regular directory"):
-        _materialized_tree_digest(root, transaction_dir)
+        disk.materialized_tree_digest(root, transaction_dir)

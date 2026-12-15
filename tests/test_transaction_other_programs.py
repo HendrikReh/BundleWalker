@@ -38,6 +38,7 @@ from bundlewalker.transactions import (
     PreparedTransaction,
     apply_pending_review,
     discard_pending_review,
+    disk,
     get_pending_review,
     prepare_transaction,
 )
@@ -331,7 +332,7 @@ def test_a_review_from_a_version_that_took_those_files_for_the_wiki_is_stale(
         return False
 
     with monkeypatch.context() as earlier_version:
-        for module in (paths, transactions, okf_tree, okf_repository, okf_lint):
+        for module in (paths, transactions, disk, okf_tree, okf_repository, okf_lint):
             earlier_version.setattr(
                 module,
                 "belongs_to_another_program",

@@ -27,6 +27,7 @@ from bundlewalker.transactions import (
     PreparedTransaction,
     apply_pending_review,
     get_pending_review,
+    journal,
     prepare_transaction,
     recover_transactions,
 )
@@ -87,12 +88,12 @@ def _prepare_review(workspace: Workspace) -> tuple[PreparedTransaction, RawSourc
 
 
 def _child(workspace_root: Path, phase: str, review_id: str | None) -> None:
-    original = transactions._write_manifest  # pyright: ignore[reportPrivateUsage]
+    original = journal.write_manifest
     original_publish = transactions._publish_staged_transaction  # pyright: ignore[reportPrivateUsage]
 
     def write_then_exit(
         transaction_dir: Path,
-        manifest: transactions._Manifest,  # pyright: ignore[reportPrivateUsage]
+        manifest: journal.Manifest,
     ) -> None:
         original(transaction_dir, manifest)
         # A prepared review is durable once it is published, not once its manifest exists.
@@ -104,7 +105,7 @@ def _child(workspace_root: Path, phase: str, review_id: str | None) -> None:
         if phase == "prepared":
             os._exit(CRASH_EXIT)
 
-    transactions._write_manifest = write_then_exit  # pyright: ignore[reportPrivateUsage]
+    journal.write_manifest = write_then_exit
     transactions._publish_staged_transaction = publish_then_exit  # pyright: ignore[reportPrivateUsage]
     workspace = discover_workspace(workspace_root)
     if phase == "prepared":

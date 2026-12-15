@@ -34,6 +34,7 @@ from bundlewalker.transactions import (
     PreparedTransaction,
     apply_pending_review,
     get_pending_review,
+    journal,
     prepare_transaction,
     recover_transactions,
     repair_transactions,
@@ -84,25 +85,25 @@ def _prepare(workspace: Workspace, name: str) -> PreparedTransaction:
 
 
 def _crash_right_after_the_swap(monkeypatch: pytest.MonkeyPatch) -> None:
-    write_manifest = transactions._write_manifest  # pyright: ignore[reportPrivateUsage]
+    write_manifest = journal.write_manifest
 
     def crash_before_recording_it(transaction_dir: Path, manifest: Any) -> None:
         if manifest.phase == "new-live":
             raise _SimulatedCrash
         write_manifest(transaction_dir, manifest)
 
-    monkeypatch.setattr(transactions, "_write_manifest", crash_before_recording_it)
+    monkeypatch.setattr(journal, "write_manifest", crash_before_recording_it)
 
 
 def _crash_after_recording_the_swap(monkeypatch: pytest.MonkeyPatch) -> None:
-    write_manifest = transactions._write_manifest  # pyright: ignore[reportPrivateUsage]
+    write_manifest = journal.write_manifest
 
     def record_then_crash(transaction_dir: Path, manifest: Any) -> None:
         write_manifest(transaction_dir, manifest)
         if manifest.phase == "new-live":
             raise _SimulatedCrash
 
-    monkeypatch.setattr(transactions, "_write_manifest", record_then_crash)
+    monkeypatch.setattr(journal, "write_manifest", record_then_crash)
 
 
 def _crash_before_the_cleanup(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -188,7 +189,7 @@ def test_an_edit_made_after_an_apply_that_had_not_replaced_the_wiki_is_kept(
     workspace = initialize_workspace(tmp_path / "knowledge", occurred_at=NOW)
     prepared = _prepare(workspace, "notes")
     new_wiki = _tree_bytes(prepared.prospective_wiki)
-    write_manifest = transactions._write_manifest  # pyright: ignore[reportPrivateUsage]
+    write_manifest = journal.write_manifest
 
     def record_then_crash(transaction_dir: Path, manifest: Any) -> None:
         write_manifest(transaction_dir, manifest)
@@ -196,7 +197,7 @@ def test_an_edit_made_after_an_apply_that_had_not_replaced_the_wiki_is_kept(
             raise _SimulatedCrash
 
     with monkeypatch.context() as crash:
-        crash.setattr(transactions, "_write_manifest", record_then_crash)
+        crash.setattr(journal, "write_manifest", record_then_crash)
         with pytest.raises(_SimulatedCrash):
             apply_pending_review(workspace, prepared.transaction_id)
     _add_a_page(workspace)

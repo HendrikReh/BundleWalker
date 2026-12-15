@@ -36,6 +36,7 @@ from bundlewalker.transactions import (
     apply_pending_review,
     discard_pending_review,
     get_pending_review,
+    journal,
     prepare_transaction,
     recover_transactions,
 )
@@ -146,14 +147,14 @@ def test_a_review_that_cannot_pass_lint_can_be_discarded(
 
 
 def _crash_after_writing(phase: str, monkeypatch: pytest.MonkeyPatch) -> None:
-    write_manifest = transactions._write_manifest  # pyright: ignore[reportPrivateUsage]
+    write_manifest = journal.write_manifest
 
     def write_then_crash(transaction_dir: Path, manifest: Any) -> None:
         write_manifest(transaction_dir, manifest)
         if manifest.phase == phase:
             raise _SimulatedCrash
 
-    monkeypatch.setattr(transactions, "_write_manifest", write_then_crash)
+    monkeypatch.setattr(journal, "write_manifest", write_then_crash)
 
 
 def _crash_before_the_cleanup(monkeypatch: pytest.MonkeyPatch) -> None:
