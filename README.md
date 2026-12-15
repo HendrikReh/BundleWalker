@@ -32,7 +32,7 @@ BundleWalker is a public beta for technical solo users; it is not a claim of pro
 or a service-level commitment. The current public beta is `0.5.0`. See the
 [Changelog](CHANGELOG.md) for the immutable release history.
 
-macOS and Linux are supported; Windows is experimental.
+BundleWalker runs on macOS and Linux. Windows is not supported.
 
 ## Install BundleWalker
 
@@ -149,7 +149,7 @@ loopback browser boundary; the UI loads only packaged same-origin assets.
 
 The first web release intentionally excludes remote access, multiple workspaces, accounts,
 background service operation, workspace initialization, migration, backup, restore, and
-configuration editing. macOS and Linux are supported; Windows is experimental. See the
+configuration editing. See the
 [local web cockpit guide](docs/user-guide.md#use-the-local-web-review-cockpit) for the complete
 workflow, security boundary, and troubleshooting.
 

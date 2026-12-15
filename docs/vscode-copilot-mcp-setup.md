@@ -257,8 +257,7 @@ full CLI recovery sequence, see [Maintain and recover the bundle](user-guide.md#
 VS Code can sandbox local `stdio` servers on macOS and Linux. If enabled, BundleWalker needs read
 and write access to the bound knowledge workspace. Model-backed tools also need network access to
 the configured provider domain. An incomplete sandbox policy can make deterministic reads work
-while provider calls or reviewed writes fail. Windows does not currently provide this VS Code MCP
-sandbox.
+while provider calls or reviewed writes fail.
 
 Review the official sandbox documentation before setting `sandboxEnabled`; the compatibility run
 did not enable the VS Code sandbox.

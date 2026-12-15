@@ -86,12 +86,11 @@ from release provenance, and retain the explicit Hatch source-distribution inclu
 
 ## Development setup
 
-BundleWalker development requires Python 3.13 or 3.14. Required CI tests both versions on macOS
-and Linux; Windows is experimental and remains visible without being a supported gate. Use the
-locked dependency graph so local results match CI and other contributors. Credentials are
-unnecessary for the default suite. Browser-interface work additionally requires exact Node
-`22.22.3`; installed users do not need Node because reviewed production assets ship in the normal
-Python package.
+BundleWalker development requires Python 3.13 or 3.14 on macOS or Linux, the only supported
+systems. Required CI tests both versions on both. Use the locked dependency graph so local results
+match CI and other contributors. Credentials are unnecessary for the default suite.
+Browser-interface work additionally requires exact Node `22.22.3`; installed users do not need
+Node because reviewed production assets ship in the normal Python package.
 
 ```bash
 git clone https://github.com/HendrikReh/BundleWalker.git

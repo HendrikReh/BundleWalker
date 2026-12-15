@@ -204,6 +204,9 @@ All notable BundleWalker releases are recorded here.
   about a third less time for a workspace of many small files. Archives are the same as before.
 - Fixed `workspace backup` and `workspace restore` failing on a volume without hard links, such as
   an exFAT drive. The `._*` files that macOS keeps on such a volume no longer disturb a restore.
+- Windows is now listed as not supported instead of experimental. BundleWalker does not start
+  there, because its file locking needs a POSIX interface. The CI job that ran on Windows and
+  always failed is gone.
 - A configuration whose directories get in each other's way is now refused when it is loaded:
   `raw_dir` in or equal to `wiki_dir` or the other way round, `conventions_file` in `wiki_dir`, or
   any of them in `.bundlewalker/`. Such a workspace was accepted, and then its reviews failed

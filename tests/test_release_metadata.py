@@ -306,7 +306,7 @@ def test_performance_document_publishes_reviewed_capacity_derived_from_evidence_
     assert f"{_checkpoint_maximum(records, capacity):,} bytes" in performance
     assert "1-GiB free-space advisory" in performance
     assert "remote model-provider latency is excluded" in performance
-    assert "Windows remains experimental" in performance
+    assert "Windows is not supported" in performance
     assert "public beta" in performance
     assert "proof of concept" not in performance.casefold()
     assert "release candidate" not in performance.casefold()
@@ -761,7 +761,7 @@ def test_public_policy_documents_exist_and_are_linked() -> None:
     assert "security/advisories/new" in security
     assert "Do not report vulnerabilities in a public issue." in security
     assert "macOS and Linux" in support
-    assert "Windows is experimental" in support
+    assert "Windows is not supported" in support
     assert "no guaranteed response time" in support
 
 
@@ -786,7 +786,7 @@ def test_active_documentation_publishes_the_standard_local_web_contract() -> Non
             "127.0.0.1",
             "one workspace",
             "macOS and Linux",
-            "Windows is experimental",
+            "Windows is not supported",
         ):
             assert required in document
 
@@ -1110,14 +1110,8 @@ def test_lifecycle_rehearsal_metadata_agrees_across_current_workflow_and_guides(
     for python_version in workflow_matrix["python-version"]:
         assert f"Python {python_version}" in compatibility
 
-    assert (
-        "Windows remains experimental and is excluded from this certification matrix"
-        in normalized_releases
-    )
-    assert (
-        "Windows remains experimental and is excluded from this certification matrix"
-        in normalized_compatibility
-    )
+    for document in (normalized_releases, normalized_compatibility):
+        assert "Windows is not supported and is not part of this certification matrix" in document
 
 
 def test_production_lifecycle_evidence_records_inspected_live_gate() -> None:

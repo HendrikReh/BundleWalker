@@ -565,10 +565,10 @@ bundlewalker doctor /path/to/workspace --report bundlewalker-support.json
 
 The JSON report has schema version `1`. Its target must be a new regular file: existing files,
 unsafe targets, and missing parents are rejected, and the command does not echo the destination.
-On POSIX systems BundleWalker creates the file with mode `0600`; filesystem behavior on Windows is
-experimental. If a write fails after creation, BundleWalker conservatively retains any partial
-file. Portable macOS and Linux pathname APIs cannot atomically prove that the destination still
-names the created inode, so automatic cleanup could delete an unrelated replacement.
+BundleWalker creates the file with mode `0600`. If a write fails after creation, BundleWalker
+conservatively retains any partial file. Portable macOS and Linux pathname APIs cannot atomically
+prove that the destination still names the created inode, so automatic cleanup could delete an
+unrelated replacement.
 Inspect and remove the newly created report target when appropriate before retrying.
 
 The report excludes credentials, model values, workspace content, filesystem paths, host identity,
@@ -576,9 +576,8 @@ review and transaction identifiers, and exception or provider payloads. This is 
 boundary, not a guarantee of zero disclosure risk: review even a redacted report before sharing
 it. The OpenAI check maps only the presence of `OPENAI_API_KEY` for an `openai:` model; it does
 not authenticate, verify a model, or test network reachability. Other providers receive an
-unknown-provider warning. macOS and Linux are supported; Windows is experimental. The storage
-check warns below the advisory 1-GiB free-space threshold and does not guarantee capacity for any
-operation.
+unknown-provider warning. The storage check warns below the advisory 1-GiB free-space threshold
+and does not guarantee capacity for any operation.
 
 For a pending review, use `bundlewalker review show`, then `bundlewalker review apply
 <REVIEW_ID>` or `bundlewalker review discard <REVIEW_ID>` after reviewing the result.
@@ -905,7 +904,7 @@ navigation attributes.
 
 This boundary is for one local user on one machine. The first release deliberately has no remote
 access, accounts, teams, multi-workspace switcher, daemon, background jobs, or web lifecycle
-administration. macOS and Linux are supported; Windows is experimental.
+administration.
 
 ## Workspace and process reference
 
@@ -1059,9 +1058,9 @@ which would print request bodies.
 
 ## Limits and compatibility
 
-BundleWalker is a public beta for technical solo users. The current public beta is `0.5.0`. macOS
-and Linux are supported; Windows is experimental. The local web cockpit is included in the
-standard installation.
+BundleWalker is a public beta for technical solo users. The current public beta is `0.5.0`. It runs
+on macOS and Linux. Windows is not supported. The local web cockpit is included in the standard
+installation.
 
 The [workspace compatibility and portable-backup policy](workspace-compatibility.md) is
 authoritative for readable and writable formats, explicit upgrades, archive scope, restoration,

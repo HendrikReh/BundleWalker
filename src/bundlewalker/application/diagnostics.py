@@ -249,8 +249,8 @@ def _platform_check(name: str) -> DiagnosticCheck:
         "runtime.platform",
         DiagnosticCategory.RUNTIME,
         DiagnosticSeverity.WARNING,
-        "The active operating system is experimental or unsupported.",
-        "Use macOS or Linux for the supported platform contract.",
+        "The active operating system is not supported.",
+        "Use macOS or Linux.",
     )
 
 

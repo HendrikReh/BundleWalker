@@ -56,8 +56,8 @@ reviewed design.
 ## Production-installed rehearsal boundary
 
 The production-installed lifecycle rehearsal is manually dispatched for an exact `0.4.0rcN`
-candidate on Ubuntu 24.04 and macOS 15 with Python 3.13 and Python 3.14. Windows remains
-experimental and is excluded from this certification matrix. For current format `1`, the rehearsal
+candidate on Ubuntu 24.04 and macOS 15 with Python 3.13 and Python 3.14. Windows is not supported
+and is not part of this certification matrix. For current format `1`, the rehearsal
 proves that upgrade is a byte-preserving no-op: it leaves the portable workspace tree unchanged
 and creates no upgrade backup. It is not a real migration rehearsal. The first production format
 transition must separately prove backup-before-mutation, migration, failure recovery, and rollback
@@ -75,8 +75,8 @@ A portable backup contains exactly:
 Empty configured directories are preserved. `.bundlewalker/`, `.git/`, unrelated workspace-root
 files, editor files, and existing or prior backup archives are excluded. Backup never follows
 links, first performs authenticated recovery, and refuses to proceed while a pending review or
-stale review remains. The archive therefore
-captures accepted, quiescent durable state, not a private proposal.
+stale review remains. The archive therefore captures accepted, quiescent durable state, not a
+private proposal.
 
 The ZIP archive is **unencrypted** and may contain exact raw source bytes, including private,
 licensed, regulated, or secret material. Keep it at an encrypted destination or protect it with

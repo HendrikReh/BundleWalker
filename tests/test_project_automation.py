@@ -42,10 +42,6 @@ def _step(workflow: dict[str, Any], job: str, name: str) -> dict[str, Any]:
     return next(step for step in _steps(workflow, job) if step["name"] == name)
 
 
-def _step_command_sequence(workflow: dict[str, Any], job: str) -> list[tuple[str, str]]:
-    return [(str(step["name"]), str(step.get("run", ""))) for step in _steps(workflow, job)]
-
-
 def _assert_actions_are_sha_pinned(workflow: dict[str, Any]) -> None:
     for job in workflow["jobs"].values():
         for step in job.get("steps", []):
@@ -107,7 +103,7 @@ def _assert_frontend_publish_gate(workflow: dict[str, Any]) -> None:
     assert positions == sorted(positions)
 
 
-def test_ci_has_required_supported_matrix_and_experimental_windows() -> None:
+def test_ci_has_the_required_matrix_of_the_supported_systems() -> None:
     workflow = _yaml(".github/workflows/ci.yml")
 
     assert workflow["permissions"] == {"contents": "read"}
@@ -132,19 +128,11 @@ def test_ci_has_required_supported_matrix_and_experimental_windows() -> None:
     ):
         assert command in supported_commands
 
-    windows = workflow["jobs"]["windows-experimental"]
-    assert windows["continue-on-error"] == "true"
-    assert windows["strategy"]["matrix"] == {"python-version": ["3.13", "3.14"]}
-    assert windows["runs-on"] == "windows-2025"
-    supported_sequence = _step_command_sequence(workflow, "supported")
-    windows_sequence = _step_command_sequence(workflow, "windows-experimental")
-    smoke_steps = [
-        step for step in supported_sequence if step[0] == "Run benchmark correctness smoke"
-    ]
-    assert len(smoke_steps) == 1
-    assert windows_sequence == [
-        step for step in supported_sequence if step[0] != "Run benchmark correctness smoke"
-    ]
+    _step(workflow, "supported", "Run benchmark correctness smoke")
+
+    # A job that may fail tells nobody anything, so each one counts for the required check.
+    assert not any("continue-on-error" in job for job in workflow["jobs"].values())
+    assert "windows" not in str(workflow).casefold()
 
     required = workflow["jobs"]["required"]
     assert required["if"] == "always()"
