@@ -9,6 +9,7 @@ import stat
 from collections.abc import Iterable, Mapping
 from dataclasses import dataclass
 from datetime import date
+from functools import cache, partial
 from hashlib import sha256
 from itertools import pairwise
 from pathlib import Path, PurePosixPath
@@ -371,16 +372,19 @@ def _lint_links(
 ) -> tuple[list[LintFinding], dict[str, int]]:
     findings: list[LintFinding] = []
     inbound_counts = {document.concept_id: 0 for document in documents}
-    documents_by_path = {document.path.resolve(strict=False): document for document in documents}
+    documents_by_path = _by_path(root, documents)
     reported_broken_links: set[tuple[str, str]] = set()
+    absolute_root = os.path.abspath(root)
+    is_file = cache(partial(_is_regular_file, root))
 
-    for document in documents:
-        relative_path = document.path.relative_to(root).as_posix()
+    for relative_path, document in documents_by_path.items():
         for href in document_links(document):
-            internal, target = _resolve_internal_link(root, document.path, href)
+            internal, target = _resolve_internal_link(absolute_root, relative_path, href)
             if not internal:
                 continue
-            if target is None or target.is_symlink() or not target.is_file():
+            if target is not None and (linked_document := documents_by_path.get(target)):
+                inbound_counts[linked_document.concept_id] += 1
+            elif target is None or not is_file(target):
                 key = (document.concept_id, href)
                 if key not in reported_broken_links:
                     findings.append(
@@ -392,9 +396,6 @@ def _lint_links(
                         )
                     )
                     reported_broken_links.add(key)
-                continue
-            if linked_document := documents_by_path.get(target):
-                inbound_counts[linked_document.concept_id] += 1
     return findings, inbound_counts
 
 
@@ -569,10 +570,10 @@ def _lint_citations(
     raw_sources: dict[str, _RawSource],
 ) -> list[LintFinding]:
     findings: list[LintFinding] = []
-    documents_by_path = {document.path.resolve(strict=False): document for document in documents}
+    documents_by_path = _by_path(root, documents)
+    absolute_root = os.path.abspath(root)
 
-    for document in documents:
-        relative_path = document.path.relative_to(root).as_posix()
+    for relative_path, document in documents_by_path.items():
         layout = read_citations(document.body)
         references, malformed_numbers = parse_references(layout.references)
         reference_numbers = [reference.number for reference in references]
@@ -620,8 +621,8 @@ def _lint_citations(
             )
 
         for reference in references:
-            internal, target_path = _resolve_internal_link(root, document.path, reference.target)
-            target = documents_by_path.get(target_path) if internal and target_path else None
+            internal, path = _resolve_internal_link(absolute_root, relative_path, reference.target)
+            target = documents_by_path.get(path) if internal and path is not None else None
             if target is None:
                 findings.append(
                     _finding(
@@ -675,45 +676,52 @@ def _lint_citations(
     return findings
 
 
-def _resolve_internal_link(
-    root: Path,
-    source_path: Path,
-    href: str,
-) -> tuple[bool, Path | None]:
+def _by_path(root: Path, documents: list[OkfDocument]) -> dict[str, OkfDocument]:
+    return {document.path.relative_to(root).as_posix(): document for document in documents}
+
+
+def _resolve_internal_link(root: str, source: str, href: str) -> tuple[bool, str | None]:
+    """Follow a link in a document by its text alone, whether there is something or not.
+
+    Returns whether the link stays with the bundle, and the path in the bundle that it leads to.
+    There is none if the link is malformed or leaves the directory of the bundle.
+    """
     try:
         parsed = urlsplit(href)
         if parsed.scheme or parsed.netloc or not parsed.path:
             return False, None
-        target_value = unquote(parsed.path)
-        relative = PurePosixPath(target_value.lstrip("/"))
-        candidate = (
-            root.joinpath(*relative.parts)
-            if target_value.startswith("/")
-            else source_path.parent.joinpath(*relative.parts)
-        )
-        if target_value.endswith("/"):
-            candidate /= "index.md"
-        absolute_root = root.absolute()
-        normalized_candidate = Path(os.path.normpath(candidate.absolute()))
-        relative_candidate = normalized_candidate.relative_to(absolute_root)
-    except (ValueError, OSError, RuntimeError):
+        target = unquote(parsed.path)
+        if target.endswith("/"):
+            target += "index.md"
+        if not target.startswith("/"):
+            target = f"{os.path.dirname(source)}/{target}"
+        path = os.path.normpath(f"{root}/{target.lstrip('/')}")
+    except ValueError:
         return True, None
-    if any(belongs_to_another_program(part) for part in relative_candidate.parts):
+    inside = os.path.join(root, "")
+    if not path.startswith(inside):
+        return True, None
+    path = path.removeprefix(inside)
+    if any(belongs_to_another_program(part) for part in path.split("/")):
         # What another program keeps in the bundle is not part of it, so a link into it
         # leaves the bundle as a link to another site does, and is checked as little.
         return False, None
-    current = absolute_root
-    for part in relative_candidate.parts:
-        current /= part
-        try:
+    return True, path
+
+
+def _is_regular_file(root: Path, path: str) -> bool:
+    """Return whether a path in a bundle leads to a regular file, and there through no link."""
+    current = root
+    mode = 0
+    try:
+        for part in path.split("/"):
+            current /= part
             mode = current.lstat().st_mode
-        except FileNotFoundError:
-            break
-        except (OSError, ValueError):
-            return True, None
-        if stat.S_ISLNK(mode):
-            return True, None
-    return True, normalized_candidate
+            if stat.S_ISLNK(mode):
+                return False
+    except (OSError, ValueError):
+        return False
+    return stat.S_ISREG(mode)
 
 
 def _workspace_relative_path(value: object) -> PurePosixPath | None:

@@ -7,6 +7,7 @@ import hashlib
 import os
 import shutil
 import stat
+from collections import Counter
 from dataclasses import dataclass
 from datetime import UTC, datetime
 from pathlib import Path
@@ -292,6 +293,39 @@ def test_lint_reports_file_symlink_without_parsing_its_target(tmp_path: Path) ->
     assert not any(finding.code == "OKF001" and finding.path == "linked.md" for finding in findings)
 
 
+def test_lint_looks_for_the_target_of_links_once_and_for_no_concept(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    root = tmp_path / "wiki"
+    looked_at: list[str] = []
+    lstat = Path.lstat
+
+    def counting_lstat(path: Path) -> os.stat_result:
+        looked_at.append(path.name)
+        return lstat(path)
+
+    monkeypatch.setattr(Path, "lstat", counting_lstat)
+
+    def lint_with(links: str) -> Counter[str]:
+        for name in ("one", "two"):
+            metadata = {"type": "Topic", "title": name, "description": f"Page {name}."}
+            _write_concept(root, f"topics/{name}", metadata, links)
+        (root / "topics" / "picture.png").write_bytes(b"picture")
+        regenerate_indexes(root)
+        looked_at.clear()
+        findings = lint_bundle(root)
+        assert {finding.code for finding in findings} <= {"LINK001", "ORPHAN001"}
+        return Counter(looked_at)
+
+    without_links = lint_with("No links.\n")
+    links = "[1](one.md) [2](two.md) [picture](picture.png) [missing](missing.md)\n"
+
+    assert lint_with(links * 5) - without_links == Counter(
+        {"topics": 2, "picture.png": 1, "missing.md": 1}
+    )
+
+
 def test_internal_links_do_not_follow_a_symlinked_directory(tmp_path: Path) -> None:
     root = _copy_fixture(tmp_path)
     (root / "linked").symlink_to(root / "topics", target_is_directory=True)
@@ -543,6 +577,15 @@ def test_valid_workspace_extensions_and_citations_have_no_findings(tmp_path: Pat
     workspace, wiki, _ = _make_workspace_bundle(tmp_path)
 
     assert lint_bundle(wiki, _Workspace(workspace)) == []
+
+
+def test_a_bundle_that_is_reached_through_a_link_has_the_same_findings(tmp_path: Path) -> None:
+    """Every concept looked like an orphan there, and every citation like one of nothing."""
+    workspace, wiki, _ = _make_workspace_bundle(tmp_path)
+    linked = tmp_path / "linked"
+    linked.symlink_to(workspace, target_is_directory=True)
+
+    assert lint_bundle(linked / wiki.name, _Workspace(linked)) == []
 
 
 def test_a_raw_source_that_is_still_staged_is_read_where_it_is(tmp_path: Path) -> None:

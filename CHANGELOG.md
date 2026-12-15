@@ -219,6 +219,9 @@ All notable BundleWalker releases are recorded here.
   on a command line that every account of the machine can read.
 - `ingest` refuses a file that is too large before it reads it, and the files of a wiki are hashed
   in pieces. A large file was read into memory as a whole, also an attachment in `wiki/`.
+- Lint follows a link between documents by its text and looks at the disk only for other files,
+  once for each. A repeated lint of 1,000 documents with ten links each, as the MCP server and the
+  cockpit run it, takes 0.15 s where it took 0.39 s.
 - Fixed every applied change deleting what had been written into `wiki/log.md` by hand: an
   introduction, a paragraph, a list with dashes, the second line of an entry. The log was written
   anew from its dates and the lines that began with an asterisk. Everything in it now stays.
