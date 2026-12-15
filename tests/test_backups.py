@@ -24,13 +24,13 @@ from typing import IO, Any, Literal, cast
 
 import pytest
 
-import bundlewalker.backups as backups_module
 from bundlewalker.backups import (
     ARCHIVE_FORMAT,
     ARCHIVE_SCHEMA_VERSION,
     MANIFEST_NAME,
     MAX_BACKUP_ENTRIES,
     MAX_MANIFEST_BYTES,
+    PAYLOAD_PREFIX,
     BackupManifest,
     RestoredWorkspace,
     VerifiedBackup,
@@ -38,7 +38,11 @@ from bundlewalker.backups import (
     create_workspace_backup,
     restore_workspace_backup,
     verify_backup_archive,
+    zip_directory,
 )
+from bundlewalker.backups import create as backup_create
+from bundlewalker.backups import manifest as backup_manifest
+from bundlewalker.backups import restore as backup_restore
 from bundlewalker.changes import ChangeValidationContext
 from bundlewalker.domain import (
     ChangeOperation,
@@ -285,25 +289,25 @@ def test_a_restore_that_cannot_be_published_leaves_an_empty_target_as_it_was(
 
 def _once_verified(monkeypatch: pytest.MonkeyPatch, action: Callable[[], object]) -> None:
     """Do something after a restore has verified its archive and before it writes anything."""
-    original = cast("Callable[..., str]", backups_module.mkdtemp)
+    original = cast("Callable[..., str]", backup_restore.mkdtemp)
 
     def act_and_make_staging(*args: Any, **kwargs: Any) -> str:
         action()
         return original(*args, **kwargs)
 
-    monkeypatch.setattr(backups_module, "mkdtemp", act_and_make_staging)
+    monkeypatch.setattr(backup_restore, "mkdtemp", act_and_make_staging)
 
 
 def _once_staged(monkeypatch: pytest.MonkeyPatch, action: Callable[[Path], object]) -> None:
     """Do something after a restore has written the workspace and before it reads it back."""
-    original = backups_module.flush_directory
+    original = backup_restore.flush_directory
 
     def flush_and_act(directory: Path) -> None:
         original(directory)
         if directory.name.startswith(".bundlewalker-restore-"):
             action(directory)
 
-    monkeypatch.setattr(backups_module, "flush_directory", flush_and_act)
+    monkeypatch.setattr(backup_restore, "flush_directory", flush_and_act)
 
 
 def test_restore_keeps_to_the_archive_that_it_opened(
@@ -562,7 +566,7 @@ def test_restore_refuses_insufficient_space_before_creating_staging(
     def report_no_space(_path: Path) -> SimpleNamespace:
         return SimpleNamespace(free=0)
 
-    monkeypatch.setattr(backups_module.shutil, "disk_usage", report_no_space)
+    monkeypatch.setattr(shutil, "disk_usage", report_no_space)
 
     with pytest.raises(BackupError, match="insufficient free space"):
         restore_workspace_backup(archive, target)
@@ -599,7 +603,7 @@ def test_restore_fails_when_a_directory_cannot_be_flushed(
             raise OSError(errno.EIO, "injected directory fsync failure")
         original_fsync(descriptor)
 
-    monkeypatch.setattr(backups_module.os, "fsync", fail_directory_fsync)
+    monkeypatch.setattr(os, "fsync", fail_directory_fsync)
 
     with pytest.raises(BackupError):
         restore_workspace_backup(archive, target)
@@ -755,9 +759,9 @@ def _write_depth_archive(path: Path, *, component_depth: int) -> str:
     with zipfile.ZipFile(path, "w", compression=zipfile.ZIP_DEFLATED, allowZip64=True) as archive:
         archive.writestr(MANIFEST_NAME, json.dumps(manifest, sort_keys=True).encode())
         for directory in sorted_directories:
-            archive.writestr(f"{backups_module.PAYLOAD_PREFIX}{directory}/", b"")
+            archive.writestr(f"{PAYLOAD_PREFIX}{directory}/", b"")
         for name, content in sorted(payload.items()):
-            archive.writestr(f"{backups_module.PAYLOAD_PREFIX}{name}", content)
+            archive.writestr(f"{PAYLOAD_PREFIX}{name}", content)
     return deep_path.as_posix()
 
 
@@ -1313,7 +1317,7 @@ def test_manifest_ancestor_validation_is_linear_in_entry_count(
             raise AssertionError("manifest path validation exceeded its linear work budget")
         return real_posix_path(value)
 
-    monkeypatch.setattr(backups_module, "PurePosixPath", bounded_posix_path)
+    monkeypatch.setattr(backup_manifest, "PurePosixPath", bounded_posix_path)
     records = tuple(
         {
             "path": f"raw/{index:04}.txt",
@@ -1549,7 +1553,7 @@ def test_verify_treats_exact_classic_entry_sentinel_as_literal_count(
     def reached_zipfile(*args: object, **kwargs: object) -> None:
         raise ReachedZipFile
 
-    monkeypatch.setattr(backups_module, "_preflight_central_directory", capture_preflight)
+    monkeypatch.setattr(zip_directory, "_preflight_central_directory", capture_preflight)
     monkeypatch.setattr(zipfile, "ZipFile", reached_zipfile)
 
     with pytest.raises(ReachedZipFile):
@@ -1581,7 +1585,7 @@ def _before_the_members_are_read(
         action()
         return original(*args, **kwargs)
 
-    monkeypatch.setattr(backups_module.zipfile, "ZipFile", act_and_open)
+    monkeypatch.setattr(zipfile, "ZipFile", act_and_open)
 
 
 def test_verify_keeps_to_the_file_that_it_opened(
@@ -1900,13 +1904,13 @@ def _while_archived(
 
 def _once_listed(monkeypatch: pytest.MonkeyPatch, action: Callable[[], object]) -> None:
     """Do something after a backup has listed the workspace and before it opens a file."""
-    original = cast("Callable[..., tuple[int, str]]", backups_module.mkstemp)
+    original = cast("Callable[..., tuple[int, str]]", backup_create.mkstemp)
 
     def act_and_make_temporary(*args: Any, **kwargs: Any) -> tuple[int, str]:
         action()
         return original(*args, **kwargs)
 
-    monkeypatch.setattr(backups_module, "mkstemp", act_and_make_temporary)
+    monkeypatch.setattr(backup_create, "mkstemp", act_and_make_temporary)
 
 
 def test_create_backup_names_the_file_that_it_fails_at(
@@ -1939,7 +1943,7 @@ def test_create_backup_cleans_up_after_verification_failure(
     def fail_verification(_path: Path) -> VerifiedBackup:
         raise BackupVerificationError("injected verification failure")
 
-    monkeypatch.setattr(backups_module, "verify_backup_archive", fail_verification)
+    monkeypatch.setattr(backup_create, "verify_backup_archive", fail_verification)
 
     with pytest.raises(BackupVerificationError, match="injected verification"):
         create_workspace_backup(workspace, output)
@@ -1959,7 +1963,7 @@ def test_create_backup_refuses_insufficient_free_space_without_temporary_output(
         return SimpleNamespace(free=0)
 
     monkeypatch.setattr(
-        backups_module.shutil,
+        shutil,
         "disk_usage",
         report_no_space,
     )
@@ -2014,7 +2018,7 @@ def test_create_backup_keeps_what_appears_at_the_output_meanwhile(
 ) -> None:
     workspace = initialize_workspace(tmp_path / "knowledge", occurred_at=CREATED_AT)
     output = tmp_path / "raced.zip"
-    original_verify = backups_module.verify_backup_archive
+    original_verify = backup_create.verify_backup_archive
     if not hard_links:
         _without_hard_links(monkeypatch)
 
@@ -2027,7 +2031,7 @@ def test_create_backup_keeps_what_appears_at_the_output_meanwhile(
             output.mkdir()
         return original_verify(path)
 
-    monkeypatch.setattr(backups_module, "verify_backup_archive", verify_and_compete)
+    monkeypatch.setattr(backup_create, "verify_backup_archive", verify_and_compete)
 
     with pytest.raises(BackupError, match="already exists"):
         create_workspace_backup(workspace, output)
@@ -2065,7 +2069,7 @@ def test_create_backup_refuses_a_workspace_with_too_many_entries(
     workspace = initialize_workspace(tmp_path / "knowledge", occurred_at=CREATED_AT)
     output = tmp_path / "too-many.zip"
     before = _managed_tree_bytes(workspace)
-    monkeypatch.setattr(backups_module, "MAX_BACKUP_ENTRIES", 5)
+    monkeypatch.setattr(backup_create, "MAX_BACKUP_ENTRIES", 5)
 
     with pytest.raises(BackupError, match="more than 5 files and directories"):
         create_workspace_backup(workspace, output)
@@ -2276,7 +2280,7 @@ def test_create_backup_holds_quiescent_lock_through_verification_and_publication
 ) -> None:
     workspace = initialize_workspace(tmp_path / "knowledge", occurred_at=CREATED_AT)
     output = tmp_path / "locked.zip"
-    original_verify = backups_module.verify_backup_archive
+    original_verify = backup_create.verify_backup_archive
     original_link = os.link
     observations: list[str] = []
 
@@ -2300,8 +2304,8 @@ def test_create_backup_holds_quiescent_lock_through_verification_and_publication
         assert_lock_is_held("publication")
         original_link(source, destination)
 
-    monkeypatch.setattr(backups_module, "verify_backup_archive", inspect_temporary)
-    monkeypatch.setattr(backups_module.os, "link", inspect_publication)
+    monkeypatch.setattr(backup_create, "verify_backup_archive", inspect_temporary)
+    monkeypatch.setattr(os, "link", inspect_publication)
 
     verified = create_workspace_backup(workspace, output)
 
