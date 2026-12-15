@@ -314,7 +314,7 @@ def test_ci_requires_dependency_audit() -> None:
     ]
 
 
-def test_dependabot_updates_uv_and_actions_weekly() -> None:
+def test_dependabot_updates_python_actions_and_the_frontend_weekly() -> None:
     config = _yaml(".github/dependabot.yml")
 
     assert config["version"] == "2"
@@ -340,6 +340,21 @@ def test_dependabot_updates_uv_and_actions_weekly() -> None:
                 "timezone": "Europe/Berlin",
             },
             "open-pull-requests-limit": "5",
+        },
+        {
+            "package-ecosystem": "npm",
+            "directory": "/frontend",
+            "schedule": {
+                "interval": "weekly",
+                "day": "monday",
+                "time": "06:00",
+                "timezone": "Europe/Berlin",
+            },
+            "open-pull-requests-limit": "5",
+            "groups": {
+                "frontend-runtime": {"dependency-type": "production"},
+                "frontend-tools": {"dependency-type": "development"},
+            },
         },
     ]
 

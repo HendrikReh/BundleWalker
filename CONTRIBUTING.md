@@ -232,7 +232,8 @@ reviewed product inputs and outputs:
   of responses, and the examples for the frontend tests with
   `uv run python scripts/generate_web_contracts.py`, and commit them together;
 - never hand-edit compiled Vite output; change frontend source, run `npm run build`, and commit the
-  new manifest, HTML shell, and content-hashed assets together;
+  new manifest, HTML shell, and content-hashed assets together; a Dependabot pull request for the
+  frontend changes only the versions, so add the rebuilt assets and the notices to its branch;
 - keep production source maps, remote scripts, fonts, analytics, credentials, bootstrap values,
   and developer-only absolute paths out of packaged assets;
 - preserve keyboard operation, visible focus, status announcements, non-color labels, reduced

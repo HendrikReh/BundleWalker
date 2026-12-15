@@ -16,3 +16,16 @@ updates:
       time: "05:30"
       timezone: Europe/Berlin
     open-pull-requests-limit: 5
+  - package-ecosystem: npm
+    directory: /frontend
+    schedule:
+      interval: weekly
+      day: monday
+      time: "06:00"
+      timezone: Europe/Berlin
+    open-pull-requests-limit: 5
+    groups:
+      frontend-runtime:
+        dependency-type: production
+      frontend-tools:
+        dependency-type: development
