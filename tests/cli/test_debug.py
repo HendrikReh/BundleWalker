@@ -9,6 +9,7 @@ from datetime import UTC, datetime
 from pathlib import Path
 
 import pytest
+from click import unstyle
 from pydantic_ai.exceptions import ModelHTTPError
 from pydantic_ai.messages import ModelMessage, ModelResponse
 from pydantic_ai.models.function import AgentInfo, FunctionModel
@@ -73,10 +74,11 @@ def test_debug_shows_where_the_core_failure_came_from(
 
 def test_debug_is_a_global_option_that_help_explains() -> None:
     result = runner.invoke(app, ["--help"])
+    output = unstyle(result.output)
 
     assert result.exit_code == 0
-    assert "--debug" in result.output
-    assert "BUNDLEWALKER_DEBUG" in result.output
+    assert "--debug" in output
+    assert "BUNDLEWALKER_DEBUG" in output
 
 
 def test_debug_shows_a_discovery_failure_too(
