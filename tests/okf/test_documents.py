@@ -283,13 +283,13 @@ def _write(root: Path, concept_id: str, content: str = DOCUMENT) -> Path:
 def yaml_loads(monkeypatch: pytest.MonkeyPatch) -> list[str]:
     """Record every front matter that reaches the YAML parser."""
     seen: list[str] = []
-    real_load = documents_module.yaml.safe_load
+    real_load = documents_module.load_frontmatter
 
-    def recording_load(stream: str) -> object:
-        seen.append(stream)
-        return real_load(stream)
+    def recording_load(text: str) -> object:
+        seen.append(text)
+        return real_load(text)
 
-    monkeypatch.setattr(documents_module.yaml, "safe_load", recording_load)
+    monkeypatch.setattr(documents_module, "load_frontmatter", recording_load)
     return seen
 
 

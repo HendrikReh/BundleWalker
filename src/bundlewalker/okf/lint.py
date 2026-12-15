@@ -33,6 +33,7 @@ from bundlewalker.files import path_is_dir, path_is_file, path_is_symlink
 from bundlewalker.okf.citations import parse_references, read_citations
 from bundlewalker.okf.derived import render_index, split_bundle_metadata, with_bundle_metadata
 from bundlewalker.okf.documents import RESERVED_NAMES, document_links, parse_document
+from bundlewalker.okf.frontmatter import load_frontmatter
 from bundlewalker.okf.tree import bundle_entries
 from bundlewalker.paths import belongs_to_another_program, relative_parts
 
@@ -312,7 +313,7 @@ def _index_problems(path: Path, listing: str, *, is_root: bool) -> Iterator[str]
 def _is_yaml_mapping(frontmatter_block: str) -> bool:
     lines = frontmatter_block.splitlines()
     try:
-        parsed: object = yaml.safe_load("\n".join(lines[1:-1]))
+        parsed = load_frontmatter("\n".join(lines[1:-1]))
     except (yaml.YAMLError, ValueError, OverflowError, RecursionError):
         # As for a document: PyYAML does not fail with its own errors only.
         return False

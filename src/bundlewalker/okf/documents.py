@@ -12,6 +12,7 @@ from pydantic import ValidationError
 from bundlewalker.domain import OkfDocument, OkfMetadata
 from bundlewalker.errors import InvalidDocumentError, OkfError
 from bundlewalker.okf.cache import BoundedCache
+from bundlewalker.okf.frontmatter import load_frontmatter
 from bundlewalker.okf.markdown import forget_readings, read_markdown
 from bundlewalker.paths import can_name_a_file
 
@@ -98,7 +99,7 @@ def _parse_metadata(frontmatter: str, path: Path) -> OkfMetadata:
         return metadata
 
     try:
-        raw_metadata: object = yaml.safe_load(frontmatter)
+        raw_metadata = load_frontmatter(frontmatter)
     except RecursionError as exc:
         raise InvalidDocumentError("frontmatter is nested too deeply", path) from exc
     except (yaml.YAMLError, ValueError, OverflowError) as exc:

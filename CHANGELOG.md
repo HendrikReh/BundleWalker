@@ -89,6 +89,9 @@ All notable BundleWalker releases are recorded here.
   content, never by path or time, and limited to about 100 MiB. Reading one concept reads one
   file, reviews are compared without copying the wiki, and a repeated lint follows links by their
   text.
+- Front matter is parsed about six times as fast, with libyaml, which most installations of PyYAML
+  contain. Where libyaml reads a text differently from PyYAML's own parser, that parser still
+  decides, so the same pages are valid as before.
 
 ### Fixed
 
