@@ -10,7 +10,7 @@ a change that adds a pass has to raise a number here and say what the pass is fo
 from __future__ import annotations
 
 from collections import Counter
-from collections.abc import Callable
+from collections.abc import Callable, Mapping
 from dataclasses import dataclass
 from datetime import UTC, datetime
 from pathlib import Path
@@ -26,10 +26,12 @@ from bundlewalker.domain import (
     Citation,
     ConceptType,
     DraftConcept,
+    LintFinding,
     ReviewKind,
     ReviewStatus,
 )
 from bundlewalker.errors import TransactionError
+from bundlewalker.okf.lint import lint_bundle
 from bundlewalker.okf.repository import OkfRepository
 from bundlewalker.transactions import (
     PreparedTransaction,
@@ -220,15 +222,15 @@ def test_an_edit_made_after_the_review_was_found_pending_is_still_caught(
 ) -> None:
     prepared = _prepare(tmp_path / "knowledge")
     edited = prepared.workspace.wiki_dir / "topics" / "edited-meanwhile.md"
-    require_raw_destination = transactions._require_compatible_raw_destination  # pyright: ignore[reportPrivateUsage]
 
-    def edit_then_check(
-        workspace: Workspace,
-        manifest: transactions._Manifest,  # pyright: ignore[reportPrivateUsage]
-    ) -> None:
-        # This is the last check before a review is accepted. Everything that the status of
-        # the review is worked out from has been read by now, so only the comparison right
-        # before the swap can notice this edit.
+    def edit_then_lint(
+        wiki_root: Path,
+        workspace: Workspace | None = None,
+        *,
+        staged_raw: Mapping[str, Path],
+    ) -> list[LintFinding]:
+        # Everything that the status of the review is worked out from has been read by now,
+        # so only the comparison right before the swap can notice this edit.
         edited.write_text(
             "---\n"
             "type: Topic\n"
@@ -239,9 +241,9 @@ def test_an_edit_made_after_the_review_was_found_pending_is_still_caught(
             "# Edited meanwhile\n",
             encoding="utf-8",
         )
-        require_raw_destination(workspace, manifest)
+        return lint_bundle(wiki_root, workspace, staged_raw=staged_raw)
 
-    monkeypatch.setattr(transactions, "_require_compatible_raw_destination", edit_then_check)
+    monkeypatch.setattr(transactions, "lint_bundle", edit_then_lint)
 
     with pytest.raises(TransactionError, match="live wiki changed during swap"):
         apply_pending_review(prepared.workspace, prepared.transaction_id)

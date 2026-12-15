@@ -19,7 +19,7 @@ from dataclasses import dataclass, replace
 from datetime import UTC, datetime
 from enum import StrEnum
 from pathlib import Path, PurePosixPath
-from typing import Literal, cast
+from typing import NoReturn, cast
 
 from bundlewalker.changes import ChangeValidationContext, build_prospective_wiki
 from bundlewalker.coordination import LOCK_NAME, open_workspace_directory, workspace_lock
@@ -51,6 +51,17 @@ from bundlewalker.paths import (
     names_of_other_programs,
     relative_parts,
 )
+from bundlewalker.transactions.plan import (
+    Phase,
+    RawDestination,
+    Refusal,
+    Step,
+    Tree,
+    Trees,
+    plan_legacy_recovery,
+    plan_recovery,
+    plan_swap,
+)
 from bundlewalker.workspace import RawSource, Workspace
 
 _SCHEMA_VERSION = 2
@@ -73,7 +84,6 @@ _RAW_PAYLOAD_NAME = "raw-source"
 _QUARANTINE_PREFIX = ".retired-backup-"
 _SHA256 = re.compile(r"^[0-9a-f]{64}$")
 _REVIEW_ID = re.compile(r"^[0-9a-f]{32}$")
-_Phase = Literal["prepared", "accepted", "raw-persisted", "swapping", "new-live"]
 _SCHEMA_V1_PHASES = frozenset({"prepared", "raw-persisted", "swapping", "new-live"})
 _SCHEMA_V2_PHASES = frozenset({"prepared", "accepted", "raw-persisted", "swapping", "new-live"})
 _MAX_DIAGNOSTIC_MANIFEST_BYTES = 1_048_576
@@ -116,14 +126,6 @@ class TransactionDiagnosticStatus(StrEnum):
     INTERRUPTED = "interrupted"
     MALFORMED = "malformed"
     BUSY = "busy"
-
-
-class _RawDestinationCompatibility(StrEnum):
-    COMPATIBLE = "compatible"
-    DIFFERENT_DIGEST = "different-digest"
-    INVALID_PARENT = "invalid-parent"
-    NON_REGULAR = "non-regular"
-    UNREADABLE = "unreadable"
 
 
 @dataclass(frozen=True, slots=True)
@@ -176,7 +178,7 @@ class _DraftRecord:
 class _Manifest:
     schema_version: int
     transaction_id: str
-    phase: _Phase
+    phase: Phase
     prospective_path: str
     backup_path: str
     raw_path: str | None
@@ -677,11 +679,7 @@ def _resume_accepted_commit_locked(
         try:
             _persist_raw_source(workspace, transaction_dir, manifest)
         except _RawDestinationCompatibilityError as exc:
-            _restore_accepted_review_after_raw_conflict(
-                workspace,
-                transaction_dir,
-                manifest,
-            )
+            _reopen_review(workspace, transaction_dir, manifest)
             raise ReviewStaleError(f"pending review is stale because {exc}") from exc
         manifest = replace(manifest, phase="raw-persisted")
         _write_manifest(transaction_dir, manifest)
@@ -738,7 +736,7 @@ def _resume_accepted_commit_locked(
             raise TransactionError(
                 f"transaction commit failed before the wiki was replaced: {exc}"
             ) from exc
-        _recover_after_commit_error(workspace, transaction_dir, identity, exc)
+        _settle_failed_swap(workspace, transaction_dir, manifest.phase, identity, exc)
 
 
 def _swap_has_not_begun(workspace: Workspace, prospective: Path, backup: Path) -> bool:
@@ -1053,30 +1051,27 @@ def _recover_transaction_entry(workspace: Workspace, transaction_dir: Path) -> s
         try:
             manifest = _load_manifest(workspace, transaction_dir)
         except _IncompleteManifestError:
-            _recover_transaction(workspace, transaction_dir)
-            return None
-        if manifest.schema_version == _SCHEMA_VERSION and manifest.phase == "prepared":
-            _validate_pending_topology(workspace, transaction_dir, manifest)
+            manifest = None
+        if (
+            manifest is not None
+            and manifest.schema_version == _SCHEMA_VERSION
+            and manifest.phase == "prepared"
+        ):
+            _validate_pending_topology(transaction_dir)
             return manifest.transaction_id
-        _recover_transaction(workspace, transaction_dir)
+        _recover_transaction(workspace, transaction_dir, manifest)
     except OSError as exc:
         raise TransactionError(f"could not recover transaction: {transaction_dir.name}") from exc
     return None
 
 
-def _validate_pending_topology(
-    workspace: Workspace,
-    transaction_dir: Path,
-    manifest: _Manifest,
-) -> None:
+def _validate_pending_topology(transaction_dir: Path) -> None:
     """Reject a pending entry that shows any sign of a wiki swap.
 
     A missing or altered staged tree is not checked here: it makes the review stale and
     discardable, but it is not evidence that live content was touched.
     """
-    _prospective, backup = _manifest_paths(workspace, transaction_dir, manifest)
-    backup = _recovery_backup_path(transaction_dir, backup)
-    if _directory_exists(backup, "transaction backup"):
+    if _directory_exists(_moved_out_wiki(transaction_dir), "transaction backup"):
         raise TransactionError("pending transaction unexpectedly contains a backup wiki")
 
 
@@ -1116,10 +1111,7 @@ def _pending_review_from_manifest(
         prospective,
         identity,
     )
-    raw_destination_compatible = (
-        _raw_destination_compatibility(workspace, manifest)
-        is _RawDestinationCompatibility.COMPATIBLE
-    )
+    raw_destination_compatible = _raw_destination(workspace, manifest) is not RawDestination.TAKEN
 
     live_matches_base = _directory_exists(workspace.wiki_dir, "live wiki") and (
         _materialized_tree_digest(workspace.wiki_dir, transaction_dir) == identity.base_wiki_digest
@@ -1239,71 +1231,40 @@ def _authenticated_review_records(
     return identity, review
 
 
-def _raw_destination_compatibility(
-    workspace: Workspace,
-    manifest: _Manifest,
-) -> _RawDestinationCompatibility:
-    if manifest.raw_path is None:
-        if manifest.raw_sha256 is not None:
-            raise TransactionError("transaction raw identity is incomplete")
-        return _RawDestinationCompatibility.COMPATIBLE
-    if manifest.raw_sha256 is None:
-        raise TransactionError("transaction raw identity is incomplete")
+def _raw_destination(workspace: Workspace, manifest: _Manifest) -> RawDestination:
+    """Say what stands at the path that the raw source of a review is stored at."""
+    try:
+        stored = _require_compatible_raw_destination(workspace, manifest)
+    except _RawDestinationCompatibilityError:
+        return RawDestination.TAKEN
+    return RawDestination.STORED if stored else RawDestination.FREE
 
-    relative_value = _validated_raw_manifest_relative(workspace, Path(manifest.raw_path))
-    relative = PurePosixPath(relative_value)
+
+def _require_compatible_raw_destination(workspace: Workspace, manifest: _Manifest) -> bool:
+    """Return whether the raw source of a review is stored, or fail if it cannot be."""
+    if (manifest.raw_path is None) != (manifest.raw_sha256 is None):
+        raise TransactionError("transaction raw identity is incomplete")
+    if manifest.raw_path is None or manifest.raw_sha256 is None:
+        return False
+    relative = PurePosixPath(_validated_raw_manifest_relative(workspace, Path(manifest.raw_path)))
     try:
         with open_workspace_directory(
             workspace,
             relative.parts[:-1],
             label="raw destination parent",
         ) as parent_descriptor:
-            try:
-                metadata = os.stat(
-                    relative.name,
-                    dir_fd=parent_descriptor,
-                    follow_symlinks=False,
-                )
-            except FileNotFoundError:
-                return _RawDestinationCompatibility.COMPATIBLE
-            except OSError:
-                return _RawDestinationCompatibility.UNREADABLE
-            if not stat.S_ISREG(metadata.st_mode):
-                return _RawDestinationCompatibility.NON_REGULAR
-            try:
-                digest = _file_digest_at(parent_descriptor, relative.name)
-            except TransactionError:
-                return _RawDestinationCompatibility.UNREADABLE
-            if digest != manifest.raw_sha256:
-                return _RawDestinationCompatibility.DIFFERENT_DIGEST
-    except TransactionError:
-        return _RawDestinationCompatibility.INVALID_PARENT
-    return _RawDestinationCompatibility.COMPATIBLE
-
-
-def _require_compatible_raw_destination(
-    workspace: Workspace,
-    manifest: _Manifest,
-) -> None:
-    compatibility = _raw_destination_compatibility(workspace, manifest)
-    if compatibility is not _RawDestinationCompatibility.COMPATIBLE:
-        raise _raw_destination_compatibility_error(compatibility)
-
-
-def _raw_destination_compatibility_error(
-    compatibility: _RawDestinationCompatibility,
-) -> _RawDestinationCompatibilityError:
-    messages = {
-        _RawDestinationCompatibility.DIFFERENT_DIGEST: ("raw destination has a different digest"),
-        _RawDestinationCompatibility.INVALID_PARENT: (
+            stored = _compatible_raw_destination_stat_at(
+                parent_descriptor,
+                relative.name,
+                manifest.raw_sha256,
+            )
+    except _RawDestinationCompatibilityError:
+        raise
+    except TransactionError as exc:
+        raise _RawDestinationCompatibilityError(
             "raw destination parent is missing, linked, or not a directory"
-        ),
-        _RawDestinationCompatibility.NON_REGULAR: ("raw destination is not a regular file"),
-        _RawDestinationCompatibility.UNREADABLE: ("raw destination could not be authenticated"),
-    }
-    if compatibility is _RawDestinationCompatibility.COMPATIBLE:
-        raise AssertionError("compatible raw destination has no compatibility error")
-    return _RawDestinationCompatibilityError(messages[compatibility])
+        ) from exc
+    return stored is not None
 
 
 def _draft_preconditions_match(
@@ -1328,73 +1289,45 @@ def _draft_preconditions_match(
 def _recover_transaction(
     workspace: Workspace,
     transaction_dir: Path,
-    expected_identity: _Identity | None = None,
+    manifest: _Manifest | None,
 ) -> None:
+    """Settle an interrupted commit, provided its records say without doubt what it was.
+
+    The manifest is ``None`` when it is missing or cannot be read.
+    """
     try:
         identity = _load_identity(transaction_dir)
     except _IncompleteManifestError:
-        if expected_identity is None:
-            try:
-                manifest_without_identity = _load_manifest(workspace, transaction_dir)
-            except _IncompleteManifestError:
-                if _has_durable_transaction_state(transaction_dir):
-                    raise TransactionError(
-                        "schema-v2 transaction authentication state is unavailable"
-                    ) from None
-            else:
-                if (
-                    manifest_without_identity.schema_version == _SCHEMA_VERSION
-                    or _has_review_artifact(transaction_dir)
-                ):
-                    raise TransactionError(
-                        "schema-v2 transaction identity is unavailable"
-                    ) from None
-            _recover_without_identity(workspace, transaction_dir)
-            return
-        identity = expected_identity
-    if expected_identity is not None and identity != expected_identity:
-        raise TransactionError("transaction identity does not match the prepared review")
+        if manifest is None:
+            if _has_durable_transaction_state(transaction_dir):
+                raise TransactionError(
+                    "schema-v2 transaction authentication state is unavailable"
+                ) from None
+        elif manifest.schema_version == _SCHEMA_VERSION or _has_review_artifact(transaction_dir):
+            raise TransactionError("schema-v2 transaction identity is unavailable") from None
+        _recover_without_identity(workspace, transaction_dir)
+        return
 
-    try:
-        manifest = _load_manifest(workspace, transaction_dir)
-    except _IncompleteManifestError:
-        if transaction_dir.exists() and (
-            identity.review_digest is not None or _has_review_artifact(transaction_dir)
+    reviewed = identity.review_digest is not None or _has_review_artifact(transaction_dir)
+    if manifest is None:
+        if reviewed:
+            raise TransactionError("schema-v2 transaction manifest is unavailable")
+        phase = None
+    else:
+        if manifest.schema_version == 1 and reviewed:
+            raise TransactionError("legacy transaction contains schema-v2 authentication state")
+        if (
+            manifest.base_wiki_digest != identity.base_wiki_digest
+            or manifest.prospective_digest != identity.prospective_digest
         ):
-            raise TransactionError("schema-v2 transaction manifest is unavailable") from None
-        _recover_known_topology(
-            workspace,
-            transaction_dir,
-            None,
-            transaction_dir / _PROSPECTIVE_NAME,
-            transaction_dir / _BACKUP_NAME,
-            identity,
-        )
-        return
-
-    if manifest.schema_version == 1 and (
-        identity.review_digest is not None or _has_review_artifact(transaction_dir)
-    ):
-        raise TransactionError("legacy transaction contains schema-v2 authentication state")
-
-    prospective, backup = _manifest_paths(workspace, transaction_dir, manifest)
-    if (
-        manifest.base_wiki_digest != identity.base_wiki_digest
-        or manifest.prospective_digest != identity.prospective_digest
-    ):
-        raise TransactionError("manifest identities do not match transaction identity")
-    _validate_manifest_review(transaction_dir, manifest)
-    if manifest.schema_version == _SCHEMA_VERSION and manifest.phase != "prepared":
-        _recover_accepted_transaction(workspace, transaction_dir, manifest, identity)
-        return
-    _recover_known_topology(
-        workspace,
-        transaction_dir,
-        manifest.phase,
-        prospective,
-        backup,
-        identity,
-    )
+            raise TransactionError("manifest identities do not match transaction identity")
+        if manifest.schema_version == _SCHEMA_VERSION:
+            _validate_manifest_review(transaction_dir, manifest)
+            _recover_accepted_transaction(workspace, transaction_dir, manifest, identity)
+            return
+        phase = manifest.phase
+    trees = _observe_trees(workspace, transaction_dir, identity)
+    _settle_swap(workspace, transaction_dir, plan_legacy_recovery(phase, trees))
 
 
 def _has_review_artifact(transaction_dir: Path) -> bool:
@@ -1425,178 +1358,97 @@ def _recover_accepted_transaction(
     manifest: _Manifest,
     identity: _Identity,
 ) -> None:
-    prospective, backup = _manifest_paths(workspace, transaction_dir, manifest)
-    recovery_backup = _recovery_backup_path(transaction_dir, backup)
-    resumes_before_swap = False
-    if manifest.phase != "accepted":
-        live_exists = _directory_exists(workspace.wiki_dir, "live wiki")
-        prospective_exists = _directory_exists(prospective, "prospective wiki")
-        backup_exists = _directory_exists(recovery_backup, "transaction backup")
-        resumes_before_swap = (
-            manifest.phase in {"raw-persisted", "swapping"}
-            and live_exists
-            and prospective_exists
-            and not backup_exists
-        )
-        if not resumes_before_swap:
-            invalid_pre_swap = manifest.phase == "raw-persisted" or (
-                manifest.phase == "swapping"
-                and live_exists
-                and not backup_exists
-                and _classify_tree(workspace.wiki_dir, transaction_dir, identity) == "base"
-            )
-            if invalid_pre_swap:
-                raise TransactionError("later accepted transaction has invalid pre-swap topology")
-            _recover_known_topology(
-                workspace,
-                transaction_dir,
-                manifest.phase,
-                prospective,
-                backup,
-                identity,
-            )
-            return
-
-    backup = recovery_backup
-    _verify_pending_raw_payload(transaction_dir, manifest)
-    _verify_prospective(prospective, identity.prospective_digest)
-    if _directory_exists(backup, "transaction backup"):
-        raise TransactionError("accepted transaction unexpectedly contains a backup wiki")
-    if not _directory_exists(workspace.wiki_dir, "live wiki"):
-        raise TransactionError("accepted transaction has no authenticated live wiki")
-
-    live_identity = _classify_tree(workspace.wiki_dir, transaction_dir, identity)
-    if resumes_before_swap:
-        if live_identity != "base":
-            raise TransactionError("later accepted transaction live wiki identity is invalid")
-        _validate_configured_wiki(workspace)
-        _revalidate_operations(workspace, manifest.drafts)
-        _resume_accepted_commit_locked(workspace, transaction_dir, manifest)
-        return
-    if live_identity == "base":
-        _validate_configured_wiki(workspace)
-        _revalidate_operations(workspace, manifest.drafts)
-        if (
-            _raw_destination_compatibility(workspace, manifest)
-            is not _RawDestinationCompatibility.COMPATIBLE
-        ):
-            _restore_accepted_review_after_raw_conflict(
-                workspace,
-                transaction_dir,
-                manifest,
-            )
-            return
-        _resume_accepted_commit_locked(workspace, transaction_dir, manifest)
-        return
-    if live_identity == "new":
-        _persist_raw_source(workspace, transaction_dir, manifest)
-        _cleanup_transaction(workspace, transaction_dir)
-        return
-
-    # The accepted marker precedes every BundleWalker-owned raw/wiki mutation. An
-    # otherwise authenticated transaction with a different live tree therefore
-    # represents an external edit. Rollback is safe only when raw persistence has
-    # provably not crossed its own manifest boundary.
-    if _raw_destination_exists(workspace, manifest):
-        raise TransactionError("accepted transaction raw persistence is ambiguous")
-    _cleanup_transaction(workspace, transaction_dir)
+    """Settle the interrupted commit of an accepted review."""
+    if manifest.phase == "accepted":
+        _verify_pending_raw_payload(transaction_dir, manifest)
+    trees = _observe_trees(workspace, transaction_dir, identity)
+    plan = plan_recovery(manifest.phase, trees, _raw_destination(workspace, manifest))
+    match plan:
+        case Step.RESUME:
+            _resume_accepted_commit_locked(workspace, transaction_dir, manifest)
+        case Step.REOPEN:
+            _reopen_review(workspace, transaction_dir, manifest)
+        case Step.STORE_RAW_SOURCE:
+            _persist_raw_source(workspace, transaction_dir, manifest)
+            _cleanup_transaction(workspace, transaction_dir)
+        case _:
+            _settle_swap(workspace, transaction_dir, plan)
 
 
-def _restore_accepted_review_after_raw_conflict(
-    workspace: Workspace,
-    transaction_dir: Path,
-    manifest: _Manifest,
-) -> None:
-    if manifest.schema_version != _SCHEMA_VERSION or manifest.phase != "accepted":
-        raise TransactionError("only an accepted schema-v2 review can be restored")
-    identity = _load_authenticated_identity(transaction_dir, manifest)
-    prospective, backup = _manifest_paths(workspace, transaction_dir, manifest)
-    backup = _recovery_backup_path(transaction_dir, backup)
-    _verify_pending_raw_payload(transaction_dir, manifest)
-    _verify_prospective(prospective, identity.prospective_digest)
-    if _directory_exists(backup, "transaction backup"):
-        raise TransactionError("accepted transaction unexpectedly contains a backup wiki")
-    _validate_configured_wiki(workspace)
-    if not _directory_exists(workspace.wiki_dir, "live wiki"):
-        raise TransactionError("accepted transaction has no authenticated live wiki")
-    _verify_live_base(workspace, transaction_dir, manifest)
-    _revalidate_operations(workspace, manifest.drafts)
-    if (
-        _raw_destination_compatibility(workspace, manifest)
-        is _RawDestinationCompatibility.COMPATIBLE
-    ):
+def _reopen_review(workspace: Workspace, transaction_dir: Path, manifest: _Manifest) -> None:
+    """Make an accepted review pending again because its raw source cannot be stored.
+
+    A pending review is inert, and what makes it stale is found out where it is used. All
+    that counts here is that nothing was written for it: the raw source comes before the
+    wiki, and the one hard link to its payload is the payload itself.
+    """
+    if _raw_destination(workspace, manifest) is not RawDestination.TAKEN:
         raise TransactionError("accepted transaction raw persistence is ambiguous")
     _require_authenticated_raw_payload_links(transaction_dir, manifest, expected_links=1)
     _write_manifest(transaction_dir, replace(manifest, phase="prepared"))
 
 
-def _recover_known_topology(
-    workspace: Workspace,
-    transaction_dir: Path,
-    phase: _Phase | None,
-    prospective: Path,
-    backup: Path,
-    identity: _Identity,
-) -> None:
+def _observe_trees(workspace: Workspace, transaction_dir: Path, identity: _Identity) -> Trees:
+    """Find out which wiki tree stands at each place that a commit moves trees between."""
+
+    def tree_at(path: Path, label: str) -> Tree:
+        if not _directory_exists(path, label):
+            return Tree.MISSING
+        try:
+            digest = _materialized_tree_digest(path, transaction_dir)
+        except TransactionError:
+            return Tree.OTHER
+        if digest == identity.base_wiki_digest:
+            return Tree.BASE
+        return Tree.NEW if digest == identity.prospective_digest else Tree.OTHER
+
     _validate_configured_wiki(workspace, allow_missing=True)
-    backup = _recovery_backup_path(transaction_dir, backup)
-    live_exists = _directory_exists(workspace.wiki_dir, "live wiki")
-    backup_exists = _directory_exists(backup, "transaction backup")
-    prospective_exists = _directory_exists(prospective, "prospective wiki")
-    live_identity = (
-        _classify_tree(workspace.wiki_dir, transaction_dir, identity) if live_exists else None
-    )
-    backup_identity = _classify_tree(backup, transaction_dir, identity) if backup_exists else None
-    prospective_identity = (
-        _classify_tree(prospective, transaction_dir, identity) if prospective_exists else None
+    return Trees(
+        live=tree_at(workspace.wiki_dir, "live wiki"),
+        backup=tree_at(_moved_out_wiki(transaction_dir), "transaction backup"),
+        prospective=tree_at(transaction_dir / _PROSPECTIVE_NAME, "prospective wiki"),
     )
 
-    if backup_exists:
-        if backup_identity != "base":
-            raise TransactionError("transaction backup wiki identity does not match reviewed base")
-        if not live_exists:
-            _restore_exact_backup(workspace, transaction_dir, backup, identity)
-            return
-        if live_identity in {"base", "new"}:
-            _cleanup_transaction(workspace, transaction_dir)
-            return
-        # Somebody has worked in the new wiki since, or it is damaged. The one would lose
-        # their work if the old wiki were put back, the other the old wiki if it were not.
-        raise TransactionError(
-            "an apply was interrupted after it had replaced the wiki, "
-            "and the wiki has changed since"
-        )
 
-    if live_exists:
-        # After the swap the old wiki only leaves the entry on its way back to the live path,
-        # when it was edited during the swap. The review is not applied then.
-        rolled_back = phase == "new-live"
-        if live_identity in {"base", "new"} or rolled_back:
-            _cleanup_transaction(workspace, transaction_dir)
-            return
-        raise TransactionError("live wiki identity matches neither reviewed base nor new tree")
-
-    if phase in {"swapping", "new-live"} and prospective_identity == "new":
-        _sync_tree(prospective)
-        _rename_workspace_entry(workspace, prospective, workspace.wiki_dir)
-        _sync_tree(workspace.wiki_dir)
-        _cleanup_transaction(workspace, transaction_dir)
-        return
-    raise TransactionError("transaction has no authenticated recoverable wiki tree")
+def _settle_swap(workspace: Workspace, transaction_dir: Path, plan: Step | Refusal) -> None:
+    """Carry out a plan after which the wiki is in place and the entry is gone."""
+    match plan:
+        case Refusal(reason=reason):
+            raise TransactionError(reason)
+        case Step.PUT_BASE_BACK:
+            _move_wiki_in(workspace, _moved_out_wiki(transaction_dir))
+        case Step.MOVE_NEW_IN:
+            _move_wiki_in(workspace, transaction_dir / _PROSPECTIVE_NAME)
+        case Step.CLEAN_UP:
+            pass
+        case _:
+            raise TransactionError("the interrupted commit has not moved the wiki")
+    _cleanup_transaction(workspace, transaction_dir)
 
 
-def _recovery_backup_path(transaction_dir: Path, backup: Path) -> Path:
+def _move_wiki_in(workspace: Workspace, tree: Path) -> None:
+    _sync_tree(tree)
+    _rename_workspace_entry(workspace, tree, workspace.wiki_dir)
+    _sync_tree(workspace.wiki_dir)
+
+
+def _moved_out_wiki(transaction_dir: Path) -> Path:
+    """Return where the old wiki is while a swap goes on.
+
+    Right before the entry is removed the backup gets another name, and is checked once more.
+    """
+    backup = transaction_dir / _BACKUP_NAME
     if not transaction_dir.exists():
         return backup
     try:
-        quarantines = sorted(
+        renamed = sorted(
             path for path in transaction_dir.iterdir() if path.name.startswith(_QUARANTINE_PREFIX)
         )
     except OSError as exc:
         raise TransactionError("could not inspect quarantined transaction backup") from exc
-    if len(quarantines) > 1 or (quarantines and (backup.exists() or backup.is_symlink())):
+    if len(renamed) > 1 or (renamed and (backup.exists() or backup.is_symlink())):
         raise TransactionError("transaction has ambiguous backup topology")
-    return quarantines[0] if quarantines else backup
+    return renamed[0] if renamed else backup
 
 
 def _recover_without_identity(workspace: Workspace, transaction_dir: Path) -> None:
@@ -1607,36 +1459,6 @@ def _recover_without_identity(workspace: Workspace, transaction_dir: Path) -> No
         raise TransactionError("incomplete transaction backup identity is unavailable")
     if not live_exists:
         raise TransactionError("incomplete transaction has no live wiki or authenticated backup")
-    _cleanup_transaction(workspace, transaction_dir)
-
-
-def _classify_tree(
-    path: Path,
-    transaction_dir: Path,
-    identity: _Identity,
-) -> Literal["base", "new", "unknown"]:
-    try:
-        digest = _materialized_tree_digest(path, transaction_dir)
-    except TransactionError:
-        return "unknown"
-    if digest == identity.base_wiki_digest:
-        return "base"
-    if digest == identity.prospective_digest:
-        return "new"
-    return "unknown"
-
-
-def _restore_exact_backup(
-    workspace: Workspace,
-    transaction_dir: Path,
-    backup: Path,
-    identity: _Identity,
-) -> None:
-    if not _tree_matches_identity(backup, identity.base_wiki_digest, transaction_dir):
-        raise TransactionError("transaction backup wiki identity does not match reviewed base")
-    _sync_tree(backup)
-    _rename_workspace_entry(workspace, backup, workspace.wiki_dir)
-    _sync_tree(workspace.wiki_dir)
     _cleanup_transaction(workspace, transaction_dir)
 
 
@@ -2211,31 +2033,6 @@ def _persist_raw_source(
         raise failure from compatibility_error
 
 
-def _raw_destination_exists(workspace: Workspace, manifest: _Manifest) -> bool:
-    if manifest.raw_path is None:
-        return False
-    relative_value = _validated_raw_relative(workspace, Path(manifest.raw_path))
-    relative = PurePosixPath(relative_value)
-    with open_workspace_directory(
-        workspace,
-        relative.parts[:-1],
-        label="raw destination parent",
-    ) as parent_descriptor:
-        try:
-            os.stat(
-                relative.name,
-                dir_fd=parent_descriptor,
-                follow_symlinks=False,
-            )
-        except FileNotFoundError:
-            return False
-        except OSError as exc:
-            raise TransactionError(
-                f"could not inspect raw destination: {manifest.raw_path}"
-            ) from exc
-    return True
-
-
 def _file_digest_at(directory_descriptor: int, name: str) -> str:
     flags = os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0)
     try:
@@ -2263,36 +2060,6 @@ def _write_raw_payload(
         raise TransactionError("could not stage transaction raw payload") from exc
     if _file_digest(payload) != raw_source.sha256:
         raise TransactionError("staged raw payload failed digest verification")
-
-
-def _revalidate_operations(
-    workspace: Workspace,
-    drafts: tuple[_DraftRecord, ...],
-) -> None:
-    try:
-        live_documents = OkfRepository(workspace.wiki_dir).scan()
-    except OkfError as exc:
-        raise TransactionError("could not revalidate live concepts") from exc
-    folded_live = {concept_id.casefold(): concept_id for concept_id in live_documents}
-    for draft in drafts:
-        if draft.operation is ChangeOperation.REPLACE:
-            existing = live_documents.get(draft.path)
-            if existing is None or existing.digest != draft.base_digest:
-                raise TransactionError(f"replacement has a stale base digest: {draft.path}")
-        elif collision := folded_live.get(draft.path.casefold()):
-            raise TransactionError(f"create target now exists: {collision}")
-
-
-def _verify_live_base(
-    workspace: Workspace,
-    transaction_dir: Path,
-    manifest: _Manifest,
-) -> None:
-    if manifest.base_wiki_digest is None:
-        raise TransactionError("transaction manifest is missing its base wiki digest")
-    current_digest = _materialized_tree_digest(workspace.wiki_dir, transaction_dir)
-    if current_digest != manifest.base_wiki_digest:
-        raise TransactionError("live wiki changed since preparation")
 
 
 def _verify_prospective(path: Path, expected_digest: str) -> None:
@@ -2590,7 +2357,7 @@ def _parse_manifest_bytes(content: bytes) -> _Manifest:
     manifest = _Manifest(
         schema_version=schema_version,
         transaction_id=transaction_id,
-        phase=cast(_Phase, phase_value),
+        phase=cast(Phase, phase_value),
         prospective_path=prospective_path,
         backup_path=backup_path,
         raw_path=raw_path,
@@ -3116,19 +2883,6 @@ def _materialized_tree_digest(source: Path, transaction_dir: Path) -> str:
         _remove_tree_if_safe(scratch)
 
 
-def _tree_matches_identity(
-    path: Path,
-    expected: str,
-    transaction_dir: Path,
-) -> bool:
-    if path.is_symlink() or not path.is_dir():
-        return False
-    try:
-        return _materialized_tree_digest(path, transaction_dir) == expected
-    except TransactionError:
-        return False
-
-
 def _sync_tree(root: Path) -> None:
     if root.is_symlink() or not root.is_dir():
         raise TransactionError(f"cannot sync non-directory tree: {root}")
@@ -3206,18 +2960,17 @@ def _sync_directory(path: Path) -> None:
         raise TransactionError(f"could not sync directory: {path}") from exc
 
 
-def _recover_after_commit_error(
+def _settle_failed_swap(
     workspace: Workspace,
     transaction_dir: Path,
+    phase: Phase,
     identity: _Identity,
     cause: OSError | TransactionError,
-) -> None:
+) -> NoReturn:
+    """Leave a whole wiki behind after a commit failed in the middle, and report the failure."""
     try:
-        _recover_transaction(
-            workspace,
-            transaction_dir,
-            expected_identity=identity,
-        )
+        trees = _observe_trees(workspace, transaction_dir, identity)
+        _settle_swap(workspace, transaction_dir, plan_swap(phase, trees))
     except TransactionError as recovery_error:
         raise TransactionError(
             f"transaction commit failed ({cause}) and recovery was unsuccessful: {recovery_error}"

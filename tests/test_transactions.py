@@ -11,7 +11,7 @@ import multiprocessing
 import os
 import shutil
 import uuid
-from collections.abc import Callable
+from collections.abc import Callable, Mapping
 from dataclasses import fields, replace
 from datetime import UTC, datetime
 from pathlib import Path
@@ -27,6 +27,7 @@ from bundlewalker.domain import (
     Citation,
     ConceptType,
     DraftConcept,
+    LintFinding,
     ReviewKind,
     ReviewStatus,
 )
@@ -956,7 +957,9 @@ def test_accepted_recovery_blocks_corrupt_transaction_owned_tree(tmp_path: Path)
     assert prepared.transaction_dir.is_dir()
 
 
-def test_accepted_recovery_blocks_when_raw_persistence_is_ambiguous(tmp_path: Path) -> None:
+def test_accepted_recovery_refuses_an_edited_wiki_once_the_raw_source_is_stored(
+    tmp_path: Path,
+) -> None:
     prepared, source = _prepare(tmp_path)
     _set_phase(prepared, "accepted")
     manifest = transactions._load_manifest(  # pyright: ignore[reportPrivateUsage]
@@ -972,7 +975,7 @@ def test_accepted_recovery_blocks_when_raw_persistence_is_ambiguous(tmp_path: Pa
     external.write_text("external live bytes\n", encoding="utf-8")
     live_after_external_edit = _tree_bytes(prepared.workspace.wiki_dir)
 
-    with pytest.raises(TransactionError, match="raw persistence is ambiguous"):
+    with pytest.raises(TransactionError, match="before it replaced the wiki"):
         recover_transactions(prepared.workspace)
 
     assert _tree_bytes(prepared.workspace.wiki_dir) == live_after_external_edit
@@ -1247,42 +1250,28 @@ def test_apply_revalidates_raw_destination_changed_after_status_before_acceptanc
     assert destination.read_bytes() == b"raced conflicting bytes\n"
 
 
-def test_final_raw_check_runs_after_live_checks_and_preserves_prepared_phase(
+def test_a_raw_conflict_after_the_review_was_found_pending_is_found_before_it_is_accepted(
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     prepared, source = _prepare(tmp_path)
-    pending = get_pending_review(prepared.workspace)
-    assert pending is not None
     destination = prepared.workspace.root / source.stored_relative_path
-    events: list[str] = []
-    original_live_digest = transactions._materialized_tree_digest  # pyright: ignore[reportPrivateUsage]
-    original_require_raw = transactions._require_compatible_raw_destination  # pyright: ignore[reportPrivateUsage]
 
-    def observe_live_check(path: Path, transaction_dir: Path) -> str:
-        if path == prepared.workspace.wiki_dir:
-            events.append("live-base")
-        return original_live_digest(path, transaction_dir)
-
-    def inject_at_final_raw_check(
-        workspace: Workspace,
-        manifest: transactions._Manifest,  # pyright: ignore[reportPrivateUsage]
-    ) -> None:
-        events.append("raw-destination")
+    def take_the_raw_destination_during_lint(
+        wiki_root: Path,
+        workspace: Workspace | None = None,
+        *,
+        staged_raw: Mapping[str, Path],
+    ) -> list[LintFinding]:
+        # The status of the review has been worked out by now, the raw destination included.
         destination.write_bytes(b"boundary conflicting bytes\n")
-        original_require_raw(workspace, manifest)
+        return lint_bundle(wiki_root, workspace, staged_raw=staged_raw)
 
-    monkeypatch.setattr(transactions, "_materialized_tree_digest", observe_live_check)
-    monkeypatch.setattr(
-        transactions,
-        "_require_compatible_raw_destination",
-        inject_at_final_raw_check,
-    )
+    monkeypatch.setattr(transactions, "lint_bundle", take_the_raw_destination_during_lint)
 
     with pytest.raises(ReviewStaleError, match="raw destination"):
-        apply_pending_review(prepared.workspace, pending.review_id)
+        apply_pending_review(prepared.workspace, prepared.transaction_id)
 
-    assert events == ["live-base", "raw-destination"]
     assert _manifest(prepared)["phase"] == "prepared"
     assert destination.read_bytes() == b"boundary conflicting bytes\n"
 

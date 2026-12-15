@@ -179,6 +179,42 @@ def test_an_edit_made_after_an_interrupted_apply_is_kept(
     assert get_pending_review(workspace) is None
 
 
+@pytest.mark.parametrize("recorded", ["raw-persisted", "swapping"])
+def test_an_edit_made_after_an_apply_that_had_not_replaced_the_wiki_is_kept(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    recorded: str,
+) -> None:
+    workspace = initialize_workspace(tmp_path / "knowledge", occurred_at=NOW)
+    prepared = _prepare(workspace, "notes")
+    new_wiki = _tree_bytes(prepared.prospective_wiki)
+    write_manifest = transactions._write_manifest  # pyright: ignore[reportPrivateUsage]
+
+    def record_then_crash(transaction_dir: Path, manifest: Any) -> None:
+        write_manifest(transaction_dir, manifest)
+        if manifest.phase == recorded:
+            raise _SimulatedCrash
+
+    with monkeypatch.context() as crash:
+        crash.setattr(transactions, "_write_manifest", record_then_crash)
+        with pytest.raises(_SimulatedCrash):
+            apply_pending_review(workspace, prepared.transaction_id)
+    _add_a_page(workspace)
+    edited_wiki = _tree_bytes(workspace.wiki_dir)
+
+    with pytest.raises(
+        TransactionError,
+        match="before it replaced the wiki, and the wiki has changed since",
+    ):
+        recover_transactions(workspace)
+    repair = repair_transactions(workspace, occurred_at=NOW)
+
+    assert _tree_bytes(workspace.wiki_dir) == edited_wiki
+    (entry,) = repair.quarantined
+    assert _tree_bytes(entry.quarantine_path / "prospective-wiki") == new_wiki
+    assert get_pending_review(workspace) is None
+
+
 def test_an_interrupted_rollback_of_a_concurrent_edit_is_completed(
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,

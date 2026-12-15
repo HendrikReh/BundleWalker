@@ -166,6 +166,8 @@ All notable BundleWalker releases are recorded here.
 - Fixed an apply that puts the old wiki back, because it was edited during the swap, leaving
   a half-deleted wiki if it is interrupted at that moment. The new wiki is now moved out, not
   deleted in place, and the next command completes the step instead of refusing it.
+- When recovery refuses an interrupted apply, the `Detail:` line now says what does not fit,
+  for example that the wiki has changed since or that the staged wiki is missing.
 
 ## [v0.5.0] - 2026-07-30
 
