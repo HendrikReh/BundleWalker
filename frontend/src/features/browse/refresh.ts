@@ -1,7 +1,7 @@
 // Copyright (C) 2026 Hendrik Reh
 // SPDX-License-Identifier: GPL-3.0-or-later
 
-import type { WebConceptResponse } from "../../api/types";
+import type { WebConceptResponse } from "../../api/contracts";
 import { encodeConceptRoute } from "../../routing/conceptRoute";
 
 const CANONICAL_SYNTHESIS_ID = /^syntheses\/[a-z0-9]+(?:-[a-z0-9]+)*$/;

@@ -5,7 +5,7 @@
 
 import re
 import unicodedata
-from typing import Annotated, Final, Literal, Self
+from typing import Annotated, Final, Literal
 
 from pydantic import (
     AwareDatetime,
@@ -14,7 +14,6 @@ from pydantic import (
     Field,
     StringConstraints,
     field_validator,
-    model_validator,
 )
 
 from bundlewalker.application import (
@@ -65,7 +64,18 @@ ConceptId = Annotated[
 
 
 class _WebModel(BaseModel):
-    model_config = ConfigDict(extra="forbid", frozen=True, strict=True)
+    """The base of all contracts.
+
+    ``scripts/generate_web_contracts.py`` writes the types and checks of the frontend from their
+    JSON Schema, so what holds for a contract should show in it.
+    """
+
+    model_config = ConfigDict(
+        extra="forbid",
+        frozen=True,
+        strict=True,
+        json_schema_serialization_defaults_required=True,
+    )
 
 
 class WebPendingReviewSummary(_WebModel):
@@ -221,15 +231,17 @@ class WebReviewResponse(_WebModel):
         return values
 
 
-class WebIngestionResponse(_WebModel):
-    status: Literal["duplicate", "pending"]
-    review: WebReviewResponse | None
+class WebDuplicateIngestionResponse(_WebModel):
+    status: Literal["duplicate"]
+    review: None
 
-    @model_validator(mode="after")
-    def validate_review(self) -> Self:
-        if (self.status == "pending") != (self.review is not None):
-            raise ValueError("pending ingestion must contain exactly one review")
-        return self
+
+class WebPendingIngestionResponse(_WebModel):
+    status: Literal["pending"]
+    review: WebReviewResponse
+
+
+type WebIngestionResponse = WebDuplicateIngestionResponse | WebPendingIngestionResponse
 
 
 class WebSynthesisRequest(WebAskRequest):
@@ -247,17 +259,21 @@ class WebRefreshRequest(_WebModel):
     model: ModelName | None = None
 
 
-class WebRefreshResponse(_WebModel):
-    status: Literal["current", "pending"]
+class WebCurrentRefreshResponse(_WebModel):
+    status: Literal["current"]
     concept_id: ConceptId
     answer: WebAnswerResponse
-    review: WebReviewResponse | None
+    review: None
 
-    @model_validator(mode="after")
-    def validate_review(self) -> Self:
-        if (self.status == "pending") != (self.review is not None):
-            raise ValueError("pending refresh must contain exactly one review")
-        return self
+
+class WebPendingRefreshResponse(_WebModel):
+    status: Literal["pending"]
+    concept_id: ConceptId
+    answer: WebAnswerResponse
+    review: WebReviewResponse
+
+
+type WebRefreshResponse = WebCurrentRefreshResponse | WebPendingRefreshResponse
 
 
 class WebMutationResponse(_WebModel):
@@ -365,10 +381,9 @@ def to_web_review(review: ReviewResult) -> WebReviewResponse:
 
 
 def to_web_ingestion(result: IngestionResult) -> WebIngestionResponse:
-    return WebIngestionResponse(
-        status=result.status,
-        review=to_web_review(result.review) if result.review is not None else None,
-    )
+    if result.review is None:
+        return WebDuplicateIngestionResponse(status="duplicate", review=None)
+    return WebPendingIngestionResponse(status="pending", review=to_web_review(result.review))
 
 
 def to_web_synthesis(result: SynthesisResult) -> WebSynthesisResponse:
@@ -379,11 +394,19 @@ def to_web_synthesis(result: SynthesisResult) -> WebSynthesisResponse:
 
 
 def to_web_refresh(result: RefreshResult) -> WebRefreshResponse:
-    return WebRefreshResponse(
-        status=result.status,
+    answer = to_web_answer(result.answer)
+    if result.review is None:
+        return WebCurrentRefreshResponse(
+            status="current",
+            concept_id=result.concept_id,
+            answer=answer,
+            review=None,
+        )
+    return WebPendingRefreshResponse(
+        status="pending",
         concept_id=result.concept_id,
-        answer=to_web_answer(result.answer),
-        review=to_web_review(result.review) if result.review is not None else None,
+        answer=answer,
+        review=to_web_review(result.review),
     )
 
 

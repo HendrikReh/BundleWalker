@@ -81,7 +81,7 @@ jobs:
           npm ci
         working-directory: frontend
       - name: Regenerate canonical web contracts
-        run: uv run python scripts/generate_web_contract_fixtures.py
+        run: uv run python scripts/generate_web_contracts.py
       - name: Check frontend format
         run: npm run format:check
         working-directory: frontend
@@ -96,7 +96,7 @@ jobs:
         working-directory: frontend
       - name: Require reproducible contracts and assets
         run: |
-          git diff --exit-code -- frontend/src/test/fixtures/contracts.json
+          git diff --exit-code -- frontend/src/api/contracts.ts frontend/src/test/fixtures/contracts.json
           git diff --exit-code -- src/bundlewalker/interfaces/web/static
       - name: Audit production browser dependencies
         run: npm audit --audit-level=high
@@ -137,13 +137,13 @@ jobs:
         run: npm ci
         working-directory: frontend
       - name: Regenerate canonical web contracts
-        run: uv run python scripts/generate_web_contract_fixtures.py
+        run: uv run python scripts/generate_web_contracts.py
       - name: Build reviewed browser assets
         run: npm run build
         working-directory: frontend
       - name: Require reproducible contracts and assets
         run: |
-          git diff --exit-code -- frontend/src/test/fixtures/contracts.json
+          git diff --exit-code -- frontend/src/api/contracts.ts frontend/src/test/fixtures/contracts.json
           git diff --exit-code -- src/bundlewalker/interfaces/web/static
       - name: Audit production browser dependencies
         run: npm audit --audit-level=high

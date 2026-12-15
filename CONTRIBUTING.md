@@ -170,6 +170,7 @@ For any frontend or web-adapter change, also run:
 ```bash
 cd frontend
 npm ci
+uv run python ../scripts/generate_web_contracts.py
 npm run format:check
 npm run lint
 npm run test
@@ -177,6 +178,7 @@ npm run test:a11y
 npm run build
 npm audit --audit-level=high
 cd ..
+git diff --exit-code -- frontend/src/api/contracts.ts frontend/src/test/fixtures/contracts.json
 git diff --exit-code -- src/bundlewalker/interfaces/web/static
 ```
 
@@ -219,14 +221,16 @@ tutorial, user guide, specialist guides, and policy files against the live produ
 
 ### Web source, contracts, and packaged assets
 
-Treat `frontend/package-lock.json`, `frontend/src/test/fixtures/contracts.json`, and
-`src/bundlewalker/interfaces/web/static/` as reviewed product inputs and outputs:
+Treat `frontend/package-lock.json`, `frontend/src/api/contracts.ts`,
+`frontend/src/test/fixtures/contracts.json`, and `src/bundlewalker/interfaces/web/static/` as
+reviewed product inputs and outputs:
 
 - keep the frontend dependency graph exact and update
   [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md) whenever its production inventory changes;
-- regenerate canonical Python-to-TypeScript examples with
-  `uv run python scripts/generate_web_contract_fixtures.py`, then require their Git diff to remain
-  clean;
+- change what the server and the browser exchange in
+  `src/bundlewalker/interfaces/web/contracts.py` only, then write the TypeScript types, the checks
+  of responses, and the examples for the frontend tests with
+  `uv run python scripts/generate_web_contracts.py`, and commit them together;
 - never hand-edit compiled Vite output; change frontend source, run `npm run build`, and commit the
   new manifest, HTML shell, and content-hashed assets together;
 - keep production source maps, remote scripts, fonts, analytics, credentials, bootstrap values,

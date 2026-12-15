@@ -161,5 +161,20 @@
     "display_name": "knowledge",
     "invalid_documents": 0,
     "pending_review": null
+  },
+  "workspace_pending": {
+    "concept_counts": {
+      "Topic": 1
+    },
+    "config_version": 3,
+    "csrf_token": "fixture-csrf-token",
+    "display_name": "knowledge",
+    "invalid_documents": 0,
+    "pending_review": {
+      "kind": "ingestion",
+      "review_id": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+      "status": "pending",
+      "summary": "Add agent notes"
+    }
   }
 }

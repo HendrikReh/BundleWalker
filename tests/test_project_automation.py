@@ -63,13 +63,20 @@ def _assert_exact_node_setup(workflow: dict[str, Any], job: str) -> None:
     }
 
 
+CONTRACTS_DIFF = (
+    "git diff --exit-code -- "
+    "frontend/src/api/contracts.ts frontend/src/test/fixtures/contracts.json"
+)
+
+
 def _assert_frontend_build_gate(workflow: dict[str, Any], job: str) -> None:
     commands = _run_commands(workflow, job)
     for required in (
         "npm ci",
         "npm run build",
         "npm audit --audit-level=high",
-        "uv run python scripts/generate_web_contract_fixtures.py",
+        "uv run python scripts/generate_web_contracts.py",
+        CONTRACTS_DIFF,
         "git diff --exit-code -- src/bundlewalker/interfaces/web/static",
     ):
         assert required in commands
@@ -89,9 +96,9 @@ def _assert_frontend_publish_gate(workflow: dict[str, Any]) -> None:
         "npm run format:check",
         "npm run lint",
         "npm run test",
-        "uv run python scripts/generate_web_contract_fixtures.py",
+        "uv run python scripts/generate_web_contracts.py",
         "npm run build",
-        "git diff --exit-code -- frontend/src/test/fixtures/contracts.json",
+        CONTRACTS_DIFF,
         "git diff --exit-code -- src/bundlewalker/interfaces/web/static",
         "npm audit --audit-level=high",
         "npx playwright install --with-deps chromium",
@@ -147,13 +154,12 @@ def test_ci_has_the_required_matrix_of_the_supported_systems() -> None:
     _assert_actions_are_sha_pinned(workflow)
 
 
-def test_frontend_publish_policy_rejects_missing_contract_fixture_diff() -> None:
+def test_frontend_publish_policy_rejects_missing_contract_diff() -> None:
     workflow = _yaml(".github/workflows/publish-testpypi.yml")
     reproducibility = _step(workflow, "build", "Require reproducible contracts and assets")
-    fixture_diff = "git diff --exit-code -- frontend/src/test/fixtures/contracts.json\n"
     run = str(reproducibility["run"])
-    assert fixture_diff in run
-    reproducibility["run"] = run.replace(fixture_diff, "")
+    assert CONTRACTS_DIFF in run
+    reproducibility["run"] = run.replace(CONTRACTS_DIFF, "")
 
     with pytest.raises(AssertionError):
         _assert_frontend_publish_gate(workflow)
