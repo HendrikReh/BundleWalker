@@ -89,6 +89,9 @@ All notable BundleWalker releases are recorded here.
   content, never by path or time, and limited to about 100 MiB. Reading one concept reads one
   file, reviews are compared without copying the wiki, and a repeated lint follows links by their
   text.
+- Front matter is parsed about six times as fast, with libyaml, which most installations of PyYAML
+  contain. Where libyaml reads a text differently from PyYAML's own parser, that parser still
+  decides, so the same pages are valid as before.
 
 ### Fixed
 
@@ -144,6 +147,8 @@ All notable BundleWalker releases are recorded here.
 
 #### Web cockpit
 
+- Fixed the cockpit showing the front matter of a concept as running text above it. A concept shows
+  its description and tags, and **Metadata** opens all of its front matter as it is in the file.
 - Fixed the cockpit answering 500 for a review whose summary or documents mention file paths,
   endpoints, URIs, or HTML.
 - Fixed web lint failing for a concept whose file name contains a backslash or a control character.

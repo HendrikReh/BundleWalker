@@ -367,6 +367,90 @@ test("opens a hierarchical concept through the browse splat route", async () => 
   );
 });
 
+test("shows the metadata of a concept apart from its text", async () => {
+  const metadata =
+    "type: Synthesis\ntitle: What the notes say\ntags:\n- synthesis\n- notes\n" +
+    "sources:\n- id: '1'\n  resource: /sources/notes.md";
+  vi.mocked(fetch)
+    .mockResolvedValueOnce(jsonResponse(workspaceWithoutReview))
+    .mockResolvedValueOnce(
+      jsonResponse({
+        concept_id: "syntheses/what-the-notes-say",
+        type: "Synthesis",
+        title: "What the notes say",
+        description: "A saved answer.",
+        tags: ["synthesis", "notes"],
+        markdown: `---\n${metadata}\n---\nThe notes have two lines [1].\n`,
+        digest: "a".repeat(64),
+      }),
+    );
+
+  const { container } = renderRoutes("/browse/syntheses/what-the-notes-say");
+
+  await screen.findByRole("heading", { name: "What the notes say", level: 1 });
+  expect(screen.getByText("A saved answer.")).toBeTruthy();
+  expect(screen.getByText("Tags: synthesis, notes")).toBeTruthy();
+  expect(container.querySelector(".markdown-content")?.textContent.trim()).toBe(
+    "The notes have two lines [1].",
+  );
+  const details = screen.getByText("Metadata").closest("details");
+  expect(details?.open).toBe(false);
+  expect(details?.querySelector("pre")?.textContent).toBe(metadata);
+});
+
+test("closes the metadata again on the next concept", async () => {
+  const pages = {
+    "topics/agents": "[Tools](/entities/tools.md)",
+    "entities/tools": "[Agents](/topics/agents.md)",
+  };
+  vi.mocked(fetch).mockImplementation((input) => {
+    const path = String(input);
+    if (path === "/api/v1/workspace")
+      return Promise.resolve(jsonResponse(workspaceWithoutReview));
+    const concept = path.endsWith("/topics/agents") ? agents : tools;
+    const text = pages[concept.concept_id as keyof typeof pages];
+    return Promise.resolve(
+      jsonResponse({
+        ...concept,
+        markdown: `---\ntitle: ${concept.title}\n---\n${text}\n`,
+        digest: "a".repeat(64),
+      }),
+    );
+  });
+  const user = userEvent.setup();
+  const { container } = renderRoutes("/browse/topics/agents");
+
+  // The way back leads to a concept that is shown at once, because it is known already.
+  for (const next of ["Tools", "Agents"]) {
+    await user.click(await screen.findByText("Metadata"));
+    expect(container.querySelector("details")?.open).toBe(true);
+    await user.click(screen.getByRole("link", { name: next }));
+    await screen.findByRole("heading", { name: next, level: 1 });
+    expect(container.querySelector("details")?.open).toBe(false);
+  }
+});
+
+test("leaves out what a concept does not say about itself", async () => {
+  vi.mocked(fetch)
+    .mockResolvedValueOnce(jsonResponse(workspaceWithoutReview))
+    .mockResolvedValueOnce(
+      jsonResponse({
+        ...agents,
+        description: "",
+        tags: [],
+        markdown: "# Agents\n\nAgents can use tools.",
+        digest: "a".repeat(64),
+      }),
+    );
+
+  const { container } = renderRoutes("/browse/topics/agents");
+
+  await screen.findByRole("heading", { name: "Agents", level: 1 });
+  expect(container.querySelector("article p:empty")).toBeNull();
+  expect(screen.queryByText(/^Tags:/u)).toBeNull();
+  expect(container.querySelector("details")).toBeNull();
+});
+
 describe("MarkdownContent", () => {
   test("does not execute raw HTML or executable links", () => {
     render(

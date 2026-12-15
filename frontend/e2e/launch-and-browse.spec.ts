@@ -66,6 +66,18 @@ test("searches and reads one hierarchical concept", async ({ page }) => {
     page.getByRole("heading", { name: "Agents", level: 1 }),
   ).toBeFocused();
   await expect(page.getByText("Agents can use tools.")).toBeVisible();
+
+  // What the file says about the page comes on request, and not as a part of the text.
+  const metadata = page.getByText("type: Topic");
+  await expect(metadata).toBeHidden();
+  await page.getByText("Metadata", { exact: true }).click();
+  await expect(metadata).toBeVisible();
+  const scan = await new AxeBuilder({ page }).analyze();
+  expect(
+    scan.violations.filter(
+      ({ impact }) => impact === "serious" || impact === "critical",
+    ),
+  ).toEqual([]);
 });
 
 test("keeps reading when the browser reports that the network is gone", async ({

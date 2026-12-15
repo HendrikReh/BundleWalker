@@ -180,15 +180,42 @@ test("has no serious or critical automated accessibility violations", async () =
   const { container } = renderRoutes();
   await screen.findByRole("heading", { name: "Browse concepts" });
 
+  expect(await blockingViolations(container)).toEqual([]);
+});
+
+test("opens the metadata of a concept without accessibility violations", async () => {
+  vi.mocked(fetch)
+    .mockResolvedValueOnce(jsonResponse(workspace))
+    .mockResolvedValueOnce(
+      jsonResponse({
+        concept_id: "topics/agents",
+        type: "Topic",
+        title: "Agents",
+        description: "What agents do.",
+        tags: ["agents"],
+        markdown:
+          "---\ntype: Topic\ntitle: Agents\n---\n# Agents\n\nUse tools.\n",
+        digest: "a".repeat(64),
+      }),
+    );
+  const user = userEvent.setup();
+  const { container } = renderRoutes("/browse/topics/agents");
+
+  await user.click(await screen.findByText("Metadata"));
+
+  expect(container.querySelector("details")?.open).toBe(true);
+  expect(await blockingViolations(container)).toEqual([]);
+});
+
+async function blockingViolations(container: Element) {
   const results = await axe.run(container, {
     resultTypes: ["violations"],
     rules: {
       "color-contrast": { enabled: false },
     },
   });
-  const blocking = results.violations.filter(
+  return results.violations.filter(
     (violation) =>
       violation.impact === "serious" || violation.impact === "critical",
   );
-  expect(blocking).toEqual([]);
-});
+}
