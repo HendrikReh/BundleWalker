@@ -192,6 +192,12 @@ All notable BundleWalker releases are recorded here.
 - On macOS, a review now has the drive write its cache down before a step that relies on what
   was written before, so that a power failure cannot leave a review or a new wiki with empty
   files.
+- `workspace restore` puts the restored workspace in its place in one step, also where an empty
+  directory is. It used to remove that directory first, so a process that ended just then left
+  nothing at the target. It accepts a target in a folder that is reached through a symbolic
+  link, such as `/tmp` on macOS, names the cause of a failure in the `Detail:` line, and takes
+  about half the time.
+- Fixed `workspace restore` ending in a traceback when the archive is cut short while it is read.
 
 ## [v0.5.0] - 2026-07-30
 

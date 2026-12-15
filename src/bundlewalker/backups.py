@@ -3,24 +3,22 @@
 
 from __future__ import annotations
 
-import ctypes
 import errno
 import hashlib
+import io
 import os
-import secrets
 import shutil
 import stat
 import struct
-import sys
 import unicodedata
 import zipfile
 import zlib
-from collections.abc import Callable
-from contextlib import suppress
+from collections.abc import Callable, Generator
+from contextlib import contextmanager, suppress
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
 from pathlib import Path, PurePosixPath
-from tempfile import mkstemp
+from tempfile import mkdtemp, mkstemp
 from typing import IO, Literal, Self
 
 from pydantic import BaseModel, ConfigDict, Field, ValidationError, model_validator
@@ -33,13 +31,13 @@ from bundlewalker.errors import (
     BundleWalkerError,
     RestoreTargetError,
 )
+from bundlewalker.files import flush_directory, flush_drive
 from bundlewalker.transactions import QuiescentWorkspace, quiescent_workspace
 from bundlewalker.workspace import (
     CONFIG_FILENAME,
     MAX_WORKSPACE_CONFIG_BYTES,
     Workspace,
     WorkspaceConfig,
-    discover_workspace,
     parse_workspace_config,
 )
 
@@ -63,6 +61,18 @@ _ZIP64_LOCATOR_SIZE = 20
 _CENTRAL_DIRECTORY_HEADER_SIZE = 46
 _MAX_ZIP_COMMENT_BYTES = 65_535
 _MAX_CENTRAL_DIRECTORY_BYTES = MAX_MANIFEST_BYTES + MAX_BACKUP_ENTRIES * 128
+_CHUNK_BYTES = 1024 * 1024
+# What the ZIP library raises for a member that it cannot read.
+_UNREADABLE_ZIP = (
+    EOFError,
+    NotImplementedError,
+    RuntimeError,
+    UnicodeDecodeError,
+    zipfile.BadZipFile,
+    zlib.error,
+)
+# What the systems answer when a directory is to replace something else than an empty one.
+_TARGET_IS_TAKEN = frozenset({errno.EEXIST, errno.ENOTDIR, errno.ENOTEMPTY})
 
 
 class BackupFileRecord(BaseModel):
@@ -112,13 +122,10 @@ class BackupManifest(BaseModel):
             raise ValueError("backup contains duplicate file paths")
         if set(self.directories) & set(file_paths):
             raise ValueError("backup path is both a file and a directory")
-        all_paths = (*self.directories, *file_paths)
-        file_path_set = set(file_paths)
-        if any(
-            any(parent.as_posix() in file_path_set for parent in PurePosixPath(other).parents)
-            for other in all_paths
-        ):
-            raise ValueError("backup file path is an ancestor of another entry")
+        directories = {"", *self.directories}
+        for path in (*self.directories, *file_paths):
+            if path.rpartition("/")[0] not in directories:
+                raise ValueError("backup entry is not in a directory of the backup")
         return self
 
 
@@ -144,39 +151,20 @@ class RestoredWorkspace:
 
 
 @dataclass(frozen=True, slots=True)
+class _OpenArchive:
+    """An archive in which everything was checked, still open to read its files from."""
+
+    backup: VerifiedBackup
+    config: WorkspaceConfig
+    members: zipfile.ZipFile
+
+
+@dataclass(frozen=True, slots=True)
 class _ManagedEntry:
     relative: str
     absolute: Path
     is_directory: bool
     state: tuple[int, int, int, int, int, int, int]
-
-
-@dataclass(slots=True)
-class _RestoreStaging:
-    container_name: str
-    container_descriptor: int
-    container_identity: tuple[int, int]
-    workspace_name: str
-    workspace_descriptor: int
-    workspace_identity: tuple[int, int]
-    entries: dict[str, tuple[bool, tuple[int, int]]]
-
-
-@dataclass(frozen=True, slots=True)
-class _ExistingRestoreTarget:
-    descriptor: int
-    identity: tuple[int, int]
-    mode: int
-
-
-@dataclass(slots=True)
-class _RestoreCleanupFrame:
-    descriptor: int
-    relative: str
-    names: list[str]
-    parent_descriptor: int | None
-    identity: tuple[int, int] | None
-    index: int = 0
 
 
 def create_workspace_backup(
@@ -196,1183 +184,122 @@ def create_workspace_backup(
 
 
 def restore_workspace_backup(archive: Path, target: Path) -> RestoredWorkspace:
-    try:
-        requested_target = target.expanduser().absolute()
-    except (OSError, RuntimeError, ValueError) as exc:
-        raise RestoreTargetError("restore target path could not be resolved") from exc
-    target_existed = _validate_restore_target(requested_target)
-    requested_parent = requested_target.parent
-    target_path = requested_target
-    parent_descriptor: int | None = None
-    parent_identity: tuple[int, int, int] | None = None
-    original_target: _ExistingRestoreTarget | None = None
-    verified_source: IO[bytes] | None = None
-    temporary: Path | None = None
-    staging: _RestoreStaging | None = None
-    removed_empty_target = False
-    completed = False
-    try:
-        parent_descriptor, parent_identity = _open_restore_parent(requested_parent)
-        resolved_parent = _resolve_restore_parent(
-            requested_parent,
-            parent_descriptor,
-            parent_identity,
-        )
-        target_path = resolved_parent / requested_target.name
-        original_target = _capture_restore_target(
-            parent_descriptor,
-            target_path.name,
-            expected_to_exist=target_existed,
-        )
-        verified = verify_backup_archive(archive)
-        verified_source = _open_verified_archive(verified)
-        if shutil.disk_usage(target_path.parent).free < verified.byte_count:
-            raise BackupError("restore destination has insufficient free space")
-        _require_restore_parent_stable(
-            requested_parent,
-            resolved_parent,
-            parent_descriptor,
-            parent_identity,
-        )
-        staging = _create_restore_staging(
-            parent_descriptor,
-            target_path.name,
-        )
-        temporary = target_path.parent / staging.container_name / staging.workspace_name
-        _require_restore_parent_stable(
-            requested_parent,
-            resolved_parent,
-            parent_descriptor,
-            parent_identity,
-        )
-        _require_staging_bound(parent_descriptor, staging)
-        _extract_verified_backup(
-            verified,
-            staging.workspace_descriptor,
-            verified_source,
-            staging.entries,
-        )
-        _require_staging_bound(parent_descriptor, staging)
-        _verify_extracted_tree(staging.workspace_descriptor, verified.manifest)
-        _require_staging_bound(parent_descriptor, staging)
-        restored_workspace = discover_workspace(temporary)
-        if (
-            restored_workspace.root != temporary
-            or restored_workspace.config.version != verified.manifest.workspace_format_version
-        ):
-            raise BackupVerificationError("restored workspace version does not match manifest")
-        _validate_managed_payload(verified.manifest, restored_workspace.config)
-        _require_staging_bound(parent_descriptor, staging)
-        _verify_extracted_tree(staging.workspace_descriptor, verified.manifest)
-        _require_verified_archive_open(verified, verified_source)
-        _require_restore_parent_stable(
-            requested_parent,
-            resolved_parent,
-            parent_descriptor,
-            parent_identity,
-        )
-        if target_existed:
-            if original_target is None:
-                raise RestoreTargetError("restore target changed during restoration")
-            _require_original_empty_target(
-                parent_descriptor,
-                target_path.name,
-                original_target,
-            )
-            os.rmdir(target_path.name, dir_fd=parent_descriptor)
-            removed_empty_target = True
-        else:
-            _require_absent_restore_target(parent_descriptor, target_path.name)
-        _require_verified_archive_open(verified, verified_source)
-        _require_restore_parent_stable(
-            requested_parent,
-            resolved_parent,
-            parent_descriptor,
-            parent_identity,
-        )
-        _require_staging_bound(parent_descriptor, staging)
-        _verify_extracted_tree(staging.workspace_descriptor, verified.manifest)
-        _rename_noreplace(
-            staging.workspace_name,
-            target_path.name,
-            staging.container_descriptor,
-            parent_descriptor,
-        )
+    """Restore the workspace of a backup into a new or empty directory.
+
+    It is built in a private directory beside the target and read back there. Then it takes
+    the place of the target in one rename, so that no part of it is ever to be seen there.
+    """
+    destination = _free_restore_target(target)
+    with _open_archive(archive) as opened:
+        staging: Path | None = None
         try:
-            _require_published_restore(
-                parent_descriptor,
-                target_path.name,
-                staging.workspace_identity,
-            )
-        except BackupError:
-            _recover_untrusted_published_target(
-                parent_descriptor,
-                target_path.name,
-                staging.container_descriptor,
-            )
-            raise
-        _require_restore_parent_stable(
-            requested_parent,
-            resolved_parent,
-            parent_descriptor,
-            parent_identity,
-        )
-        _sync_directory_descriptor(parent_descriptor)
-        _require_verified_archive_open(verified, verified_source)
-        _require_published_restore(
-            parent_descriptor,
-            target_path.name,
-            staging.workspace_identity,
-        )
-        _require_restore_parent_stable(
-            requested_parent,
-            resolved_parent,
-            parent_descriptor,
-            parent_identity,
-        )
-        _remove_restore_container_if_empty(parent_descriptor, staging)
-        completed = True
-        published = Workspace(root=target_path, config=restored_workspace.config)
-        return RestoredWorkspace(published, verified)
-    except (BackupError, RestoreTargetError):
-        raise
-    except (
-        BundleWalkerError,
-        KeyError,
-        OSError,
-        RuntimeError,
-        ValueError,
-        zipfile.BadZipFile,
-        zlib.error,
-    ) as exc:
-        raise BackupError("workspace restore failed") from exc
-    finally:
-        if verified_source is not None:
-            with suppress(OSError):
-                verified_source.close()
-        if not completed and parent_descriptor is not None and staging is not None:
-            _cleanup_restore_staging(parent_descriptor, staging)
-        if removed_empty_target and not completed and parent_descriptor is not None:
-            mode = original_target.mode if original_target is not None else 0o700
-            _recreate_empty_restore_target(parent_descriptor, target_path.name, mode)
-        if original_target is not None:
-            with suppress(OSError):
-                os.close(original_target.descriptor)
-        if staging is not None:
-            with suppress(OSError):
-                os.close(staging.workspace_descriptor)
-            with suppress(OSError):
-                os.close(staging.container_descriptor)
-        if parent_descriptor is not None:
-            with suppress(OSError):
-                os.close(parent_descriptor)
-
-
-def _validate_restore_target(target: Path) -> bool:
-    try:
-        if not target.name or not target.parent.is_dir() or target.parent.is_symlink():
-            raise RestoreTargetError("restore target parent must be a regular directory")
-        if target.is_symlink() or (target.exists() and not target.is_dir()):
-            raise RestoreTargetError("restore target must be a new or empty directory")
-        if target.is_dir():
-            _require_empty_target(target)
-            return True
-        return False
-    except RestoreTargetError:
-        raise
-    except (OSError, RuntimeError, ValueError) as exc:
-        raise RestoreTargetError("restore target could not be inspected") from exc
-
-
-def _open_restore_parent(parent: Path) -> tuple[int, tuple[int, int, int]]:
-    descriptor: int | None = None
-    succeeded = False
-    try:
-        before = parent.lstat()
-        if not stat.S_ISDIR(before.st_mode):
-            raise RestoreTargetError("restore target parent must be a regular directory")
-        descriptor = os.open(
-            parent,
-            os.O_RDONLY
-            | getattr(os, "O_DIRECTORY", 0)
-            | getattr(os, "O_NOFOLLOW", 0)
-            | getattr(os, "O_BINARY", 0),
-        )
-        descriptor_state = os.fstat(descriptor)
-        after = parent.lstat()
-        identity = _managed_identity(descriptor_state)
-        if (
-            not stat.S_ISDIR(descriptor_state.st_mode)
-            or _managed_identity(before) != identity
-            or _managed_identity(after) != identity
-        ):
-            raise RestoreTargetError("restore target parent changed during inspection")
-        succeeded = True
-        return descriptor, identity
-    except RestoreTargetError:
-        raise
-    except OSError as exc:
-        raise RestoreTargetError("restore target parent could not be inspected") from exc
-    finally:
-        if descriptor is not None and not succeeded:
-            with suppress(OSError):
-                os.close(descriptor)
-
-
-def _capture_restore_target(
-    parent_descriptor: int,
-    name: str,
-    *,
-    expected_to_exist: bool,
-) -> _ExistingRestoreTarget | None:
-    try:
-        metadata = os.stat(name, dir_fd=parent_descriptor, follow_symlinks=False)
-    except FileNotFoundError:
-        if expected_to_exist:
-            raise RestoreTargetError("restore target changed during inspection") from None
-        return None
-    except (OSError, ValueError) as exc:
-        raise RestoreTargetError("restore target could not be inspected") from exc
-    if not expected_to_exist:
-        raise RestoreTargetError("restore target changed during inspection")
-    if not stat.S_ISDIR(metadata.st_mode):
-        raise RestoreTargetError("restore target must be an empty regular directory")
-    descriptor: int | None = None
-    try:
-        descriptor = os.open(
-            name,
-            os.O_RDONLY
-            | getattr(os, "O_DIRECTORY", 0)
-            | getattr(os, "O_NOFOLLOW", 0)
-            | getattr(os, "O_BINARY", 0),
-            dir_fd=parent_descriptor,
-        )
-        descriptor_state = os.fstat(descriptor)
-        target = _ExistingRestoreTarget(
-            descriptor=descriptor,
-            identity=(descriptor_state.st_dev, descriptor_state.st_ino),
-            mode=stat.S_IMODE(descriptor_state.st_mode),
-        )
-        _require_original_empty_target(parent_descriptor, name, target)
-        descriptor = None
-        return target
-    except RestoreTargetError:
-        raise
-    except (OSError, ValueError) as exc:
-        raise RestoreTargetError("restore target could not be inspected") from exc
-    finally:
-        if descriptor is not None:
-            with suppress(OSError):
-                os.close(descriptor)
-
-
-def _resolve_restore_parent(
-    requested_parent: Path,
-    descriptor: int,
-    identity: tuple[int, int, int],
-) -> Path:
-    try:
-        resolved_parent = requested_parent.resolve(strict=True)
-        resolved_state = resolved_parent.lstat()
-        descriptor_state = os.fstat(descriptor)
-    except OSError as exc:
-        raise RestoreTargetError("restore target parent changed during inspection") from exc
-    if (
-        _managed_identity(resolved_state) != identity
-        or _managed_identity(descriptor_state) != identity
-    ):
-        raise RestoreTargetError("restore target parent changed during inspection")
-    return resolved_parent
-
-
-def _require_restore_parent_stable(
-    requested_parent: Path,
-    resolved_parent: Path,
-    descriptor: int,
-    identity: tuple[int, int, int],
-) -> None:
-    try:
-        descriptor_state = os.fstat(descriptor)
-        requested_state = requested_parent.lstat()
-        resolved_state = resolved_parent.lstat()
-        current_resolved = requested_parent.resolve(strict=True)
-    except OSError as exc:
-        raise RestoreTargetError("restore target parent changed during restoration") from exc
-    if (
-        not stat.S_ISDIR(descriptor_state.st_mode)
-        or not stat.S_ISDIR(requested_state.st_mode)
-        or not stat.S_ISDIR(resolved_state.st_mode)
-        or _managed_identity(descriptor_state) != identity
-        or _managed_identity(requested_state) != identity
-        or _managed_identity(resolved_state) != identity
-        or current_resolved != resolved_parent
-    ):
-        raise RestoreTargetError("restore target parent changed during restoration")
-
-
-def _require_empty_target(target: Path) -> None:
-    descriptor: int | None = None
-    try:
-        flags = (
-            os.O_RDONLY
-            | getattr(os, "O_DIRECTORY", 0)
-            | getattr(os, "O_NOFOLLOW", 0)
-            | getattr(os, "O_BINARY", 0)
-        )
-        descriptor = os.open(target, flags)
-        metadata = os.fstat(descriptor)
-        if not stat.S_ISDIR(metadata.st_mode):
-            raise RestoreTargetError("restore target must be an empty regular directory")
-        if os.listdir(descriptor):
-            raise RestoreTargetError("restore target must be empty")
-    except RestoreTargetError:
-        raise
-    except OSError as exc:
-        raise RestoreTargetError("restore target could not be inspected") from exc
-    finally:
-        if descriptor is not None:
-            os.close(descriptor)
-
-
-def _require_original_empty_target(
-    parent_descriptor: int,
-    name: str,
-    target: _ExistingRestoreTarget,
-) -> None:
-    try:
-        before = os.stat(name, dir_fd=parent_descriptor, follow_symlinks=False)
-        descriptor_state = os.fstat(target.descriptor)
-        after = os.stat(name, dir_fd=parent_descriptor, follow_symlinks=False)
-        if any(
-            not stat.S_ISDIR(metadata.st_mode)
-            or (metadata.st_dev, metadata.st_ino) != target.identity
-            for metadata in (before, descriptor_state, after)
-        ):
-            raise RestoreTargetError("restore target changed during restoration")
-        if os.listdir(target.descriptor):
-            raise RestoreTargetError("restore target must be empty")
-    except RestoreTargetError:
-        raise
-    except OSError as exc:
-        raise RestoreTargetError("restore target changed during restoration") from exc
-
-
-def _require_absent_restore_target(parent_descriptor: int, name: str) -> None:
-    try:
-        os.stat(name, dir_fd=parent_descriptor, follow_symlinks=False)
-    except FileNotFoundError:
-        return
-    except OSError as exc:
-        raise RestoreTargetError("restore target could not be inspected") from exc
-    raise RestoreTargetError("restore target appeared during restoration")
-
-
-def _open_verified_archive(verified: VerifiedBackup) -> IO[bytes]:
-    descriptor: int | None = None
-    source: IO[bytes] | None = None
-    succeeded = False
-    try:
-        before = verified.archive_path.lstat()
-        descriptor = os.open(
-            verified.archive_path,
-            os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0) | getattr(os, "O_BINARY", 0),
-        )
-        descriptor_state = os.fstat(descriptor)
-        after = verified.archive_path.lstat()
-        _require_unchanged_archive(descriptor_state, before, after)
-        source = os.fdopen(descriptor, "rb")
-        descriptor = None
-        digest = _file_sha256(source)
-        descriptor_after_hash = os.fstat(source.fileno())
-        path_after_hash = verified.archive_path.lstat()
-        _require_unchanged_archive(
-            descriptor_state,
-            descriptor_after_hash,
-            path_after_hash,
-        )
-        if digest != verified.archive_sha256:
-            raise BackupVerificationError("backup archive changed after verification")
-        source.seek(0)
-        succeeded = True
-        return source
-    except BackupVerificationError:
-        raise
-    except OSError as exc:
-        raise BackupVerificationError("backup archive changed after verification") from exc
-    finally:
-        if descriptor is not None:
-            with suppress(OSError):
-                os.close(descriptor)
-        if source is not None and not succeeded:
-            with suppress(OSError):
-                source.close()
-
-
-def _require_verified_archive_open(verified: VerifiedBackup, source: IO[bytes]) -> None:
-    try:
-        descriptor_before = os.fstat(source.fileno())
-        path_before = verified.archive_path.lstat()
-        _require_unchanged_archive(descriptor_before, path_before)
-        digest = _file_sha256(source)
-        descriptor_after = os.fstat(source.fileno())
-        path_after = verified.archive_path.lstat()
-        _require_unchanged_archive(
-            descriptor_before,
-            descriptor_after,
-            path_before,
-            path_after,
-        )
-        if digest != verified.archive_sha256:
-            raise BackupVerificationError("backup archive changed during restoration")
-    except BackupVerificationError:
-        raise
-    except OSError as exc:
-        raise BackupVerificationError("backup archive changed during restoration") from exc
-
-
-def _create_restore_staging(
-    parent_descriptor: int,
-    target_name: str,
-) -> _RestoreStaging:
-    for _attempt in range(100):
-        container_name = f".{target_name}-restore-{secrets.token_hex(8)}"
-        try:
-            os.mkdir(container_name, mode=0o700, dir_fd=parent_descriptor)
-        except FileExistsError:
-            continue
-        container_descriptor: int | None = None
-        container_identity: tuple[int, int] | None = None
-        workspace_descriptor: int | None = None
-        workspace_identity: tuple[int, int] | None = None
-        workspace_name = "workspace"
-        workspace_created = False
-        succeeded = False
-        try:
-            container_descriptor = os.open(
-                container_name,
-                os.O_RDONLY
-                | getattr(os, "O_DIRECTORY", 0)
-                | getattr(os, "O_NOFOLLOW", 0)
-                | getattr(os, "O_BINARY", 0),
-                dir_fd=parent_descriptor,
-            )
-            descriptor_state = os.fstat(container_descriptor)
-            container_identity = (descriptor_state.st_dev, descriptor_state.st_ino)
-            relative_state = os.stat(
-                container_name,
-                dir_fd=parent_descriptor,
-                follow_symlinks=False,
-            )
-            if (
-                not stat.S_ISDIR(descriptor_state.st_mode)
-                or not stat.S_ISDIR(relative_state.st_mode)
-                or (relative_state.st_dev, relative_state.st_ino) != container_identity
-            ):
-                raise BackupError("restore staging directory changed during creation")
-
-            os.mkdir(workspace_name, mode=0o700, dir_fd=container_descriptor)
-            workspace_created = True
-            workspace_descriptor = os.open(
-                workspace_name,
-                os.O_RDONLY
-                | getattr(os, "O_DIRECTORY", 0)
-                | getattr(os, "O_NOFOLLOW", 0)
-                | getattr(os, "O_BINARY", 0),
-                dir_fd=container_descriptor,
-            )
-            workspace_state = os.fstat(workspace_descriptor)
-            workspace_identity = (workspace_state.st_dev, workspace_state.st_ino)
-            relative_workspace_state = os.stat(
-                workspace_name,
-                dir_fd=container_descriptor,
-                follow_symlinks=False,
-            )
-            if (
-                not stat.S_ISDIR(workspace_state.st_mode)
-                or not stat.S_ISDIR(relative_workspace_state.st_mode)
-                or (
-                    relative_workspace_state.st_dev,
-                    relative_workspace_state.st_ino,
-                )
-                != workspace_identity
-            ):
-                raise BackupError("restore staging directory changed during creation")
-            staging = _RestoreStaging(
-                container_name=container_name,
-                container_descriptor=container_descriptor,
-                container_identity=container_identity,
-                workspace_name=workspace_name,
-                workspace_descriptor=workspace_descriptor,
-                workspace_identity=workspace_identity,
-                entries={},
-            )
-            succeeded = True
-            return staging
-        except BaseException:
-            if container_descriptor is not None and container_identity is None:
-                with suppress(OSError):
-                    descriptor_state = os.fstat(container_descriptor)
-                    container_identity = (
-                        descriptor_state.st_dev,
-                        descriptor_state.st_ino,
-                    )
-            if workspace_descriptor is not None and workspace_identity is None:
-                with suppress(OSError):
-                    workspace_state = os.fstat(workspace_descriptor)
-                    workspace_identity = (workspace_state.st_dev, workspace_state.st_ino)
-            if container_descriptor is not None and workspace_identity is not None:
-                _remove_empty_directory_identity(container_descriptor, workspace_identity)
-            elif container_descriptor is not None and workspace_created:
-                with suppress(OSError):
-                    os.rmdir(workspace_name, dir_fd=container_descriptor)
-            if container_identity is not None:
-                _remove_empty_directory_identity(parent_descriptor, container_identity)
-            elif container_descriptor is None:
-                _remove_just_created_empty_directory(parent_descriptor, container_name)
-            raise
-        finally:
-            if not succeeded and workspace_descriptor is not None:
-                with suppress(OSError):
-                    os.close(workspace_descriptor)
-            if not succeeded and container_descriptor is not None:
-                with suppress(OSError):
-                    os.close(container_descriptor)
-    raise BackupError("restore staging directory could not be allocated")
-
-
-def _require_staging_bound(
-    parent_descriptor: int,
-    staging: _RestoreStaging,
-) -> None:
-    try:
-        container_descriptor_state = os.fstat(staging.container_descriptor)
-        workspace_descriptor_state = os.fstat(staging.workspace_descriptor)
-        container_relative_state = os.stat(
-            staging.container_name,
-            dir_fd=parent_descriptor,
-            follow_symlinks=False,
-        )
-        workspace_relative_state = os.stat(
-            staging.workspace_name,
-            dir_fd=staging.container_descriptor,
-            follow_symlinks=False,
-        )
-    except OSError as exc:
-        raise BackupError("restore staging directory changed") from exc
-    if any(
-        not stat.S_ISDIR(metadata.st_mode)
-        for metadata in (
-            container_descriptor_state,
-            workspace_descriptor_state,
-            container_relative_state,
-            workspace_relative_state,
-        )
-    ) or any(
-        identity != expected
-        for identity, expected in (
-            (
-                (container_descriptor_state.st_dev, container_descriptor_state.st_ino),
-                staging.container_identity,
-            ),
-            (
-                (container_relative_state.st_dev, container_relative_state.st_ino),
-                staging.container_identity,
-            ),
-            (
-                (workspace_descriptor_state.st_dev, workspace_descriptor_state.st_ino),
-                staging.workspace_identity,
-            ),
-            (
-                (workspace_relative_state.st_dev, workspace_relative_state.st_ino),
-                staging.workspace_identity,
-            ),
-        )
-    ):
-        raise BackupError("restore staging directory changed")
-
-
-def _extract_verified_backup(
-    verified: VerifiedBackup,
-    root_descriptor: int,
-    source: IO[bytes],
-    entries: dict[str, tuple[bool, tuple[int, int]]],
-) -> None:
-    with zipfile.ZipFile(source) as archive_file:
-        for relative in verified.manifest.directories:
-            descriptor = _open_restore_directory(
-                root_descriptor,
-                PurePosixPath(relative).parts,
-                create=True,
-                owned_entries=entries,
-            )
-            try:
-                metadata = os.fstat(descriptor)
-                entries[relative] = (
-                    True,
-                    (metadata.st_dev, metadata.st_ino),
-                )
-                _sync_directory_descriptor(descriptor)
-            finally:
-                os.close(descriptor)
-
-        for record in verified.manifest.files:
-            parts = PurePosixPath(record.path).parts
-            parent = _open_restore_directory(
-                root_descriptor,
-                parts[:-1],
-                create=True,
-                owned_entries=entries,
-            )
-            try:
-                flags = (
-                    os.O_WRONLY
-                    | os.O_CREAT
-                    | os.O_EXCL
-                    | getattr(os, "O_NOFOLLOW", 0)
-                    | getattr(os, "O_BINARY", 0)
-                )
-                descriptor = os.open(parts[-1], flags, 0o600, dir_fd=parent)
-                digest = hashlib.sha256()
-                count = 0
-                try:
-                    metadata = os.fstat(descriptor)
-                    entries[record.path] = (
-                        False,
-                        (metadata.st_dev, metadata.st_ino),
-                    )
-                    with archive_file.open(f"{PAYLOAD_PREFIX}{record.path}") as member:
-                        while chunk := member.read(1024 * 1024):
-                            count += len(chunk)
-                            if count > record.size:
-                                raise BackupVerificationError(
-                                    f"backup member exceeds declared size: {record.path}"
-                                )
-                            digest.update(chunk)
-                            view = memoryview(chunk)
-                            while view:
-                                written = os.write(descriptor, view)
-                                if written == 0:
-                                    raise OSError("restore write made no progress")
-                                view = view[written:]
-                    os.fsync(descriptor)
-                finally:
-                    os.close(descriptor)
-                if count != record.size or digest.hexdigest() != record.sha256:
-                    raise BackupVerificationError(
-                        f"restored member identity mismatch: {record.path}"
-                    )
-                _sync_directory_descriptor(parent)
-            finally:
-                os.close(parent)
-    _sync_directory_descriptor(root_descriptor)
-
-
-def _open_restore_directory(
-    root_descriptor: int,
-    parts: tuple[str, ...],
-    *,
-    create: bool,
-    owned_entries: dict[str, tuple[bool, tuple[int, int]]] | None = None,
-    parent_path: PurePosixPath | None = None,
-) -> int:
-    current = os.dup(root_descriptor)
-    current_path = parent_path or PurePosixPath()
-    try:
-        for part in parts:
-            created = False
-            current_path /= part
-            trusted_identity: tuple[int, int] | None = None
-            child: int | None = None
-            child_identity: tuple[int, int] | None = None
-            try:
-                if create:
-                    if owned_entries is None:
-                        raise BackupVerificationError("restore staging ownership is unavailable")
-                    try:
-                        os.mkdir(part, mode=0o700, dir_fd=current)
-                        created = True
-                    except FileExistsError:
-                        expected = owned_entries.get(current_path.as_posix())
-                        if expected is None or not expected[0]:
-                            raise BackupVerificationError(
-                                "restore staging path was not created by BundleWalker"
-                            ) from None
-                        trusted_identity = expected[1]
-                # mkdir cannot return a descriptor, so same-principal replacement in the
-                # immediately adjacent mkdir-to-open scheduling gap cannot be distinguished
-                # after open; the descriptor identity below is the sole ownership source.
-                child = os.open(
-                    part,
-                    os.O_RDONLY
-                    | getattr(os, "O_DIRECTORY", 0)
-                    | getattr(os, "O_NOFOLLOW", 0)
-                    | getattr(os, "O_BINARY", 0),
-                    dir_fd=current,
-                )
-                child_state = os.fstat(child)
-                child_identity = (child_state.st_dev, child_state.st_ino)
-                if created:
-                    trusted_identity = child_identity
-                relative_state = os.stat(part, dir_fd=current, follow_symlinks=False)
-                if (
-                    not stat.S_ISDIR(child_state.st_mode)
-                    or _managed_identity(child_state) != _managed_identity(relative_state)
-                    or (trusted_identity is not None and child_identity != trusted_identity)
-                ):
-                    raise BackupVerificationError("restore staging path changed during extraction")
-                if created:
-                    _sync_directory_descriptor(current)
-                    if owned_entries is None:
-                        raise BackupVerificationError("restore staging ownership is unavailable")
-                    owned_entries[current_path.as_posix()] = (True, child_identity)
-                previous = current
-                current = child
-                child = None
-                os.close(previous)
-            except BaseException:
-                if created:
-                    cleanup_identity = child_identity
-                    if child is not None and cleanup_identity is None:
-                        with suppress(OSError):
-                            cleanup_state = os.fstat(child)
-                            cleanup_identity = (
-                                cleanup_state.st_dev,
-                                cleanup_state.st_ino,
-                            )
-                    if cleanup_identity is not None:
-                        with suppress(OSError):
-                            _remove_empty_directory_identity(current, cleanup_identity)
-                    elif child is None:
-                        _remove_just_created_empty_directory(current, part)
-                raise
-            finally:
-                if child is not None:
-                    with suppress(OSError):
-                        os.close(child)
-        return current
-    except BaseException:
-        with suppress(OSError):
-            os.close(current)
-        raise
-
-
-def _verify_extracted_tree(root_descriptor: int, manifest: BackupManifest) -> None:
-    descriptor = os.dup(root_descriptor)
-    try:
-        expected_files = {record.path: record for record in manifest.files}
-        actual_files: set[str] = set()
-        actual_directories: set[str] = set()
-        _walk_extracted_tree(
-            descriptor,
-            PurePosixPath(),
-            expected_files,
-            actual_files,
-            actual_directories,
-        )
-        if actual_files != set(expected_files) or actual_directories != set(manifest.directories):
-            raise BackupVerificationError("restored workspace entries do not match manifest")
-    finally:
-        with suppress(OSError):
-            os.close(descriptor)
-
-
-def _walk_extracted_tree(
-    directory_descriptor: int,
-    parent: PurePosixPath,
-    expected_files: dict[str, BackupFileRecord],
-    actual_files: set[str],
-    actual_directories: set[str],
-) -> None:
-    for name in sorted(os.listdir(directory_descriptor)):
-        path = parent / name
-        relative = path.as_posix()
-        metadata = os.stat(name, dir_fd=directory_descriptor, follow_symlinks=False)
-        if stat.S_ISDIR(metadata.st_mode):
-            actual_directories.add(relative)
-            child = _open_restore_directory(
-                directory_descriptor,
-                (name,),
-                create=False,
-            )
-            try:
-                _walk_extracted_tree(
-                    child,
-                    path,
-                    expected_files,
-                    actual_files,
-                    actual_directories,
-                )
-            finally:
-                os.close(child)
-        elif stat.S_ISREG(metadata.st_mode):
-            actual_files.add(relative)
-            record = expected_files.get(relative)
-            if record is None:
-                raise BackupVerificationError("restored workspace file identity mismatch")
-            descriptor = os.open(
-                name,
-                os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0) | getattr(os, "O_BINARY", 0),
-                dir_fd=directory_descriptor,
-            )
-            try:
-                descriptor_state = os.fstat(descriptor)
-                if (
-                    not stat.S_ISREG(descriptor_state.st_mode)
-                    or _managed_identity(descriptor_state) != _managed_identity(metadata)
-                    or descriptor_state.st_size != record.size
-                ):
-                    raise BackupVerificationError("restored workspace file identity mismatch")
-                with os.fdopen(os.dup(descriptor), "rb") as restored_file:
-                    digest = _file_sha256(restored_file)
-                after = os.stat(
-                    name,
-                    dir_fd=directory_descriptor,
-                    follow_symlinks=False,
-                )
-                if digest != record.sha256 or _managed_state(after) != _managed_state(
-                    descriptor_state
-                ):
-                    raise BackupVerificationError("restored workspace file identity mismatch")
-            finally:
-                os.close(descriptor)
-        else:
-            raise BackupVerificationError("restored workspace contains a special file")
-
-
-def _rename_noreplace(
-    source: str,
-    destination: str,
-    source_descriptor: int,
-    destination_descriptor: int,
-) -> None:
-    library = ctypes.CDLL(None, use_errno=True)
-    source_bytes = os.fsencode(source)
-    destination_bytes = os.fsencode(destination)
-    if sys.platform == "darwin":
-        try:
-            rename = library.renameatx_np
-        except AttributeError as exc:
-            raise OSError(errno.ENOSYS, "atomic no-replace rename is unavailable") from exc
-        rename.argtypes = [
-            ctypes.c_int,
-            ctypes.c_char_p,
-            ctypes.c_int,
-            ctypes.c_char_p,
-            ctypes.c_uint,
-        ]
-        rename.restype = ctypes.c_int
-        result = rename(
-            source_descriptor,
-            source_bytes,
-            destination_descriptor,
-            destination_bytes,
-            0x00000004,
-        )
-    elif sys.platform.startswith("linux"):
-        try:
-            rename = library.renameat2
-        except AttributeError as exc:
-            raise OSError(errno.ENOSYS, "atomic no-replace rename is unavailable") from exc
-        rename.argtypes = [
-            ctypes.c_int,
-            ctypes.c_char_p,
-            ctypes.c_int,
-            ctypes.c_char_p,
-            ctypes.c_uint,
-        ]
-        rename.restype = ctypes.c_int
-        result = rename(
-            source_descriptor,
-            source_bytes,
-            destination_descriptor,
-            destination_bytes,
-            0x00000001,
-        )
-    else:
-        raise OSError(errno.ENOSYS, "atomic no-replace rename is unavailable")
-    if result != 0:
-        error = ctypes.get_errno()
-        raise OSError(error, os.strerror(error), destination)
-
-
-def _require_published_restore(
-    parent_descriptor: int,
-    name: str,
-    identity: tuple[int, int],
-) -> None:
-    descriptor: int | None = None
-    try:
-        before = os.stat(name, dir_fd=parent_descriptor, follow_symlinks=False)
-        descriptor = os.open(
-            name,
-            os.O_RDONLY
-            | getattr(os, "O_DIRECTORY", 0)
-            | getattr(os, "O_NOFOLLOW", 0)
-            | getattr(os, "O_BINARY", 0),
-            dir_fd=parent_descriptor,
-        )
-        descriptor_state = os.fstat(descriptor)
-        after = os.stat(name, dir_fd=parent_descriptor, follow_symlinks=False)
-        if any(
-            not stat.S_ISDIR(metadata.st_mode) or (metadata.st_dev, metadata.st_ino) != identity
-            for metadata in (before, descriptor_state, after)
-        ):
-            raise BackupError("restored workspace changed during publication")
-    except BackupError:
-        raise
-    except OSError as exc:
-        raise BackupError("restored workspace changed during publication") from exc
-    finally:
-        if descriptor is not None:
-            with suppress(OSError):
-                os.close(descriptor)
-
-
-def _recover_untrusted_published_target(
-    parent_descriptor: int,
-    target_name: str,
-    container_descriptor: int,
-) -> None:
-    try:
-        os.stat(target_name, dir_fd=parent_descriptor, follow_symlinks=False)
-    except FileNotFoundError:
-        return
-    except OSError as exc:
-        raise BackupError("untrusted publication could not be preserved") from exc
-    for _attempt in range(100):
-        recovery_name = f"actor-recovery-{secrets.token_hex(8)}"
-        try:
-            _rename_noreplace(
-                target_name,
-                recovery_name,
-                parent_descriptor,
-                container_descriptor,
-            )
-            return
-        except FileExistsError:
-            continue
+            if shutil.disk_usage(destination.parent).free < opened.backup.byte_count:
+                raise BackupError("restore destination has insufficient free space")
+            staging = Path(mkdtemp(prefix=".bundlewalker-restore-", dir=destination.parent))
+            _extract(opened, staging)
+            _require_restored(staging, opened.backup.manifest)
+            _publish_restored(staging, destination)
+        except _UNREADABLE_ZIP as exc:
+            raise BackupVerificationError("backup archive changed during the restore") from exc
         except OSError as exc:
-            raise BackupError("untrusted publication could not be preserved") from exc
-    raise BackupError("untrusted publication could not be preserved")
-
-
-def _cleanup_restore_staging(
-    parent_descriptor: int,
-    staging: _RestoreStaging,
-) -> None:
-    with suppress(OSError):
-        _clear_owned_restore_directory(
-            staging.workspace_descriptor,
-            PurePosixPath(),
-            staging.entries,
+            raise BackupError(f"workspace restore failed: {exc}") from exc
+        finally:
+            if staging is not None:
+                shutil.rmtree(staging, ignore_errors=True)
+        return RestoredWorkspace(
+            Workspace(root=destination, config=opened.config),
+            opened.backup,
         )
-    with suppress(OSError):
-        _remove_empty_directory_identity(
-            staging.container_descriptor,
-            staging.workspace_identity,
-        )
-    with suppress(OSError):
-        _remove_empty_directory_identity(parent_descriptor, staging.workspace_identity)
-    with suppress(OSError):
-        _remove_restore_container_if_empty(parent_descriptor, staging)
 
 
-def _clear_owned_restore_directory(
-    directory_descriptor: int,
-    parent: PurePosixPath,
-    entries: dict[str, tuple[bool, tuple[int, int]]],
-) -> None:
-    root = os.dup(directory_descriptor)
-    prefix = parent.as_posix()
-    if prefix == ".":
-        prefix = ""
-    stack = [
-        _RestoreCleanupFrame(
-            descriptor=root,
-            relative=prefix,
-            names=[],
-            parent_descriptor=None,
-            identity=None,
-        )
-    ]
+def _free_restore_target(target: Path) -> Path:
+    """Return where a workspace is to be restored, with every link on the way there followed.
+
+    The target itself must not be a link. It must not exist, or be an empty directory.
+    """
     try:
-        stack[0].names = os.listdir(root)
-        while stack:
-            frame = stack[-1]
-            if frame.index >= len(frame.names):
-                stack.pop()
-                os.close(frame.descriptor)
-                if frame.parent_descriptor is not None and frame.identity is not None:
-                    _remove_empty_directory_identity(
-                        frame.parent_descriptor,
-                        frame.identity,
-                    )
-                continue
-            name = frame.names[frame.index]
-            frame.index += 1
-            relative = f"{frame.relative}/{name}" if frame.relative else name
-            expected = entries.get(relative)
-            if expected is None:
-                continue
-            expected_directory, expected_identity = expected
-            try:
-                metadata = os.stat(
-                    name,
-                    dir_fd=frame.descriptor,
-                    follow_symlinks=False,
-                )
-            except OSError:
-                continue
-            actual_identity = (metadata.st_dev, metadata.st_ino)
-            if (
-                actual_identity != expected_identity
-                or stat.S_ISDIR(metadata.st_mode) != expected_directory
-            ):
-                continue
-            if expected_directory:
-                child: int | None = None
-                try:
-                    child = _open_restore_directory(
-                        frame.descriptor,
-                        (name,),
-                        create=False,
-                    )
-                    names = os.listdir(child)
-                except (OSError, BackupVerificationError):
-                    if child is not None:
-                        with suppress(OSError):
-                            os.close(child)
-                    continue
-                stack.append(
-                    _RestoreCleanupFrame(
-                        descriptor=child,
-                        relative=relative,
-                        names=names,
-                        parent_descriptor=frame.descriptor,
-                        identity=expected_identity,
-                    )
-                )
-            else:
-                _remove_owned_restore_file(
-                    frame.descriptor,
-                    name,
-                    expected_identity,
-                )
-    finally:
-        for frame in reversed(stack):
-            with suppress(OSError):
-                os.close(frame.descriptor)
-
-
-def _remove_owned_restore_file(
-    directory_descriptor: int,
-    name: str,
-    expected_identity: tuple[int, int],
-) -> None:
-    descriptor: int | None = None
-    try:
-        before = os.stat(
-            name,
-            dir_fd=directory_descriptor,
-            follow_symlinks=False,
-        )
-        descriptor = os.open(
-            name,
-            os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0) | getattr(os, "O_BINARY", 0),
-            dir_fd=directory_descriptor,
-        )
-        descriptor_state = os.fstat(descriptor)
-        after = os.stat(
-            name,
-            dir_fd=directory_descriptor,
-            follow_symlinks=False,
-        )
-        if all(
-            stat.S_ISREG(state.st_mode) and (state.st_dev, state.st_ino) == expected_identity
-            for state in (before, descriptor_state, after)
+        requested = target.expanduser().absolute()
+        destination = requested.resolve()
+        if not destination.parent.is_dir():
+            raise RestoreTargetError("restore target parent must be a directory")
+        if requested.is_symlink() or (
+            destination.exists() and (not destination.is_dir() or any(destination.iterdir()))
         ):
-            os.unlink(name, dir_fd=directory_descriptor)
-    except OSError:
-        return
-    finally:
-        if descriptor is not None:
-            with suppress(OSError):
-                os.close(descriptor)
+            raise RestoreTargetError("restore target must be a new or empty directory")
+    except (OSError, RuntimeError, ValueError) as exc:
+        raise RestoreTargetError(f"restore target could not be inspected: {exc}") from exc
+    return destination
 
 
-def _remove_empty_directory_identity(
-    parent_descriptor: int,
-    identity: tuple[int, int],
-) -> None:
-    for _attempt in range(100):
-        matched_name: str | None = None
-        for name in os.listdir(parent_descriptor):
-            try:
-                metadata = os.stat(
-                    name,
-                    dir_fd=parent_descriptor,
-                    follow_symlinks=False,
-                )
-            except OSError:
-                continue
-            if stat.S_ISDIR(metadata.st_mode) and (metadata.st_dev, metadata.st_ino) == identity:
-                matched_name = name
-                break
-        if matched_name is None:
-            return
-        try:
-            os.rmdir(matched_name, dir_fd=parent_descriptor)
-            return
-        except (FileNotFoundError, NotADirectoryError):
-            continue
-        except OSError:
-            try:
-                current = os.stat(
-                    matched_name,
-                    dir_fd=parent_descriptor,
-                    follow_symlinks=False,
-                )
-            except OSError:
-                continue
-            if (current.st_dev, current.st_ino) == identity:
-                return
-
-
-def _remove_just_created_empty_directory(
-    parent_descriptor: int,
-    name: str,
-) -> None:
+def _extract(archive: _OpenArchive, root: Path) -> None:
+    """Write the entries of an archive below a root: directories and regular files, all private."""
+    manifest = archive.backup.manifest
     try:
-        metadata = os.stat(
-            name,
-            dir_fd=parent_descriptor,
-            follow_symlinks=False,
-        )
-        if stat.S_ISDIR(metadata.st_mode):
-            os.rmdir(name, dir_fd=parent_descriptor)
-    except OSError:
-        return
+        # The manifest is sorted, so a directory comes before everything that is in it.
+        for relative in manifest.directories:
+            os.mkdir(root / relative, 0o700)
+        for record in manifest.files:
+            _extract_file(archive.members, record, root / record.path)
+    except FileExistsError as exc:
+        relative = Path(exc.filename).relative_to(root).as_posix()
+        raise BackupError(
+            f"the restore target cannot tell another entry of the backup from this: {relative}"
+        ) from exc
+    for relative in manifest.directories:
+        flush_directory(root / relative)
+    flush_directory(root)
 
 
-def _remove_restore_container_if_empty(
-    parent_descriptor: int,
-    staging: _RestoreStaging,
-) -> None:
-    if os.listdir(staging.container_descriptor):
-        return
-    _remove_empty_directory_identity(parent_descriptor, staging.container_identity)
+def _extract_file(members: zipfile.ZipFile, record: BackupFileRecord, path: Path) -> None:
+    descriptor = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
+    with os.fdopen(descriptor, "wb") as file:
+        with members.open(f"{PAYLOAD_PREFIX}{record.path}") as member:
+            identity = _copy(member, file)
+        file.flush()
+        os.fsync(descriptor)
+    if identity != (record.size, record.sha256):
+        raise BackupVerificationError(f"restored member identity mismatch: {record.path}")
 
 
-def _recreate_empty_restore_target(
-    parent_descriptor: int,
-    name: str,
-    mode: int,
-) -> None:
+def _require_restored(root: Path, manifest: BackupManifest) -> None:
+    """Read back everything below a root, and fail unless it is exactly what a manifest lists."""
+    expected = {record.path: (record.size, record.sha256) for record in manifest.files}
+    files: dict[str, tuple[int, str]] = {}
+    directories: set[str] = set()
+    pending = [root]
+    while pending:
+        for path in pending.pop().iterdir():
+            relative = path.relative_to(root).as_posix()
+            mode = path.lstat().st_mode
+            if stat.S_ISDIR(mode):
+                directories.add(relative)
+                pending.append(path)
+            elif stat.S_ISREG(mode) and relative in expected:
+                with path.open("rb") as file:
+                    files[relative] = _copy(file)
+            else:
+                raise BackupVerificationError(f"restored workspace has another entry: {relative}")
+    if files != expected or directories != set(manifest.directories):
+        raise BackupVerificationError("restored workspace entries do not match manifest")
+
+
+def _publish_restored(staging: Path, destination: Path) -> None:
+    """Put a complete workspace in its place, where nothing or an empty directory is."""
+    flush_drive(staging)
+    replaced = destination.stat().st_mode if destination.exists() else None
     try:
-        os.mkdir(name, mode=mode, dir_fd=parent_descriptor)
-        os.chmod(name, mode, dir_fd=parent_descriptor, follow_symlinks=False)
+        os.rename(staging, destination)
+    except OSError as exc:
+        if exc.errno in _TARGET_IS_TAKEN:
+            raise RestoreTargetError("restore target was taken during the restore") from exc
+        raise
+    try:
+        flush_drive(destination.parent)
     except OSError:
-        return
+        os.rename(destination, staging)
+        if replaced is not None:
+            destination.mkdir(stat.S_IMODE(replaced))
+        raise
 
 
 def create_quiescent_backup(
@@ -1575,7 +502,7 @@ def create_quiescent_backup(
                 resolved_output=resolved_output,
                 workspace_root=workspace_root,
             )
-            _sync_directory_descriptor(output_parent_descriptor)
+            flush_directory(output_parent_descriptor)
             _require_output_parent_stable(
                 output_path,
                 output_parent_descriptor,
@@ -1886,19 +813,6 @@ def _require_output_parent_stable(
         raise BackupError("backup output parent changed during creation")
 
 
-def _sync_directory_descriptor(descriptor: int) -> None:
-    try:
-        os.fsync(descriptor)
-    except OSError as exc:
-        unsupported = {
-            errno.EINVAL,
-            errno.ENOTSUP,
-            getattr(errno, "EOPNOTSUPP", errno.ENOTSUP),
-        }
-        if exc.errno not in unsupported:
-            raise
-
-
 def _unlink_owned_entry(
     path: str | Path,
     identity: tuple[int, int],
@@ -1916,120 +830,115 @@ def _unlink_owned_entry(
 
 
 def verify_backup_archive(path: Path) -> VerifiedBackup:
-    candidate = path.expanduser().absolute()
+    """Check everything in an archive, and return what it is and what it lists."""
+    with _open_archive(path) as opened:
+        return opened.backup
+
+
+@contextmanager
+def _open_archive(path: Path) -> Generator[_OpenArchive]:
+    """Open an archive, check everything in it, and keep it open.
+
+    Whoever reads its members afterwards reads the file that was checked, whatever happens to
+    the path in the meantime.
+    """
     try:
-        path_before = candidate.lstat()
-    except OSError as exc:
-        raise BackupVerificationError("backup archive must be a regular file") from exc
-    if not stat.S_ISREG(path_before.st_mode):
-        raise BackupVerificationError("backup archive must be a regular file")
-    descriptor: int | None = None
-    try:
-        flags = os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0) | getattr(os, "O_BINARY", 0)
-        descriptor = os.open(candidate, flags)
-        descriptor_before = os.fstat(descriptor)
-        if not stat.S_ISREG(descriptor_before.st_mode):
+        requested = path.expanduser().absolute()
+        if not stat.S_ISREG(requested.lstat().st_mode):
             raise BackupVerificationError("backup archive must be a regular file")
-        path_after_open = candidate.lstat()
-        _require_unchanged_archive(descriptor_before, path_before, path_after_open)
-        source = os.fdopen(descriptor, "rb")
-        descriptor = None
-        with source:
-            archive_path = candidate.resolve(strict=True)
-            path_after_resolve = candidate.lstat()
-            resolved_after_open = archive_path.lstat()
-            _require_unchanged_archive(
-                descriptor_before,
-                path_after_resolve,
-                resolved_after_open,
-            )
-            _preflight_archive(source)
-            archive_sha256 = _file_sha256(source)
-            with zipfile.ZipFile(source) as archive:
-                infos = archive.infolist()
-                _validate_member_metadata(infos)
-                names = [info.filename for info in infos]
-                if len(names) != len(set(names)):
-                    raise BackupVerificationError("backup contains duplicate ZIP members")
-                if names.count(MANIFEST_NAME) != 1:
-                    raise BackupVerificationError("backup must contain exactly one manifest")
-                info_by_name = {info.filename: info for info in infos}
-                manifest_info = info_by_name[MANIFEST_NAME]
-                manifest_content = _read_member(archive, manifest_info, MAX_MANIFEST_BYTES)
-                try:
-                    manifest = BackupManifest.model_validate_json(manifest_content, strict=True)
-                except ValidationError as exc:
-                    raise BackupVerificationError("backup manifest is invalid") from exc
-                if manifest_info.is_dir():
-                    raise BackupVerificationError("backup manifest must be a regular file")
-                expected_names = {MANIFEST_NAME}
-                expected_names.update(f"{PAYLOAD_PREFIX}{path}/" for path in manifest.directories)
-                expected_names.update(f"{PAYLOAD_PREFIX}{record.path}" for record in manifest.files)
-                if set(names) != expected_names:
-                    raise BackupVerificationError("backup members do not match its manifest")
-                if any(
-                    not info_by_name[f"{PAYLOAD_PREFIX}{path}/"].is_dir()
-                    for path in manifest.directories
-                ):
-                    raise BackupVerificationError("backup directory member has the wrong type")
-                if any(
-                    info_by_name[f"{PAYLOAD_PREFIX}{record.path}"].is_dir()
-                    for record in manifest.files
-                ):
-                    raise BackupVerificationError("backup file member has the wrong type")
-                records = {record.path: record for record in manifest.files}
-                config_record = records.get(CONFIG_FILENAME)
-                if config_record is None:
-                    raise BackupVerificationError("backup does not contain bundlewalker.toml")
-                if config_record.size > MAX_WORKSPACE_CONFIG_BYTES:
-                    raise BackupVerificationError("backup workspace configuration is too large")
-                config_content: bytes | None = None
-                for record in manifest.files:
-                    member = info_by_name[f"{PAYLOAD_PREFIX}{record.path}"]
-                    content = _verify_member(
-                        archive,
-                        member,
-                        record,
-                        capture=record.path == CONFIG_FILENAME,
-                    )
-                    if content is not None:
-                        config_content = content
-                if config_content is None:
-                    raise BackupVerificationError("backup workspace configuration is unavailable")
-                try:
-                    config = parse_workspace_config(
-                        config_content.decode("utf-8", errors="strict"),
-                        source=f"{archive_path}:{CONFIG_FILENAME}",
-                    )
-                except (BundleWalkerError, UnicodeDecodeError) as exc:
-                    raise BackupVerificationError(
-                        "backup workspace configuration is invalid"
-                    ) from exc
-                _validate_managed_payload(manifest, config)
-            descriptor_after = os.fstat(source.fileno())
-            final_path_before_resolve = candidate.lstat()
-            final_archive_path = candidate.resolve(strict=True)
-            final_path_after_resolve = candidate.lstat()
-            resolved_final = final_archive_path.lstat()
-            if final_archive_path != archive_path:
-                raise BackupVerificationError("backup archive changed while it was verified")
-            _require_unchanged_archive(
-                descriptor_before,
-                descriptor_after,
-                final_path_before_resolve,
-                final_path_after_resolve,
-                resolved_final,
-            )
-            return VerifiedBackup(archive_path, archive_sha256, manifest)
+        source = requested.open("rb")
+    except (OSError, RuntimeError, ValueError) as exc:
+        raise BackupVerificationError(f"backup archive could not be opened: {exc}") from exc
+    with source:
+        yield _verified_archive(source, requested.resolve())
+
+
+def _verified_archive(source: IO[bytes], path: Path) -> _OpenArchive:
+    try:
+        before = os.fstat(source.fileno())
+        _preflight_archive(source)
+        source.seek(0)
+        _, sha256 = _copy(source)
+        members = zipfile.ZipFile(source)
+        manifest = _verified_manifest(members)
+        config = _verified_config(members, manifest, source=f"{path}:{CONFIG_FILENAME}")
+        _validate_managed_payload(manifest, config)
+        after = os.fstat(source.fileno())
+        if (after.st_size, after.st_mtime_ns) != (before.st_size, before.st_mtime_ns):
+            raise BackupVerificationError("backup archive changed while it was verified")
+        return _OpenArchive(VerifiedBackup(path, sha256, manifest), config, members)
     except zipfile.BadZipFile as exc:
         raise BackupVerificationError("backup archive is not a valid ZIP") from exc
-    except (NotImplementedError, RuntimeError, UnicodeDecodeError, zlib.error) as exc:
+    except _UNREADABLE_ZIP as exc:
         raise BackupVerificationError("backup archive uses an unsupported ZIP feature") from exc
     except OSError as exc:
-        raise BackupVerificationError("backup archive could not be read") from exc
-    finally:
-        if descriptor is not None:
-            os.close(descriptor)
+        raise BackupVerificationError(f"backup archive could not be read: {exc}") from exc
+
+
+def _verified_manifest(members: zipfile.ZipFile) -> BackupManifest:
+    """Return the manifest of an archive whose members are exactly the ones that it lists."""
+    infos = members.infolist()
+    _validate_member_metadata(infos)
+    by_name = {info.filename: info for info in infos}
+    if len(by_name) != len(infos):
+        raise BackupVerificationError("backup contains duplicate ZIP members")
+    if MANIFEST_NAME not in by_name:
+        raise BackupVerificationError("backup must contain exactly one manifest")
+    if by_name[MANIFEST_NAME].file_size > MAX_MANIFEST_BYTES:
+        raise BackupVerificationError("backup manifest is too large")
+    try:
+        manifest = BackupManifest.model_validate_json(members.read(MANIFEST_NAME), strict=True)
+    except ValidationError as exc:
+        raise BackupVerificationError("backup manifest is invalid") from exc
+    listed = {f"{PAYLOAD_PREFIX}{path}/" for path in manifest.directories}
+    listed.update(f"{PAYLOAD_PREFIX}{record.path}" for record in manifest.files)
+    if by_name.keys() != {MANIFEST_NAME, *listed}:
+        raise BackupVerificationError("backup members do not match its manifest")
+    for record in manifest.files:
+        if by_name[f"{PAYLOAD_PREFIX}{record.path}"].file_size != record.size:
+            raise BackupVerificationError(f"backup size mismatch: {record.path}")
+    return manifest
+
+
+def _verified_config(
+    members: zipfile.ZipFile,
+    manifest: BackupManifest,
+    *,
+    source: str,
+) -> WorkspaceConfig:
+    """Compare every file of an archive with its manifest, and return the configuration."""
+    sizes = {record.path: record.size for record in manifest.files}
+    if CONFIG_FILENAME not in sizes:
+        raise BackupVerificationError("backup does not contain bundlewalker.toml")
+    if sizes[CONFIG_FILENAME] > MAX_WORKSPACE_CONFIG_BYTES:
+        raise BackupVerificationError("backup workspace configuration is too large")
+    content = io.BytesIO()
+    for record in manifest.files:
+        with members.open(f"{PAYLOAD_PREFIX}{record.path}") as member:
+            size, sha256 = _copy(member, content if record.path == CONFIG_FILENAME else None)
+        if size != record.size:
+            raise BackupVerificationError(f"backup size mismatch: {record.path}")
+        if sha256 != record.sha256:
+            raise BackupVerificationError(f"backup digest mismatch: {record.path}")
+    try:
+        config = parse_workspace_config(content.getvalue().decode("utf-8"), source=source)
+    except (BundleWalkerError, UnicodeDecodeError) as exc:
+        raise BackupVerificationError("backup workspace configuration is invalid") from exc
+    if config.version != manifest.workspace_format_version:
+        raise BackupVerificationError("backup workspace version does not match its manifest")
+    return config
+
+
+def _copy(source: IO[bytes], destination: IO[bytes] | None = None) -> tuple[int, str]:
+    """Read a stream to its end, pass it on if asked to, and return its size and SHA-256."""
+    digest = hashlib.sha256()
+    size = 0
+    while chunk := source.read(_CHUNK_BYTES):
+        digest.update(chunk)
+        size += len(chunk)
+        if destination is not None:
+            destination.write(chunk)
+    return size, digest.hexdigest()
 
 
 def _canonical_relative_path(value: str) -> str:
@@ -2089,47 +998,6 @@ def _validate_member_metadata(infos: list[zipfile.ZipInfo]) -> None:
             raise BackupVerificationError("backup directory member contains data")
 
 
-def _read_member(
-    archive: zipfile.ZipFile,
-    info: zipfile.ZipInfo,
-    limit: int,
-) -> bytes:
-    if info.file_size > limit:
-        raise BackupVerificationError("backup member exceeds its supported size")
-    with archive.open(info) as member:
-        content = member.read(limit + 1)
-        if len(content) > limit or member.read(1):
-            raise BackupVerificationError("backup member exceeds its declared size")
-    return content
-
-
-def _verify_member(
-    archive: zipfile.ZipFile,
-    info: zipfile.ZipInfo,
-    record: BackupFileRecord,
-    *,
-    capture: bool,
-) -> bytes | None:
-    if info.file_size != record.size:
-        raise BackupVerificationError(f"backup size mismatch: {record.path}")
-    digest = hashlib.sha256()
-    count = 0
-    captured = bytearray() if capture else None
-    with archive.open(info) as member:
-        while chunk := member.read(1024 * 1024):
-            count += len(chunk)
-            if count > record.size:
-                raise BackupVerificationError(f"backup size mismatch: {record.path}")
-            digest.update(chunk)
-            if captured is not None:
-                captured.extend(chunk)
-    if count != record.size:
-        raise BackupVerificationError(f"backup size mismatch: {record.path}")
-    if digest.hexdigest() != record.sha256:
-        raise BackupVerificationError(f"backup digest mismatch: {record.path}")
-    return bytes(captured) if captured is not None else None
-
-
 def _validate_managed_payload(manifest: BackupManifest, config: WorkspaceConfig) -> None:
     files = {record.path for record in manifest.files}
     directories = set(manifest.directories)
@@ -2161,30 +1029,6 @@ def _validate_managed_payload(manifest: BackupManifest, config: WorkspaceConfig)
             path == root or root in path.parents or path in root.parents for root in managed_roots
         ):
             raise BackupVerificationError("backup contains an unmanaged directory")
-
-
-def _require_unchanged_archive(
-    reference: os.stat_result,
-    *observed: os.stat_result,
-) -> None:
-    reference_state = _archive_state(reference)
-    if any(
-        not stat.S_ISREG(metadata.st_mode) or _archive_state(metadata) != reference_state
-        for metadata in observed
-    ):
-        raise BackupVerificationError("backup archive changed while it was verified")
-
-
-def _archive_state(metadata: os.stat_result) -> tuple[int, int, int, int, int, int, int]:
-    return (
-        metadata.st_mode,
-        metadata.st_dev,
-        metadata.st_ino,
-        metadata.st_nlink,
-        metadata.st_size,
-        metadata.st_mtime_ns,
-        metadata.st_ctime_ns,
-    )
 
 
 def _file_sha256(source: IO[bytes]) -> str:

@@ -142,6 +142,11 @@ on the same files, and for an end at any moment:
 | The archive is replaced or changed during a restore. | Restore keeps to the file that it opened. It restores exactly the content that it verified and prints the SHA-256 of that, or it fails. |
 | The process ends, the disk is full, or the power fails. | The requested path holds the complete, verified result or what it held before, never a part of the result. |
 
+Both commands build their result beside the requested path, in a file named
+`.bundlewalker-backup-*` or a directory named `.bundlewalker-restore-*`. They remove it when they
+fail. It can only stay when the process is killed or the power fails. Nothing uses it again, so
+you can delete it.
+
 Not covered is a program that runs under your own account and works against BundleWalker on
 purpose. It can read and change the workspace, the archive, and the restored files before and after
 the command, so no check during the command would keep it out. The same holds for other users who
