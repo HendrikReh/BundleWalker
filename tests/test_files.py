@@ -13,7 +13,8 @@ from typing import Any
 
 import pytest
 
-from bundlewalker.files import flush_directory, flush_drive, remove_tree
+from bundlewalker.errors import WorkspaceError
+from bundlewalker.files import flush_directory, flush_drive, open_directory_below, remove_tree
 
 FLUSHES: list[Callable[[Path], None]] = [flush_directory, flush_drive]
 
@@ -191,3 +192,69 @@ def test_only_a_directory_is_removed_as_a_tree(tmp_path: Path) -> None:
 
     assert (tmp_path / "file").read_text(encoding="utf-8") == "keep"
     assert (tmp_path / "link" / "größe.txt").read_text(encoding="utf-8") == "keep"
+
+
+def _refuse(reason: str) -> WorkspaceError:
+    return WorkspaceError(f"the folder {reason}")
+
+
+def test_a_directory_is_opened_part_by_part_and_closed_again(tmp_path: Path) -> None:
+    (tmp_path / "raw" / "old").mkdir(parents=True)
+    (tmp_path / "raw" / "old" / "note.md").touch()
+
+    with open_directory_below(tmp_path, ("raw", "old"), _refuse) as descriptor:
+        assert os.listdir(descriptor) == ["note.md"]
+
+    with pytest.raises(OSError, match=os.strerror(errno.EBADF)):
+        os.fstat(descriptor)
+
+
+def test_only_the_parts_that_may_be_missing_are_created(tmp_path: Path) -> None:
+    (tmp_path / "raw").mkdir()
+
+    with open_directory_below(tmp_path, ("raw", "a", "b"), _refuse, create_from=1):
+        assert (tmp_path / "raw" / "a" / "b").is_dir()
+
+    with (
+        pytest.raises(WorkspaceError, match=r"could not be opened: wiki: No such file"),
+        open_directory_below(tmp_path, ("wiki", "a"), _refuse, create_from=1),
+    ):
+        pass
+    assert not (tmp_path / "wiki").exists()
+
+
+@pytest.mark.parametrize("kind", ["link", "file"])
+def test_a_link_or_a_file_in_the_place_of_a_directory_is_named(tmp_path: Path, kind: str) -> None:
+    (tmp_path / "elsewhere").mkdir()
+    if kind == "link":
+        (tmp_path / "raw").symlink_to("elsewhere")
+    else:
+        (tmp_path / "raw").touch()
+
+    with (
+        pytest.raises(WorkspaceError) as raised,
+        open_directory_below(tmp_path, ("raw",), _refuse),
+    ):
+        pass
+
+    assert str(raised.value) == "the folder contains a symlink or non-directory: raw"
+
+
+def test_a_full_disk_is_not_called_a_link(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    def fail(*_arguments: object, **_options: object) -> None:
+        raise OSError(errno.ENOSPC, os.strerror(errno.ENOSPC))
+
+    monkeypatch.setattr(os, "mkdir", fail)
+
+    with (
+        pytest.raises(WorkspaceError) as raised,
+        open_directory_below(tmp_path, ("raw", "a"), _refuse, create_from=0),
+    ):
+        pass
+
+    assert str(raised.value) == ("the folder could not be opened: raw: No space left on device")
+
+
+def test_an_error_in_the_block_is_not_one_of_the_directory(tmp_path: Path) -> None:
+    with pytest.raises(PermissionError), open_directory_below(tmp_path, (), _refuse):
+        raise PermissionError(errno.EACCES, os.strerror(errno.EACCES))

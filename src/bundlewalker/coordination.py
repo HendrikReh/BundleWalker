@@ -11,13 +11,13 @@ import sys
 import threading
 import time
 from collections.abc import Callable, Generator
-from contextlib import contextmanager, suppress
+from contextlib import AbstractContextManager, contextmanager
 from contextvars import ContextVar
 from dataclasses import dataclass
 from weakref import WeakValueDictionary
 
 from bundlewalker.errors import TransactionError, WorkspaceBusyError
-from bundlewalker.files import flush_directory
+from bundlewalker.files import flush_directory, open_directory_below
 from bundlewalker.workspace import PRIVATE_DIRECTORY, Workspace
 
 LOCK_NAME = "transaction.lock"
@@ -152,47 +152,22 @@ def _turn(workspace: Workspace) -> threading.Lock:
         return turn
 
 
-@contextmanager
 def open_workspace_directory(
     workspace: Workspace,
     parts: tuple[str, ...],
     *,
     label: str,
     create_from: int | None = None,
-) -> Generator[int]:
+) -> AbstractContextManager[int]:
+    """Open a directory of the workspace through no link, for its descriptor."""
     if any(not part or part in {".", ".."} or "/" in part for part in parts):
         raise TransactionError(f"{label} is not a safe workspace-relative directory")
-    flags = os.O_RDONLY | getattr(os, "O_DIRECTORY", 0) | getattr(os, "O_NOFOLLOW", 0)
-    descriptors: list[int] = []
-    traversed: list[str] = []
-    try:
-        current = os.open(workspace.root, flags)
-        descriptors.append(current)
-        for index, part in enumerate(parts):
-            traversed.append(part)
-            try:
-                child = os.open(part, flags, dir_fd=current)
-            except FileNotFoundError:
-                if create_from is None or index < create_from:
-                    raise
-                with suppress(FileExistsError):
-                    os.mkdir(part, 0o700, dir_fd=current)
-                flush_directory(current)
-                child = os.open(part, flags, dir_fd=current)
-            descriptors.append(child)
-            current = child
-    except OSError as exc:
-        location = "/".join(traversed) or "."
-        for descriptor in reversed(descriptors):
-            with suppress(OSError):
-                os.close(descriptor)
-        raise TransactionError(f"{label} contains a symlink or non-directory: {location}") from exc
-    try:
-        yield current
-    finally:
-        for descriptor in reversed(descriptors):
-            with suppress(OSError):
-                os.close(descriptor)
+    return open_directory_below(
+        workspace.root,
+        parts,
+        lambda reason: TransactionError(f"{label} {reason}"),
+        create_from=create_from,
+    )
 
 
 @contextmanager

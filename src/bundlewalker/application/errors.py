@@ -218,13 +218,29 @@ def translate_error(error: BundleWalkerError) -> ApplicationError:
 
 
 def _local_detail(error: BundleWalkerError, safe_message: str) -> str | None:
-    """Return the core message as one bounded line, unless it adds nothing."""
+    """Return the core message as one bounded line, unless it adds nothing.
+
+    What the file system said comes last, if it is behind the error: that the disk is full or
+    a permission is missing is the part that tells what to do.
+    """
     detail = " ".join(str(error).split())
+    reason = _reason_of_the_system(error)
+    if reason is not None and reason not in detail:
+        detail = f"{detail}: {reason}"
     if not detail or detail == safe_message:
         return None
     if len(detail) > _MAX_DETAIL_CHARACTERS:
         return detail[: _MAX_DETAIL_CHARACTERS - 1] + "…"
     return detail
+
+
+def _reason_of_the_system(error: BaseException) -> str | None:
+    cause = error.__cause__
+    while cause is not None:
+        if isinstance(cause, OSError) and cause.strerror:
+            return cause.strerror
+        cause = cause.__cause__
+    return None
 
 
 def _translate(error: BundleWalkerError) -> ApplicationError:

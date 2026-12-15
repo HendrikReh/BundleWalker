@@ -1,25 +1,71 @@
 # Copyright (C) 2026 Hendrik Reh
 # SPDX-License-Identifier: GPL-3.0-or-later
 
-"""Making changes to files last and removing trees, said once for every part that does it.
+"""Opening directories, making changes last and removing trees, said once for every part.
 
-An error of the operating system leaves these functions as it is. The caller knows what the
-file is for, and says so.
+The caller knows what a file is for, and says so in its errors. An error of the operating
+system therefore leaves these functions as it is, or as what the caller makes of it.
 """
 
 import errno
 import fcntl
 import os
 import shutil
-from contextlib import suppress
+from collections.abc import Callable, Generator
+from contextlib import contextmanager, suppress
 from pathlib import Path
 
 # How the systems say that a volume has no hard links: exFAT and network shares among them.
 NO_HARD_LINKS = frozenset({errno.ENOTSUP, errno.EOPNOTSUPP, errno.EPERM, errno.ENOSYS})
 # How they say that a volume has no way to flush a directory, as some network shares do.
 _NO_DIRECTORY_FLUSH = frozenset({errno.EINVAL, errno.ENOTSUP, errno.EOPNOTSUPP})
+# How they say that a name leads to a link, or to something else than a directory.
+_NO_DIRECTORY = frozenset({errno.ELOOP, errno.ENOTDIR})
 # Only macOS has this request.
 _FULL_FLUSH: int | None = getattr(fcntl, "F_FULLFSYNC", None)
+
+
+@contextmanager
+def open_directory_below(
+    root: Path,
+    parts: tuple[str, ...],
+    refuse: Callable[[str], Exception],
+    *,
+    create_from: int | None = None,
+) -> Generator[int]:
+    """Open a directory below another, part by part and through no link, for its descriptor.
+
+    Where the parts from ``create_from`` on are missing, they are created. ``refuse`` makes
+    the error to raise out of the reason why the directory cannot be opened.
+    """
+    flags = os.O_RDONLY | getattr(os, "O_DIRECTORY", 0) | getattr(os, "O_NOFOLLOW", 0)
+    descriptors: list[int] = []
+    traversed: list[str] = []
+    try:
+        try:
+            descriptors.append(os.open(root, flags))
+            for index, part in enumerate(parts):
+                traversed.append(part)
+                parent = descriptors[-1]
+                try:
+                    descriptors.append(os.open(part, flags, dir_fd=parent))
+                except FileNotFoundError:
+                    if create_from is None or index < create_from:
+                        raise
+                    with suppress(FileExistsError):
+                        os.mkdir(part, 0o700, dir_fd=parent)
+                    flush_directory(parent)
+                    descriptors.append(os.open(part, flags, dir_fd=parent))
+        except OSError as exc:
+            location = "/".join(traversed) or "."
+            if exc.errno in _NO_DIRECTORY:
+                raise refuse(f"contains a symlink or non-directory: {location}") from exc
+            raise refuse(f"could not be opened: {location}: {exc.strerror or exc}") from exc
+        yield descriptors[-1]
+    finally:
+        for descriptor in reversed(descriptors):
+            with suppress(OSError):
+                os.close(descriptor)
 
 
 def flush_directory(directory: Path | int) -> None:

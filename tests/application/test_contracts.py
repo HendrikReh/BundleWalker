@@ -1,6 +1,8 @@
 # Copyright (C) 2026 Hendrik Reh
 # SPDX-License-Identifier: GPL-3.0-or-later
 
+import errno
+import os
 from collections.abc import Callable, Generator
 from contextlib import contextmanager
 from datetime import UTC, datetime
@@ -400,6 +402,34 @@ def test_application_error_redacts_absolute_paths() -> None:
 
     assert mapped.safe_message == "workspace operation failed"
     assert "/tmp" not in mapped.safe_message
+
+
+def test_the_detail_ends_with_what_the_system_said() -> None:
+    error = TransactionError("could not persist transaction manifest")
+    error.__cause__ = OSError(errno.ENOSPC, os.strerror(errno.ENOSPC), "/knowledge/manifest.json")
+
+    mapped = translate_error(error)
+
+    assert mapped.safe_message == "transaction operation failed"
+    assert mapped.detail == "could not persist transaction manifest: No space left on device"
+
+
+def test_the_detail_finds_what_the_system_said_behind_another_error() -> None:
+    staging = ChangeSetError("could not build prospective wiki")
+    staging.__cause__ = OSError(errno.ENOSPC, os.strerror(errno.ENOSPC))
+    error = TransactionError("the review could not be prepared")
+    error.__cause__ = staging
+
+    detail = translate_error(error).detail
+
+    assert detail == "the review could not be prepared: No space left on device"
+
+
+def test_the_detail_does_not_repeat_what_the_system_said() -> None:
+    error = TransactionError("could not rename wiki: No space left on device")
+    error.__cause__ = OSError(errno.ENOSPC, os.strerror(errno.ENOSPC))
+
+    assert translate_error(error).detail == str(error)
 
 
 @pytest.mark.parametrize(
