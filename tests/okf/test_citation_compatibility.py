@@ -222,7 +222,7 @@ def _documents_that_lint_refuses(workspace: Workspace, documents: list[_Document
             encoding="utf-8",
         )
     refused: set[int] = set()
-    for finding in lint_bundle(workspace.wiki_dir, workspace.root):
+    for finding in lint_bundle(workspace.wiki_dir, workspace):
         if finding.code == "CITATION001" and finding.path is not None:
             refused.add(int(finding.path.removeprefix("topics/sample-").removesuffix(".md")))
     return refused

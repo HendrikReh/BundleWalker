@@ -6,13 +6,13 @@ from __future__ import annotations
 import os
 import re
 import stat
-import tomllib
 from collections.abc import Iterable
 from dataclasses import dataclass
 from datetime import date
 from hashlib import sha256
 from itertools import pairwise
 from pathlib import Path, PurePosixPath
+from typing import Protocol
 from urllib.parse import unquote, urlsplit
 
 from bundlewalker.domain import (
@@ -29,7 +29,7 @@ from bundlewalker.okf.citations import parse_references, read_citations
 from bundlewalker.okf.derived import render_index
 from bundlewalker.okf.documents import RESERVED_NAMES, document_links, parse_document
 from bundlewalker.okf.tree import bundle_entries
-from bundlewalker.paths import belongs_to_another_program, normalize_workspace_config_path
+from bundlewalker.paths import belongs_to_another_program
 
 _SEVERITY_ORDER = {
     Severity.ERROR: 0,
@@ -46,8 +46,27 @@ class _RawSource:
     line_count: int
 
 
-def lint_bundle(wiki_root: Path, workspace_root: Path | None = None) -> list[LintFinding]:
-    """Return all deterministic conformance and health findings for an OKF bundle."""
+class BundleWorkspace(Protocol):
+    """The workspace that a bundle is the wiki of, as far as lint has to know it."""
+
+    @property
+    def root(self) -> Path:
+        """The directory that the raw paths of Source documents are relative to."""
+        ...
+
+    @property
+    def raw_dir(self) -> Path:
+        """The directory that keeps the raw sources."""
+        ...
+
+
+def lint_bundle(wiki_root: Path, workspace: BundleWorkspace | None = None) -> list[LintFinding]:
+    """Return all deterministic conformance and health findings for an OKF bundle.
+
+    With a workspace, the Source documents and the citations are checked against the raw
+    sources that the workspace keeps. Where it keeps them is what the workspace says: lint
+    reads no configuration, so an operation works with the one reading that its caller made.
+    """
     try:
         root_mode = wiki_root.lstat().st_mode
     except OSError:
@@ -78,10 +97,10 @@ def lint_bundle(wiki_root: Path, workspace_root: Path | None = None) -> list[Lin
     findings.extend(link_findings)
     findings.extend(_lint_orphans(wiki_root, documents, inbound_counts))
 
-    if workspace_root is not None:
+    if workspace is not None:
         raw_sources, source_findings = _lint_sources(
             wiki_root,
-            workspace_root,
+            workspace,
             documents,
         )
         findings.extend(source_findings)
@@ -406,13 +425,14 @@ def _lint_orphans(
 
 def _lint_sources(
     wiki_root: Path,
-    workspace_root: Path,
+    workspace: BundleWorkspace,
     documents: list[OkfDocument],
 ) -> tuple[dict[str, _RawSource], list[LintFinding]]:
     sources: dict[str, _RawSource] = {}
     findings: list[LintFinding] = []
+    workspace_root = workspace.root
+    raw_directory = workspace.raw_dir
     resolved_workspace = workspace_root.resolve(strict=False)
-    configured_raw_directory = _configured_raw_directory(workspace_root)
 
     for document in documents:
         if document.metadata.type != "Source":
@@ -466,12 +486,13 @@ def _lint_sources(
                 )
             )
             continue
-        if not raw_relative.is_relative_to(configured_raw_directory):
+        raw_path = workspace_root.joinpath(*raw_relative.parts)
+        if not raw_path.is_relative_to(raw_directory):
             findings.append(
                 _finding(
                     Severity.ERROR,
                     "SOURCE001",
-                    (f"raw_path must be below {configured_raw_directory.as_posix()}/"),
+                    f"raw_path must be below {_name_in(workspace_root, raw_directory)}/",
                     relative_document,
                 )
             )
@@ -487,7 +508,6 @@ def _lint_sources(
             )
             continue
 
-        raw_path = workspace_root.joinpath(*raw_relative.parts)
         resolved_raw_path = raw_path.resolve(strict=False)
         if not resolved_raw_path.is_relative_to(resolved_workspace):
             findings.append(
@@ -715,14 +735,12 @@ def _workspace_relative_path(value: object) -> PurePosixPath | None:
     return relative
 
 
-def _configured_raw_directory(workspace_root: Path) -> PurePosixPath:
+def _name_in(workspace_root: Path, path: Path) -> str:
+    """Name a path the way the documents of the workspace would: relative to its root."""
     try:
-        with (workspace_root / "bundlewalker.toml").open("rb") as config_file:
-            values = tomllib.load(config_file)
-    except (OSError, tomllib.TOMLDecodeError):
-        return PurePosixPath("raw")
-    configured = normalize_workspace_config_path(values.get("raw_dir"))
-    return PurePosixPath(configured or "raw")
+        return path.relative_to(workspace_root).as_posix()
+    except ValueError:
+        return path.as_posix()
 
 
 def _finding(

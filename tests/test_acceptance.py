@@ -271,7 +271,7 @@ def test_complete_offline_review_first_workflow_and_recovery(
     assert "Integrated review-first knowledge." in (root / "wiki" / "log.md").read_text(
         encoding="utf-8"
     )
-    assert not has_errors(lint_bundle(root / "wiki", root))
+    assert not has_errors(lint_bundle(root / "wiki", discover_workspace(root)))
 
     duplicate = runner.invoke(
         app,
@@ -401,7 +401,7 @@ def test_complete_offline_review_first_workflow_and_recovery(
     assert "Refreshed synthesis: Why review knowledge changes now?" in (
         root / "wiki" / "log.md"
     ).read_text(encoding="utf-8")
-    assert not has_errors(lint_bundle(root / "wiki", root))
+    assert not has_errors(lint_bundle(root / "wiki", discover_workspace(root)))
 
     semantic_calls: list[str] = []
 

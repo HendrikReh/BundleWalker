@@ -128,7 +128,7 @@ def test_a_review_stays_pending_while_other_programs_come_and_go(tmp_path: Path)
     apply_pending_review(workspace, prepared.transaction_id)
 
     assert _status(workspace) is None
-    assert not has_errors(lint_bundle(workspace.wiki_dir, workspace.root))
+    assert not has_errors(lint_bundle(workspace.wiki_dir, workspace))
 
 
 def test_a_changed_document_still_makes_a_review_stale(tmp_path: Path) -> None:
@@ -187,7 +187,7 @@ def test_an_apply_gives_the_new_wiki_what_other_programs_keep_at_that_moment(
     assert stat.S_IMODE(carried.st_mode) == 0o600
     assert carried.st_mtime_ns == 1_700_000_000_000_000_000
     assert len(list((wiki / "sources").glob("*source-notes.md"))) == 1
-    assert not has_errors(lint_bundle(wiki, workspace.root))
+    assert not has_errors(lint_bundle(wiki, workspace))
     assert sorted(path.relative_to(wiki).as_posix() for path in wiki.rglob("index.md")) == [
         "entities/index.md",
         "index.md",

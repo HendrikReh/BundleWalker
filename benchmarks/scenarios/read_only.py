@@ -167,7 +167,7 @@ def run_initialization(destination: Path) -> SampleObservation:
     discovered = discover_workspace(destination)
     assert discovered == workspace
     assert workspace.config == WorkspaceConfig()
-    assert lint_bundle(workspace.wiki_dir, workspace.root) == []
+    assert lint_bundle(workspace.wiki_dir, workspace) == []
     initialized_bytes = _tree_size(workspace.root)
     assert initialized_bytes > 0
     validated: dict[str, object] = {

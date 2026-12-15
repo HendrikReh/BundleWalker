@@ -132,7 +132,7 @@ def initialize_workspace(
             kind="Initialization",
         )
         workspace = Workspace(root=root, config=load_workspace_config(root / CONFIG_FILENAME))
-        findings = lint_bundle(workspace.wiki_dir, workspace.root)
+        findings = lint_bundle(workspace.wiki_dir, workspace)
         if has_errors(findings):
             codes = ", ".join(sorted({finding.code for finding in findings}))
             raise WorkspaceError(f"initialized workspace failed deterministic lint: {codes}")

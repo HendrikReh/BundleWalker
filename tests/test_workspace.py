@@ -79,7 +79,7 @@ def test_initialize_writes_selected_conventions_and_remains_lint_clean(
     )
 
     assert workspace.conventions_file.read_text(encoding="utf-8") == load_conventions(style)
-    assert not has_errors(lint_bundle(workspace.wiki_dir, workspace.root))
+    assert not has_errors(lint_bundle(workspace.wiki_dir, workspace))
 
 
 @pytest.mark.parametrize("preexisting_root", [False, True])
@@ -382,7 +382,7 @@ def test_lint_uses_the_workspace_configured_raw_directory(
         raw_path=raw_path.relative_to(workspace.root).as_posix(),
     )
 
-    findings = lint_bundle(workspace.wiki_dir, workspace.root)
+    findings = lint_bundle(workspace.wiki_dir, workspace)
 
     assert not has_errors(findings)
     assert not any(finding.code == "SOURCE001" for finding in findings)

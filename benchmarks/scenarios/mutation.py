@@ -143,7 +143,7 @@ def _commit_recovery_output(
 
 
 def _assert_valid_wiki(fixture: GeneratedFixture) -> None:
-    assert lint_bundle(fixture.workspace.wiki_dir, fixture.workspace.root) == []
+    assert lint_bundle(fixture.workspace.wiki_dir, fixture.workspace) == []
 
 
 def _assert_persisted_raw(source: RawSource, fixture: GeneratedFixture) -> None:

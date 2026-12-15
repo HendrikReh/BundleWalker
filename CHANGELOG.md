@@ -139,6 +139,9 @@ All notable BundleWalker releases are recorded here.
   workspace takes 0.18 s where it took 0.69 s on the machine that measured it, and a
   model-backed command starts 0.3 s sooner. Another program that relied on one of those
   packages arriving with BundleWalker must now install it itself.
+- An operation now works with one reading of `bundlewalker.toml`. Lint read the file again to
+  find the raw directory and assumed `raw` when it could not read it, so a configuration file
+  that changed while a review was being prepared could fail the review with `SOURCE001`.
 
 ## [v0.5.0] - 2026-07-30
 

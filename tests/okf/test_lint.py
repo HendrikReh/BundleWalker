@@ -6,6 +6,7 @@ from __future__ import annotations
 import hashlib
 import os
 import shutil
+from dataclasses import dataclass
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
@@ -462,6 +463,18 @@ def test_has_errors_only_matches_error_severity() -> None:
     assert has_errors([warning, error])
 
 
+@dataclass(frozen=True, slots=True)
+class _Workspace:
+    """What lint needs to know about a workspace: its root and where it keeps raw sources."""
+
+    root: Path
+    raw: str = "raw"
+
+    @property
+    def raw_dir(self) -> Path:
+        return self.root / self.raw
+
+
 def _make_workspace_bundle(tmp_path: Path) -> tuple[Path, Path, dict[str, Any]]:
     workspace = tmp_path / "workspace"
     wiki = workspace / "wiki"
@@ -506,7 +519,7 @@ def _make_workspace_bundle(tmp_path: Path) -> tuple[Path, Path, dict[str, Any]]:
 def test_valid_workspace_extensions_and_citations_have_no_findings(tmp_path: Path) -> None:
     workspace, wiki, _ = _make_workspace_bundle(tmp_path)
 
-    assert lint_bundle(wiki, workspace) == []
+    assert lint_bundle(wiki, _Workspace(workspace)) == []
 
 
 @pytest.mark.parametrize("field", ["resource", "source_sha256", "raw_path"])
@@ -524,7 +537,7 @@ def test_source_extension_fields_are_required(
     )
     regenerate_indexes(wiki)
 
-    findings = _findings_with_code(lint_bundle(wiki, workspace), "SOURCE001")
+    findings = _findings_with_code(lint_bundle(wiki, _Workspace(workspace)), "SOURCE001")
 
     assert len(findings) == 1
     assert field in findings[0].message
@@ -542,7 +555,7 @@ def test_source_raw_path_cannot_escape_workspace(tmp_path: Path) -> None:
     )
     regenerate_indexes(wiki)
 
-    findings = _findings_with_code(lint_bundle(wiki, workspace), "SOURCE001")
+    findings = _findings_with_code(lint_bundle(wiki, _Workspace(workspace)), "SOURCE001")
 
     assert any(
         "raw_path" in finding.message and "workspace" in finding.message for finding in findings
@@ -563,10 +576,56 @@ def test_source_raw_path_must_be_below_raw_directory(tmp_path: Path) -> None:
     )
     regenerate_indexes(wiki)
 
-    findings = _findings_with_code(lint_bundle(wiki, workspace), "SOURCE001")
+    findings = _findings_with_code(lint_bundle(wiki, _Workspace(workspace)), "SOURCE001")
 
     assert len(findings) == 1
     assert "raw_path must be below raw/" in findings[0].message
+
+
+@pytest.mark.parametrize(
+    "configuration_file",
+    [None, 'raw_dir = "elsewhere"\n', "raw_dir = ["],
+    ids=["no file", "a file that names another directory", "a file that cannot be parsed"],
+)
+def test_the_raw_directory_is_the_one_of_the_workspace_that_lint_is_given(
+    tmp_path: Path,
+    configuration_file: str | None,
+) -> None:
+    """Lint is told where the raw sources are and reads no configuration file to find out."""
+    workspace, wiki, metadata = _make_workspace_bundle(tmp_path)
+    (workspace / "kept").mkdir()
+    (workspace / "raw").rename(workspace / "kept" / "archive")
+    metadata["raw_path"] = "kept/archive/source.txt"
+    _write_concept(
+        wiki,
+        "sources/source",
+        metadata,
+        "\n# Source\n\nSee [Agents](/topics/agents.md).\n",
+    )
+    regenerate_indexes(wiki)
+    if configuration_file is not None:
+        (workspace / "bundlewalker.toml").write_text(configuration_file, encoding="utf-8")
+
+    in_the_archive = lint_bundle(wiki, _Workspace(workspace, raw="kept/archive"))
+    in_raw = lint_bundle(wiki, _Workspace(workspace))
+
+    assert in_the_archive == []
+    assert [finding.message for finding in _findings_with_code(in_raw, "SOURCE001")] == [
+        "raw_path must be below raw/"
+    ]
+
+
+def test_a_raw_directory_outside_the_workspace_is_named_as_it_is(tmp_path: Path) -> None:
+    workspace, wiki, _ = _make_workspace_bundle(tmp_path)
+    outside = tmp_path / "outside"
+    outside.mkdir()
+
+    findings = _findings_with_code(
+        lint_bundle(wiki, _Workspace(workspace, raw=str(outside))),
+        "SOURCE001",
+    )
+
+    assert [finding.message for finding in findings] == [f"raw_path must be below {outside}/"]
 
 
 def test_source_digest_must_match_raw_bytes(tmp_path: Path) -> None:
@@ -582,7 +641,7 @@ def test_source_digest_must_match_raw_bytes(tmp_path: Path) -> None:
     )
     regenerate_indexes(wiki)
 
-    findings = _findings_with_code(lint_bundle(wiki, workspace), "SOURCE001")
+    findings = _findings_with_code(lint_bundle(wiki, _Workspace(workspace)), "SOURCE001")
 
     assert any("does not match raw bytes" in finding.message for finding in findings)
 
@@ -595,7 +654,7 @@ def test_citation_markers_must_match_references(tmp_path: Path) -> None:
         encoding="utf-8",
     )
 
-    findings = _findings_with_code(lint_bundle(wiki, workspace), "CITATION001")
+    findings = _findings_with_code(lint_bundle(wiki, _Workspace(workspace)), "CITATION001")
 
     assert len(findings) == 1
     assert findings[0].severity is Severity.ERROR
@@ -616,7 +675,7 @@ def test_citation_markers_beyond_the_limits_are_one_finding(tmp_path: Path, mark
         encoding="utf-8",
     )
 
-    findings = _findings_with_code(lint_bundle(wiki, workspace), "CITATION001")
+    findings = _findings_with_code(lint_bundle(wiki, _Workspace(workspace)), "CITATION001")
 
     assert [(finding.severity, finding.path, finding.message) for finding in findings] == [
         (
@@ -651,7 +710,7 @@ def test_a_bracketed_number_in_code_is_no_citation_marker(tmp_path: Path, claims
     workspace, wiki, _ = _make_workspace_bundle(tmp_path)
     _replace_claim(wiki, claims)
 
-    assert _findings_with_code(lint_bundle(wiki, workspace), "CITATION001") == []
+    assert _findings_with_code(lint_bundle(wiki, _Workspace(workspace)), "CITATION001") == []
 
 
 def test_a_citations_heading_that_a_code_block_shows_is_part_of_the_code(tmp_path: Path) -> None:
@@ -661,7 +720,7 @@ def test_a_citations_heading_that_a_code_block_shows_is_part_of_the_code(tmp_pat
         f"A claim [1].\n\n{FENCE}markdown\n# Citations\n\n[1] an example of the section\n{FENCE}",
     )
 
-    assert _findings_with_code(lint_bundle(wiki, workspace), "CITATION001") == []
+    assert _findings_with_code(lint_bundle(wiki, _Workspace(workspace)), "CITATION001") == []
 
 
 def test_a_document_without_citations_may_show_a_citations_section_in_code(tmp_path: Path) -> None:
@@ -676,14 +735,14 @@ def test_a_document_without_citations_may_show_a_citations_section_in_code(tmp_p
         encoding="utf-8",
     )
 
-    assert _findings_with_code(lint_bundle(wiki, workspace), "CITATION001") == []
+    assert _findings_with_code(lint_bundle(wiki, _Workspace(workspace)), "CITATION001") == []
 
 
 def test_a_citation_that_is_marked_only_in_code_is_accepted_as_before(tmp_path: Path) -> None:
     workspace, wiki, _ = _make_workspace_bundle(tmp_path)
     _replace_claim(wiki, f"A claim.\n\n{FENCE}python\nvalue = compute()  # [1]\n{FENCE}")
 
-    assert _findings_with_code(lint_bundle(wiki, workspace), "CITATION001") == []
+    assert _findings_with_code(lint_bundle(wiki, _Workspace(workspace)), "CITATION001") == []
 
 
 def test_citations_below_a_code_block_that_was_never_closed_are_read_as_before(
@@ -692,7 +751,7 @@ def test_citations_below_a_code_block_that_was_never_closed_are_read_as_before(
     workspace, wiki, _ = _make_workspace_bundle(tmp_path)
     _replace_claim(wiki, f"A claim [1].\n\n{FENCE}python\nfirst = rows[0]")
 
-    findings = lint_bundle(wiki, workspace)
+    findings = lint_bundle(wiki, _Workspace(workspace))
 
     assert _findings_with_code(findings, "CITATION001") == []
 
@@ -701,7 +760,7 @@ def test_a_reference_that_nothing_marks_is_still_an_error(tmp_path: Path) -> Non
     workspace, wiki, _ = _make_workspace_bundle(tmp_path)
     _replace_claim(wiki, "A claim about `rows[2]`.")
 
-    findings = _findings_with_code(lint_bundle(wiki, workspace), "CITATION001")
+    findings = _findings_with_code(lint_bundle(wiki, _Workspace(workspace)), "CITATION001")
 
     assert [finding.message for finding in findings] == [
         "citation markers do not match references: markers=[], references=[1]"
@@ -726,8 +785,8 @@ def test_lint_parses_the_markdown_of_a_body_once_for_its_links_and_its_citations
 
     monkeypatch.setattr(markdown_module, "_read", recording_read)
 
-    assert lint_bundle(wiki, workspace) == []
-    assert lint_bundle(wiki, workspace) == []
+    assert lint_bundle(wiki, _Workspace(workspace)) == []
+    assert lint_bundle(wiki, _Workspace(workspace)) == []
 
     assert len(bodies) == 2
     assert sorted(parsed) == sorted(bodies)
@@ -743,7 +802,7 @@ def test_malformed_citation_target_is_a_link_warning_and_citation_error(
         encoding="utf-8",
     )
 
-    findings = lint_bundle(wiki, workspace)
+    findings = lint_bundle(wiki, _Workspace(workspace))
 
     assert any(
         finding.code == "LINK001" and finding.path == "topics/agents.md" for finding in findings
@@ -768,7 +827,7 @@ def test_citation_line_ranges_must_fit_raw_source(
         encoding="utf-8",
     )
 
-    findings = _findings_with_code(lint_bundle(wiki, workspace), "CITATION001")
+    findings = _findings_with_code(lint_bundle(wiki, _Workspace(workspace)), "CITATION001")
 
     assert len(findings) == 1
     assert findings[0].severity is Severity.ERROR

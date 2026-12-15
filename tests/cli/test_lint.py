@@ -30,6 +30,7 @@ from bundlewalker.domain import (
 )
 from bundlewalker.okf.derived import regenerate_indexes
 from bundlewalker.okf.documents import render_document
+from bundlewalker.okf.lint import BundleWorkspace
 from bundlewalker.workflows.ask import AnsweredQuestion, prepare_synthesis
 from bundlewalker.workspace import discover_workspace, initialize_workspace
 
@@ -82,9 +83,12 @@ def test_a_command_works_on_the_main_thread_where_ctrl_c_reaches_it(
     lint_bundle = lint_workflow.lint_bundle
     threads: list[threading.Thread] = []
 
-    def observed_lint(wiki_root: Path, workspace_root: Path | None = None) -> list[LintFinding]:
+    def observed_lint(
+        wiki_root: Path,
+        workspace: BundleWorkspace | None = None,
+    ) -> list[LintFinding]:
         threads.append(threading.current_thread())
-        return lint_bundle(wiki_root, workspace_root)
+        return lint_bundle(wiki_root, workspace)
 
     monkeypatch.setattr(lint_workflow, "lint_bundle", observed_lint)
 

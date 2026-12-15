@@ -15,7 +15,7 @@ from bundlewalker.agents.ingest import AgentModel
 from bundlewalker.cli import app
 from bundlewalker.domain import ChangeOperation, ChangeSet, Citation, ConceptType, DraftConcept
 from bundlewalker.okf.lint import has_errors, lint_bundle
-from bundlewalker.workspace import RawSource, initialize_workspace
+from bundlewalker.workspace import RawSource, discover_workspace, initialize_workspace
 
 runner = CliRunner()
 
@@ -145,7 +145,8 @@ def test_ingest_acceptance_commits_raw_wiki_indexes_and_log(
     assert (root / "wiki" / "topics" / "cli-notes.md").is_file()
     assert "CLI Notes" in (root / "wiki" / "topics" / "index.md").read_text()
     assert "Integrated CLI notes." in (root / "wiki" / "log.md").read_text()
-    assert not has_errors(lint_bundle(root / "wiki", root))
+    workspace = discover_workspace(root)
+    assert not has_errors(lint_bundle(workspace.wiki_dir, workspace))
 
 
 def test_invalid_ingest_output_exits_one_without_live_changes(

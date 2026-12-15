@@ -1723,7 +1723,7 @@ def _classify_tree(
 
 
 def _new_tree_lints(path: Path, workspace: Workspace) -> bool:
-    return not has_errors(lint_bundle(path, workspace.root))
+    return not has_errors(lint_bundle(path, workspace))
 
 
 def _restore_exact_backup(
@@ -1870,13 +1870,6 @@ def _stage_validation_workspace(
         _copy_tree_materialized(workspace.raw_dir, validation_workspace.raw_dir)
     else:
         validation_workspace.raw_dir.mkdir(parents=True)
-
-    config_source = workspace.root / "bundlewalker.toml"
-    config_destination = validation_workspace.root / "bundlewalker.toml"
-    try:
-        config_destination.write_bytes(config_source.read_bytes())
-    except OSError as exc:
-        raise TransactionError("could not stage workspace configuration") from exc
 
     if raw_source is None:
         return
@@ -2407,7 +2400,7 @@ def _verify_prospective(
     actual = _tree_digest(path)
     if actual != expected_digest:
         raise TransactionError("prospective wiki no longer matches the reviewed tree")
-    if lint and has_errors(lint_bundle(path, workspace.root)):
+    if lint and has_errors(lint_bundle(path, workspace)):
         raise TransactionError("prospective wiki failed deterministic lint")
 
 

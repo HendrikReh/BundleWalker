@@ -227,7 +227,7 @@ def _assert_recovers_to_a_usable_workspace(
     live_tree = _tree_bytes(workspace.wiki_dir)
     raw_destination = workspace.root / scenario.source.stored_relative_path
 
-    assert not has_errors(lint_bundle(workspace.wiki_dir, workspace.root))
+    assert not has_errors(lint_bundle(workspace.wiki_dir, workspace))
     assert _private_entries(workspace, "scratch") == []
     if pending is None:
         assert _private_entries(workspace, "transactions") == []
@@ -270,7 +270,7 @@ def _assert_recovers_to_a_usable_workspace(
     apply_pending_review(workspace, follow_up.transaction_id)
     assert get_pending_review(workspace) is None
     assert (workspace.wiki_dir / f"{follow_up_source.concept_id}.md").is_file()
-    assert not has_errors(lint_bundle(workspace.wiki_dir, workspace.root))
+    assert not has_errors(lint_bundle(workspace.wiki_dir, workspace))
     return outcome
 
 

@@ -115,10 +115,7 @@ def test_failed_migration_reports_restorable_preupgrade_backup(tmp_path: Path) -
     assert compatibility.status is CompatibilityStatus.CURRENT
     assert compatibility.readable is True
     assert compatibility.writable is True
-    deterministic_findings = lint_bundle(
-        restored.workspace.wiki_dir,
-        restored.workspace.root,
-    )
+    deterministic_findings = lint_bundle(restored.workspace.wiki_dir, restored.workspace)
     assert not has_errors(deterministic_findings)
 
 

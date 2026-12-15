@@ -99,7 +99,7 @@ def _deterministic_lint(
 ) -> LintRun | _SemanticPass:
     """Lint without a model; return the finished run unless a semantic pass is to follow."""
     recover_transactions(workspace)
-    deterministic_findings = tuple(lint_bundle(workspace.wiki_dir, workspace.root))
+    deterministic_findings = tuple(lint_bundle(workspace.wiki_dir, workspace))
     deterministic_has_errors = has_errors(deterministic_findings)
     if not semantic:
         return _lint_run(deterministic_findings, deterministic_has_errors)

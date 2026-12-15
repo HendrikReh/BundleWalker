@@ -147,7 +147,7 @@ def test_repair_sets_an_unrecoverable_entry_aside_without_changing_a_byte(tmp_pa
     recover_transactions(workspace)
     assert get_pending_review(workspace) is None
     apply_pending_review(workspace, _prepare(workspace).transaction_id)
-    assert not has_errors(lint_bundle(workspace.wiki_dir, workspace.root))
+    assert not has_errors(lint_bundle(workspace.wiki_dir, workspace))
     assert _tree_bytes(quarantined) == entry
 
 

@@ -52,6 +52,7 @@ from bundlewalker.transactions import (
     recover_transactions,
 )
 from bundlewalker.workspace import (
+    DEFAULT_CONFIG_TEXT,
     RawSource,
     Workspace,
     discover_workspace,
@@ -688,7 +689,7 @@ def test_commit_persists_exact_raw_bytes_and_the_reviewed_wiki(tmp_path: Path) -
 
     assert (prepared.workspace.root / source.stored_relative_path).read_bytes() == source.content
     assert _tree_bytes(prepared.workspace.wiki_dir) == prospective
-    assert not has_errors(lint_bundle(prepared.workspace.wiki_dir, prepared.workspace.root))
+    assert not has_errors(lint_bundle(prepared.workspace.wiki_dir, prepared.workspace))
     assert not prepared.transaction_dir.exists()
 
 
@@ -751,7 +752,7 @@ def test_transaction_without_a_raw_source_commits_a_synthesis(tmp_path: Path) ->
     commit_transaction(prepared)
 
     assert (workspace.wiki_dir / "syntheses/reviewed-answer.md").is_file()
-    assert not has_errors(lint_bundle(workspace.wiki_dir, workspace.root))
+    assert not has_errors(lint_bundle(workspace.wiki_dir, workspace))
 
 
 def test_commit_rechecks_replacement_digest_before_any_persistence(tmp_path: Path) -> None:
@@ -897,7 +898,7 @@ def test_recovery_at_each_phase_boundary_is_complete_and_idempotent(
 
     assert recovered == (old_tree if expected_tree == "old" else new_tree)
     assert recovered in [old_tree, new_tree]
-    assert not has_errors(lint_bundle(workspace.wiki_dir, workspace.root))
+    assert not has_errors(lint_bundle(workspace.wiki_dir, workspace))
     assert not prepared.transaction_dir.exists()
 
     recover_transactions(workspace)
@@ -2031,6 +2032,44 @@ def test_commit_rejects_a_linked_configured_wiki_ancestor_without_touching_outsi
 
     assert _tree_bytes(outside) == outside_before
     assert not (outside / "wiki" / f"{source.concept_id}.md").exists()
+
+
+@pytest.mark.parametrize(
+    "file_afterwards",
+    [DEFAULT_CONFIG_TEXT, "raw_dir = [", None],
+    ids=["names another raw directory", "cannot be parsed", "is gone"],
+)
+def test_a_review_is_prepared_with_the_configuration_that_the_workspace_was_loaded_with(
+    tmp_path: Path,
+    file_afterwards: str | None,
+) -> None:
+    """One operation works with one reading of the configuration.
+
+    The sources of a prospective wiki are checked against the raw directory of the workspace
+    that the caller loaded, whatever the configuration file says by the time lint runs.
+    """
+    workspace = _nested_workspace(tmp_path, nested_raw=True)
+    source, change_set, context = _ingestion_in_workspace(tmp_path, workspace)
+    configuration = workspace.root / "bundlewalker.toml"
+    if file_afterwards is None:
+        configuration.unlink()
+    else:
+        configuration.write_text(file_afterwards, encoding="utf-8")
+
+    prepared = prepare_transaction(
+        workspace,
+        change_set,
+        context,
+        source,
+        NOW,
+        kind=ReviewKind.INGESTION,
+    )
+    apply_pending_review(workspace, prepared.transaction_id)
+
+    stored = workspace.root / source.stored_relative_path
+    assert source.stored_relative_path.parts[:2] == ("configured", "raw")
+    assert stored.read_bytes() == source.content
+    assert not has_errors(lint_bundle(workspace.wiki_dir, workspace))
 
 
 def test_raw_persistence_never_follows_an_intermediate_directory_swap(

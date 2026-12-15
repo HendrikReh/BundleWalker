@@ -201,7 +201,7 @@ def build_prospective_wiki(
     except (OSError, OkfError) as exc:
         raise ChangeSetError(f"could not build prospective wiki: {exc}") from exc
 
-    findings = lint_bundle(destination, workspace.root)
+    findings = lint_bundle(destination, workspace)
     if has_errors(findings):
         codes = ", ".join(sorted({item.code for item in findings if item.severity == "error"}))
         raise ChangeSetError(f"prospective wiki failed deterministic lint: {codes}")

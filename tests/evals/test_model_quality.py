@@ -218,7 +218,7 @@ async def _evaluate_ingestion_case(
         if document.metadata.type == "Source"
     }
     assert len(sources) == len(case.sources)
-    assert not has_errors(lint_bundle(workspace.wiki_dir, workspace.root))
+    assert not has_errors(lint_bundle(workspace.wiki_dir, workspace))
 
     shared_documents = [
         document
@@ -254,7 +254,7 @@ async def _evaluate_query_case(
     cited_ids = {citation.concept_id for citation in answered.answer.citations}
     assert cited_ids.issubset(answered.read_ids)
     assert set(case.required_citations).issubset(cited_ids)
-    assert not has_errors(lint_bundle(workspace.wiki_dir, workspace.root))
+    assert not has_errors(lint_bundle(workspace.wiki_dir, workspace))
     answer_text = answered.answer.body.casefold()
     for phrase in case.expected_phrases:
         assert phrase.casefold() in answer_text
@@ -315,7 +315,7 @@ async def _evaluate_refresh_case(
     assert refreshed.digest != target_digest
     assert refreshed.metadata.type == "Synthesis"
     assert answered.answer.body in refreshed.body
-    assert not has_errors(lint_bundle(workspace.wiki_dir, workspace.root))
+    assert not has_errors(lint_bundle(workspace.wiki_dir, workspace))
 
 
 def assert_refresh_answer_quality(
