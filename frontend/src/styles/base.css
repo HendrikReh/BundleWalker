@@ -64,7 +64,7 @@ main {
   padding: 2rem;
 }
 
-:where(a, button, input, textarea, select, [tabindex]):focus-visible {
+:where(a, button, input, summary, textarea, select, [tabindex]):focus-visible {
   outline: 3px solid #1259b2;
   outline-offset: 3px;
 }
@@ -139,9 +139,16 @@ form[role="search"] label {
   display: block;
 }
 
+.page-metadata,
 .markdown-content {
   max-width: 70ch;
   overflow-wrap: anywhere;
+}
+
+.page-metadata pre {
+  padding: 0.75rem;
+  background: #f7f7f7;
+  white-space: pre-wrap;
 }
 
 .markdown-content pre {

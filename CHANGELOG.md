@@ -147,6 +147,8 @@ All notable BundleWalker releases are recorded here.
 
 #### Web cockpit
 
+- Fixed the cockpit showing the front matter of a concept as running text above it. A concept shows
+  its description and tags, and **Metadata** opens all of its front matter as it is in the file.
 - Fixed the cockpit answering 500 for a review whose summary or documents mention file paths,
   endpoints, URIs, or HTML.
 - Fixed web lint failing for a concept whose file name contains a backslash or a control character.

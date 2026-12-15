@@ -867,6 +867,8 @@ The Explorer identifies the bound workspace and opens Review first when a propos
 otherwise it opens Browse. The workbenches provide:
 
 - **Browse:** page through concepts, run bounded lexical search, and read safe rendered Markdown.
+  A concept shows its description and tags above its text, and **Metadata** opens all of its
+  frontmatter as it is in the file.
 - **Ask:** request a cited, read-only answer without creating a review.
 - **Lint:** run deterministic checks or an explicit model-backed semantic advisory pass.
 - **New ingestion:** paste text or select one bounded UTF-8 `.md` or `.txt` file. The browser sends
