@@ -22,6 +22,7 @@ from mcp.server.models import InitializationOptions
 from mcp.shared.message import SessionMessage
 from pydantic import AnyUrl
 
+from bundlewalker import __version__
 from bundlewalker.application import (
     ApplicationError,
     ReviewResult,
@@ -177,6 +178,7 @@ async def serve_stdio(application: WorkspaceApplication) -> None:
 def main(argv: Sequence[str] | None = None) -> None:
     """Run one MCP stdio server bound to one discovered workspace."""
     parser = argparse.ArgumentParser(prog="bundlewalker-mcp")
+    parser.add_argument("--version", action="version", version=f"%(prog)s {__version__}")
     parser.add_argument("--workspace", type=Path)
     arguments = parser.parse_args(argv)
     if debug_requested(os.environ):

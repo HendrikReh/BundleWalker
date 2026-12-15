@@ -213,6 +213,10 @@ All notable BundleWalker releases are recorded here.
   after the model had run, or its backups.
 - Fixed files with an accent in their name staying in `.bundlewalker/scratch/` after every review
   of a workspace on an exFAT drive, since macOS does not find them by the name that it lists.
+- Added `--version` to `bundlewalker`, `bundlewalker-mcp`, and `bundlewalker-web`.
+- Added `bundlewalker-web --no-browser`. It prints the URL of the cockpit instead of opening a
+  browser. On some systems a browser is started with that URL, and the single-use secret in it,
+  on a command line that every account of the machine can read.
 - Fixed `doctor` reporting `FAIL mcp.entrypoint` when BundleWalker was started by its absolute path.
   It looked for `bundlewalker-mcp` only on the search path, not beside its own interpreter.
 

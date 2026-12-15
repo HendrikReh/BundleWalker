@@ -537,8 +537,8 @@ contains `doctor`, `init`, `ingest`, `ask`, `lint`, `review`, and `workspace`:
 uv run bundlewalker --help
 ```
 
-One option is global and goes before the command: `--debug` turns on the
-[diagnostic log](#diagnostic-log).
+Two options go before any command: `--debug` turns on the [diagnostic log](#diagnostic-log), and
+`--version` prints the version and runs nothing.
 
 ### `doctor`
 
@@ -836,12 +836,16 @@ Startup validates that one workspace before opening a browser. The process binds
 ephemeral port on `127.0.0.1`; there is no host or remote-bind option. It stays in the foreground,
 and Ctrl-C stops the server and invalidates every in-memory browser session.
 
-If the default browser cannot be opened, the terminal prints
-`Open this URL in your browser: ...`. Copy that complete URL into a browser on the same machine.
-Treat it as a single-use secret scoped to the lifetime of that server process: until exchanged,
-it remains valid for as long as the process runs. Do not paste it into chat, logs, an issue, or
-another person's browser. A successful first visit exchanges the bootstrap value for a
+If the default browser cannot be opened, or if you start the cockpit with `--no-browser`, the
+terminal prints `Open this URL in your browser: ...`. Copy that complete URL into a browser on the
+same machine. Treat it as a single-use secret scoped to the lifetime of that server process: until
+exchanged, it remains valid for as long as the process runs. Do not paste it into chat, logs, an
+issue, or another person's browser. A successful first visit exchanges the bootstrap value for a
 non-persistent browser session and redirects to a clean URL.
+
+Use `--no-browser` on a machine where other people have accounts. Depending on the system, a
+browser is started with the URL on its command line, and every account of the machine can read
+command lines. Until the page has opened, whoever reads the URL there can use it first.
 
 ### Browse, ask, lint, and prepare work
 

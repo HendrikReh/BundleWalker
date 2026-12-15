@@ -18,6 +18,7 @@ from typing import Protocol, TextIO, cast
 import uvicorn
 from starlette.applications import Starlette
 
+from bundlewalker import __version__
 from bundlewalker.application import ApplicationError, WorkspaceApplication, translate_error
 from bundlewalker.coordination import prompt_thread_switches
 from bundlewalker.errors import BundleWalkerError
@@ -99,13 +100,20 @@ async def serve_web(
 def main(argv: Sequence[str] | None = None) -> None:
     """Run one web server bound to one discovered workspace."""
     parser = argparse.ArgumentParser(prog="bundlewalker-web")
+    parser.add_argument("--version", action="version", version=f"%(prog)s {__version__}")
     parser.add_argument("--workspace", type=Path)
+    parser.add_argument(
+        "--no-browser",
+        action="store_true",
+        help="print the URL of the cockpit instead of opening a browser",
+    )
     arguments = parser.parse_args(argv)
+    browser_opener = _open_nothing if arguments.no_browser else None
     if debug_requested(os.environ):
         enable_debug_log()
     try:
         with prompt_thread_switches():
-            asyncio.run(serve_web(arguments.workspace))
+            asyncio.run(serve_web(arguments.workspace, browser_opener=browser_opener))
     except BundleWalkerError as error:
         print(f"Error: {translate_error(error).safe_message}", file=sys.stderr)
         raise SystemExit(error.exit_code) from None
@@ -117,6 +125,10 @@ def main(argv: Sequence[str] | None = None) -> None:
         _LOGGER.debug("local web server failed", exc_info=error)
         print("Error: local web server failed", file=sys.stderr)
         raise SystemExit(1) from None
+
+
+def _open_nothing(_url: str) -> bool:
+    return False
 
 
 def _create_uvicorn_server(app: Starlette) -> WebServer:

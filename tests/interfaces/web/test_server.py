@@ -213,7 +213,7 @@ def test_main_serves_with_prompt_thread_switches_and_puts_the_setting_back(
     before = sys.getswitchinterval()
     while_serving: list[float] = []
 
-    async def serve(_workspace_path: Path | None = None) -> None:
+    async def serve(_workspace_path: Path | None = None, **_: object) -> None:
         while_serving.append(sys.getswitchinterval())
 
     monkeypatch.setattr(server_module, "serve_web", serve)
@@ -223,6 +223,39 @@ def test_main_serves_with_prompt_thread_switches_and_puts_the_setting_back(
     # The thread that answers requests must not wait long for a thread that is busy with a wiki.
     assert while_serving == [pytest.approx(min(before, 0.001))]
     assert sys.getswitchinterval() == pytest.approx(before)
+
+
+def test_main_opens_no_browser_when_asked_not_to(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    """What starts a browser may name the link, and the secret in it, on a command line."""
+    workspace = initialize_workspace(tmp_path / "workspace")
+    events: list[str] = []
+    servers: list[FakeServer] = []
+    opened: list[str] = []
+
+    def open_browser(url: str) -> bool:
+        opened.append(url)
+        return True
+
+    monkeypatch.setattr(server_module.webbrowser, "open", open_browser)
+    monkeypatch.setattr(server_module, "_create_uvicorn_server", _server_factory(events, servers))
+
+    main(["--workspace", str(workspace.root), "--no-browser"])
+
+    assert opened == []
+    host, port = servers[0].addresses[0]
+    output = capsys.readouterr().err
+    assert output.startswith(
+        f"Open this URL in your browser: http://{host}:{port}/bootstrap?token="
+    )
+
+    main(["--workspace", str(workspace.root)])
+
+    assert len(opened) == 1
+    assert capsys.readouterr().err == ""
 
 
 def test_main_prints_only_bounded_workspace_error(

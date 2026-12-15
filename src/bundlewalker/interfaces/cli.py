@@ -13,6 +13,7 @@ from typing import Any, NoReturn
 import typer
 from typer.core import TyperGroup
 
+from bundlewalker import __version__
 from bundlewalker.application import (
     ApplicationError,
     ApplicationErrorCode,
@@ -67,9 +68,22 @@ app.add_typer(review_app, name="review")
 app.add_typer(workspace_app, name="workspace")
 
 
+def _print_version(requested: bool) -> None:
+    if requested:
+        typer.echo(f"bundlewalker {__version__}")
+        raise typer.Exit
+
+
 @app.callback()
 def main(
     context: typer.Context,
+    _version: bool = typer.Option(
+        False,
+        "--version",
+        callback=_print_version,
+        is_eager=True,
+        help="Print the version and exit.",
+    ),
     debug: bool = typer.Option(
         False,
         "--debug",
