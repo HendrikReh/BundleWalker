@@ -430,6 +430,32 @@ def test_diagnostics_mcp_entrypoint_requires_expected_metadata_and_executable(
     assert _by_code(result)["mcp.entrypoint"].severity is severity
 
 
+def test_diagnostics_finds_the_mcp_command_beside_its_own_interpreter(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """The commands lie there, also where the program was started by its absolute path."""
+    commands = tmp_path / "environment" / "bin"
+    commands.mkdir(parents=True)
+    command = commands / "bundlewalker-mcp"
+    command.write_text("#!/bin/sh\n", encoding="utf-8")
+    command.chmod(0o755)
+    monkeypatch.setenv("PATH", str(tmp_path / "elsewhere"))
+    lookup = DiagnosticsDependencies().executable_lookup
+
+    monkeypatch.setattr("sys.executable", str(commands / "python"))
+    assert lookup("bundlewalker-mcp") == str(command)
+
+    monkeypatch.setattr("sys.executable", str(tmp_path / "other" / "python"))
+    assert lookup("bundlewalker-mcp") is None
+    monkeypatch.setenv("PATH", str(commands))
+    assert lookup("bundlewalker-mcp") == str(command)
+
+    # An embedding program may have no interpreter to name.
+    monkeypatch.setattr("sys.executable", None)
+    assert lookup("bundlewalker-mcp") == str(command)
+
+
 @pytest.mark.parametrize("error_type", [OSError, PermissionError])
 def test_diagnostics_contains_mcp_entrypoint_metadata_os_failures(
     tmp_path: Path,

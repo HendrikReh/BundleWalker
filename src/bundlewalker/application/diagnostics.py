@@ -101,6 +101,16 @@ def _console_script_targets(name: str) -> tuple[str, ...]:
     )
 
 
+def _find_command(name: str) -> str | None:
+    """Return the path of an installed command, first of the one that belongs to this program.
+
+    It lies beside the interpreter. That directory is not on the search path of a program that
+    was started by its absolute path, as tools in an environment of their own are.
+    """
+    beside = shutil.which(name, path=os.path.dirname(sys.executable or ""))
+    return beside or shutil.which(name)
+
+
 def _disk_free(path: Path) -> int:
     return shutil.disk_usage(path).free
 
@@ -119,7 +129,7 @@ class DiagnosticsDependencies:
     module_available: Callable[[str], bool] = _module_available
     distribution_available: Callable[[str], bool] = _distribution_available
     console_script_targets: Callable[[str], tuple[str, ...]] = _console_script_targets
-    executable_lookup: Callable[[str], str | None] = shutil.which
+    executable_lookup: Callable[[str], str | None] = _find_command
     permission_check: Callable[[Path, int], bool] = os.access
     disk_free: Callable[[Path], int] = _disk_free
     transaction_inspector: Callable[[Workspace], TransactionDiagnosticStatus] = (

@@ -213,6 +213,8 @@ All notable BundleWalker releases are recorded here.
   after the model had run, or its backups.
 - Fixed files with an accent in their name staying in `.bundlewalker/scratch/` after every review
   of a workspace on an exFAT drive, since macOS does not find them by the name that it lists.
+- Fixed `doctor` reporting `FAIL mcp.entrypoint` when BundleWalker was started by its absolute path.
+  It looked for `bundlewalker-mcp` only on the search path, not beside its own interpreter.
 
 ## [v0.5.0] - 2026-07-30
 
