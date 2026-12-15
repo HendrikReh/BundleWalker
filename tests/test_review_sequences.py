@@ -73,6 +73,8 @@ class Change:
     """A text that only this document has."""
     base: dict[str, bytes]
     """The wiki that it was prepared for."""
+    raw_source: Path
+    """Where an apply stores the text that was ingested."""
     fate: Fate = Fate.OPEN
 
 
@@ -101,8 +103,9 @@ class ReviewSequences(RuleBasedStateMachine):
         """What a person or another program wrote into the wiki last, by path."""
         self.unsettled = False
         """An operation was interrupted, and nothing has come to its end since."""
-        self.written_since = False
-        """Somebody wrote into the wiki after that."""
+        self.changed_since = False
+        """Somebody changed after that what recovery goes by: the wiki, or the raw source that the
+        interrupted apply had stored. What was damage and what was work cannot be told apart."""
         self.fault_hit = False
         self.sources_lost = False
 
@@ -127,7 +130,11 @@ class ReviewSequences(RuleBasedStateMachine):
             recover_transactions(self.workspace)
             source, change, context = source_change(self.workspace, source_path, title)
             path = f"{source.concept_id}.md"
-            self.changes[path] = Change(f"# {title}\n".encode(), base=self.wiki())
+            self.changes[path] = Change(
+                f"# {title}\n".encode(),
+                base=self.wiki(),
+                raw_source=self.workspace.root / source.stored_relative_path,
+            )
             proposed.append(path)
             prepare_transaction(
                 self.workspace, change, context, source, NOW, kind=ReviewKind.INGESTION
@@ -211,6 +218,8 @@ class ReviewSequences(RuleBasedStateMachine):
         else:
             path.write_bytes(b"edited %d\n" % self.next_number())
         self.sources_lost = True
+        if self.under_review is not None and path == self.changes[self.under_review].raw_source:
+            self.changed_since = self.unsettled
 
     def write(self, path: str, content: bytes) -> None:
         # An editor or another program creates the folder again if it is missing just then.
@@ -218,7 +227,7 @@ class ReviewSequences(RuleBasedStateMachine):
         target.parent.mkdir(parents=True, exist_ok=True)
         target.write_bytes(content)
         self.written[path] = content
-        self.written_since = self.unsettled
+        self.changed_since = self.unsettled
 
     # What has to hold
 
@@ -230,7 +239,7 @@ class ReviewSequences(RuleBasedStateMachine):
             recover_transactions(self.workspace)
         except TransactionError as exc:
             note(f"recovery refuses: {exc}")
-            assert self.written_since, "recovery refuses what interruptions alone left behind"
+            assert self.changed_since, "recovery refuses what interruptions alone left behind"
             repair_transactions(self.workspace, occurred_at=NOW)
             recover_transactions(self.workspace)
             repaired = True
@@ -243,7 +252,7 @@ class ReviewSequences(RuleBasedStateMachine):
                 change.fate = Fate.APPLIED if path in wiki else Fate.GONE
         if repaired:
             self.find_everything_in_the_quarantine(wiki)
-        self.unsettled = self.written_since = False
+        self.unsettled = self.changed_since = False
         self.the_wiki_holds_what_it_should()
 
     def look_at_the_review(self) -> None:
