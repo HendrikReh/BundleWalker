@@ -116,6 +116,16 @@ All notable BundleWalker releases are recorded here.
   they are at that moment, where it used to put back the copies from the time of preparation.
   A review that an earlier version prepared in a wiki holding such entries is reported as stale
   after the upgrade; discard it and prepare it again.
+- Fixed bracketed numbers in code being read as citation markers. An index such as `rows[0]` in
+  a code span or a code block failed the citation check of a proposal, an answer, or a wiki
+  document, so an ingest of a text about arrays ended in `citation number exceeds supported
+  limits` after the model had run. A draft whose code block showed a line `# Citations` was cut
+  off at that line without a word. Markers and the heading are now read from the parsed
+  Markdown: code is left alone, and `\[1\]` writes a bracketed number in the text that is not a
+  marker. Citations added to a body that ends in a code block which was never closed now follow
+  the closed block instead of becoming part of it. Documents that passed before still pass: a
+  citation whose only marker stands in code counts as marked, and citations below a code block
+  that was never closed are read as they were.
 
 ## [v0.5.0] - 2026-07-30
 

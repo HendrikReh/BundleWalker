@@ -493,6 +493,49 @@ def test_the_first_marker_that_breaks_a_rule_decides_the_error(
     assert caught.value.reason is AgentFailure.OUTPUT_REJECTED
 
 
+@pytest.mark.parametrize(
+    "body",
+    [
+        "The program name is `sys.argv[0]` [1].",
+        "Read it like this [1].\n\n```python\nrows[2] = rows[101]\n```\n",
+        "The second is `rows[2]`, the first `rows[1]` [1].",
+        "A claim [1].\n\n    buffer[4096] = 0\n",
+    ],
+    ids=["zero-in-a-span", "fence", "order", "indented"],
+)
+def test_a_bracketed_number_in_code_is_no_marker_of_an_answer(tmp_path: Path, body: str) -> None:
+    dependencies = _dependencies(tmp_path)
+
+    validate_cited_answer(
+        _answer(body=body),
+        dependencies.repository,
+        frozenset({"topics/agents"}),
+    )
+
+
+def test_an_answer_whose_only_marker_stands_in_code_is_accepted_as_before(tmp_path: Path) -> None:
+    dependencies = _dependencies(tmp_path)
+
+    validate_cited_answer(
+        _answer(body="Agents can use tools.\n\n```python\ntools = load()  # [1]\n```\n"),
+        dependencies.repository,
+        frozenset({"topics/agents"}),
+    )
+
+
+def test_an_answer_without_a_marker_for_its_citation_is_rejected(tmp_path: Path) -> None:
+    dependencies = _dependencies(tmp_path)
+
+    with pytest.raises(AgentRunError) as caught:
+        validate_cited_answer(
+            _answer(body="Agents can use tools, see `tools[0]`."),
+            dependencies.repository,
+            frozenset({"topics/agents"}),
+        )
+
+    assert str(caught.value) == "query citation markers do not match structured citations"
+
+
 def test_a_number_may_be_used_again_after_a_later_one(tmp_path: Path) -> None:
     dependencies = _dependencies(tmp_path)
     answer = _answer(

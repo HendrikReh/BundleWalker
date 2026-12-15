@@ -12,7 +12,7 @@ from bundlewalker.okf.derived import (
     regenerate_indexes,
     tree_diff,
 )
-from bundlewalker.okf.documents import extract_links
+from bundlewalker.okf.markdown import extract_links
 from tests.other_programs import add_files_of_other_programs
 
 

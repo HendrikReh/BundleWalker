@@ -187,7 +187,7 @@ def _validate_cited_answer(
     if not answer.body.strip():
         raise AgentRunError("query answer body must not be empty")
 
-    marker_numbers = _marker_numbers(answer.body)
+    marker_numbers = _marker_numbers(answer)
     if not marker_numbers and not answer.citations:
         raise AgentRunError("query answer must include at least one citation")
 
@@ -211,12 +211,13 @@ def _validate_cited_answer(
             raise AgentRunError(f"query citation target was not read: {citation.concept_id}")
 
 
-def _marker_numbers(body: str) -> set[int]:
+def _marker_numbers(answer: CitedAnswer) -> set[int]:
     """Return the numbers that the markers of an answer use: 1, 2, 3 in the order of first use.
 
     The first marker that breaks a rule decides the error, whichever rule it is.
     """
-    scan = read_citations(body).markers()
+    cited = {citation.number for citation in answer.citations}
+    scan = read_citations(answer.body).markers(cited)
     marker_numbers: set[int] = set()
     for number in scan.numbers:
         if number in marker_numbers:

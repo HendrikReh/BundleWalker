@@ -12,15 +12,16 @@ import pytest
 from bundlewalker.domain import OkfDocument, OkfMetadata
 from bundlewalker.errors import InvalidDocumentError, OkfError
 from bundlewalker.okf import documents as documents_module
+from bundlewalker.okf import markdown as markdown_module
 from bundlewalker.okf.documents import (
     clear_parse_cache,
     concept_path,
     document_digest,
     document_links,
-    extract_links,
     parse_document,
     render_document,
 )
+from bundlewalker.okf.markdown import extract_links
 
 
 def test_standard_okf_metadata_fields_are_modeled() -> None:
@@ -62,9 +63,23 @@ def test_round_trip_preserves_extra_frontmatter(tmp_path: Path) -> None:
     assert document_links(reparsed) == ("/entities/pydantic.md",)
 
 
+@pytest.fixture
+def markdown_parses(monkeypatch: pytest.MonkeyPatch) -> list[str]:
+    """Record every text that reaches the Markdown parser."""
+    seen: list[str] = []
+    real_read = markdown_module._read  # pyright: ignore[reportPrivateUsage]
+
+    def recording_read(markdown: str) -> markdown_module.MarkdownReading:
+        seen.append(markdown)
+        return real_read(markdown)
+
+    monkeypatch.setattr(markdown_module, "_read", recording_read)
+    return seen
+
+
 def test_parsing_a_document_does_not_parse_its_markdown(
     tmp_path: Path,
-    monkeypatch: pytest.MonkeyPatch,
+    markdown_parses: list[str],
 ) -> None:
     root = tmp_path / "wiki"
     path = root / "topics" / "agents.md"
@@ -74,15 +89,11 @@ def test_parsing_a_document_does_not_parse_its_markdown(
         encoding="utf-8",
     )
 
-    def unexpected_markdown_parse(_markdown: str) -> tuple[str, ...]:
-        raise AssertionError("links are found only when something asks for them")
-
-    monkeypatch.setattr(documents_module, "extract_links", unexpected_markdown_parse)
-
     parsed = parse_document(path, root)
 
     assert parsed.body == "\nSee [Pydantic](/entities/pydantic.md).\n"
     assert not hasattr(parsed, "links")
+    assert markdown_parses == [], "links are found only when something asks for them"
 
 
 def test_parse_document_populates_identity_and_exact_byte_digest(tmp_path: Path) -> None:
@@ -416,32 +427,25 @@ def test_a_copy_that_fails_later_falls_back_to_parsing(
 
 def test_clearing_the_parse_cache_makes_the_next_parse_start_over(
     tmp_path: Path,
-    monkeypatch: pytest.MonkeyPatch,
     yaml_loads: list[str],
+    markdown_parses: list[str],
 ) -> None:
     root = tmp_path / "wiki"
     path = _write(root, "topics/agents")
     parsed = parse_document(path, root)
     assert document_links(parsed) == ("/entities/pydantic.md",)
-    markdown_parses: list[str] = []
-    real_extract_links = documents_module.extract_links
-
-    def recording_extract_links(markdown: str) -> tuple[str, ...]:
-        markdown_parses.append(markdown)
-        return real_extract_links(markdown)
-
-    monkeypatch.setattr(documents_module, "extract_links", recording_extract_links)
+    assert len(markdown_parses) == 1
 
     clear_parse_cache()
 
     assert document_links(parse_document(path, root)) == ("/entities/pydantic.md",)
     assert len(yaml_loads) == 2
-    assert len(markdown_parses) == 1
+    assert len(markdown_parses) == 2
 
 
 def test_the_links_of_the_same_body_are_found_once(
     tmp_path: Path,
-    monkeypatch: pytest.MonkeyPatch,
+    markdown_parses: list[str],
 ) -> None:
     root = tmp_path / "wiki"
     first = parse_document(_write(root, "topics/agents"), root)
@@ -449,15 +453,6 @@ def test_the_links_of_the_same_body_are_found_once(
         _write(root, "entities/copy", DOCUMENT.replace("title: Agents", "title: Copy")),
         root,
     )
-    markdown_parses: list[str] = []
-    real_extract_links = documents_module.extract_links
-
-    def recording_extract_links(markdown: str) -> tuple[str, ...]:
-        markdown_parses.append(markdown)
-        return real_extract_links(markdown)
-
-    monkeypatch.setattr(documents_module, "extract_links", recording_extract_links)
-
     assert document_links(first) == ("/entities/pydantic.md",)
     assert document_links(first) == ("/entities/pydantic.md",)
     assert document_links(second) == ("/entities/pydantic.md",)

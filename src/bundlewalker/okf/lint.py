@@ -559,10 +559,10 @@ def _lint_citations(
     for document in documents:
         relative_path = document.path.relative_to(root).as_posix()
         layout = read_citations(document.body)
-        markers = layout.claim_markers()
-        marker_numbers = markers.numbers
         references, malformed_numbers = parse_references(layout.references)
         reference_numbers = [reference.number for reference in references]
+        markers = layout.claim_markers(cited=frozenset(reference_numbers))
+        marker_numbers = markers.numbers
 
         for number in malformed_numbers:
             findings.append(

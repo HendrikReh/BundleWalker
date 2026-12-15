@@ -37,6 +37,7 @@ from bundlewalker.workspace import (
 from tests.other_programs import add_files_of_other_programs
 
 NOW = datetime(2026, 7, 15, 12, tzinfo=UTC)
+FENCE = "```"
 
 
 def _draft(
@@ -538,6 +539,55 @@ def test_validation_rejects_markers_beyond_the_limits(
     assert str(caught.value) == message
 
 
+@pytest.mark.parametrize(
+    "body",
+    [
+        f"# Arrays\n\nThe first element [1].\n\n{FENCE}python\nfirst = rows[0]\n{FENCE}\n",
+        "# Arrays\n\nRead the program name from `sys.argv[0]` [1].\n",
+        "# Arrays\n\nA claim [1].\n\n    buffer[4096] = 0\n",
+        "# Arrays\n\nA claim [1]; the third element is `rows[3]`.\n",
+        "# Arrays\n\nThe second element is `rows[2]`, the first `rows[1]` [1].\n",
+        f"# Arrays\n\n{FENCE}\n" + "rows[7] = 0\n" * 1_001 + f"{FENCE}\n\nA claim [1].\n",
+    ],
+    ids=["zero-in-a-fence", "zero-in-a-span", "large-in-indented", "gap", "order", "many"],
+)
+def test_validation_takes_no_bracketed_number_in_code_for_a_marker(
+    tmp_path: Path,
+    body: str,
+) -> None:
+    _, source, context = _ingest_context(tmp_path)
+    topic = _draft(body=body, citations=[Citation(number=1, concept_id=source.concept_id)])
+
+    validate_change_set(_valid_ingest(source, topic), context)
+
+
+def test_validation_still_accepts_a_citation_that_is_marked_only_in_code(tmp_path: Path) -> None:
+    _, source, context = _ingest_context(tmp_path)
+    topic = _draft(
+        body=f"# Agents\n\nA claim [1].\n\n{FENCE}python\nvalue = compute()  # [2]\n{FENCE}\n",
+        citations=[
+            Citation(number=1, concept_id=source.concept_id),
+            Citation(number=2, concept_id=source.concept_id),
+        ],
+    )
+
+    validate_change_set(_valid_ingest(source, topic), context)
+
+
+def test_validation_rejects_a_citation_that_nothing_marks(tmp_path: Path) -> None:
+    _, source, context = _ingest_context(tmp_path)
+    topic = _draft(
+        body="# Agents\n\nA claim [1] about `rows[3]`.\n",
+        citations=[
+            Citation(number=1, concept_id=source.concept_id),
+            Citation(number=2, concept_id=source.concept_id),
+        ],
+    )
+
+    with pytest.raises(ChangeSetError, match="citation numbers must be contiguous"):
+        validate_change_set(_valid_ingest(source, topic), context)
+
+
 def test_validation_rejects_nonexistent_citation_targets(tmp_path: Path) -> None:
     _, source, context = _ingest_context(tmp_path)
     topic = _draft(
@@ -685,6 +735,75 @@ def test_render_draft_preserves_unknown_metadata_and_normalizes_citations(
         "# New title\n\nEvidence [1].\n\n"
         "# Citations\n\n"
         f"[1] [Evidence source](/{source_id}.md) — raw lines 1\u20131\n"
+    )
+
+
+def _rendered_body(rendered: str) -> str:
+    return rendered.split("---\n", 2)[2]
+
+
+def test_render_draft_keeps_a_body_whole_whose_code_block_shows_a_citations_section(
+    tmp_path: Path,
+) -> None:
+    _, source, context = _ingest_context(tmp_path)
+    body = (
+        "# Agents\n\nA claim [1].\n\n"
+        f"{FENCE}markdown\n# Citations\n\n[1] an example of the section\n{FENCE}\n\n"
+        "This closing paragraph is part of the draft.\n"
+    )
+    topic = _draft(
+        body=body,
+        citations=[Citation(number=1, concept_id=source.concept_id, start_line=1, end_line=1)],
+    )
+    change_set = _valid_ingest(source, topic)
+    validate_change_set(change_set, context)
+
+    rendered = render_draft(topic, context, occurred_at=NOW, prospective_drafts=change_set.drafts)
+
+    assert _rendered_body(rendered) == (
+        f"{body}\n"
+        "# Citations\n\n"
+        f"[1] [Incoming source](/{source.concept_id}.md) — raw lines 1\u20131\n"
+    )
+
+
+def test_render_draft_closes_a_code_block_that_the_draft_left_open(tmp_path: Path) -> None:
+    _, source, context = _ingest_context(tmp_path)
+    topic = _draft(
+        body=f"# Agents\n\nA claim [1].\n\n{FENCE}python\nfirst = rows[0]\n",
+        citations=[Citation(number=1, concept_id=source.concept_id)],
+    )
+    change_set = _valid_ingest(source, topic)
+    validate_change_set(change_set, context)
+
+    rendered = render_draft(topic, context, occurred_at=NOW, prospective_drafts=change_set.drafts)
+
+    assert _rendered_body(rendered) == (
+        f"# Agents\n\nA claim [1].\n\n{FENCE}python\nfirst = rows[0]\n{FENCE}\n\n"
+        "# Citations\n\n"
+        f"[1] [Incoming source](/{source.concept_id}.md)\n"
+    )
+
+
+def test_render_draft_replaces_a_citations_section_that_the_draft_brought_along(
+    tmp_path: Path,
+) -> None:
+    _, source, context = _ingest_context(tmp_path)
+    topic = _draft(
+        body=(
+            f"# Agents\n\nA claim [1].\n\n{FENCE}python\nleft = open\n\n# Citations\n\n[1] stale\n"
+        ),
+        citations=[Citation(number=1, concept_id=source.concept_id)],
+    )
+    change_set = _valid_ingest(source, topic)
+    validate_change_set(change_set, context)
+
+    rendered = render_draft(topic, context, occurred_at=NOW, prospective_drafts=change_set.drafts)
+
+    assert _rendered_body(rendered) == (
+        f"# Agents\n\nA claim [1].\n\n{FENCE}python\nleft = open\n{FENCE}\n\n"
+        "# Citations\n\n"
+        f"[1] [Incoming source](/{source.concept_id}.md)\n"
     )
 
 

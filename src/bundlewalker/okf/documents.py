@@ -3,29 +3,25 @@
 
 from __future__ import annotations
 
-from collections.abc import Iterable, Iterator
 from hashlib import sha256
 from pathlib import Path, PurePosixPath
 
 import yaml
-from markdown_it import MarkdownIt
-from markdown_it.token import Token
 from pydantic import ValidationError
 
 from bundlewalker.domain import OkfDocument, OkfMetadata
 from bundlewalker.errors import InvalidDocumentError, OkfError
 from bundlewalker.okf.cache import BoundedCache
+from bundlewalker.okf.markdown import forget_readings, read_markdown
 
 RESERVED_NAMES = frozenset({"index.md", "log.md"})
-
-_MARKDOWN = MarkdownIt("commonmark")
 
 # What parsing found is remembered by the text it was found in, never by path or modification
 # time, so a changed file can never be answered from memory. Front matter and bodies are
 # cached apart: YAML and Markdown parsing are what reading a wiki spends its time on, and one
-# command reads the same documents many times. Costs are estimated bytes of memory.
+# command reads the same documents many times. Costs are estimated bytes of memory. What is
+# read out of a body is kept where bodies are parsed, in ``markdown``.
 _METADATA_BY_FRONTMATTER = BoundedCache[str, OkfMetadata](budget=64 * 1024 * 1024)
-_LINKS_BY_BODY_DIGEST = BoundedCache[bytes, tuple[str, ...]](budget=32 * 1024 * 1024)
 
 
 def concept_path(root: Path, concept_id: str) -> Path:
@@ -53,27 +49,13 @@ def document_links(document: OkfDocument) -> tuple[str, ...]:
     reading a document involves. Most uses of a document never look at its links, so they are
     not part of the parsed document.
     """
-    key = sha256(document.body.encode("utf-8", "surrogatepass")).digest()
-    links = _LINKS_BY_BODY_DIGEST.get(key)
-    if links is None:
-        links = extract_links(document.body)
-        cost = 256 + sum(64 + len(link) for link in links)
-        _LINKS_BY_BODY_DIGEST.put(key, links, cost)
-    return links
+    return read_markdown(document.body).links
 
 
 def clear_parse_cache() -> None:
-    """Forget every front matter and every list of links found so far."""
+    """Forget every front matter and everything read out of a body so far."""
     _METADATA_BY_FRONTMATTER.clear()
-    _LINKS_BY_BODY_DIGEST.clear()
-
-
-def extract_links(markdown: str) -> tuple[str, ...]:
-    links: list[str] = []
-    for token in _walk_tokens(_MARKDOWN.parse(markdown)):
-        if token.type == "link_open" and isinstance(href := token.attrGet("href"), str):
-            links.append(href)
-    return tuple(links)
+    forget_readings()
 
 
 def parse_document(path: Path, root: Path) -> OkfDocument:
@@ -168,10 +150,3 @@ def _split_frontmatter(text: str, path: Path) -> tuple[str, str]:
         if line.rstrip("\r\n") == "---":
             return "".join(lines[1:index]), "".join(lines[index + 1 :])
     raise InvalidDocumentError("missing frontmatter", path)
-
-
-def _walk_tokens(tokens: Iterable[Token]) -> Iterator[Token]:
-    for token in tokens:
-        yield token
-        if token.children:
-            yield from _walk_tokens(token.children)

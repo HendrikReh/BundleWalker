@@ -305,9 +305,9 @@ def _validate_citations(
     }
 
     for concept_id, draft in normalized_drafts.items():
-        markers = _claim_markers(draft.body, concept_id)
-        marker_order = list(dict.fromkeys(markers))
         citation_numbers = [citation.number for citation in draft.citations]
+        markers = _claim_markers(draft.body, concept_id, frozenset(citation_numbers))
+        marker_order = list(dict.fromkeys(markers))
         all_numbers = sorted(set(markers) | set(citation_numbers))
         expected = list(range(1, max(all_numbers) + 1)) if all_numbers else []
         if all_numbers != expected or (marker_order and marker_order != expected):
@@ -354,8 +354,8 @@ def _validate_citations(
                     )
 
 
-def _claim_markers(body: str, concept_id: str) -> tuple[int, ...]:
-    scan = read_citations(body).claim_markers()
+def _claim_markers(body: str, concept_id: str, cited: frozenset[int]) -> tuple[int, ...]:
+    scan = read_citations(body).claim_markers(cited)
     if scan.problem is MarkerProblem.TOO_MANY:
         raise ChangeSetError(f"too many citation markers: {concept_id}")
     if scan.problem is not None:

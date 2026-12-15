@@ -22,6 +22,7 @@ from bundlewalker.domain import (
     Severity,
 )
 from bundlewalker.okf import lint as lint_module
+from bundlewalker.okf import markdown as markdown_module
 from bundlewalker.okf.derived import prepend_log_entry, regenerate_indexes
 from bundlewalker.okf.documents import parse_document
 from bundlewalker.okf.lint import has_errors, lint_bundle
@@ -624,6 +625,112 @@ def test_citation_markers_beyond_the_limits_are_one_finding(tmp_path: Path, mark
             "citation markers exceed supported numeric or count limits",
         )
     ]
+
+
+FENCE = "```"
+
+
+def _replace_claim(wiki: Path, claims: str) -> None:
+    topic = wiki / "topics" / "agents.md"
+    text = topic.read_text(encoding="utf-8")
+    assert text.count("A claim [1].") == 1
+    topic.write_text(text.replace("A claim [1].", claims), encoding="utf-8")
+
+
+@pytest.mark.parametrize(
+    "claims",
+    [
+        f"A claim [1].\n\n{FENCE}python\nfirst = rows[0]\nlast = rows[101]\n{FENCE}",
+        "A claim [1] about `sys.argv[0]` and `rows[3]`.",
+        "A claim [1].\n\n    buffer[4096] = 0",
+        f"A claim [1].\n\n{FENCE}\n" + "rows[7] = 0\n" * 1_001 + FENCE,
+    ],
+    ids=["fence", "spans", "indented", "many"],
+)
+def test_a_bracketed_number_in_code_is_no_citation_marker(tmp_path: Path, claims: str) -> None:
+    workspace, wiki, _ = _make_workspace_bundle(tmp_path)
+    _replace_claim(wiki, claims)
+
+    assert _findings_with_code(lint_bundle(wiki, workspace), "CITATION001") == []
+
+
+def test_a_citations_heading_that_a_code_block_shows_is_part_of_the_code(tmp_path: Path) -> None:
+    workspace, wiki, _ = _make_workspace_bundle(tmp_path)
+    _replace_claim(
+        wiki,
+        f"A claim [1].\n\n{FENCE}markdown\n# Citations\n\n[1] an example of the section\n{FENCE}",
+    )
+
+    assert _findings_with_code(lint_bundle(wiki, workspace), "CITATION001") == []
+
+
+def test_a_document_without_citations_may_show_a_citations_section_in_code(tmp_path: Path) -> None:
+    workspace, wiki, _ = _make_workspace_bundle(tmp_path)
+    topic = wiki / "topics" / "agents.md"
+    text = topic.read_text(encoding="utf-8")
+    claims_end = text.index("A claim [1].")
+    topic.write_text(
+        text[:claims_end]
+        + "See [the source](/sources/source.md).\n\n"
+        + f"{FENCE}markdown\n# Citations\n\n[1] an example of the section\n{FENCE}\n",
+        encoding="utf-8",
+    )
+
+    assert _findings_with_code(lint_bundle(wiki, workspace), "CITATION001") == []
+
+
+def test_a_citation_that_is_marked_only_in_code_is_accepted_as_before(tmp_path: Path) -> None:
+    workspace, wiki, _ = _make_workspace_bundle(tmp_path)
+    _replace_claim(wiki, f"A claim.\n\n{FENCE}python\nvalue = compute()  # [1]\n{FENCE}")
+
+    assert _findings_with_code(lint_bundle(wiki, workspace), "CITATION001") == []
+
+
+def test_citations_below_a_code_block_that_was_never_closed_are_read_as_before(
+    tmp_path: Path,
+) -> None:
+    workspace, wiki, _ = _make_workspace_bundle(tmp_path)
+    _replace_claim(wiki, f"A claim [1].\n\n{FENCE}python\nfirst = rows[0]")
+
+    findings = lint_bundle(wiki, workspace)
+
+    assert _findings_with_code(findings, "CITATION001") == []
+
+
+def test_a_reference_that_nothing_marks_is_still_an_error(tmp_path: Path) -> None:
+    workspace, wiki, _ = _make_workspace_bundle(tmp_path)
+    _replace_claim(wiki, "A claim about `rows[2]`.")
+
+    findings = _findings_with_code(lint_bundle(wiki, workspace), "CITATION001")
+
+    assert [finding.message for finding in findings] == [
+        "citation markers do not match references: markers=[], references=[1]"
+    ]
+
+
+def test_lint_parses_the_markdown_of_a_body_once_for_its_links_and_its_citations(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    workspace, wiki, _ = _make_workspace_bundle(tmp_path)
+    bodies = {
+        parse_document(path, wiki).body
+        for path in (wiki / "sources" / "source.md", wiki / "topics" / "agents.md")
+    }
+    parsed: list[str] = []
+    real_read = markdown_module._read  # pyright: ignore[reportPrivateUsage]
+
+    def recording_read(markdown: str) -> markdown_module.MarkdownReading:
+        parsed.append(markdown)
+        return real_read(markdown)
+
+    monkeypatch.setattr(markdown_module, "_read", recording_read)
+
+    assert lint_bundle(wiki, workspace) == []
+    assert lint_bundle(wiki, workspace) == []
+
+    assert len(bodies) == 2
+    assert sorted(parsed) == sorted(bodies)
 
 
 def test_malformed_citation_target_is_a_link_warning_and_citation_error(

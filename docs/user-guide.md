@@ -951,6 +951,33 @@ following links. Three limits follow from the copy:
 
 A portable backup still contains every file below `wiki/`, these entries included.
 
+### Citations in a document
+
+A claim carries a marker, a number in square brackets. Below the heading `# Citations`, which
+stands alone on its line, one line for each number names the cited concept, and for a Source it
+may name the raw lines that support the claim:
+
+```markdown
+Agents call tools through a typed interface [1].
+
+# Citations
+
+[1] [Tool calling](/sources/3f02617d30af-tool-calling.md) — raw lines 12–18
+```
+
+BundleWalker writes the heading and the lines below it itself, from citations that a model
+returns apart from its text. Proposals, answers, and `lint` hold a document to the same form:
+every marker has its line, every line its marker, and the numbers run from 1 without a gap.
+
+Markers and the heading are read from the Markdown of the document, so code is left alone. A
+bracketed number in a code span or a code block, such as `rows[0]`, is not a marker, and a line
+`# Citations` that a code block shows does not start the citations. To write a bracketed number
+in the text that is not a marker, escape the brackets: `\[1\]`.
+
+Two kinds of documents from earlier versions stay valid. A citation whose number stands in
+brackets only in code still counts as marked. And where a code block was never closed, so that
+the citations below it became part of the block, they are still read as the citations.
+
 ### Review outcomes
 
 | Action | Process result | Knowledge result |
