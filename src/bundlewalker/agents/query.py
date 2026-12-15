@@ -90,16 +90,21 @@ async def _run_query_agent(
     from bundlewalker.agents.runtime import run_agent
 
     previous_reads = frozenset(dependencies.read_ids)
-    failure = "query agent could not produce an answer"
     agent = create_query_agent(model, refresh=refresh_target is not None)
-    prompt = _framed_prompt(dependencies, question, refresh_target)
-    if prompt is None:
-        raise AgentRunError(failure)
-    answer = await run_agent(agent, prompt, dependencies, model=model, failure=failure)
+    answer = await run_agent(
+        agent,
+        _framed_prompt(dependencies, question, refresh_target),
+        dependencies,
+        model=model,
+        failure="query agent could not produce an answer",
+    )
     run_reads = frozenset(dependencies.read_ids).difference(previous_reads)
-    if refresh_target is not None:
-        _validate_no_refresh_self_citation(answer, refresh_target.concept_id)
-    validate_cited_answer(answer, dependencies.repository, run_reads)
+    validate_cited_answer(
+        answer,
+        dependencies.repository,
+        run_reads,
+        refreshed=refresh_target.concept_id if refresh_target is not None else None,
+    )
     return answer, frozenset(run_reads)
 
 
@@ -107,71 +112,61 @@ def _framed_prompt(
     dependencies: AgentDependencies,
     question: str,
     refresh_target: OkfDocument | None,
-) -> str | None:
-    """Frame the run's context, or return ``None`` when it cannot be serialized."""
-    try:
-        payload: dict[str, Any] = {
-            "workspace_conventions": {
-                "character_count": len(dependencies.conventions),
-                "content": dependencies.conventions,
-            },
-            "root_index": {
-                "character_count": len(dependencies.root_index),
-                "content": dependencies.root_index,
-            },
-            "question": {
-                "character_count": len(question),
-                "content": question,
-            },
-        }
-        if refresh_target is not None:
-            payload["refresh_target"] = {
-                "concept_id": refresh_target.concept_id,
-                "metadata": metadata_for_agent(refresh_target.metadata),
-                "body": {
-                    "character_count": len(refresh_target.body),
-                    "content": refresh_target.body,
-                },
-            }
+) -> str:
+    """Frame the context of a run."""
+    payload: dict[str, Any] = {
+        "workspace_conventions": _counted(dependencies.conventions),
+        "root_index": _counted(dependencies.root_index),
+        "question": _counted(question),
+    }
+    if refresh_target is None:
         return frame_untrusted_data(payload)
-    except Exception:
-        return None
+    try:
+        payload["refresh_target"] = {
+            "concept_id": refresh_target.concept_id,
+            "metadata": metadata_for_agent(refresh_target.metadata),
+            "body": _counted(refresh_target.body),
+        }
+        return frame_untrusted_data(payload)
+    except (TypeError, ValueError, RecursionError):
+        error = AgentRunError(f"concept could not be serialized: {refresh_target.concept_id}")
+    raise error
+
+
+def _counted(text: str) -> dict[str, int | str]:
+    return {"character_count": len(text), "content": text}
 
 
 def _read_prompt(name: str) -> str:
     return resources.files("bundlewalker.agents.prompts").joinpath(name).read_text(encoding="utf-8")
 
 
-def _validate_no_refresh_self_citation(answer: CitedAnswer, concept_id: str) -> None:
-    if any(citation.concept_id == concept_id for citation in answer.citations):
-        raise AgentRunError(
-            f"refreshed synthesis cannot cite itself: {concept_id}",
-            reason=AgentFailure.OUTPUT_REJECTED,
-        )
-
-
 def validate_cited_answer(
     answer: CitedAnswer,
     repository: OkfRepository,
     read_ids: frozenset[str],
+    *,
+    refreshed: str | None = None,
 ) -> None:
-    """Reject malformed, nonexistent, or unread concept citations."""
-    error: AgentRunError | None = None
+    """Reject an answer whose citations are malformed, lead nowhere or were not read.
+
+    ``refreshed`` is the synthesis that the answer revises. It cannot be a source of itself.
+    """
     try:
-        _validate_cited_answer(answer, repository, read_ids)
+        _require_supported_size(answer)
+        _require_matching_markers(answer)
+        _require_read_targets(answer, repository, read_ids, refreshed)
     except AgentRunError as exc:
         error = AgentRunError(str(exc), reason=AgentFailure.OUTPUT_REJECTED)
-    except Exception:
+    except (AttributeError, TypeError):
+        # The model library checks the form of an answer. A runner of another kind may not.
         error = AgentRunError("query citations could not be checked")
-    if error is not None:
-        raise error
+    else:
+        return
+    raise error
 
 
-def _validate_cited_answer(
-    answer: CitedAnswer,
-    repository: OkfRepository,
-    read_ids: frozenset[str],
-) -> None:
+def _require_supported_size(answer: CitedAnswer) -> None:
     if len(answer.title) > MAX_TITLE_CHARACTERS or len(answer.body) > MAX_ANSWER_BODY_CHARACTERS:
         raise AgentRunError("query answer exceeds the supported output size")
     if len(answer.citations) > MAX_CITATIONS:
@@ -181,6 +176,8 @@ def _validate_cited_answer(
     if not answer.body.strip():
         raise AgentRunError("query answer body must not be empty")
 
+
+def _require_matching_markers(answer: CitedAnswer) -> None:
     marker_numbers = _marker_numbers(answer)
     if not marker_numbers and not answer.citations:
         raise AgentRunError("query answer must include at least one citation")
@@ -197,8 +194,17 @@ def _validate_cited_answer(
     if marker_numbers != citation_numbers:
         raise AgentRunError("query citation markers do not match structured citations")
 
+
+def _require_read_targets(
+    answer: CitedAnswer,
+    repository: OkfRepository,
+    read_ids: frozenset[str],
+    refreshed: str | None,
+) -> None:
     documents = repository.scan()
     for citation in answer.citations:
+        if citation.concept_id == refreshed:
+            raise AgentRunError(f"refreshed synthesis cannot cite itself: {refreshed}")
         if citation.concept_id not in documents:
             raise AgentRunError(f"query citation target does not exist: {citation.concept_id}")
         if citation.concept_id not in read_ids:

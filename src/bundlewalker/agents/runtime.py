@@ -80,7 +80,7 @@ def build_agent[AgentT](model: object, factory: Callable[[], AgentT]) -> AgentT:
             _cannot_use(model, _one_line(exc.msg or "") or "a provider package is missing"),
             problem=ModelSetupProblem.MISSING_PACKAGE,
         )
-    except Exception as exc:
+    except Exception as exc:  # noqa: BLE001 - a provider package may raise anything
         if isinstance(exc, ValueError) and str(exc).startswith("Unknown provider"):
             error = AgentConfigurationError(
                 _cannot_use(model, "the provider is not known"),
@@ -113,7 +113,7 @@ async def run_agent[OutputT](
         result = await agent.run(prompt, deps=dependencies)
     except UserError:
         error = AgentConfigurationError(_cannot_use(model, "the agent library refused the run"))
-    except Exception as exc:
+    except Exception as exc:  # noqa: BLE001 - a provider package may raise anything
         error = AgentRunError(f"{failure} ({_failure_label(exc)})", reason=_failure_kind(exc))
     else:
         return result.output

@@ -86,7 +86,7 @@ async def serve_web(
         stderr = error_output if error_output is not None else sys.stderr
         try:
             opened = open_browser(bootstrap_url)
-        except Exception:
+        except Exception:  # noqa: BLE001 - whatever is wrong there, the address helps
             opened = False
         if not opened:
             print(f"Open this URL in your browser: {bootstrap_url}", file=stderr)

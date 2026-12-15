@@ -20,7 +20,7 @@ class _StandardErrorHandler(logging.Handler):
     def emit(self, record: logging.LogRecord) -> None:
         try:
             sys.stderr.write(f"{self.format(record)}\n")
-        except Exception:
+        except Exception:  # noqa: BLE001 - as the handlers of the standard library do
             self.handleError(record)
 
 

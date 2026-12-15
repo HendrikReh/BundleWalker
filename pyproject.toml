@@ -128,7 +128,11 @@ line-length = 100
 target-version = "py313"
 
 [tool.ruff.lint]
-select = ["E", "F", "I", "UP", "B", "SIM", "RUF"]
+select = ["B", "BLE", "E", "F", "I", "RUF", "S110", "SIM", "UP"]
+
+[tool.ruff.lint.per-file-ignores]
+# A test that tries out many failures collects them, whatever they are.
+"tests/**/*.py" = ["BLE001"]
 
 [tool.pyright]
 include = ["src", "tests", "benchmarks", "scripts"]

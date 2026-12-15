@@ -992,7 +992,7 @@ def main(argv: Sequence[str] | None = None) -> int:
         evidence["failure_category"] = exc.category
         evidence["message"] = exc.message
         print(exc.message, file=sys.stderr)
-    except Exception as exc:
+    except Exception as exc:  # noqa: BLE001 - any failure belongs in the evidence
         message = _internal_failure_message(exc)
         evidence["result"] = "failed"
         evidence["failure_category"] = "harness_internal"
@@ -1002,7 +1002,7 @@ def main(argv: Sequence[str] | None = None) -> int:
         evidence["completed_at"] = datetime.now(UTC).isoformat()
         try:
             write_evidence(evidence_path, evidence, run_root)
-        except Exception as exc:
+        except Exception as exc:  # noqa: BLE001 - reported like any other failure
             print(_internal_failure_message(exc), file=sys.stderr)
             exit_code = 1
     return exit_code

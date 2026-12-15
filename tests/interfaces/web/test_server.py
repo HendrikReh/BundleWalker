@@ -85,9 +85,26 @@ async def test_serve_web_discovers_explicit_workspace_before_opening_browser(
     assert servers[0].sockets[0].fileno() == -1
 
 
+def _no_browser(_: str) -> bool:
+    return False
+
+
+def _browser_that_cannot_start(_: str) -> bool:
+    raise FileNotFoundError("no such browser")
+
+
+def _browser_setting_that_cannot_be_read(_: str) -> bool:
+    raise ValueError("No closing quotation")
+
+
+@pytest.mark.parametrize(
+    "browser_opener",
+    [_no_browser, _browser_that_cannot_start, _browser_setting_that_cannot_be_read],
+)
 async def test_browser_open_failure_prints_complete_url_and_still_serves(
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
+    browser_opener: Callable[[str], bool],
 ) -> None:
     workspace = initialize_workspace(tmp_path / "workspace")
     events: list[str] = []
@@ -101,7 +118,7 @@ async def test_browser_open_failure_prints_complete_url_and_still_serves(
 
     await serve_web(
         workspace.root,
-        browser_opener=lambda _: False,
+        browser_opener=browser_opener,
         error_output=error_output,
         server_factory=_server_factory(events, servers),
     )

@@ -31,7 +31,7 @@ from bundlewalker.agents.query import (
 )
 from bundlewalker.agents.tools import read_tools
 from bundlewalker.domain import Citation, CitedAnswer, OkfDocument, OkfMetadata
-from bundlewalker.errors import AgentFailure, AgentRunError, UsageError
+from bundlewalker.errors import AgentFailure, AgentRunError, InvalidDocumentError, UsageError
 from bundlewalker.okf.derived import regenerate_indexes
 from bundlewalker.okf.documents import render_document
 from bundlewalker.okf.repository import OkfRepository
@@ -358,7 +358,7 @@ async def test_refresh_query_runner_sanitizes_metadata_framing_failures(tmp_path
 
     with pytest.raises(
         AgentRunError,
-        match=r"^query agent could not produce an answer$",
+        match=rf"^concept could not be serialized: {target.concept_id}$",
     ) as caught:
         await run_refresh_query_agent(
             FunctionModel(respond),
@@ -522,6 +522,15 @@ def test_an_answer_whose_only_marker_stands_in_code_is_accepted_as_before(tmp_pa
         dependencies.repository,
         frozenset({"topics/agents"}),
     )
+
+
+def test_a_wiki_that_cannot_be_read_is_not_blamed_on_the_answer(tmp_path: Path) -> None:
+    dependencies = _dependencies(tmp_path)
+    invalid = dependencies.repository.root / "topics" / "invalid.md"
+    invalid.write_text("no front matter\n", encoding="utf-8")
+
+    with pytest.raises(InvalidDocumentError, match="missing frontmatter"):
+        validate_cited_answer(_answer(), dependencies.repository, frozenset({"topics/agents"}))
 
 
 def test_an_answer_without_a_marker_for_its_citation_is_rejected(tmp_path: Path) -> None:

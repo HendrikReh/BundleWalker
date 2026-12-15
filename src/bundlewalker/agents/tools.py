@@ -131,7 +131,7 @@ def read_concept(
             truncated=len(document.body) > len(body),
         )
         json.dumps(result, ensure_ascii=True, allow_nan=False)
-    except Exception:
+    except (TypeError, ValueError, RecursionError):
         return ToolError(error=f"concept could not be serialized: {concept_id}")
 
     ctx.deps.read_ids.add(document.concept_id)

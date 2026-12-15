@@ -184,8 +184,12 @@ async def answer_synthesis_refresh(
         actual_reads = frozenset(prepared.dependencies.read_ids)
         if reported_reads != actual_reads:
             raise AgentRunError("query runner read history does not match the actual read ledger")
-        _validate_no_refresh_self_citation(answer, target.concept_id)
-        validate_cited_answer(answer, prepared.repository, actual_reads)
+        validate_cited_answer(
+            answer,
+            prepared.repository,
+            actual_reads,
+            refreshed=target.concept_id,
+        )
         return AnsweredSynthesisRefresh(
             answer=answer,
             read_ids=actual_reads,
@@ -248,8 +252,12 @@ def prepare_synthesis_refresh(
     recover_transactions(workspace)
     validate_repository_path(workspace)
     repository = OkfRepository(workspace.wiki_dir)
-    validate_cited_answer(refresh.answer, repository, refresh.read_ids)
-    _validate_no_refresh_self_citation(refresh.answer, refresh.target.concept_id)
+    validate_cited_answer(
+        refresh.answer,
+        repository,
+        refresh.read_ids,
+        refreshed=refresh.target.concept_id,
+    )
     description = refresh.target.metadata.description
     draft = DraftConcept(
         operation=ChangeOperation.REPLACE,
@@ -404,15 +412,3 @@ def _require_current_refresh_target(
         current = None
     if current is None or current.digest != target.digest:
         raise ChangeSetError(f"replace target has a stale base digest: {target.concept_id}")
-
-
-def _validate_no_refresh_self_citation(answer: CitedAnswer, concept_id: str) -> None:
-    try:
-        cites_self = any(citation.concept_id == concept_id for citation in answer.citations)
-    except Exception:
-        raise AgentRunError("query citations could not be checked") from None
-    if cites_self:
-        raise AgentRunError(
-            f"refreshed synthesis cannot cite itself: {concept_id}",
-            reason=AgentFailure.OUTPUT_REJECTED,
-        )
