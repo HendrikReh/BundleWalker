@@ -78,6 +78,8 @@ def _console_parameters(workspace: Workspace) -> StdioServerParameters:
         command="uv",
         args=[
             "run",
+            # uv tells what it does when the project has changed since it was last installed.
+            "--quiet",
             "--project",
             str(PROJECT_ROOT),
             "bundlewalker-mcp",
