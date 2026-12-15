@@ -533,7 +533,10 @@ def _preserve_doctor_report(
     )
 
 
-def _execute_rehearsal(config: RehearsalConfig, evidence: dict[str, object]) -> None:
+def _execute_rehearsal(  # noqa: C901 - a nested function for each phase, one after the other
+    config: RehearsalConfig,
+    evidence: dict[str, object],
+) -> None:
     _prepare_run_root(config)
     original = config.run_root / "original"
     restored = config.run_root / "restored"

@@ -53,8 +53,6 @@ def raw_destination(workspace: Workspace, manifest: Manifest) -> RawDestination:
 
 def require_compatible_raw_destination(workspace: Workspace, manifest: Manifest) -> bool:
     """Return whether the raw source of a review is stored, or fail if it cannot be."""
-    if (manifest.raw_path is None) != (manifest.raw_sha256 is None):
-        raise TransactionError("transaction raw identity is incomplete")
     if manifest.raw_path is None or manifest.raw_sha256 is None:
         return False
     relative = PurePosixPath(
@@ -190,6 +188,25 @@ def _store_raw_copy(transaction_dir: Path, name: str, parent_descriptor: int) ->
     os.rename(copy, name, dst_dir_fd=parent_descriptor)
 
 
+def _require_unchanged_payload(
+    transaction_dir: Path,
+    manifest: Manifest,
+    initial: os.stat_result,
+    *,
+    linked: bool,
+) -> None:
+    """Fail unless the payload is still the same file, with a second link if it was linked."""
+    current = require_authenticated_raw_payload_links(
+        transaction_dir,
+        manifest,
+        expected_links=2 if linked else 1,
+    )
+    if not _same_file_identity(initial, current):
+        raise _RawPersistenceAmbiguityError(
+            "transaction raw payload identity changed during persistence"
+        )
+
+
 def persist_raw_source(
     workspace: Workspace,
     transaction_dir: Path,
@@ -197,76 +214,58 @@ def persist_raw_source(
     *,
     require_existing: bool = False,
 ) -> None:
-    if manifest.raw_path is None:
-        if manifest.raw_sha256 is not None:
-            raise TransactionError("transaction raw identity is incomplete")
-        payload = transaction_dir / journal.RAW_PAYLOAD_NAME
-        if payload.exists() or payload.is_symlink():
-            raise TransactionError("transaction raw payload has no manifest identity")
-        return
-    if manifest.raw_sha256 is None:
-        raise TransactionError("transaction raw identity is incomplete")
+    """Store the raw source of a review, if it has one, unless it is stored already.
 
-    initial_payload = _authenticated_raw_payload_stat(transaction_dir, manifest)
-    relative_value = journal.validated_raw_manifest_relative(workspace, Path(manifest.raw_path))
-    relative = PurePosixPath(relative_value)
-    configured = PurePosixPath(workspace.config.raw_dir)
+    With ``require_existing`` it has to be. Either way the parent directory is found twice: the
+    second time tells whether it is still the one that the path leads to.
+    """
+    if manifest.raw_path is None or manifest.raw_sha256 is None:
+        verify_pending_raw_payload(transaction_dir, manifest)
+        return
+
+    payload = _authenticated_raw_payload_stat(transaction_dir, manifest)
+    relative = PurePosixPath(
+        journal.validated_raw_manifest_relative(workspace, Path(manifest.raw_path))
+    )
     parent_parts = relative.parts[:-1]
+    raw_dir_parts = PurePosixPath(workspace.config.raw_dir).parts
     link_created = False
     destination_uses_payload = False
     try:
         with open_workspace_directory(
             workspace,
             parent_parts,
-            create_from=None if require_existing else len(configured.parts),
+            create_from=None if require_existing else len(raw_dir_parts),
             label="raw destination parent",
         ) as parent_descriptor:
-            destination_stat = _compatible_raw_destination_stat_at(
+            stored = _compatible_raw_destination_stat_at(
                 parent_descriptor,
                 relative.name,
                 manifest.raw_sha256,
             )
-            if destination_stat is None:
+            if stored is None:
                 if require_existing:
                     raise RawDestinationCompatibilityError("persisted raw destination is missing")
-                current_payload = require_authenticated_raw_payload_links(
-                    transaction_dir,
-                    manifest,
-                    expected_links=1,
-                )
-                if not _same_file_identity(initial_payload, current_payload):
-                    raise _RawPersistenceAmbiguityError(
-                        "transaction raw payload identity changed during persistence"
-                    )
+                _require_unchanged_payload(transaction_dir, manifest, payload, linked=False)
                 link_created = _link_raw_source(transaction_dir, relative.name, parent_descriptor)
-                destination_stat = _compatible_raw_destination_stat_at(
+                stored = _compatible_raw_destination_stat_at(
                     parent_descriptor,
                     relative.name,
                     manifest.raw_sha256,
                 )
-                if destination_stat is None:
+                if stored is None:
                     raise RawDestinationCompatibilityError(
                         "raw destination disappeared during persistence"
                     )
 
-            destination_uses_payload = _same_file_identity(
-                initial_payload,
-                destination_stat,
-            )
+            destination_uses_payload = _same_file_identity(payload, stored)
             if link_created and not destination_uses_payload:
                 raise _RawPersistenceAmbiguityError(
                     "created raw destination identity changed during persistence"
                 )
-            expected_links = 2 if destination_uses_payload else 1
-            current_payload = require_authenticated_raw_payload_links(
-                transaction_dir,
-                manifest,
-                expected_links=expected_links,
+            _require_unchanged_payload(
+                transaction_dir, manifest, payload, linked=destination_uses_payload
             )
-            if not _same_file_identity(initial_payload, current_payload):
-                raise _RawPersistenceAmbiguityError(
-                    "transaction raw payload identity changed during persistence"
-                )
             flush_directory(parent_descriptor)
 
         with open_workspace_directory(
@@ -274,30 +273,22 @@ def persist_raw_source(
             parent_parts,
             label="current raw destination parent",
         ) as current_parent_descriptor:
-            canonical_stat = _compatible_raw_destination_stat_at(
+            canonical = _compatible_raw_destination_stat_at(
                 current_parent_descriptor,
                 relative.name,
                 manifest.raw_sha256,
             )
-            if canonical_stat is None:
+            if canonical is None:
                 raise RawDestinationCompatibilityError(
                     "raw destination is missing from its canonical path"
                 )
-            canonical_uses_payload = _same_file_identity(initial_payload, canonical_stat)
-            if canonical_uses_payload != destination_uses_payload:
+            if _same_file_identity(payload, canonical) != destination_uses_payload:
                 raise _RawPersistenceAmbiguityError(
                     "canonical raw destination identity changed during persistence"
                 )
-            expected_links = 2 if canonical_uses_payload else 1
-            current_payload = require_authenticated_raw_payload_links(
-                transaction_dir,
-                manifest,
-                expected_links=expected_links,
+            _require_unchanged_payload(
+                transaction_dir, manifest, payload, linked=destination_uses_payload
             )
-            if not _same_file_identity(initial_payload, current_payload):
-                raise _RawPersistenceAmbiguityError(
-                    "transaction raw payload identity changed during persistence"
-                )
             flush_directory(current_parent_descriptor)
     except _RawPersistenceAmbiguityError:
         raise

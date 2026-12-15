@@ -128,7 +128,11 @@ line-length = 100
 target-version = "py313"
 
 [tool.ruff.lint]
-select = ["B", "BLE", "E", "F", "I", "RUF", "S110", "SIM", "UP"]
+select = ["B", "BLE", "C90", "E", "F", "I", "RUF", "S110", "SIM", "UP"]
+
+[tool.ruff.lint.mccabe]
+# Above the default of 10, which a plain list of checks reaches while it is still easy to read.
+max-complexity = 15
 
 [tool.ruff.lint.per-file-ignores]
 # A test that tries out many failures collects them, whatever they are.
