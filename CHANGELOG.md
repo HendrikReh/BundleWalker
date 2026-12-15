@@ -126,6 +126,11 @@ All notable BundleWalker releases are recorded here.
   the closed block instead of becoming part of it. Documents that passed before still pass: a
   citation whose only marker stands in code counts as marked, and citations below a code block
   that was never closed are read as they were.
+- Changed commands that run no model to start without the model library, whose import took
+  more than half of every start, `--help` included. Where it was measured, `bundlewalker lint` in
+  a new workspace took 0.69 s and takes 0.30 s. The MCP and web servers start as much sooner;
+  they import the library on a worker thread ahead of their first model run, so that the import
+  keeps no other request waiting.
 
 ## [v0.5.0] - 2026-07-30
 

@@ -18,9 +18,10 @@ from pydantic_ai import RunContext
 from pydantic_ai.models.test import TestModel
 from pydantic_ai.usage import RunUsage
 
-from bundlewalker.agents.common import AgentDependencies, read_concept
+from bundlewalker.agents.common import AgentDependencies
 from bundlewalker.agents.query import AgentModel as QueryAgentModel
 from bundlewalker.agents.semantic_lint import AgentModel as LintAgentModel
+from bundlewalker.agents.tools import read_concept
 from bundlewalker.application import (
     MAX_QUESTION_CHARACTERS,
     AnswerResult,

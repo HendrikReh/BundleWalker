@@ -9,9 +9,8 @@ from dataclasses import dataclass
 from functools import partial
 from pathlib import Path, PurePosixPath
 
-from bundlewalker.agents.common import AgentDependencies, resolve_model
+from bundlewalker.agents.common import AgentDependencies, AgentModel, resolve_model
 from bundlewalker.agents.semantic_lint import (
-    AgentModel,
     run_semantic_lint_agent,
     validate_semantic_findings,
 )

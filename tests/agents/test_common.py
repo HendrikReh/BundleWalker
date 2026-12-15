@@ -19,10 +19,12 @@ from pydantic_ai.usage import RunUsage
 from bundlewalker.agents.common import (
     AgentDependencies,
     frame_untrusted_data,
+    resolve_model,
+)
+from bundlewalker.agents.tools import (
     list_concepts,
     read_concept,
     read_tools,
-    resolve_model,
     search_concepts,
 )
 from bundlewalker.domain import OkfDocument, OkfMetadata
@@ -313,7 +315,8 @@ from pydantic_ai import RunContext
 from pydantic_ai.models.test import TestModel
 from pydantic_ai.usage import RunUsage
 
-from bundlewalker.agents.common import AgentDependencies, read_concept
+from bundlewalker.agents.common import AgentDependencies
+from bundlewalker.agents.tools import read_concept
 from bundlewalker.okf.repository import OkfRepository
 from bundlewalker.retrieval import LexicalRetriever
 

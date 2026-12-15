@@ -16,10 +16,11 @@ from typer.testing import CliRunner
 import bundlewalker.workflows.ask as ask_workflow
 import bundlewalker.workflows.ingest as ingest_workflow
 import bundlewalker.workflows.lint as lint_workflow
-from bundlewalker.agents.common import AgentDependencies, read_concept
+from bundlewalker.agents.common import AgentDependencies
 from bundlewalker.agents.ingest import AgentModel as IngestionModel
 from bundlewalker.agents.query import AgentModel as QueryModel
 from bundlewalker.agents.semantic_lint import AgentModel as SemanticLintModel
+from bundlewalker.agents.tools import read_concept
 from bundlewalker.changes import ChangeValidationContext
 from bundlewalker.cli import app
 from bundlewalker.domain import (

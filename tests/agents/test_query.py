@@ -22,13 +22,14 @@ from pydantic_ai.models.function import AgentInfo, FunctionModel
 from pydantic_ai.models.test import TestModel
 
 import bundlewalker.agents.query as query_module
-from bundlewalker.agents.common import AgentDependencies, read_tools
+from bundlewalker.agents.common import AgentDependencies
 from bundlewalker.agents.query import (
     create_query_agent,
     run_query_agent,
     run_refresh_query_agent,
     validate_cited_answer,
 )
+from bundlewalker.agents.tools import read_tools
 from bundlewalker.domain import Citation, CitedAnswer, OkfDocument, OkfMetadata
 from bundlewalker.errors import AgentFailure, AgentRunError, UsageError
 from bundlewalker.okf.derived import regenerate_indexes

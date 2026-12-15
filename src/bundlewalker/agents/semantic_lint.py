@@ -4,24 +4,25 @@
 from __future__ import annotations
 
 from importlib import resources
-from typing import Annotated, Any, TypeAlias, cast
+from typing import TYPE_CHECKING, Annotated, Any, TypeAlias, cast
 
 from pydantic import Field
-from pydantic_ai import Agent
-from pydantic_ai.models import KnownModelName, Model
-from pydantic_ai.output import OutputSpec
 
 from bundlewalker.agents.common import (
     AgentDependencies,
-    build_agent,
+    AgentModel,
     frame_untrusted_data,
-    read_tools,
-    run_agent,
+    import_model_library,
 )
 from bundlewalker.domain import MAX_SEMANTIC_FINDINGS, FindingOrigin, LintFinding
 from bundlewalker.errors import AgentFailure, AgentRunError
 
-type AgentModel = Model | KnownModelName | str
+if TYPE_CHECKING:
+    # At run time the model library is reached through bundlewalker.agents.runtime, which
+    # the functions below import when they are called: see that module.
+    from pydantic_ai import Agent
+    from pydantic_ai.output import OutputSpec
+
 SemanticFindings: TypeAlias = Annotated[  # noqa: UP040 - PydanticAI needs runtime Annotated
     list[LintFinding],
     Field(max_length=MAX_SEMANTIC_FINDINGS),
@@ -42,23 +43,14 @@ def create_semantic_lint_agent(
     model: AgentModel,
 ) -> Agent[AgentDependencies, SemanticFindings]:
     """Create the provider-neutral semantic reviewer with read-only knowledge tools."""
+    from bundlewalker.agents.runtime import create_agent
+
     instructions = (
         resources.files("bundlewalker.agents.prompts")
         .joinpath("semantic-lint.md")
         .read_text(encoding="utf-8")
     )
-    output_spec = cast(OutputSpec[SemanticFindings], SemanticFindings)
-    return build_agent(
-        model,
-        lambda: Agent[AgentDependencies, SemanticFindings](
-            model,
-            deps_type=AgentDependencies,
-            output_type=output_spec,
-            tools=read_tools,
-            retries=2,
-            instructions=instructions,
-        ),
-    )
+    return create_agent(model, cast("OutputSpec[SemanticFindings]", SemanticFindings), instructions)
 
 
 async def run_semantic_lint_agent(
@@ -67,6 +59,9 @@ async def run_semantic_lint_agent(
     deterministic_findings: tuple[LintFinding, ...],
 ) -> tuple[list[LintFinding], frozenset[str]]:
     """Run one advisory semantic pass and verify evidence against this run's reads."""
+    await import_model_library()
+    from bundlewalker.agents.runtime import run_agent
+
     previous_reads = frozenset(dependencies.read_ids)
     payload: dict[str, Any] = {
         "workspace_conventions": {

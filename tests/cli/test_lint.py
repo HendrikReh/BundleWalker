@@ -16,8 +16,9 @@ from pydantic_ai.usage import RunUsage
 from typer.testing import CliRunner
 
 import bundlewalker.workflows.lint as lint_workflow
-from bundlewalker.agents.common import AgentDependencies, read_concept
+from bundlewalker.agents.common import AgentDependencies
 from bundlewalker.agents.semantic_lint import AgentModel
+from bundlewalker.agents.tools import read_concept
 from bundlewalker.cli import app
 from bundlewalker.domain import (
     Citation,

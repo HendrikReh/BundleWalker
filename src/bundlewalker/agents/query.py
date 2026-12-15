@@ -4,18 +4,14 @@
 from __future__ import annotations
 
 from importlib import resources
-from typing import Any
-
-from pydantic_ai import Agent
-from pydantic_ai.models import KnownModelName, Model
+from typing import TYPE_CHECKING, Any
 
 from bundlewalker.agents.common import (
     AgentDependencies,
-    build_agent,
+    AgentModel,
     frame_untrusted_data,
+    import_model_library,
     metadata_for_agent,
-    read_tools,
-    run_agent,
 )
 from bundlewalker.domain import (
     MAX_ANSWER_BODY_CHARACTERS,
@@ -28,7 +24,10 @@ from bundlewalker.errors import AgentFailure, AgentRunError, UsageError
 from bundlewalker.okf.citations import MarkerProblem, read_citations
 from bundlewalker.okf.repository import OkfRepository
 
-type AgentModel = Model | KnownModelName | str
+if TYPE_CHECKING:
+    # At run time the model library is reached through bundlewalker.agents.runtime, which
+    # the functions below import when they are called: see that module.
+    from pydantic_ai import Agent
 
 _NOT_CONTIGUOUS = "query citation numbers must be contiguous starting at 1"
 _BROKEN_LIMIT = {
@@ -45,20 +44,12 @@ def create_query_agent(
     refresh: bool = False,
 ) -> Agent[AgentDependencies, CitedAnswer]:
     """Create the provider-neutral query agent with read-only knowledge tools."""
+    from bundlewalker.agents.runtime import create_agent
+
     instructions = _read_prompt("query.md")
     if refresh:
         instructions += "\n\n" + _read_prompt("query-refresh.md")
-    return build_agent(
-        model,
-        lambda: Agent(
-            model,
-            deps_type=AgentDependencies,
-            output_type=CitedAnswer,
-            tools=read_tools,
-            retries=2,
-            instructions=instructions,
-        ),
-    )
+    return create_agent(model, CitedAnswer, instructions)
 
 
 async def run_query_agent(
@@ -94,6 +85,9 @@ async def _run_query_agent(
 ) -> tuple[CitedAnswer, frozenset[str]]:
     if not question.strip():
         raise UsageError("question must not be empty")
+
+    await import_model_library()
+    from bundlewalker.agents.runtime import run_agent
 
     previous_reads = frozenset(dependencies.read_ids)
     failure = "query agent could not produce an answer"

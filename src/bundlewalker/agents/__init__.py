@@ -1,22 +1,13 @@
 # Copyright (C) 2026 Hendrik Reh
 # SPDX-License-Identifier: GPL-3.0-or-later
 
-"""Provider-neutral agent boundaries for BundleWalker."""
+"""Provider-neutral agent boundaries for BundleWalker.
 
-from bundlewalker.agents.common import (
-    AgentDependencies,
-    list_concepts,
-    read_concept,
-    read_tools,
-    resolve_model,
-    search_concepts,
-)
+Importing this package, or one of its agents, does not import the model library: that takes
+most of a second. ``bundlewalker.agents.runtime`` and ``bundlewalker.agents.tools`` do, and
+they are imported where an agent is built or run.
+"""
 
-__all__ = [
-    "AgentDependencies",
-    "list_concepts",
-    "read_concept",
-    "read_tools",
-    "resolve_model",
-    "search_concepts",
-]
+from bundlewalker.agents.common import AgentDependencies, resolve_model
+
+__all__ = ["AgentDependencies", "resolve_model"]

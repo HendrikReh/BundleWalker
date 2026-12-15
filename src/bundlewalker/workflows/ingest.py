@@ -11,8 +11,8 @@ from functools import partial
 from pathlib import Path, PurePosixPath
 from typing import Literal
 
-from bundlewalker.agents.common import AgentDependencies, resolve_model
-from bundlewalker.agents.ingest import AgentModel, run_ingestion_agent
+from bundlewalker.agents.common import AgentDependencies, AgentModel, resolve_model
+from bundlewalker.agents.ingest import run_ingestion_agent
 from bundlewalker.changes import ChangeValidationContext, validate_change_set
 from bundlewalker.coordination import off_event_loop
 from bundlewalker.domain import ChangeSet

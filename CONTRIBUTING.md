@@ -48,6 +48,12 @@ content. Plain `ask` and both lint modes do not authorize persistence of new mod
 a new review. Read operations preserve a pending review; accepted interrupted transactions may be
 completed or rolled back by authenticated recovery without authorizing new model output.
 
+Importing PydanticAI takes most of a second, far longer than everything else that a command
+imports. Only `src/bundlewalker/agents/runtime.py` and `src/bundlewalker/agents/tools.py` import
+it, and no module imports either of them at module level: the functions that build or run an
+agent import them when they are called. `tests/test_startup.py` fails when a command that runs no
+model, or a server before its first model run, imports the library.
+
 ## Repository map
 
 - `src/bundlewalker/` contains the installed Python package and the layer boundaries above.

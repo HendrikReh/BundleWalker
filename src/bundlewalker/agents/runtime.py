@@ -1,0 +1,189 @@
+# Copyright (C) 2026 Hendrik Reh
+# SPDX-License-Identifier: GPL-3.0-or-later
+
+"""Building an agent and running it.
+
+This module and ``bundlewalker.agents.tools`` are the only ones that import the model library.
+Importing it takes most of a second, far longer than everything else that a command imports.
+So nothing imports either of them where a program starts: the functions that build or run an
+agent import them when they are called, and a command that runs no model never pays for it.
+``tests/test_startup.py`` holds that line.
+"""
+
+from __future__ import annotations
+
+import re
+from collections.abc import Callable
+from typing import cast
+
+from pydantic_ai import Agent, ModelRetry
+from pydantic_ai.exceptions import (
+    ModelAPIError,
+    ModelHTTPError,
+    UnexpectedModelBehavior,
+    UserError,
+)
+from pydantic_ai.output import OutputSpec
+
+from bundlewalker.agents.common import AgentDependencies, AgentModel
+from bundlewalker.agents.tools import read_tools
+from bundlewalker.errors import (
+    AgentConfigurationError,
+    AgentFailure,
+    AgentRunError,
+    BundleWalkerError,
+    ModelSetupProblem,
+)
+
+_MISSING_VARIABLE = re.compile(r"Set the `([A-Z][A-Z0-9_]{0,63})` environment variable")
+_MAX_SETUP_HINT_CHARACTERS = 240
+_MAX_MODEL_LABEL_CHARACTERS = 80
+
+
+def create_agent[OutputT](
+    model: AgentModel,
+    output_type: OutputSpec[OutputT],
+    instructions: str,
+) -> Agent[AgentDependencies, OutputT]:
+    """Create an agent that reads the wiki through the read-only tools and returns one output."""
+    return build_agent(
+        model,
+        lambda: Agent[AgentDependencies, OutputT](
+            model,
+            deps_type=AgentDependencies,
+            output_type=output_type,
+            tools=read_tools,
+            retries=2,
+            instructions=instructions,
+        ),
+    )
+
+
+def retry_with(message: str) -> ModelRetry:
+    """Return what a validator raises to hand the model its mistake and one more attempt."""
+    return ModelRetry(message)
+
+
+def build_agent[AgentT](model: object, factory: Callable[[], AgentT]) -> AgentT:
+    """Build an agent and report a model that cannot be set up as a configuration problem.
+
+    Setting a model up reads local configuration and sends nothing, so the agent library's
+    own hint is kept for local display: it names the missing variable or package. A failure
+    the library does not explain is reported by its type alone.
+    """
+    try:
+        return factory()
+    except UserError as exc:
+        error = _setup_error(model, exc.message)
+    except ImportError as exc:
+        error = AgentConfigurationError(
+            _cannot_use(model, _one_line(exc.msg or "") or "a provider package is missing"),
+            problem=ModelSetupProblem.MISSING_PACKAGE,
+        )
+    except Exception as exc:
+        if isinstance(exc, ValueError) and str(exc).startswith("Unknown provider"):
+            error = AgentConfigurationError(
+                _cannot_use(model, "the provider is not known"),
+                problem=ModelSetupProblem.UNKNOWN_MODEL,
+            )
+        else:
+            error = AgentConfigurationError(
+                _cannot_use(model, f"set-up failed with {type(exc).__name__}")
+            )
+    raise error
+
+
+async def run_agent[OutputT](
+    agent: Agent[AgentDependencies, OutputT],
+    prompt: str,
+    dependencies: AgentDependencies,
+    *,
+    model: object,
+    failure: str,
+) -> OutputT:
+    """Run an agent once and return its output.
+
+    A failed run keeps its kind, the name of the exception type and nothing else. A provider
+    error can quote the prompt, which holds the user's documents, so neither its text nor its
+    traceback may leave this function: the replacement is raised after the handler has ended,
+    without cause or context.
+    """
+    error: BundleWalkerError
+    try:
+        result = await agent.run(prompt, deps=dependencies)
+    except UserError:
+        error = AgentConfigurationError(_cannot_use(model, "the agent library refused the run"))
+    except Exception as exc:
+        error = AgentRunError(f"{failure} ({_failure_label(exc)})", reason=_failure_kind(exc))
+    else:
+        return result.output
+    raise error
+
+
+def _setup_error(model: object, hint: str) -> AgentConfigurationError:
+    variable = _MISSING_VARIABLE.search(hint)
+    if variable is not None:
+        name = variable.group(1)
+        return AgentConfigurationError(
+            _cannot_use(model, f"the {name} environment variable is not set"),
+            problem=ModelSetupProblem.MISSING_VARIABLE,
+            variable=name,
+        )
+    if hint.startswith("Unknown model"):
+        return AgentConfigurationError(
+            _cannot_use(model, "the model name is not known"),
+            problem=ModelSetupProblem.UNKNOWN_MODEL,
+        )
+    return AgentConfigurationError(
+        _cannot_use(model, _one_line(hint) or "the agent library gave no reason")
+    )
+
+
+def _cannot_use(model: object, problem: str) -> str:
+    label = (
+        repr(model[:_MAX_MODEL_LABEL_CHARACTERS])
+        if isinstance(model, str)
+        else type(model).__name__
+    )
+    return f"agent model {label} cannot be used: {problem}"
+
+
+def _one_line(text: str) -> str:
+    line = " ".join(text.split())
+    if len(line) <= _MAX_SETUP_HINT_CHARACTERS:
+        return line
+    return line[: _MAX_SETUP_HINT_CHARACTERS - 1] + "…"
+
+
+def _status_code(error: ModelHTTPError) -> int:
+    """Return the status code, or 0 if the provider library did not supply a number."""
+    status = cast(object, error.status_code)
+    return status if isinstance(status, int) else 0
+
+
+def _failure_label(error: Exception) -> str:
+    """Name a failed run by its exception type, and by its status code if it has one."""
+    name = type(error).__name__
+    if isinstance(error, ModelHTTPError):
+        return f"{name}, status {_status_code(error)}"
+    return name
+
+
+def _failure_kind(error: Exception) -> AgentFailure:
+    """Classify a failed run by exception type and status code only."""
+    if isinstance(error, ModelHTTPError):
+        status = _status_code(error)
+        if status in {401, 403}:
+            return AgentFailure.CREDENTIALS_REJECTED
+        if status == 404:
+            return AgentFailure.MODEL_NOT_FOUND
+        if status == 429:
+            return AgentFailure.RATE_LIMITED
+        if status >= 500:
+            return AgentFailure.PROVIDER_FAILED
+        return AgentFailure.REQUEST_REJECTED
+    if isinstance(error, (ModelAPIError, TimeoutError, ConnectionError)):
+        return AgentFailure.PROVIDER_UNREACHABLE
+    if isinstance(error, UnexpectedModelBehavior):
+        return AgentFailure.OUTPUT_REJECTED
+    return AgentFailure.UNKNOWN

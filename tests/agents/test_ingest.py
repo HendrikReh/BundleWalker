@@ -19,8 +19,9 @@ from pydantic_ai.messages import (
 from pydantic_ai.models.function import AgentInfo, FunctionModel
 from pydantic_ai.models.test import TestModel
 
-from bundlewalker.agents.common import AgentDependencies, read_tools
+from bundlewalker.agents.common import AgentDependencies
 from bundlewalker.agents.ingest import create_ingestion_agent, run_ingestion_agent
+from bundlewalker.agents.tools import read_tools
 from bundlewalker.domain import (
     MAX_TITLE_CHARACTERS,
     ChangeOperation,

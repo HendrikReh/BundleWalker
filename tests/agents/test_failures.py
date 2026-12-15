@@ -23,9 +23,10 @@ from pydantic_ai.models import Model
 from pydantic_ai.models.function import AgentInfo, FunctionModel
 from pydantic_ai.models.test import TestModel
 
-from bundlewalker.agents.common import AgentDependencies, build_agent
+from bundlewalker.agents.common import AgentDependencies
 from bundlewalker.agents.ingest import run_ingestion_agent
 from bundlewalker.agents.query import run_query_agent, run_refresh_query_agent
+from bundlewalker.agents.runtime import build_agent
 from bundlewalker.agents.semantic_lint import run_semantic_lint_agent
 from bundlewalker.domain import OkfMetadata
 from bundlewalker.errors import (

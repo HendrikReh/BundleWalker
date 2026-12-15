@@ -13,9 +13,8 @@ from pathlib import PurePosixPath
 
 from pydantic import ValidationError
 
-from bundlewalker.agents.common import AgentDependencies, resolve_model
+from bundlewalker.agents.common import AgentDependencies, AgentModel, resolve_model
 from bundlewalker.agents.query import (
-    AgentModel,
     run_query_agent,
     run_refresh_query_agent,
     validate_cited_answer,

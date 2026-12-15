@@ -21,12 +21,13 @@ from pydantic_ai.messages import (
 from pydantic_ai.models.function import AgentInfo, FunctionModel
 from pydantic_ai.models.test import TestModel
 
-from bundlewalker.agents.common import AgentDependencies, read_tools
+from bundlewalker.agents.common import AgentDependencies
 from bundlewalker.agents.semantic_lint import (
     SemanticFindings,
     create_semantic_lint_agent,
     run_semantic_lint_agent,
 )
+from bundlewalker.agents.tools import read_tools
 from bundlewalker.domain import (
     MAX_SEMANTIC_FINDINGS,
     FindingOrigin,
