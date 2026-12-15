@@ -147,6 +147,16 @@ def test_regenerate_indexes_replaces_an_unterminated_root_block(tmp_path: Path) 
     assert (root / "index.md").read_text(encoding="utf-8") == "# Knowledge Index\n"
 
 
+def test_regenerate_indexes_replaces_a_root_index_that_is_not_text(tmp_path: Path) -> None:
+    root = tmp_path / "wiki"
+    root.mkdir()
+    (root / "index.md").write_bytes(b"---\ntitle: \xff\n---\n\n# Knowledge Index\n")
+
+    regenerate_indexes(root)
+
+    assert (root / "index.md").read_text(encoding="utf-8") == "# Knowledge Index\n"
+
+
 @pytest.mark.skipif(os.geteuid() == 0, reason="the superuser can read every file")
 def test_regenerate_indexes_does_not_replace_a_root_index_that_it_cannot_read(
     tmp_path: Path,

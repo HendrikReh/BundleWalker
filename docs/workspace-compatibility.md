@@ -67,12 +67,19 @@ file:
   keeps working.
 
 Going back to `0.5.0` or earlier with a workspace that a newer release has written is possible
-but has two effects. Deterministic lint in the older release reports `INDEX001` while
-`wiki/index.md` has a frontmatter block, and the next accepted write of that release removes the
-block. The older release also treats `generated` and `sources` as unknown metadata and carries
-them forward unchanged when it replaces a page, so they can describe content the page no longer
-has. Avoid using one workspace from both sides of this change; restore a backup taken before the
-newer release wrote to it if you need the earlier state.
+but has these effects:
+
+- Apply or discard a pending review before you go back. While `wiki/index.md` has a frontmatter
+  block, release `0.5.0` fails to apply a review that the newer release prepared, and then refuses
+  every other command on that workspace. Nothing is lost: the next command of the newer release
+  finishes the change.
+- Deterministic lint in the older release reports `INDEX001` while `wiki/index.md` has a
+  frontmatter block, and the next accepted write of that release removes the block.
+- The older release treats `generated` and `sources` as unknown metadata and carries them forward
+  unchanged when it replaces a page, so they can describe content the page no longer has.
+
+Avoid using one workspace from both sides of this change; restore a backup taken before the newer
+release wrote to it if you need the earlier state.
 
 The [user guide](user-guide.md#okf-version-bundle-metadata-and-page-provenance) describes the
 fields.
