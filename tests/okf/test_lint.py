@@ -6,6 +6,7 @@ from __future__ import annotations
 import hashlib
 import os
 import shutil
+import stat
 from dataclasses import dataclass
 from datetime import UTC, datetime
 from pathlib import Path
@@ -232,6 +233,28 @@ def test_lint_reports_fifo_without_opening_or_blocking_on_it(tmp_path: Path) -> 
         ("unexpected.pipe", Severity.ERROR)
     ]
     assert "regular file" in path_findings[0].message
+
+
+@pytest.mark.skipif(os.geteuid() == 0, reason="the superuser can enter every directory")
+@pytest.mark.parametrize("directory", ["topics", "."])
+@pytest.mark.parametrize("mode", [0o000, 0o400, 0o100])
+def test_lint_reports_a_directory_that_it_cannot_read(
+    tmp_path: Path,
+    directory: str,
+    mode: int,
+) -> None:
+    root = _copy_fixture(tmp_path)
+    locked = root / directory
+    readable = stat.S_IMODE(locked.stat().st_mode)
+    locked.chmod(mode)
+    try:
+        findings = lint_bundle(root)
+    finally:
+        locked.chmod(readable)
+
+    path_findings = _findings_with_code(findings, "PATH001")
+    assert path_findings
+    assert all(finding.severity is Severity.ERROR for finding in path_findings)
 
 
 def test_lint_passes_over_what_other_programs_keep_in_a_wiki(tmp_path: Path) -> None:

@@ -180,6 +180,10 @@ All notable BundleWalker releases are recorded here.
   for example that the wiki has changed since or that the staged wiki is missing.
 - Fixed `workspace backup` leaving out, without a word, what is in a folder that it cannot read.
   It reported success and the archive held the folder empty. It now stops and names the folder.
+- Fixed a wiki folder that cannot be read, for lack of a permission for example, ending `lint`
+  in a traceback and being passed over by everything else, as if its documents did not exist.
+  Lint now reports it, the model-backed commands stop before the model call, and browsing
+  counts it among the invalid documents.
 
 ## [v0.5.0] - 2026-07-30
 

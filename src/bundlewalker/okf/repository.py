@@ -5,7 +5,7 @@ from __future__ import annotations
 
 import logging
 import os
-from collections.abc import Iterable, Iterator
+from collections.abc import Callable, Iterable, Iterator
 from dataclasses import dataclass
 from enum import Enum, auto
 from pathlib import Path, PurePosixPath
@@ -17,6 +17,7 @@ from bundlewalker.okf.tree import bundle_entries
 from bundlewalker.paths import belongs_to_another_program, can_name_a_file, relative_parts
 
 _LOGGER = logging.getLogger(__name__)
+_UNLISTED = "cannot list directory"
 
 
 @dataclass(frozen=True, slots=True)
@@ -40,7 +41,10 @@ class ConceptSummary:
 
 @dataclass(frozen=True, slots=True)
 class SkippedDocument:
-    """A file that looks like a concept but cannot be used as one."""
+    """A file that looks like a concept but cannot be used as one.
+
+    It stands for a directory, too, that cannot be listed and so may hold any number of them.
+    """
 
     path: str
     """Where the file is, as a POSIX path relative to the bundle root."""
@@ -71,7 +75,7 @@ class DirectoryListing:
 
 class _Lookup(Enum):
     NEEDS_SCAN = auto()
-    """Names differ only by case, so which file is the concept depends on the others."""
+    """The names alone do not tell: some differ only by case, or a directory is not readable."""
 
 
 class OkfRepository:
@@ -81,11 +85,12 @@ class OkfRepository:
     def scan(self) -> dict[str, OkfDocument]:
         """Return every document, or fail on the first file that is not a valid one.
 
-        Anything that writes, links or cites needs the whole bundle and uses this.
+        Anything that writes, links or cites needs the whole bundle and uses this. It fails as
+        well on a directory that it cannot list, instead of returning the rest as the whole.
         """
         documents: list[OkfDocument] = []
         folded_paths: dict[str, str] = {}
-        for path in self._document_paths():
+        for path in self._document_paths(unlisted=_refuse_unlisted):
             document = parse_document(path, self.root)
             folded = document.concept_id.casefold()
             if previous := folded_paths.get(folded):
@@ -109,7 +114,12 @@ class OkfRepository:
         documents: dict[str, OkfDocument] = {}
         skipped: list[SkippedDocument] = []
         folded_paths: dict[str, str] = {}
-        for path in sorted(self._document_paths()):
+
+        def skip_directory(directory: Path) -> None:
+            relative = directory.relative_to(self.root).as_posix()
+            skipped.append(SkippedDocument(relative, _UNLISTED))
+
+        for path in sorted(self._document_paths(unlisted=skip_directory)):
             relative = path.relative_to(self.root).as_posix()
             try:
                 document = parse_document(path, self.root)
@@ -124,22 +134,29 @@ class OkfRepository:
                 continue
             folded_paths[folded] = document.concept_id
             documents[document.concept_id] = document
+        skipped.sort(key=lambda entry: PurePosixPath(entry.path))
         for entry in skipped:
             _LOGGER.debug("left out %s: %s", entry.path, entry.reason)
         return ReadableBundle(dict(sorted(documents.items())), tuple(skipped))
 
-    def _document_paths(self) -> Iterator[Path]:
+    def _document_paths(self, *, unlisted: Callable[[Path], None]) -> Iterator[Path]:
         if not self.root.is_dir():
             raise OkfError(f"bundle root is not a directory: {self.root}")
-        for path in bundle_entries(self.root):
-            if _concept_name(path.name) is not None and path.is_file():
+
+        def report(directory: Path) -> None:
+            if directory == self.root:
+                raise OkfError(f"bundle root cannot be listed: {self.root}")
+            unlisted(directory)
+
+        for path in bundle_entries(self.root, unlisted=report):
+            if _concept_name(path.name) is not None and _may_be_a_file(path):
                 yield path
 
     def get(self, concept_id: str) -> OkfDocument:
         """Return one document, or fail if it does not exist or is not valid.
 
         Only that document is read. The rest of the bundle is looked at only when names
-        differ only by case, where a scan is what refuses the bundle.
+        differ only by case or cannot be listed, where a scan is what refuses the bundle.
         """
         concept_path(self.root, concept_id)
         located = self._locate(concept_id)
@@ -186,10 +203,15 @@ class OkfRepository:
         parts = relative_parts(concept_id)
         if parts is None or any(belongs_to_another_program(part) for part in parts):
             return None
+        try:
+            return self._locate_by_listing(parts)
+        except OSError:
+            return _Lookup.NEEDS_SCAN
 
+    def _locate_by_listing(self, parts: tuple[str, ...]) -> Path | _Lookup | None:
         directory = self.root
         for part in parts[:-1]:
-            names = _entry_names(directory)
+            names = os.listdir(directory)
             if part not in names:
                 return None
             if _differs_only_by_case(part, names):
@@ -200,7 +222,7 @@ class OkfRepository:
 
         concepts = {
             name: concept
-            for name in _entry_names(directory)
+            for name in os.listdir(directory)
             if (concept := _concept_name(name)) is not None
         }
         files = [name for name, concept in concepts.items() if concept == parts[-1]]
@@ -229,20 +251,27 @@ class OkfRepository:
         return DirectoryListing(tuple(sorted(directories)), tuple(concepts))
 
 
+def _refuse_unlisted(directory: Path) -> None:
+    raise InvalidDocumentError(_UNLISTED, directory)
+
+
+def _may_be_a_file(path: Path) -> bool:
+    """Return whether to read a path as a document.
+
+    A path that may not even be looked at counts, so that reading it says what is wrong.
+    """
+    try:
+        return path.is_file()
+    except OSError:
+        return True
+
+
 def _concept_name(file_name: str) -> str | None:
     """Return the last part of the concept ID that a file name stands for, if it is a concept."""
     name = PurePosixPath(file_name)
     if name.suffix.casefold() != ".md" or file_name.casefold() in RESERVED_NAMES:
         return None
     return name.with_suffix("").name
-
-
-def _entry_names(directory: Path) -> list[str]:
-    try:
-        with os.scandir(directory) as entries:
-            return [entry.name for entry in entries]
-    except OSError:
-        return []
 
 
 def _differs_only_by_case(name: str, names: Iterable[str]) -> bool:

@@ -281,38 +281,20 @@ def _lint_indexes(root: Path, documents: list[OkfDocument]) -> list[LintFinding]
             child_directories,
             child_documents,
         )
-        if not index_path.is_file() or index_path.is_symlink():
-            findings.append(
-                _finding(
-                    Severity.ERROR,
-                    "INDEX001",
-                    "missing generated index",
-                    relative_index,
-                )
-            )
-            continue
-        try:
-            actual = index_path.read_text(encoding="utf-8")
-        except (OSError, UnicodeDecodeError):
-            findings.append(
-                _finding(
-                    Severity.ERROR,
-                    "INDEX001",
-                    "generated index is not readable UTF-8",
-                    relative_index,
-                )
-            )
-            continue
-        if actual != expected:
-            findings.append(
-                _finding(
-                    Severity.ERROR,
-                    "INDEX001",
-                    "stale generated index",
-                    relative_index,
-                )
-            )
+        problem = _index_problem(index_path, expected)
+        if problem is not None:
+            findings.append(_finding(Severity.ERROR, "INDEX001", problem, relative_index))
     return findings
+
+
+def _index_problem(path: Path, expected: str) -> str | None:
+    try:
+        if not path.is_file() or path.is_symlink():
+            return "missing generated index"
+        actual = path.read_text(encoding="utf-8")
+    except (OSError, UnicodeDecodeError):
+        return "generated index is not readable UTF-8"
+    return None if actual == expected else "stale generated index"
 
 
 def _lint_logs(root: Path) -> list[LintFinding]:

@@ -4,6 +4,10 @@
 from __future__ import annotations
 
 import os
+import stat
+from collections.abc import Generator
+from contextlib import contextmanager
+from functools import partial
 from pathlib import Path
 
 import pytest
@@ -265,6 +269,66 @@ def test_scan_readable_keeps_one_of_two_colliding_documents(
     )
 
 
+@contextmanager
+def _permissions(path: Path, mode: int) -> Generator[None]:
+    before = stat.S_IMODE(path.stat().st_mode)
+    path.chmod(mode)
+    try:
+        yield
+    finally:
+        path.chmod(before)
+
+
+needs_permissions = pytest.mark.skipif(
+    os.geteuid() == 0, reason="the superuser can enter every directory"
+)
+
+
+@needs_permissions
+def test_a_directory_that_cannot_be_listed_is_not_passed_over(wiki_root: Path) -> None:
+    repository = OkfRepository(wiki_root)
+
+    with _permissions(wiki_root / "topics" / "nested", 0o000):
+        for read in (repository.scan, partial(repository.get, "topics/nested/tools")):
+            with pytest.raises(InvalidDocumentError, match="cannot list directory"):
+                read()
+        readable = repository.scan_readable()
+        python = repository.get("topics/python")
+
+    assert list(readable.documents) == ["topics/python", "topics/typed-agents"]
+    assert readable.skipped == (SkippedDocument("topics/nested", "cannot list directory"),)
+    assert python == readable.documents["topics/python"]
+
+
+@needs_permissions
+def test_a_document_in_a_directory_that_cannot_be_entered_is_not_passed_over(
+    wiki_root: Path,
+) -> None:
+    repository = OkfRepository(wiki_root)
+    skipped = SkippedDocument("topics/nested/tools.md", "cannot read document")
+
+    with _permissions(wiki_root / "topics" / "nested", 0o400):
+        for read in (repository.scan, partial(repository.get, "topics/nested/tools")):
+            with pytest.raises(InvalidDocumentError, match="cannot read document"):
+                read()
+        readable = repository.scan_readable()
+        found = repository.find_readable("topics/nested/tools")
+
+    assert list(readable.documents) == ["topics/python", "topics/typed-agents"]
+    assert readable.skipped == (skipped,)
+    assert found == skipped
+
+
+@needs_permissions
+def test_a_bundle_root_that_cannot_be_listed_is_no_empty_bundle(wiki_root: Path) -> None:
+    repository = OkfRepository(wiki_root)
+
+    with _permissions(wiki_root, 0o100):
+        for read in (repository.scan, repository.scan_readable):
+            with pytest.raises(OkfError, match="bundle root cannot be listed"):
+                read()
+
+
 def test_scan_readable_still_needs_a_bundle_directory(tmp_path: Path) -> None:
     with pytest.raises(OkfError, match="bundle root is not a directory"):
         OkfRepository(tmp_path / "missing").scan_readable()
@@ -451,11 +515,11 @@ def test_a_name_that_differs_only_by_case_sends_the_lookup_to_a_whole_scan(
     twin: str,
 ) -> None:
     """Works on a file system that cannot hold both names: the listing is what is faked."""
-    real_entry_names = repository_module._entry_names  # pyright: ignore[reportPrivateUsage]
+    real_listdir = os.listdir
     scans: list[str] = []
 
-    def entry_names_with_a_twin(listed: Path) -> list[str]:
-        names = real_entry_names(listed)
+    def names_with_a_twin(listed: Path) -> list[str]:
+        names = real_listdir(listed)
         return [*names, twin] if listed == wiki_root / directory else names
 
     def counted(name: str) -> None:
@@ -467,7 +531,7 @@ def test_a_name_that_differs_only_by_case_sends_the_lookup_to_a_whole_scan(
 
         monkeypatch.setattr(OkfRepository, name, counting)
 
-    monkeypatch.setattr(repository_module, "_entry_names", entry_names_with_a_twin)
+    monkeypatch.setattr(repository_module.os, "listdir", names_with_a_twin)
     counted("scan")
     counted("scan_readable")
     repository = OkfRepository(wiki_root)
