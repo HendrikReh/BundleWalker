@@ -40,7 +40,7 @@ def regenerate_indexes(root: Path, *, preserve_custom: bool = False) -> None:
     if preserve_custom:
         main = root / "index.md"
         managed_tree = (
-            main.is_file()
+            path_is_file(main)
             and index_kind(main.read_text(encoding="utf-8"), "# Knowledge Index") == "managed"
         )
     directories = {root}
@@ -72,7 +72,7 @@ def regenerate_indexes(root: Path, *, preserve_custom: bool = False) -> None:
             child_documents,
         )
         if preserve_custom:
-            if not index_path.is_file():
+            if not path_is_file(index_path):
                 if not managed_tree:
                     continue
             elif (

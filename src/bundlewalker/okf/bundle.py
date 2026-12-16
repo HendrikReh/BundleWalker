@@ -11,6 +11,7 @@ from typing import cast
 import yaml
 
 from bundlewalker.errors import OkfError
+from bundlewalker.files import path_exists, path_is_file, path_is_symlink
 from bundlewalker.okf.fields import text
 from bundlewalker.okf.frontmatter import load_frontmatter
 
@@ -67,11 +68,11 @@ def bundle_info(content: str) -> BundleInfo:
 
 def read_bundle_info(root: Path) -> BundleInfo:
     index = root / "index.md"
-    if index.is_symlink():
+    if path_is_symlink(index):
         raise OkfError("unsafe root index")
     try:
-        if not index.is_file():
-            if index.exists():
+        if not path_is_file(index):
+            if path_exists(index):
                 raise OkfError("invalid root index")
             return BundleInfo()
         return bundle_info(index.read_bytes().decode("utf-8"))

@@ -29,7 +29,7 @@ from bundlewalker.domain import (
     Severity,
 )
 from bundlewalker.errors import OkfError
-from bundlewalker.files import path_is_dir, path_is_file, path_is_symlink
+from bundlewalker.files import path_exists, path_is_dir, path_is_file, path_is_symlink
 from bundlewalker.okf.bundle import index_kind, read_bundle_info
 from bundlewalker.okf.citations import parse_references, read_citations
 from bundlewalker.okf.derived import render_index, split_bundle_metadata, with_bundle_metadata
@@ -287,9 +287,9 @@ def _lint_indexes(
 
     main = root / "index.md"
     try:
-        managed = not main.exists() or (
-            not main.is_symlink()
-            and main.is_file()
+        managed = not path_exists(main) or (
+            not path_is_symlink(main)
+            and path_is_file(main)
             and index_kind(main.read_text(encoding="utf-8"), "# Knowledge Index") == "managed"
         )
     except (OSError, UnicodeError):
