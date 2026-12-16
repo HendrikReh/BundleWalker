@@ -28,6 +28,8 @@ from bundlewalker.application.contracts import (
     ConceptPage,
     ConceptSearchResult,
     ConceptSummaryResult,
+    EvidenceItem,
+    EvidenceResult,
     IngestionResult,
     InlineSource,
     LintResult,
@@ -47,7 +49,13 @@ from bundlewalker.coordination import off_event_loop
 from bundlewalker.domain import CitedAnswer, OkfDocument, is_concept_id
 from bundlewalker.errors import BundleWalkerError, TransactionError
 from bundlewalker.okf.bundle import read_bundle_info
+from bundlewalker.okf.computations import computation_state
+from bundlewalker.okf.current import current_target
+from bundlewalker.okf.fields import normalize_fields
+from bundlewalker.okf.provenance import format_timestamp
+from bundlewalker.okf.references import Inventory
 from bundlewalker.okf.repository import ConceptSummary, OkfRepository, SkippedDocument
+from bundlewalker.okf.signals import evaluate
 from bundlewalker.retrieval import search_documents
 from bundlewalker.transactions import (
     TransactionReview,
@@ -142,6 +150,57 @@ class WorkspaceApplication:
             return await off_event_loop(self.workspace, read)
         except BundleWalkerError as exc:
             raise translate_error(exc) from exc
+
+    async def evidence(self, concept_ids: tuple[str, ...]) -> EvidenceResult:
+        if not 1 <= len(concept_ids) <= 100:
+            raise ApplicationError(ApplicationErrorCode.INVALID_INPUT, "request 1 to 100 concepts")
+        for key in concept_ids:
+            _validate_public_concept_id(key)
+
+        def read() -> EvidenceResult:
+            recover_transactions(self.workspace)
+            now = self.dependencies.clock()
+            root = self.workspace.wiki_dir
+            docs = OkfRepository(root).scan_readable().documents
+            bundle = read_bundle_info(root)
+            inventory = Inventory.scan(root, (name + ".md" for name in docs))
+            result: list[EvidenceItem] = []
+            for key in dict.fromkeys(concept_ids):
+                doc = docs.get(key)
+                if doc is None:
+                    raise ApplicationError(
+                        ApplicationErrorCode.CONCEPT_NOT_FOUND, "concept unavailable"
+                    )
+                signals = evaluate(normalize_fields(doc.metadata.model_extra or {}), now=now)
+                successor = current_target(key, documents=docs, bundle=bundle, inventory=inventory)
+                computation = computation_state(doc, bundle=bundle, inventory=inventory)
+                result.append(
+                    EvidenceItem(
+                        concept_id=key,
+                        digest=doc.digest,
+                        as_of=format_timestamp(now),
+                        trust=signals.trust,
+                        freshness=signals.freshness,
+                        status=signals.status,
+                        raw_status=signals.raw_status[:128] if signals.raw_status else None,
+                        current=signals.current,
+                        historical=signals.historical,
+                        computation=computation.state,
+                        successor=successor
+                        if successor != key and successor and is_concept_id(successor)
+                        else None,
+                    )
+                )
+            return EvidenceResult(items=tuple(result))
+
+        try:
+            return await off_event_loop(self.workspace, read)
+        except BundleWalkerError as exc:
+            raise translate_error(exc) from exc
+        except OSError as exc:
+            raise ApplicationError(
+                ApplicationErrorCode.OKF_ERROR, "cannot inspect evidence"
+            ) from exc
 
     async def read_concept(self, concept_id: str) -> ConceptContent:
         _validate_public_concept_id(concept_id)

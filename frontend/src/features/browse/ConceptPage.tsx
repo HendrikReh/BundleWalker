@@ -1,5 +1,6 @@
 // Copyright (C) 2026 Hendrik Reh
 // SPDX-License-Identifier: GPL-3.0-or-later
+import { Evidence } from "../../components/Evidence";
 
 import { useMemo } from "react";
 import { Link, useParams } from "react-router";
@@ -68,6 +69,7 @@ export function ConceptPage() {
             ) : null}
           </p>
           <h1>{title}</h1>
+          <Evidence ids={[concept_id]} />
           {description ? <p className="page-lead">{description}</p> : null}
         </header>
         <MarkdownContent

@@ -84,21 +84,36 @@ def compare(script: Path, root: Path, *, broken: bool = False) -> None:
         raise ValueError(report["findings"])
 
 
-def exercise(tmp: Path, script: Path, milestone: int) -> None:
-    sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
-    from tests.test_changes import (
-        NOW,
-        _draft,  # pyright: ignore[reportPrivateUsage]
-        _ingest_context,  # pyright: ignore[reportPrivateUsage]
-        _valid_ingest,  # pyright: ignore[reportPrivateUsage]
-    )
-    from tests.workflows.test_ask import (
-        _answer,  # pyright: ignore[reportPrivateUsage]
-        _refreshed_answer,  # pyright: ignore[reportPrivateUsage]
-    )
+def check_signals(acme: Path) -> None:
+    from bundlewalker.okf.bundle import read_bundle_info
+    from bundlewalker.okf.computations import computation_state
+    from bundlewalker.okf.current import current_target
+    from bundlewalker.okf.fields import normalize_fields
+    from bundlewalker.okf.references import Inventory
+    from bundlewalker.okf.signals import evaluate
+    from tests.test_changes import NOW
 
-    acme = tmp / SAMPLE
-    check_sample(acme)
+    docs = OkfRepository(acme).scan()
+    inventory = Inventory.scan(acme, (d + ".md" for d in docs))
+    info = read_bundle_info(acme)
+    key = current_target(
+        "metrics/gross-margin-legacy", documents=docs, bundle=info, inventory=inventory
+    )
+    if key != "metrics/gross-margin":
+        raise ValueError("unresolved successor")
+    if (
+        evaluate(normalize_fields(docs[key].metadata.model_extra or {}), now=NOW).trust
+        != "human-reviewed"
+    ):
+        raise ValueError("missing current verification")
+    for document in docs.values():
+        if document.metadata.type == "Attested Computation" and (
+            computation_state(document, bundle=info, inventory=inventory).state != "not-evaluated"
+        ):
+            raise ValueError("computation state")
+
+
+def controls(acme: Path, tmp: Path, script: Path, milestone: int) -> None:
     compare(script, acme)
     for problem in ("path", "nested", "duplicate"):
         if problem == "duplicate" and milestone < 2:
@@ -117,6 +132,26 @@ def exercise(tmp: Path, script: Path, milestone: int) -> None:
                 )
             if not has_errors(lint_bundle(tree, profile="okf")):
                 raise ValueError(problem)
+
+
+def exercise(tmp: Path, script: Path, milestone: int) -> None:
+    sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+    from tests.test_changes import (
+        NOW,
+        _draft,  # pyright: ignore[reportPrivateUsage]
+        _ingest_context,  # pyright: ignore[reportPrivateUsage]
+        _valid_ingest,  # pyright: ignore[reportPrivateUsage]
+    )
+    from tests.workflows.test_ask import (
+        _answer,  # pyright: ignore[reportPrivateUsage]
+        _refreshed_answer,  # pyright: ignore[reportPrivateUsage]
+    )
+
+    acme = tmp / SAMPLE
+    check_sample(acme)
+    if milestone >= 3:
+        check_signals(acme)
+    controls(acme, tmp, script, milestone)
     for sample in (False, True):
         folder = tmp / str(sample)
         folder.mkdir()

@@ -18,8 +18,13 @@ import {
 } from "./check";
 
 export interface WebAskRequest {
+  readonly current_only?: boolean;
   readonly question: string;
   readonly model?: string | null;
+}
+
+export interface WebEvidenceRequest {
+  readonly concept_ids: readonly string[];
 }
 
 export interface WebIngestionRequest {
@@ -34,15 +39,45 @@ export interface WebLintRequest {
 }
 
 export interface WebRefreshRequest {
+  readonly current_only?: boolean;
   readonly instruction: string;
   readonly concept_id: string;
   readonly model?: string | null;
 }
 
 export interface WebSynthesisRequest {
+  readonly current_only?: boolean;
   readonly question: string;
   readonly model?: string | null;
 }
+
+export interface EvidenceItem {
+  readonly concept_id: string;
+  readonly digest: string;
+  readonly trust: string;
+  readonly current: number;
+  readonly historical: number;
+  readonly status: string;
+  readonly raw_status: string | null;
+  readonly freshness: string;
+  readonly computation: string;
+  readonly successor: string | null;
+  readonly as_of: string;
+}
+
+export const isEvidenceItem: Check<EvidenceItem> = objectOf({
+  concept_id: isString,
+  digest: isString,
+  trust: isString,
+  current: isNumber,
+  historical: isNumber,
+  status: isString,
+  raw_status: anyOf(isString, isNull),
+  freshness: isString,
+  computation: isString,
+  successor: anyOf(isString, isNull),
+  as_of: isString,
+});
 
 export type FindingOrigin = "deterministic" | "semantic";
 
@@ -179,6 +214,14 @@ export interface WebErrorResponse {
 
 export const isWebErrorResponse: Check<WebErrorResponse> = objectOf({
   error: isWebErrorDetail,
+});
+
+export interface WebEvidenceResponse {
+  readonly items: readonly EvidenceItem[];
+}
+
+export const isWebEvidenceResponse: Check<WebEvidenceResponse> = objectOf({
+  items: arrayOf(isEvidenceItem),
 });
 
 export interface WebReviewResponse {

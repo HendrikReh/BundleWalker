@@ -4,6 +4,7 @@
 from __future__ import annotations
 
 import asyncio
+import json
 import logging
 from datetime import UTC, datetime
 from pathlib import Path
@@ -29,6 +30,7 @@ from bundlewalker.application import (
     ApplicationError,
     ApplicationErrorCode,
     ConceptSearchResult,
+    EvidenceResult,
     IngestionResult,
     LintResult,
     MutationResult,
@@ -60,6 +62,7 @@ from bundlewalker.interfaces.mcp_schemas import (
     TOOL_SPECS,
     AskInput,
     EmptyInput,
+    EvidenceInput,
     LintInput,
     PrepareIngestionInput,
     PrepareRefreshInput,
@@ -270,6 +273,7 @@ def test_mcp_tool_specs_have_unique_names_and_closed_schemas() -> None:
     assert [spec.name for spec in TOOL_SPECS] == [
         "workspace_status",
         "search_concepts",
+        "concept_evidence",
         "ask",
         "lint",
         "prepare_ingestion",
@@ -296,6 +300,7 @@ def test_tool_specs_map_to_the_public_application_contracts() -> None:
     assert [(spec.input_model, spec.output_model) for spec in TOOL_SPECS] == [
         (EmptyInput, WorkspaceStatus),
         (SearchInput, ConceptSearchResult),
+        (EvidenceInput, EvidenceResult),
         (AskInput, AnswerResult),
         (LintInput, LintResult),
         (PrepareIngestionInput, IngestionResult),
@@ -1564,3 +1569,15 @@ async def test_unexpected_exception_is_logged_and_returns_no_private_detail(
         "review_id": None,
     }
     assert application.workspace.root.as_posix() not in result.model_dump_json()
+
+
+async def test_concept_evidence(application: WorkspaceApplication) -> None:
+    async with create_connected_server_and_client_session(
+        create_mcp_server(application)
+    ) as session:
+        result = await session.call_tool("concept_evidence", {"concept_ids": ["topics/agents"]})
+    assert result.isError is False
+    assert (
+        EvidenceResult.model_validate_json(json.dumps(result.structuredContent)).items[0].trust
+        == "unverified"
+    )

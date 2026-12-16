@@ -15,6 +15,7 @@ from typer.core import TyperGroup
 
 from bundlewalker import __version__
 from bundlewalker.application import (
+    AnswerResult,
     ApplicationError,
     ApplicationErrorCode,
     DiagnosticsApplication,
@@ -275,6 +276,12 @@ def ask_command(
     question: str,
     model: str | None = typer.Option(None, "--model"),
     save: bool = typer.Option(False, "--save"),
+    current_only: bool = typer.Option(
+        False, "--current-only", help="Use stable concepts and follow replacements."
+    ),
+    show_evidence: bool = typer.Option(
+        False, "--show-evidence", help="Show verification and freshness for cited concepts."
+    ),
     refresh: str | None = typer.Option(None, "--refresh", metavar="SYNTHESIS_ID"),
 ) -> None:
     """Answer a cited question, save it, or review an in-place Synthesis refresh."""
@@ -282,16 +289,32 @@ def ask_command(
         _exit_for_error(UsageError("--save and --refresh are mutually exclusive"))
 
     application = WorkspaceApplication(current_workspace(context))
+
+    def display(result: AnswerResult) -> None:
+        typer.echo(result.markdown)
+        if show_evidence and result.answer.citations:
+            citations = result.answer.citations
+            evidence = _run(application.evidence(tuple(c.concept_id for c in citations)))
+            by_id = {item.concept_id: item for item in evidence.items}
+            typer.echo("\n## Evidence")
+            for c in citations:
+                item = by_id[c.concept_id]
+                typer.echo(
+                    f"[{c.number}] {item.trust}, {item.status}, "
+                    f"{item.freshness}, {item.computation}"
+                )
+
     try:
         if refresh is not None:
             outcome = _run(
                 application.prepare_refresh(
                     question,
                     refresh,
+                    current_only=current_only,
                     explicit_model=model,
                 )
             )
-            typer.echo(outcome.answer.markdown)
+            display(outcome.answer)
             if outcome.status == "current":
                 typer.echo("Synthesis is already current; no changes applied.")
                 return
@@ -302,14 +325,17 @@ def ask_command(
             outcome = _run(
                 application.prepare_synthesis(
                     question,
+                    current_only=current_only,
                     explicit_model=model,
                 )
             )
-            typer.echo(outcome.answer.markdown)
+            display(outcome.answer)
             review = outcome.review
         else:
-            answer = _run(application.ask(question, explicit_model=model))
-            typer.echo(answer.markdown)
+            answer = _run(
+                application.ask(question, current_only=current_only, explicit_model=model)
+            )
+            display(answer)
             return
     except ApplicationError as exc:
         _exit_for_application_error(exc)

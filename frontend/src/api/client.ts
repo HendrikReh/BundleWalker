@@ -4,6 +4,7 @@
 import { anyOf, isNull, type Check } from "./check";
 import {
   isWebAnswerResponse,
+  isWebEvidenceResponse,
   isWebConceptPageResponse,
   isWebConceptResponse,
   isWebErrorResponse,
@@ -78,10 +79,12 @@ export class ApiClient {
 
   async searchConcepts(options: {
     readonly query: string;
+    readonly currentOnly?: boolean;
     readonly conceptType?: string;
     readonly limit?: number;
   }): Promise<WebSearchResponse> {
     const query = new URLSearchParams({ query: options.query });
+    if (options.currentOnly) query.set("current_only", "true");
     if (options.conceptType) query.set("type", options.conceptType);
     if (options.limit !== undefined) query.set("limit", String(options.limit));
     return this.#get(
@@ -95,8 +98,16 @@ export class ApiClient {
     return this.#get(`/api/v1/concepts/${encodedId}`, isWebConceptResponse);
   }
 
+  async evidence(ids: readonly string[]) {
+    return this.#post(
+      "/api/v1/evidence",
+      { concept_ids: ids },
+      isWebEvidenceResponse,
+    );
+  }
   async ask(options: {
     readonly question: string;
+    readonly current_only?: boolean;
     readonly model?: string | null;
   }): Promise<WebAnswerResponse> {
     return this.#post("/api/v1/ask", options, isWebAnswerResponse);

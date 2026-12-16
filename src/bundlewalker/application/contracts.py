@@ -243,6 +243,26 @@ class ConceptSearchResult(BaseModel):
     items: tuple[ConceptSummaryResult, ...]
 
 
+class EvidenceItem(BaseModel):
+    model_config = ConfigDict(extra="forbid", frozen=True, strict=True)
+    concept_id: str
+    digest: str
+    trust: str
+    current: int
+    historical: int
+    status: str
+    raw_status: str | None
+    freshness: str
+    computation: str
+    successor: str | None
+    as_of: str
+
+
+class EvidenceResult(BaseModel):
+    model_config = ConfigDict(extra="forbid", frozen=True, strict=True)
+    items: tuple[EvidenceItem, ...]
+
+
 class AnswerResult(BaseModel):
     """A validated cited answer and its rendered Markdown representation."""
 
