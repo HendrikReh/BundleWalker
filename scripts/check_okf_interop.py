@@ -156,7 +156,7 @@ def exercise(tmp: Path, script: Path, milestone: int) -> None:
         saved = OkfRepository(root).get("syntheses/resume-of-agent-design")
         note = ""
         if milestone >= 2:
-            note = "verified: {by: 'human:editor', at: 2026-07-14, x-ticket: keep}\n"
+            note = "verified: {by: 'human:editor', at: 2026-07-14T08:30:00Z, x-ticket: keep}\n"
             note += "stale_after: 2027-01-01\n"
             saved.path.write_text(saved.path.read_text().replace("---\n", "---\n" + note, 1))
             saved = OkfRepository(root).get(saved.concept_id)
