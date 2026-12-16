@@ -298,6 +298,8 @@ def _validate_operation(
         return
     if existing is None:
         raise ChangeSetError(f"replace target does not exist: {concept_id}")
+    if existing.metadata.type == "Attested Computation":
+        raise ChangeSetError("cannot edit an Attested Computation")
     if draft.base_digest != existing.digest:
         raise ChangeSetError(f"replace target has a stale base digest: {concept_id}")
 

@@ -40,12 +40,28 @@ def source_key(entry: Mapping[str, object]) -> tuple[object, object, object]:
     return entry.get("resource"), lines.get("start"), lines.get("end")
 
 
+_UNVERSIONED = BundleInfo()
+
+
+def _identity(
+    entry: Mapping[str, object], owner: str, bundle: BundleInfo
+) -> tuple[object, object, object]:
+    value, start, end = source_key(entry)
+    if isinstance(value, str) and owner and "#" not in value and "?" not in value:
+        result = resolve_reference(
+            value, owner=owner, field="sources.resource", bundle=bundle, inventory=Inventory({})
+        )
+        if result.target:
+            return "/" + result.target, start, end
+    return value, start, end
+
+
 def merge_provenance(
     existing: ParsedFrontmatter,
     proposed: Mapping[str, object],
     *,
     owner: str = "",
-    bundle: BundleInfo = BundleInfo(),
+    bundle: BundleInfo = _UNVERSIONED,
 ) -> dict[str, object]:
     old = existing.mapping
     result = {**old, **proposed}
@@ -54,19 +70,11 @@ def merge_provenance(
     remaining = [mapping(entry) for entry in items(old.get("sources"))]
     merged: list[dict[str, object]] = []
 
-    def identity(entry: Mapping[str, object]) -> tuple[object, object, object]:
-        value, start, end = source_key(entry)
-        if isinstance(value, str) and owner:
-            result = resolve_reference(
-                value, owner=owner, field="sources.resource", bundle=bundle, inventory=Inventory({})
-            )
-            if result.target and "#" not in value and "?" not in value:
-                return "/" + result.target, start, end
-        return value, start, end
-
     for item in items(proposed.get("sources")):
         entry = mapping(item)
-        matches = [e for e in remaining if identity(e) == identity(entry)]
+        matches = [
+            e for e in remaining if _identity(e, owner, bundle) == _identity(entry, owner, bundle)
+        ]
         if len(matches) > 1:
             matches = [e for e in matches if e.get("id") and e.get("id") == entry.get("id")]
             if len(matches) != 1:
