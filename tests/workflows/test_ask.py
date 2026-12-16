@@ -50,7 +50,7 @@ NOW = datetime(2026, 7, 15, 12, tzinfo=UTC)
 REFRESHED_AT = datetime(2026, 7, 16, 14, 30, tzinfo=UTC)
 REFRESHED_PROVENANCE = {
     "generated": {"by": f"bundlewalker/{__version__}", "at": "2026-07-16T14:30:00Z"},
-    "sources": [{"id": "1", "resource": "/topics/agents.md", "title": "Agents"}],
+    "sources": [{"id": "bw-816d57a1c386e484", "resource": "/topics/agents.md", "title": "Agents"}],
 }
 
 
@@ -384,8 +384,8 @@ def test_prepare_synthesis_builds_one_validated_create_without_model_call(
     rendered = (transaction.prospective_wiki / "syntheses" / "resume-of-agent-design.md").read_text(
         encoding="utf-8"
     )
-    assert "Agents can use tools [1]." in rendered
-    assert "[1] [Agents](/topics/agents.md)" in rendered
+    assert "Agents can use tools [^bw-816d57a1c386e484]." in rendered
+    assert "[^bw-816d57a1c386e484]: [Agents](/topics/agents.md)" in rendered
     discard_pending_review(transaction.workspace, transaction.transaction_id)
 
 
@@ -1073,8 +1073,8 @@ async def test_prepare_refresh_builds_one_digest_protected_replace_without_secon
     ).read_text(encoding="utf-8")
     assert "title: Updated Agent Framework" in rendered
     assert "owner: hendrik" in rendered
-    assert "Current evidence supports tool use [1]." in rendered
-    assert "[1] [Agents](/topics/agents.md)" in rendered
+    assert "Current evidence supports tool use [^bw-816d57a1c386e484]." in rendered
+    assert "[^bw-816d57a1c386e484]: [Agents](/topics/agents.md)" in rendered
     refreshed = OkfRepository(transaction.prospective_wiki).get(target.concept_id)
     assert refreshed.metadata.timestamp == REFRESHED_AT
     assert refreshed.metadata.model_extra == {**REFRESHED_PROVENANCE, "owner": "hendrik"}

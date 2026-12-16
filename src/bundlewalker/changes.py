@@ -24,7 +24,7 @@ from bundlewalker.domain import (
 )
 from bundlewalker.errors import ChangeSetError, OkfError
 from bundlewalker.files import path_exists, path_is_dir, path_is_symlink
-from bundlewalker.okf.bundle import read_bundle_info
+from bundlewalker.okf.bundle import BundleInfo, read_bundle_info
 from bundlewalker.okf.citations import (
     MarkerProblem,
     read_citations,
@@ -39,7 +39,6 @@ from bundlewalker.okf.editing import edit_page
 from bundlewalker.okf.lint import has_errors, lint_bundle
 from bundlewalker.okf.provenance import (
     GENERATED_FIELD,
-    PRODUCER_OWNED_FIELDS,
     RAW_LINES_FIELD,
     SOURCES_FIELD,
     generated_record,
@@ -47,6 +46,7 @@ from bundlewalker.okf.provenance import (
 )
 from bundlewalker.okf.repository import OkfRepository
 from bundlewalker.okf.tree import bundle_entries
+from bundlewalker.okf.writer import render_attribution
 from bundlewalker.paths import names_of_other_programs
 from bundlewalker.workspace import RawSource, Workspace
 
@@ -123,6 +123,7 @@ def render_draft(
     live_documents: Mapping[str, OkfDocument] | None = None,
     generated_by: str | None = None,
     legacy_shape: bool = False,
+    bundle: BundleInfo | None = None,
 ) -> str:
     """Render one validated draft as deterministic OKF Markdown.
 
@@ -165,15 +166,14 @@ def render_draft(
         "tags": draft.tags,
         "timestamp": occurred_at,
     }
+    entries: list[dict[str, object]] = []
     if not legacy_shape:
-        for field in PRODUCER_OWNED_FIELDS:
-            extras.pop(field, None)
         metadata_values[GENERATED_FIELD] = generated_record(
             by=generated_by or producer_actor(),
             at=occurred_at,
         )
         if citations:
-            metadata_values[SOURCES_FIELD] = [
+            entries = [
                 _source_entry(
                     citation,
                     own_source_urn=source_urn if citation.concept_id == concept_id else None,
@@ -186,7 +186,6 @@ def render_draft(
         metadata_values.update(extras)
     metadata_values.update(source_fields)
 
-    metadata = OkfMetadata.model_validate(metadata_values)
     body = read_citations(draft.body).claims.rstrip()
     if citations:
         body = with_references(
@@ -200,6 +199,11 @@ def render_draft(
                 for citation in citations
             ),
         )
+    if entries:
+        if bundle is not None:
+            body, entries = render_attribution(body, entries, existing, bundle)
+        metadata_values[SOURCES_FIELD] = entries
+    metadata = OkfMetadata.model_validate(metadata_values)
     if existing is not None and not legacy_shape:
         return edit_page(
             existing, metadata_values, f"{body}\n", bundle=read_bundle_info(context.repository.root)
@@ -230,6 +234,7 @@ def build_prospective_wiki(
             symlinks=False,
             ignore=names_of_other_programs,
         )
+        bundle = read_bundle_info(destination)
         for draft in change_set.drafts:
             target = concept_path(destination, _normalized_draft_path(draft.path))
             target.parent.mkdir(parents=True, exist_ok=True)
@@ -244,6 +249,7 @@ def build_prospective_wiki(
                     context,
                     occurred_at=occurred_at,
                     prospective_drafts=change_set.drafts,
+                    bundle=bundle,
                     live_documents=live_documents,
                 ),
                 encoding="utf-8",
