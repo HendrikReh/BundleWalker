@@ -1,11 +1,68 @@
 {
   "index.html": {
-    "file": "assets/index-CY2apMEi.js",
+    "file": "assets/index-BZmqUAXO.js",
     "name": "index",
     "src": "index.html",
     "isEntry": true,
     "css": [
-      "assets/index-D6IluAp6.css"
+      "assets/index-CcfULuN6.css"
+    ],
+    "assets": [
+      "assets/IBMPlexSans-Regular-Latin1-gOgRjaPe.woff2",
+      "assets/IBMPlexSans-Medium-Latin1-DnGqqvxX.woff2",
+      "assets/IBMPlexSans-SemiBold-Latin1-DCIAqjIU.woff2",
+      "assets/IBMPlexSans-Bold-Latin1-vqcEzdAk.woff2",
+      "assets/IBMPlexSerif-Regular-Latin1-CJrPXLiR.woff2",
+      "assets/IBMPlexSerif-Italic-Latin1-B_rJvwKj.woff2",
+      "assets/IBMPlexSerif-Bold-Latin1-rjKtEyu6.woff2",
+      "assets/IBMPlexSerif-BoldItalic-Latin1-BupzYtVO.woff2",
+      "assets/IBMPlexMono-Regular-Latin1-DYPusg7z.woff2",
+      "assets/IBMPlexMono-Medium-Latin1-CfBEoGIJ.woff2",
+      "assets/IBMPlexMono-SemiBold-Latin1-ChfWfxA6.woff2"
     ]
+  },
+  "src/assets/fonts/ibm-plex/IBMPlexMono-Medium-Latin1.woff2": {
+    "file": "assets/IBMPlexMono-Medium-Latin1-CfBEoGIJ.woff2",
+    "src": "src/assets/fonts/ibm-plex/IBMPlexMono-Medium-Latin1.woff2"
+  },
+  "src/assets/fonts/ibm-plex/IBMPlexMono-Regular-Latin1.woff2": {
+    "file": "assets/IBMPlexMono-Regular-Latin1-DYPusg7z.woff2",
+    "src": "src/assets/fonts/ibm-plex/IBMPlexMono-Regular-Latin1.woff2"
+  },
+  "src/assets/fonts/ibm-plex/IBMPlexMono-SemiBold-Latin1.woff2": {
+    "file": "assets/IBMPlexMono-SemiBold-Latin1-ChfWfxA6.woff2",
+    "src": "src/assets/fonts/ibm-plex/IBMPlexMono-SemiBold-Latin1.woff2"
+  },
+  "src/assets/fonts/ibm-plex/IBMPlexSans-Bold-Latin1.woff2": {
+    "file": "assets/IBMPlexSans-Bold-Latin1-vqcEzdAk.woff2",
+    "src": "src/assets/fonts/ibm-plex/IBMPlexSans-Bold-Latin1.woff2"
+  },
+  "src/assets/fonts/ibm-plex/IBMPlexSans-Medium-Latin1.woff2": {
+    "file": "assets/IBMPlexSans-Medium-Latin1-DnGqqvxX.woff2",
+    "src": "src/assets/fonts/ibm-plex/IBMPlexSans-Medium-Latin1.woff2"
+  },
+  "src/assets/fonts/ibm-plex/IBMPlexSans-Regular-Latin1.woff2": {
+    "file": "assets/IBMPlexSans-Regular-Latin1-gOgRjaPe.woff2",
+    "src": "src/assets/fonts/ibm-plex/IBMPlexSans-Regular-Latin1.woff2"
+  },
+  "src/assets/fonts/ibm-plex/IBMPlexSans-SemiBold-Latin1.woff2": {
+    "file": "assets/IBMPlexSans-SemiBold-Latin1-DCIAqjIU.woff2",
+    "src": "src/assets/fonts/ibm-plex/IBMPlexSans-SemiBold-Latin1.woff2"
+  },
+  "src/assets/fonts/ibm-plex/IBMPlexSerif-Bold-Latin1.woff2": {
+    "file": "assets/IBMPlexSerif-Bold-Latin1-rjKtEyu6.woff2",
+    "src": "src/assets/fonts/ibm-plex/IBMPlexSerif-Bold-Latin1.woff2"
+  },
+  "src/assets/fonts/ibm-plex/IBMPlexSerif-BoldItalic-Latin1.woff2": {
+    "file": "assets/IBMPlexSerif-BoldItalic-Latin1-BupzYtVO.woff2",
+    "src": "src/assets/fonts/ibm-plex/IBMPlexSerif-BoldItalic-Latin1.woff2"
+  },
+  "src/assets/fonts/ibm-plex/IBMPlexSerif-Italic-Latin1.woff2": {
+    "file": "assets/IBMPlexSerif-Italic-Latin1-B_rJvwKj.woff2",
+    "src": "src/assets/fonts/ibm-plex/IBMPlexSerif-Italic-Latin1.woff2"
+  },
+  "src/assets/fonts/ibm-plex/IBMPlexSerif-Regular-Latin1.woff2": {
+    "file": "assets/IBMPlexSerif-Regular-Latin1-CJrPXLiR.woff2",
+    "src": "src/assets/fonts/ibm-plex/IBMPlexSerif-Regular-Latin1.woff2"
   }
 }

@@ -48,16 +48,58 @@ REVIEWED_EVIDENCE_SHA256 = {
     ),
 }
 
-LICENSE_EXPRESSION = "GPL-3.0-or-later AND CC0-1.0"
+LICENSE_EXPRESSION = "GPL-3.0-or-later AND CC0-1.0 AND OFL-1.1"
 LICENSE_FILES = [
     "LICENSE",
     "LICENSES/CC0-1.0.txt",
+    "LICENSES/OFL-1.1.txt",
     "LICENSE-SCOPE.md",
     "THIRD_PARTY_NOTICES.md",
 ]
 OFFICIAL_LICENSE_SHA256 = {
     "LICENSE": "3972dc9744f6499f0f9b2dbf76696f2ae7ad8af9b23dde66d6af86c9dfb36986",
     "LICENSES/CC0-1.0.txt": "a2010f343487d3f7618affe54f789f5487602331c0a8d03f49e9a7c547cf0499",
+    # The license text that IBM ships in @ibm/plex-sans 2.0.0, @ibm/plex-serif 2.0.0, and
+    # @ibm/plex-mono 2.5.0, with IBM's copyright line and the Reserved Font Name "Plex".
+    "LICENSES/OFL-1.1.txt": "7e6b2818edbd8f6a01ae80641cc8f16a51080d08fb4e532be3a0b6f74adb07da",
+}
+FONT_ROOT = Path("frontend/src/assets/fonts/ibm-plex")
+# The Latin1 subsets that IBM ships in its npm packages, byte for byte. The SIL Open Font License
+# reserves the name "Plex", so a font that BundleWalker changed could not keep it.
+IBM_PLEX_FONT_SHA256 = {
+    "IBMPlexSans-Regular-Latin1.woff2": (
+        "bdb53f2af84b15e0a742428f5e199dacc3e6fd60776f0aebd9f700e2c97c960f"
+    ),
+    "IBMPlexSans-Medium-Latin1.woff2": (
+        "668a0d9eabbfac0925f431988f56222b8b989ad66a0a78e91bc5889f73fe274a"
+    ),
+    "IBMPlexSans-SemiBold-Latin1.woff2": (
+        "8251b7fc61b580c2f52550fa69b3c49fb94fc333815ad301ca6b1f6d15420f85"
+    ),
+    "IBMPlexSans-Bold-Latin1.woff2": (
+        "098277f28ccff8b6128068edc357d59cb9cb3d4e3d15d77e7757c85ba1162c73"
+    ),
+    "IBMPlexSerif-Regular-Latin1.woff2": (
+        "324a502545695a3e8dd9e9d9273ec56e3aa2a729689807756b9439e2c7a48071"
+    ),
+    "IBMPlexSerif-Italic-Latin1.woff2": (
+        "1bceb36acfb5828f10ef9462de2003b0da6c53781faff4a942d426378d9fd975"
+    ),
+    "IBMPlexSerif-Bold-Latin1.woff2": (
+        "a3507b4b80a2c036e7854975838f96b648b8c76ac759d2dcba1b4566bc3ae66c"
+    ),
+    "IBMPlexSerif-BoldItalic-Latin1.woff2": (
+        "22a779b611d6c578ec80b36e1e78f788f0b04db1bbfef7183d78542ff49b0dd7"
+    ),
+    "IBMPlexMono-Regular-Latin1.woff2": (
+        "e8993d946649b9d01abb1ed06d574b19d8ea3e66b5c3948602db335c44c18e56"
+    ),
+    "IBMPlexMono-Medium-Latin1.woff2": (
+        "41201b658a328b9d00368215c2f1102770f80b15952ab82631e4006255e6365d"
+    ),
+    "IBMPlexMono-SemiBold-Latin1.woff2": (
+        "b7acd05041ab65f3b7039e218ddd893065e11a07e85ea85019473152a51b6b7d"
+    ),
 }
 CC0_PRESET_PATHS = {
     "src/bundlewalker/convention_presets/agent-context.md",
@@ -669,6 +711,26 @@ def test_reviewed_benchmark_report_is_regenerated_from_committed_evidence() -> N
     )
 
 
+def test_bundled_fonts_are_unmodified_ibm_plex_files_with_their_license() -> None:
+    fonts = {
+        path.name: hashlib.sha256(path.read_bytes()).hexdigest()
+        for path in (PROJECT_ROOT / FONT_ROOT).iterdir()
+    }
+    scope = (PROJECT_ROOT / "LICENSE-SCOPE.md").read_text(encoding="utf-8")
+    notices = (PROJECT_ROOT / "THIRD_PARTY_NOTICES.md").read_text(encoding="utf-8")
+
+    assert fonts == IBM_PLEX_FONT_SHA256
+    assert f"`{FONT_ROOT.as_posix()}/`" in scope
+    assert "## SIL Open Font License 1.1" in scope
+    for package, version in (
+        ("@ibm/plex-sans", "2.0.0"),
+        ("@ibm/plex-serif", "2.0.0"),
+        ("@ibm/plex-mono", "2.5.0"),
+    ):
+        assert f"| `{package}` | `{version}` | OFL-1.1 |" in notices
+    assert 'Copyright © 2017 IBM Corp. with Reserved Font Name "Plex"' in notices
+
+
 def test_cc0_scope_matches_the_packaged_convention_presets() -> None:
     actual_presets = {
         path.relative_to(PROJECT_ROOT).as_posix()
@@ -708,6 +770,20 @@ def test_operational_python_scripts_are_strictly_type_checked() -> None:
     ]
 
 
+def assert_packaged_assets(assets: list[str]) -> None:
+    """Allow hashed CSS and JS, and the bundled IBM Plex files, each exactly once."""
+    assert assets
+    fonts = [asset for asset in assets if asset.endswith(".woff2")]
+    assert all(
+        re.fullmatch(r".+-[A-Za-z0-9_-]{8,}\.(?:css|js)", asset)
+        for asset in assets
+        if asset not in fonts
+    )
+    assert sorted(
+        re.sub(r"-Latin1-[A-Za-z0-9_-]{8,}\.woff2", "-Latin1.woff2", asset) for asset in fonts
+    ) == sorted(IBM_PLEX_FONT_SHA256)
+
+
 def test_benchmark_harness_is_not_packaged(tmp_path: Path) -> None:
     result = subprocess.run(
         ["uv", "build", "--clear", "--no-sources", "--out-dir", str(tmp_path)],
@@ -726,7 +802,7 @@ def test_benchmark_harness_is_not_packaged(tmp_path: Path) -> None:
     assert (static / ".vite/manifest.json").is_file()
     wheel_assets = [path.name for path in (static / "assets").iterdir()]
     assert wheel_assets
-    assert all(re.fullmatch(r".+-[A-Za-z0-9_-]{8,}\.(?:css|js)", asset) for asset in wheel_assets)
+    assert_packaged_assets(wheel_assets)
     assert any(unpacked.rglob("THIRD_PARTY_NOTICES.md"))
     sdist = next(tmp_path.glob("*.tar.gz"))
     with tarfile.open(sdist, "r:gz") as archive:
@@ -744,10 +820,7 @@ def test_benchmark_harness_is_not_packaged(tmp_path: Path) -> None:
             for name in names
             if "/src/bundlewalker/interfaces/web/static/assets/" in name
         ]
-        assert sdist_assets
-        assert all(
-            re.fullmatch(r".+-[A-Za-z0-9_-]{8,}\.(?:css|js)", asset) for asset in sdist_assets
-        )
+        assert_packaged_assets(sdist_assets)
         assert any(name.endswith("/THIRD_PARTY_NOTICES.md") for name in names)
 
 

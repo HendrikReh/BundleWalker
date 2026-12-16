@@ -5,6 +5,7 @@ import { BrowserRouter } from "react-router";
 
 import { createQueryClient } from "./api/queryClient";
 import { AppRoutes } from "./app/routes";
+import "./styles/fonts.css";
 import "./styles/base.css";
 
 const queryClient = createQueryClient();
