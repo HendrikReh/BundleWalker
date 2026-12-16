@@ -137,8 +137,8 @@ documented but untested combinations.
 
 The explicitly launched local web UI is a review cockpit for one workspace. It can Browse and
 search concepts, Ask cited questions, run deterministic or semantic lint, prepare pasted text or
-one `.md`/`.txt` file, prepare Syntheses and refreshes, inspect the complete exact diff, and Apply
-or Discard the whole proposal.
+one `.md`/`.txt` file, prepare Syntheses and refreshes, inspect a proposal page by page or as the
+complete exact diff, and Apply or Discard the whole proposal.
 
 From a workspace or with an explicit workspace path, run:
 

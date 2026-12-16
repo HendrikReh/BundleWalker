@@ -1,7 +1,12 @@
 // Copyright (C) 2026 Hendrik Reh
 // SPDX-License-Identifier: GPL-3.0-or-later
 
-import { useInfiniteQuery, useMutation, useQuery } from "@tanstack/react-query";
+import {
+  useInfiniteQuery,
+  useMutation,
+  useQueries,
+  useQuery,
+} from "@tanstack/react-query";
 
 import { ApiClient } from "./client";
 
@@ -56,6 +61,16 @@ export function useConcept(conceptId: string) {
     queryKey: queryKeys.concept(conceptId),
     queryFn: () => apiClient.concept(conceptId),
     enabled: conceptId.length > 0,
+  });
+}
+
+/** Read several concepts at once, each under the key that `useConcept` uses. */
+export function useConcepts(conceptIds: readonly string[]) {
+  return useQueries({
+    queries: conceptIds.map((conceptId) => ({
+      queryKey: queryKeys.concept(conceptId),
+      queryFn: () => apiClient.concept(conceptId),
+    })),
   });
 }
 

@@ -208,11 +208,13 @@ class WebIngestionRequest(_WebModel):
 class WebReviewResponse(_WebModel):
     """A review as the browser shows it.
 
-    ``summary`` and ``diff`` are text that the model and the user's own documents supply, and
-    the browser renders both as plain text. They are passed through unchanged: a knowledge base
-    about software names files, endpoints and URIs all the time. The server contributes only
-    the diff's file headers, which are built from wiki-relative paths, and ``changed_paths``,
-    which is validated below.
+    ``summary`` and ``diff`` are text that the model and the user's own documents supply. They
+    are passed through unchanged: a knowledge base about software names files, endpoints and
+    URIs all the time. The browser renders the summary and the diff as plain text. It also
+    shows what the diff makes of a page with the Markdown formatted, but then without raw HTML
+    and with nothing in it that can be followed or loaded. The server contributes only the
+    diff's file headers, which are built from wiki-relative paths, and ``changed_paths``, which
+    is validated below.
     """
 
     review_id: str = Field(pattern=_REVIEW_ID_PATTERN)

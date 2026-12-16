@@ -1,0 +1,27 @@
+// Copyright (C) 2026 Hendrik Reh
+// SPDX-License-Identifier: GPL-3.0-or-later
+
+import { classifyLink } from "./links";
+import type { MarkdownNode } from "./markdownTree";
+import { nodeText, parseMarkdown } from "./markdownTree";
+
+/** A link of a text to a concept, with the first words that the text uses for it. */
+export interface ConceptLink {
+  readonly href: string;
+  readonly text: string;
+}
+
+/** The concepts that a text links to, each one once, in the order of the text. */
+export function conceptLinks(markdown: string): readonly ConceptLink[] {
+  const links = new Map<string, ConceptLink>();
+  function visit(node: MarkdownNode) {
+    const href = node.type === "link" ? (node.url ?? "") : "";
+    const target = classifyLink(href);
+    const text = nodeText(node);
+    if (target.kind === "concept" && text !== "" && !links.has(target.href))
+      links.set(target.href, { href, text });
+    for (const child of node.children ?? []) visit(child);
+  }
+  visit(parseMarkdown(markdown));
+  return [...links.values()];
+}

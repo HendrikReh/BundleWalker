@@ -24,12 +24,18 @@ All notable BundleWalker releases are recorded here.
 ### Changed
 
 - The web cockpit has a new look. It takes its colours from the BundleWalker logo, shows the mark,
-  and follows the system's light or dark mode. The sidebar marks the open page, counts the concepts
-  of each type, and counts a pending review. Every page but Review says when a proposal waits for a
-  decision and links to it. Concepts show their type, tags, and last update; a concept's text no
-  longer repeats its title. Lint counts its findings by severity. Apply and Discard stay in view
-  while the diff scrolls, and a long line of a diff wraps instead of widening the page. The labels,
-  routes, and API are unchanged.
+  and follows the system's light or dark mode. The navigation stands at the top, marks the open
+  page, and says on every page when a proposal waits for a decision. Lint counts its findings by
+  severity. The routes and the API are unchanged.
+- Browse is now a reader: the list of concepts stays beside the open concept, and so does a
+  search. The list groups concepts by type. A concept shows its type and last update, and its
+  citations, links, tags, and metadata stand in a margin beside its text. A marker such as `[1]`
+  leads to its citation.
+- Review shows each page of a proposal formatted, as it would be, with the changes marked in the
+  text. The exact diff of the page and of the whole proposal stay one step away. The formatted view
+  is made from the diff, states how many changed metadata lines it leaves out, names the address of
+  every link and image, and gives way to the exact diff when the two do not fit. Apply and Discard
+  stay in view, and a long line of a diff wraps instead of widening the page.
 - Moved the produced Open Knowledge Format from v0.1 to v0.3 as an additive step. Every page that
   BundleWalker writes now records `generated` (`by: bundlewalker/<version>`, `at`) and, when it
   has citations, a `sources` list derived from them. The `timestamp` key and the numbered
