@@ -243,6 +243,24 @@ class ConceptSearchResult(BaseModel):
     items: tuple[ConceptSummaryResult, ...]
 
 
+class Relationship(BaseModel):
+    model_config = ConfigDict(extra="forbid", frozen=True, strict=True)
+    target: str
+    title: str
+    field: str
+    href: str | None
+    fragment: str
+    label: str | None
+    start: int | None
+    end: int | None
+
+
+class RelationshipResult(BaseModel):
+    model_config = ConfigDict(extra="forbid", frozen=True, strict=True)
+    digest: str
+    items: tuple[Relationship, ...]
+
+
 class EvidenceItem(BaseModel):
     model_config = ConfigDict(extra="forbid", frozen=True, strict=True)
     concept_id: str

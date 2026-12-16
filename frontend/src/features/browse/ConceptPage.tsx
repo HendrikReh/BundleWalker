@@ -5,7 +5,9 @@ import { Evidence } from "../../components/Evidence";
 import { useMemo } from "react";
 import { Link, useParams } from "react-router";
 
-import { useConcept } from "../../api/queries";
+import { useQuery } from "@tanstack/react-query";
+import { encodeConceptRoute } from "../../routing/conceptRoute";
+import { apiClient, useConcept } from "../../api/queries";
 import type { Citation } from "../../components/citations";
 import { citationId, readCitations } from "../../components/citations";
 import { Icon } from "../../components/Icon";
@@ -25,15 +27,37 @@ export function ConceptPage() {
   const conceptId = useParams()["*"] ?? "";
   const concept = useConcept(conceptId);
   const markdown = concept.data?.markdown ?? "";
-  const { metadata, text, citations, links } = useMemo(() => {
+  const relationships = useQuery({
+    queryKey: ["relationships", conceptId, concept.data?.digest],
+    queryFn: () => apiClient.relationships(conceptId),
+    enabled: !!concept.data,
+    retry: false,
+  });
+  const related =
+    relationships.data?.digest === concept.data?.digest
+      ? relationships.data?.items
+      : undefined;
+  const { metadata, text, citations, links, targets } = useMemo(() => {
+    const targets = relationships.data ? new Map<string, string>() : undefined;
+    for (const edge of related ?? []) {
+      if (edge.href)
+        targets?.set(
+          edge.href,
+          "/" +
+            encodeConceptRoute(edge.target) +
+            ".md" +
+            (edge.fragment ? "#" + edge.fragment : ""),
+        );
+    }
     const page = splitFrontmatter(markdown);
     const cited = readCitations(page.text);
     return {
       metadata: page.metadata,
       ...cited,
-      links: conceptLinks(cited.text),
+      links: conceptLinks(cited.text, targets),
+      targets,
     };
-  }, [markdown]);
+  }, [markdown, relationships.data, related]);
 
   if (concept.error)
     return (
@@ -74,6 +98,7 @@ export function ConceptPage() {
         </header>
         <MarkdownContent
           markdown={text}
+          {...(targets ? { targets } : {})}
           repeatedTitle={title}
           cited={citations.map(({ number }) => number)}
         />
@@ -88,6 +113,28 @@ export function ConceptPage() {
       </article>
       <aside className="reader-margin" aria-label="About this page">
         <Citations citations={citations} />
+        {related?.some((edge) => edge.label) ? (
+          <section>
+            <h2>Sources</h2>
+            <ul className="citation-list">
+              {related
+                .filter((edge) => edge.label)
+                .map((edge) => (
+                  <li key={edge.label}>
+                    <span>{edge.label}</span>
+                    <Link to={"/browse/" + encodeConceptRoute(edge.target)}>
+                      {edge.title}
+                    </Link>
+                    {edge.start !== null ? (
+                      <span>
+                        raw lines {edge.start}–{edge.end}
+                      </span>
+                    ) : null}
+                  </li>
+                ))}
+            </ul>
+          </section>
+        ) : null}
         <LinksOnThisPage links={links} />
         {tags.length === 0 ? null : (
           <section>

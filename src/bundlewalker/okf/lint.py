@@ -670,6 +670,15 @@ def _lint_sources(
     return sources, findings
 
 
+def verified_line_counts(
+    root: Path, workspace: BundleWorkspace, documents: list[OkfDocument]
+) -> dict[str, int]:
+    sources, findings = _lint_sources(root, workspace, documents, {})
+    if has_errors(findings):
+        return {}
+    return {name: source.line_count for name, source in sources.items()}
+
+
 def _lint_attribution(
     document: OkfDocument, inventory: Inventory, raw_sources: dict[str, _RawSource]
 ) -> Iterator[LintFinding]:

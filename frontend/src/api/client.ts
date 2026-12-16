@@ -5,6 +5,7 @@ import { anyOf, isNull, type Check } from "./check";
 import {
   isWebAnswerResponse,
   isWebEvidenceResponse,
+  isWebRelationshipResponse,
   isWebConceptPageResponse,
   isWebConceptResponse,
   isWebErrorResponse,
@@ -98,6 +99,12 @@ export class ApiClient {
     return this.#get(`/api/v1/concepts/${encodedId}`, isWebConceptResponse);
   }
 
+  async relationships(id: string) {
+    return this.#get(
+      "/api/v1/relationships/" + encodeConceptRoute(id),
+      isWebRelationshipResponse,
+    );
+  }
   async evidence(ids: readonly string[]) {
     return this.#post(
       "/api/v1/evidence",

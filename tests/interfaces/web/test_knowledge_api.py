@@ -32,6 +32,8 @@ from bundlewalker.workflows.ask import AnsweredQuestion, prepare_synthesis
 
 
 class AuthenticatedWebClient(Protocol):
+    def get(self, path: str) -> Response: ...
+
     def post_json(self, path: str, body: object) -> Response: ...
 
 
@@ -435,3 +437,14 @@ async def test_evidence_api(authenticated_client: AuthenticatedWebClient) -> Non
     assert (
         authenticated_client.post_json("/api/v1/evidence", {"concept_ids": []}).status_code == 422
     )
+
+
+async def test_relative_relationship(
+    application: WorkspaceApplication, authenticated_client: AuthenticatedWebClient
+) -> None:
+    page = application.workspace.wiki_dir / "topics/agents.md"
+    page.write_text(page.read_text() + "\n[Tools](../entities/tools.md#api)\n")
+    response = authenticated_client.get("/api/v1/relationships/topics/agents")
+    assert response.status_code == 200
+    assert response.json()["items"][0]["target"] == "entities/tools"
+    assert response.json()["items"][0]["fragment"] == "api"

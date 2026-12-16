@@ -86,6 +86,28 @@ export const isFindingOrigin: Check<FindingOrigin> = oneOf(
   "semantic",
 );
 
+export interface Relationship {
+  readonly target: string;
+  readonly title: string;
+  readonly field: string;
+  readonly href: string | null;
+  readonly fragment: string;
+  readonly label: string | null;
+  readonly start: number | null;
+  readonly end: number | null;
+}
+
+export const isRelationship: Check<Relationship> = objectOf({
+  target: isString,
+  title: isString,
+  field: isString,
+  href: anyOf(isString, isNull),
+  fragment: isString,
+  label: anyOf(isString, isNull),
+  start: anyOf(isNumber, isNull),
+  end: anyOf(isNumber, isNull),
+});
+
 export type ReviewKind = "ingestion" | "synthesis" | "refresh";
 
 export const isReviewKind: Check<ReviewKind> = oneOf(
@@ -337,6 +359,14 @@ export const isWebRefreshResponse: Check<WebRefreshResponse> = anyOf(
   isWebCurrentRefreshResponse,
   isWebPendingRefreshResponse,
 );
+
+export interface WebRelationshipResponse {
+  readonly digest: string;
+  readonly items: readonly Relationship[];
+}
+
+export const isWebRelationshipResponse: Check<WebRelationshipResponse> =
+  objectOf({ digest: isString, items: arrayOf(isRelationship) });
 
 export interface WebSearchResponse {
   readonly items: readonly WebConceptSummary[];

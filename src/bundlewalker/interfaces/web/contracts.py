@@ -30,6 +30,7 @@ from bundlewalker.application import (
     LintResult,
     MutationResult,
     RefreshResult,
+    Relationship,
     ReviewResult,
     SynthesisResult,
     WorkspaceStatus,
@@ -115,6 +116,11 @@ class WebConceptResponse(WebConceptSummary):
 
 class WebSearchResponse(_WebModel):
     items: tuple[WebConceptSummary, ...]
+
+
+class WebRelationshipResponse(_WebModel):
+    digest: str
+    items: tuple[Relationship, ...]
 
 
 class WebEvidenceRequest(_WebModel):

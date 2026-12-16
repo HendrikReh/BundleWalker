@@ -36,6 +36,8 @@ from bundlewalker.application.contracts import (
     MutationResult,
     PendingReviewSummary,
     RefreshResult,
+    Relationship,
+    RelationshipResult,
     ReviewResult,
     SynthesisResult,
     WorkspaceStatus,
@@ -48,10 +50,13 @@ from bundlewalker.application.errors import (
 from bundlewalker.coordination import off_event_loop
 from bundlewalker.domain import CitedAnswer, OkfDocument, is_concept_id
 from bundlewalker.errors import BundleWalkerError, TransactionError
+from bundlewalker.okf.attribution import read_attribution
 from bundlewalker.okf.bundle import read_bundle_info
 from bundlewalker.okf.computations import computation_state
 from bundlewalker.okf.current import current_target
 from bundlewalker.okf.fields import normalize_fields
+from bundlewalker.okf.graph import edges_for
+from bundlewalker.okf.lint import verified_line_counts
 from bundlewalker.okf.provenance import format_timestamp
 from bundlewalker.okf.references import Inventory
 from bundlewalker.okf.repository import ConceptSummary, OkfRepository, SkippedDocument
@@ -150,6 +155,66 @@ class WorkspaceApplication:
             return await off_event_loop(self.workspace, read)
         except BundleWalkerError as exc:
             raise translate_error(exc) from exc
+
+    async def relationships(self, concept_id: str) -> RelationshipResult:
+        _validate_public_concept_id(concept_id)
+
+        def read() -> RelationshipResult:
+            recover_transactions(self.workspace)
+            root = self.workspace.wiki_dir
+            docs = OkfRepository(root).scan_readable().documents
+            doc = docs.get(concept_id)
+            if doc is None:
+                raise ApplicationError(
+                    ApplicationErrorCode.CONCEPT_NOT_FOUND, "concept unavailable"
+                )
+            bundle = read_bundle_info(root)
+            inventory = Inventory.scan(root, (key + ".md" for key in docs))
+            edges = edges_for(doc, bundle=bundle, inventory=inventory)
+            attribution = read_attribution(doc)
+            bindings = attribution.bindings if not attribution.issues else ()
+            targets = {edge.target for edge in edges if edge.field == "sources.resource"}
+            counts = (
+                verified_line_counts(root, self.workspace, [docs[k] for k in targets])
+                if any(b.end for b in bindings)
+                else {}
+            )
+            result: dict[Relationship, None] = {}
+            for edge in edges:
+                if not is_concept_id(edge.target):
+                    continue
+                target = docs[edge.target]
+                matched = (
+                    [b for b in bindings if b.resource == edge.href]
+                    if edge.field == "sources.resource"
+                    else []
+                )
+                for item in matched or [None]:
+                    valid = item and item.end and counts.get(edge.target, 0) >= item.end
+                    result[
+                        Relationship(
+                            target=edge.target,
+                            title=(target.metadata.title or edge.target)[:512],
+                            field=edge.field,
+                            href=edge.href if edge.field == "body" else None,
+                            fragment=edge.fragment,
+                            label=item.label if item else None,
+                            start=item.start if item and valid else None,
+                            end=item.end if item and valid else None,
+                        )
+                    ] = None
+                    if len(result) >= 1000:
+                        return RelationshipResult(digest=doc.digest, items=tuple(result))
+            return RelationshipResult(digest=doc.digest, items=tuple(result))
+
+        try:
+            return await off_event_loop(self.workspace, read)
+        except BundleWalkerError as exc:
+            raise translate_error(exc) from exc
+        except OSError as exc:
+            raise ApplicationError(
+                ApplicationErrorCode.OKF_ERROR, "cannot inspect relationships"
+            ) from exc
 
     async def evidence(self, concept_ids: tuple[str, ...]) -> EvidenceResult:
         if not 1 <= len(concept_ids) <= 100:

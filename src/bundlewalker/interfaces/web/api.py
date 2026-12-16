@@ -28,6 +28,7 @@ from bundlewalker.interfaces.web.contracts import (
     WebIngestionRequest,
     WebLintRequest,
     WebRefreshRequest,
+    WebRelationshipResponse,
     WebSynthesisRequest,
     to_web_answer,
     to_web_concept,
@@ -77,6 +78,18 @@ async def _read_json[ModelT: BaseModel](request: Request, model: type[ModelT]) -
             ApplicationErrorCode.INVALID_INPUT,
             "request body does not match the expected JSON contract",
         ) from None
+
+
+def _relationships_handler(application: WorkspaceApplication) -> _Handler:
+    @_bounded
+    async def relationships(request: Request) -> Response:
+        key = request.path_params["concept_id"]
+        if not isinstance(key, str) or not is_concept_id(key):
+            raise _invalid_concept_id()
+        result = await application.relationships(key)
+        return _json_response(WebRelationshipResponse(digest=result.digest, items=result.items))
+
+    return relationships
 
 
 def _evidence_handler(application: WorkspaceApplication) -> _Handler:
@@ -229,6 +242,11 @@ def create_api_routes(application: WorkspaceApplication) -> tuple[Route, ...]:
             methods=["POST"],
         ),
         Route("/api/v1/concepts/{concept_id:path}", concept, methods=["GET"]),
+        Route(
+            "/api/v1/relationships/{concept_id:path}",
+            _relationships_handler(application),
+            methods=["GET"],
+        ),
         Route("/api/v1/evidence", _evidence_handler(application), methods=["POST"]),
         Route("/api/v1/ask", ask, methods=["POST"]),
         Route("/api/v1/lint", lint, methods=["POST"]),
