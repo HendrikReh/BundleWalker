@@ -5,6 +5,8 @@ import { anyOf, isNull, type Check } from "./check";
 import {
   isWebBookmarksResponse,
   isWebOpenBookmarkResponse,
+  isWebPickDirectoryResponse,
+  type WebPickDirectoryRequest,
   type WebAddBookmarkRequest,
   type WebBookmarkRequest,
   type WebEditBookmarkRequest,
@@ -72,6 +74,14 @@ export class ApiClient {
     const list = await this.#get("/api/v1/bookmarks", isWebBookmarksResponse);
     this.#managerToken = list.csrf_token;
     return list;
+  }
+
+  pickDirectory() {
+    return this.#post(
+      "/api/v1/bookmarks/pick-directory",
+      {} satisfies WebPickDirectoryRequest,
+      isWebPickDirectoryResponse,
+    );
   }
 
   addBookmark(item: WebAddBookmarkRequest) {

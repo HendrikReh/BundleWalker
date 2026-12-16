@@ -35,6 +35,8 @@ from bundlewalker.interfaces.web.contracts import (
     WebEvidenceResponse,
     WebIngestionRequest,
     WebLintRequest,
+    WebPickDirectoryRequest,
+    WebPickDirectoryResponse,
     WebRefreshRequest,
     WebRelationshipResponse,
     WebSynthesisRequest,
@@ -51,6 +53,7 @@ from bundlewalker.interfaces.web.contracts import (
     to_web_workspace,
 )
 from bundlewalker.interfaces.web.errors import map_application_error
+from bundlewalker.interfaces.web.folder_picker import choose_workspace_directory
 from bundlewalker.workspace import Workspace
 
 _DEFAULT_SEARCH_LIMIT: Final = 10
@@ -314,6 +317,20 @@ def create_manager_routes(
 ) -> tuple[Route, ...]:
     """Only these routes accept bookmarks. Only add takes a local directory."""
 
+    picker = asyncio.Lock()
+
+    @_bounded
+    async def pick_directory(request: Request) -> Response:
+        await _read_json(request, WebPickDirectoryRequest)
+        if picker.locked():
+            raise ApplicationError(
+                ApplicationErrorCode.WORKSPACE_BUSY,
+                "A folder picker is already open. Finish choosing a folder first.",
+            )
+        async with picker:
+            path = await choose_workspace_directory()
+        return _json_response(WebPickDirectoryResponse(path=path))
+
     def snapshot(csrf: str) -> WebBookmarksResponse:
         return WebBookmarksResponse(
             csrf_token=csrf,
@@ -356,6 +373,7 @@ def create_manager_routes(
     return (
         Route("/api/v1/bookmarks", listing, methods=["GET"]),
         Route("/api/v1/bookmarks", add, methods=["POST"]),
+        Route("/api/v1/bookmarks/pick-directory", pick_directory, methods=["POST"]),
         Route("/api/v1/bookmarks/edit", edit, methods=["POST"]),
         Route("/api/v1/bookmarks/remove", remove, methods=["POST"]),
         Route("/api/v1/bookmarks/open", open_bookmark, methods=["POST"]),
