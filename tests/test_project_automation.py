@@ -259,6 +259,17 @@ def test_ci_builds_once_and_smoke_tests_both_distribution_formats() -> None:
     _assert_actions_are_sha_pinned(workflow)
 
 
+@pytest.mark.parametrize("job", ("artifact-smoke", "sdist-smoke"))
+def test_ci_smoke_jobs_install_without_a_checkout_or_shared_uv_cache(job: str) -> None:
+    workflow = _yaml(".github/workflows/ci.yml")
+
+    assert not any(
+        step.get("uses", "").startswith("actions/checkout@") for step in _steps(workflow, job)
+    )
+    setup = _step(workflow, job, "Install uv and Python")
+    assert setup["with"].get("enable-cache") == "false"
+
+
 def test_ci_requires_reproducible_frontend_and_real_browser_smoke() -> None:
     workflow = _yaml(".github/workflows/ci.yml")
 
