@@ -37,7 +37,7 @@ const pendingReview = {
     "+++ wiki/sources/prepared-notes.md\n" +
     "@@ -0,0 +1 @@\n" +
     "+Prepared notes.\n",
-  changed_paths: ["sources/prepared-notes.md"],
+  changed_paths: ["sources/prepared-notes"],
   created_at: "2026-07-25T12:00:00Z",
 };
 
@@ -76,6 +76,22 @@ function renderRoutes(initialEntry = "/browse") {
     </QueryClientProvider>,
   );
   return { ...result, queryClient };
+}
+
+/** Answer each path with its body, whatever the order of the requests is. */
+function serve(responses: Readonly<Record<string, unknown>>) {
+  vi.mocked(fetch).mockImplementation((input) => {
+    const body = responses[String(input)];
+    if (body === undefined) throw new Error(`Unexpected request: ${input}`);
+    return Promise.resolve(jsonResponse(body));
+  });
+}
+
+function concept(
+  summary: typeof agents,
+  markdown: string,
+): typeof agents & { markdown: string; digest: string } {
+  return { ...summary, markdown, digest: "a".repeat(64) };
 }
 
 beforeEach(() => {
@@ -123,8 +139,8 @@ test("Explorer exposes the first-release capabilities", async () => {
 
   renderRoutes();
 
-  const explorer = await screen.findByRole("complementary", {
-    name: "Workspace",
+  const explorer = await screen.findByRole("navigation", {
+    name: "Explorer",
   });
   for (const label of ["Browse", "Ask", "Lint", "Review", "New ingestion"]) {
     expect(explorer.textContent).toContain(label);
@@ -348,42 +364,170 @@ test("appends later concept pages without duplicate entries", async () => {
   expect(screen.getAllByRole("link", { name: "Agents" })).toHaveLength(1);
 });
 
-test("opens a hierarchical concept through the browse splat route", async () => {
-  vi.mocked(fetch)
-    .mockResolvedValueOnce(jsonResponse(workspaceWithoutReview))
-    .mockResolvedValueOnce(
-      jsonResponse({
-        ...agents,
-        markdown: "# Agents\n\nAgents can use tools.",
-        digest: "a".repeat(64),
-      }),
-    );
+test("opens a hierarchical concept beside the list", async () => {
+  serve({
+    "/api/v1/workspace": workspaceWithoutReview,
+    "/api/v1/concepts": { items: [tools, agents], next_cursor: null },
+    "/api/v1/concepts/topics/agents": concept(
+      agents,
+      "# Agents\n\nAgents can use tools.",
+    ),
+  });
 
   renderRoutes("/browse/topics/agents");
 
   await screen.findByRole("heading", { name: "Agents", level: 1 });
-  expect(vi.mocked(fetch).mock.calls[1]?.[0]).toBe(
-    "/api/v1/concepts/topics/agents",
+  expect(screen.getAllByRole("heading", { level: 1 })).toHaveLength(1);
+  const list = screen.getByRole("navigation", { name: "Concepts" });
+  const open = await within(list).findByRole("link", { name: "Agents" });
+  expect(open.getAttribute("aria-current")).toBe("page");
+  expect(
+    within(list)
+      .getByRole("link", { name: "Tools" })
+      .hasAttribute("aria-current"),
+  ).toBe(false);
+  expect(
+    screen.getByRole("link", { name: "All concepts" }).getAttribute("href"),
+  ).toBe("/browse");
+});
+
+test("groups the concepts by type in the order in which they come", async () => {
+  serve({
+    "/api/v1/workspace": workspaceWithoutReview,
+    "/api/v1/concepts": {
+      items: [
+        tools,
+        { ...tools, concept_id: "recipes/bread", type: "Recipe" },
+        agents,
+      ],
+      next_cursor: null,
+    },
+  });
+
+  renderRoutes();
+
+  const list = await screen.findByRole("navigation", { name: "Concepts" });
+  await within(list).findByRole("link", { name: "Agents" });
+  expect(
+    within(list)
+      .getAllByRole("heading", { level: 2 })
+      .map((heading) => heading.textContent),
+  ).toEqual(["Entities", "Recipe", "Topics"]);
+});
+
+test("keeps a search and its order while its results are read", async () => {
+  serve({
+    "/api/v1/workspace": workspaceWithoutReview,
+    "/api/v1/concepts": { items: [tools, agents], next_cursor: null },
+    "/api/v1/concepts/search?query=agent": { items: [agents, tools] },
+    "/api/v1/concepts/topics/agents": concept(agents, "Text.\n"),
+    "/api/v1/concepts/entities/tools": concept(tools, "Text.\n"),
+  });
+  const user = userEvent.setup();
+  renderRoutes();
+
+  await user.type(
+    await screen.findByRole("searchbox", { name: "Search concepts" }),
+    "agent",
   );
+  await user.click(screen.getByRole("button", { name: "Search" }));
+  await screen.findByText("2 matches for “agent”");
+
+  for (const title of ["Agents", "Tools"]) {
+    await user.click(screen.getByRole("link", { name: title }));
+    await screen.findByRole("heading", { name: title, level: 1 });
+    expect(screen.getByText("2 matches for “agent”")).toBeTruthy();
+  }
+  const list = screen.getByRole("navigation", { name: "Concepts" });
+  expect(within(list).queryByRole("heading", { level: 2 })).toBeNull();
+  expect(
+    within(list)
+      .getAllByRole("listitem")
+      .map((item) => item.textContent),
+  ).toEqual([
+    "AgentsTopic. Knowledge about agents.",
+    "ToolsEntity. Tools support agent workflows.",
+  ]);
+});
+
+test("puts the citations beside the text and leads each marker to its own", async () => {
+  serve({
+    "/api/v1/workspace": workspaceWithoutReview,
+    "/api/v1/concepts": { items: [], next_cursor: null },
+    "/api/v1/concepts/topics/agents": concept(
+      agents,
+      "# Agents\n\nAgents use [Tools](/entities/tools.md) [1], see `x[1]` and " +
+        "[tools](/entities/tools.md) [3].\n\n# Citations\n\n" +
+        "[1] [Loop notes](/sources/5c21-notes.md) — raw lines 4–9\n" +
+        "[2] [Frameworks](/syntheses/frameworks.md)\n",
+    ),
+  });
+
+  const { container } = renderRoutes("/browse/topics/agents");
+  await screen.findByRole("heading", { name: "Agents", level: 1 });
+
+  expect(container.querySelector(".markdown-content")?.textContent.trim()).toBe(
+    "Agents use Tools [1], see x[1] and tools [3].",
+  );
+  expect(
+    screen.getByRole("link", { name: "Citation 1" }).getAttribute("href"),
+  ).toBe("#citation-1");
+  expect(screen.queryByRole("link", { name: "Citation 3" })).toBeNull();
+
+  const margin = screen.getByRole("complementary", { name: "About this page" });
+  const first = container.querySelector("#citation-1");
+  expect(margin.contains(first)).toBe(true);
+  expect(first?.textContent).toBe("1Loop notesraw lines 4–9");
+  expect(
+    within(margin)
+      .getAllByRole("link")
+      .map((link) => [link.textContent, link.getAttribute("href")]),
+  ).toEqual([
+    ["Loop notes", "/browse/sources/5c21-notes"],
+    ["Frameworks", "/browse/syntheses/frameworks"],
+    ["Tools", "/browse/entities/tools"],
+  ]);
+});
+
+test("leaves a citation section of another form in the text", async () => {
+  serve({
+    "/api/v1/workspace": workspaceWithoutReview,
+    "/api/v1/concepts": { items: [], next_cursor: null },
+    "/api/v1/concepts/topics/agents": concept(
+      agents,
+      "A claim [1].\n\n# Citations\n\n[1] [Notes](/sources/a.md)\n[2] A book.\n",
+    ),
+  });
+
+  const { container } = renderRoutes("/browse/topics/agents");
+  await screen.findByRole("heading", { name: "Agents", level: 1 });
+
+  expect(
+    within(
+      container.querySelector(".markdown-content") as HTMLElement,
+    ).getByRole("heading", { name: "Citations" }),
+  ).toBeTruthy();
+  expect(container.textContent).toContain("[2] A book.");
+  expect(container.querySelector("#citation-1")).toBeNull();
 });
 
 test("shows the metadata of a concept apart from its text", async () => {
   const metadata =
     "type: Synthesis\ntitle: What the notes say\ntags:\n- synthesis\n- notes\n" +
     "sources:\n- id: '1'\n  resource: /sources/notes.md";
-  vi.mocked(fetch)
-    .mockResolvedValueOnce(jsonResponse(workspaceWithoutReview))
-    .mockResolvedValueOnce(
-      jsonResponse({
-        concept_id: "syntheses/what-the-notes-say",
-        type: "Synthesis",
-        title: "What the notes say",
-        description: "A saved answer.",
-        tags: ["synthesis", "notes"],
-        markdown: `---\n${metadata}\n---\nThe notes have two lines [1].\n`,
-        digest: "a".repeat(64),
-      }),
-    );
+  serve({
+    "/api/v1/workspace": workspaceWithoutReview,
+    "/api/v1/concepts": { items: [], next_cursor: null },
+    "/api/v1/concepts/syntheses/what-the-notes-say": {
+      concept_id: "syntheses/what-the-notes-say",
+      type: "Synthesis",
+      title: "What the notes say",
+      description: "A saved answer.",
+      tags: ["synthesis", "notes"],
+      markdown: `---\n${metadata}\n---\nThe notes have two lines [1].\n`,
+      digest: "a".repeat(64),
+    },
+  });
 
   const { container } = renderRoutes("/browse/syntheses/what-the-notes-say");
 
@@ -403,23 +547,17 @@ test("shows the metadata of a concept apart from its text", async () => {
 });
 
 test("closes the metadata again on the next concept", async () => {
-  const pages = {
-    "topics/agents": "[Tools](/entities/tools.md)",
-    "entities/tools": "[Agents](/topics/agents.md)",
-  };
-  vi.mocked(fetch).mockImplementation((input) => {
-    const path = String(input);
-    if (path === "/api/v1/workspace")
-      return Promise.resolve(jsonResponse(workspaceWithoutReview));
-    const concept = path.endsWith("/topics/agents") ? agents : tools;
-    const text = pages[concept.concept_id as keyof typeof pages];
-    return Promise.resolve(
-      jsonResponse({
-        ...concept,
-        markdown: `---\ntitle: ${concept.title}\n---\n${text}\n`,
-        digest: "a".repeat(64),
-      }),
-    );
+  serve({
+    "/api/v1/workspace": workspaceWithoutReview,
+    "/api/v1/concepts": { items: [], next_cursor: null },
+    "/api/v1/concepts/topics/agents": concept(
+      agents,
+      "---\ntitle: Agents\n---\n[Tools](/entities/tools.md)\n",
+    ),
+    "/api/v1/concepts/entities/tools": concept(
+      tools,
+      "---\ntitle: Tools\n---\n[Agents](/topics/agents.md)\n",
+    ),
   });
   const user = userEvent.setup();
   const { container } = renderRoutes("/browse/topics/agents");
@@ -428,24 +566,23 @@ test("closes the metadata again on the next concept", async () => {
   for (const next of ["Tools", "Agents"]) {
     await user.click(await screen.findByText("Metadata"));
     expect(container.querySelector("details")?.open).toBe(true);
-    await user.click(screen.getByRole("link", { name: next }));
+    const text = container.querySelector<HTMLElement>(".markdown-content");
+    if (text === null) throw new Error("the concept has no text");
+    await user.click(within(text).getByRole("link", { name: next }));
     await screen.findByRole("heading", { name: next, level: 1 });
     expect(container.querySelector("details")?.open).toBe(false);
   }
 });
 
 test("leaves out what a concept does not say about itself", async () => {
-  vi.mocked(fetch)
-    .mockResolvedValueOnce(jsonResponse(workspaceWithoutReview))
-    .mockResolvedValueOnce(
-      jsonResponse({
-        ...agents,
-        description: "",
-        tags: [],
-        markdown: "# Agents\n\nAgents can use tools.",
-        digest: "a".repeat(64),
-      }),
-    );
+  serve({
+    "/api/v1/workspace": workspaceWithoutReview,
+    "/api/v1/concepts": { items: [], next_cursor: null },
+    "/api/v1/concepts/topics/agents": concept(
+      { ...agents, description: "", tags: [] },
+      "# Agents\n\nAgents can use tools.",
+    ),
+  });
 
   const { container } = renderRoutes("/browse/topics/agents");
 
@@ -453,6 +590,8 @@ test("leaves out what a concept does not say about itself", async () => {
   expect(container.querySelector("article p:empty")).toBeNull();
   expect(screen.queryByRole("list", { name: "Tags" })).toBeNull();
   expect(container.querySelector("details")).toBeNull();
+  const margin = screen.getByRole("complementary", { name: "About this page" });
+  expect(within(margin).queryByRole("heading")).toBeNull();
 });
 
 describe("MarkdownContent", () => {

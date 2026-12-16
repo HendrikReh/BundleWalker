@@ -6,6 +6,10 @@ import ReactMarkdown from "react-markdown";
 import { Link } from "react-router";
 import remarkGfm from "remark-gfm";
 
+import { citationId } from "./citations";
+import { classifyLink } from "./links";
+import type { MarkdownNode } from "./markdownTree";
+
 const LEADING_TITLE = /^\s*#[ \t]+([^\r\n]*?)[ \t]*#*[ \t]*(?:\r?\n|$)/;
 
 /** Drop a leading level-one heading that only repeats the title shown above. */
@@ -18,13 +22,57 @@ function withoutRepeatedTitle(markdown: string, title: string): string {
     : markdown;
 }
 
+const MARKER = /\[(\d{1,4})\]/u;
+
+/** Turn each marker such as `[1]` that has a citation into a link to it. */
+function withCitationLinks(
+  node: MarkdownNode,
+  cited: ReadonlySet<number>,
+): MarkdownNode {
+  if (node.children === undefined || node.type.startsWith("link")) return node;
+  return {
+    ...node,
+    children: node.children.flatMap((child) =>
+      child.type === "text"
+        ? linkMarkers(child.value ?? "", cited)
+        : [withCitationLinks(child, cited)],
+    ),
+  };
+}
+
+function linkMarkers(
+  text: string,
+  cited: ReadonlySet<number>,
+): readonly MarkdownNode[] {
+  // The numbers stand at the odd places, between the texts around them.
+  return text.split(MARKER).map((part, index): MarkdownNode => {
+    if (index % 2 === 0) return { type: "text", value: part };
+    const marker = { type: "text", value: `[${part}]` };
+    if (!cited.has(Number(part))) return marker;
+    return {
+      type: "link",
+      url: `#${citationId(Number(part))}`,
+      data: {
+        hProperties: {
+          className: ["citation-marker"],
+          ariaLabel: `Citation ${Number(part)}`,
+        },
+      },
+      children: [marker],
+    };
+  });
+}
+
 export function MarkdownContent({
   markdown,
   repeatedTitle,
+  cited,
 }: {
   readonly markdown: string;
   /** The title already rendered above this content, if any. */
   readonly repeatedTitle?: string;
+  /** The numbers of the citations that are shown beside this content, if any. */
+  readonly cited?: readonly number[];
 }) {
   const content =
     repeatedTitle === undefined
@@ -33,7 +81,11 @@ export function MarkdownContent({
   return (
     <div className="markdown-content">
       <ReactMarkdown
-        remarkPlugins={[remarkGfm]}
+        remarkPlugins={[
+          remarkGfm,
+          () => (tree: MarkdownNode) =>
+            withCitationLinks(tree, new Set(cited)) as never,
+        ]}
         components={{
           a: SafeLink,
           h1: "h2",
@@ -45,10 +97,13 @@ export function MarkdownContent({
   );
 }
 
-function SafeLink({
+/** A link of a document, rendered by where it leads. */
+export function SafeLink({
   href,
   children,
   title,
+  className,
+  "aria-label": label,
 }: ComponentPropsWithoutRef<"a"> & {
   readonly children?: ReactNode;
   readonly node?: unknown;
@@ -78,90 +133,8 @@ function SafeLink({
     );
   }
   return (
-    <a href={link.href} title={title}>
+    <a href={link.href} title={title} className={className} aria-label={label}>
       {children}
     </a>
   );
-}
-
-type ClassifiedLink =
-  | { readonly kind: "unsafe" }
-  | { readonly kind: "external"; readonly href: string }
-  | { readonly kind: "concept"; readonly href: string }
-  | { readonly kind: "local"; readonly href: string };
-
-function classifyLink(href: string): ClassifiedLink {
-  if (
-    href.length === 0 ||
-    href.includes("\\") ||
-    /[\u0000-\u001f\u007f]/u.test(href)
-  ) {
-    return { kind: "unsafe" };
-  }
-  if (href.startsWith("//")) {
-    return isHttpUrl(`https:${href}`)
-      ? { kind: "external", href }
-      : { kind: "unsafe" };
-  }
-  if (/^[A-Za-z][A-Za-z0-9+.-]*:/u.test(href)) {
-    return isHttpUrl(href) ? { kind: "external", href } : { kind: "unsafe" };
-  }
-  if (href.startsWith("#")) return { kind: "local", href };
-
-  const suffixStart = href.search(/[?#]/u);
-  const rawPath = suffixStart === -1 ? href : href.slice(0, suffixStart);
-  const suffix = suffixStart === -1 ? "" : href.slice(suffixStart);
-  const rooted = rawPath.startsWith("/");
-  const pathWithoutRoot = rooted ? rawPath.slice(1) : rawPath;
-  const rawSegments = pathWithoutRoot.split("/");
-  if (
-    rawPath.startsWith("//") ||
-    rawSegments.some((segment) => segment.length === 0)
-  ) {
-    return rawPath === "/" ? { kind: "local", href } : { kind: "unsafe" };
-  }
-
-  const segments: string[] = [];
-  try {
-    for (const segment of rawSegments) {
-      const decoded = decodeURIComponent(segment);
-      if (
-        decoded === "." ||
-        decoded === ".." ||
-        decoded.includes("/") ||
-        decoded.includes("\\") ||
-        /[\u0000-\u001f\u007f]/u.test(decoded)
-      ) {
-        return { kind: "unsafe" };
-      }
-      segments.push(decoded);
-    }
-  } catch {
-    return { kind: "unsafe" };
-  }
-
-  const lastSegment = segments.at(-1);
-  if (lastSegment?.endsWith(".md")) {
-    const conceptSegments = [
-      ...segments.slice(0, -1),
-      lastSegment.slice(0, -".md".length),
-    ];
-    if (conceptSegments.some((segment) => segment.length === 0)) {
-      return { kind: "unsafe" };
-    }
-    return {
-      kind: "concept",
-      href: `/browse/${conceptSegments.map(encodeURIComponent).join("/")}${suffix}`,
-    };
-  }
-  return { kind: "local", href };
-}
-
-function isHttpUrl(href: string): boolean {
-  try {
-    const url = new URL(href);
-    return url.protocol === "http:" || url.protocol === "https:";
-  } catch {
-    return false;
-  }
 }

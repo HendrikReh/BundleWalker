@@ -2,10 +2,10 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { render, screen, waitFor } from "@testing-library/react";
+import { render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { MemoryRouter, useLocation } from "react-router";
-import { afterEach, beforeEach, expect, test, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
 
 import { queryKeys } from "../../api/queries";
 import { AppRoutes } from "../../app/routes";
@@ -23,7 +23,7 @@ const review = {
     "@@ -0,0 +1,2 @@\n" +
     "+# Browser notes\n" +
     "+Complete evidence.\n",
-  changed_paths: ["sources/browser-notes.md"],
+  changed_paths: ["sources/browser-notes"],
   created_at: "2026-07-25T12:00:00Z",
 };
 const workspace = {
@@ -111,7 +111,7 @@ afterEach(() => {
   vi.unstubAllGlobals();
 });
 
-test("shows complete proposal metadata and only whole-proposal resolution controls", async () => {
+test("shows what is proposed and only whole-proposal resolution controls", async () => {
   vi.mocked(fetch)
     .mockResolvedValueOnce(jsonResponse(workspace))
     .mockResolvedValueOnce(jsonResponse(review));
@@ -120,10 +120,11 @@ test("shows complete proposal metadata and only whole-proposal resolution contro
   expect(
     await screen.findByRole("heading", { name: "Review proposal" }),
   ).toBeTruthy();
-  expect(screen.getByText("ingestion")).toBeTruthy();
-  expect(screen.getByText("pending")).toBeTruthy();
+  expect(screen.getByText(/Lint found no errors/).textContent).toMatch(
+    /^Ingestion, prepared .+\. Lint found no errors\.$/,
+  );
   expect(screen.getByText("Integrate browser notes")).toBeTruthy();
-  expect(screen.getByText("sources/browser-notes.md")).toBeTruthy();
+  expect(screen.getByText("wiki/sources/browser-notes.md")).toBeTruthy();
   expect(screen.getByText(reviewId)).toBeTruthy();
   expect(screen.getByText("2026-07-25T12:00:00Z")).toBeTruthy();
   expect(screen.getByRole("button", { name: "Apply proposal" })).toBeTruthy();
@@ -486,4 +487,316 @@ test("does not mutate when confirmation is declined", async () => {
       .mocked(fetch)
       .mock.calls.filter(([path]) => String(path).includes("/reviews/")),
   ).toHaveLength(0);
+});
+
+describe("the proposal", () => {
+  const log =
+    "--- wiki/log.md\n+++ wiki/log.md\n@@ -1 +1,2 @@\n # Log\n+* Entry\n";
+  const newSource =
+    "--- /dev/null\n" +
+    "+++ wiki/sources/browser-notes.md\n" +
+    "@@ -0,0 +1,11 @@\n" +
+    "+---\n" +
+    "+type: Source\n" +
+    "+title: Browser notes\n" +
+    "+description: Notes from the browser.\n" +
+    "+---\n" +
+    "+# Browser notes\n" +
+    "+\n" +
+    "+Complete evidence [1].\n" +
+    "+\n" +
+    "+# Citations\n" +
+    "+[1] [Browser notes](/sources/browser-notes.md) — raw lines 1–3\n";
+  const agentsPage =
+    "---\n" +
+    "type: Topic\n" +
+    "title: Agents\n" +
+    "description: Knowledge about agents.\n" +
+    "timestamp: 2026-07-25 12:00:00+00:00\n" +
+    "---\n" +
+    "# Agents\n" +
+    "\n" +
+    "Agents act in a loop [1].\n" +
+    "\n" +
+    "A host such as MCP makes tools available.\n" +
+    "\n" +
+    "# Citations\n" +
+    "\n" +
+    "[1] [Loop notes](/sources/loop.md) — raw lines 4–9\n";
+  const changedTopic =
+    "--- wiki/topics/agents.md\n" +
+    "+++ wiki/topics/agents.md\n" +
+    "@@ -2,14 +2,15 @@\n" +
+    " type: Topic\n" +
+    " title: Agents\n" +
+    " description: Knowledge about agents.\n" +
+    "-timestamp: 2026-07-25 12:00:00+00:00\n" +
+    "+timestamp: 2026-12-16 08:12:00+00:00\n" +
+    " ---\n" +
+    " # Agents\n" +
+    " \n" +
+    " Agents act in a loop [1].\n" +
+    " \n" +
+    "-A host such as MCP makes tools available.\n" +
+    "+A host such as MCP offers tools to several agents [2].\n" +
+    " \n" +
+    " # Citations\n" +
+    " \n" +
+    " [1] [Loop notes](/sources/loop.md) — raw lines 4–9\n" +
+    "+[2] [Browser notes](/sources/browser-notes.md) — raw lines 1–3\n";
+
+  function open(
+    diff: string,
+    changedPaths: readonly string[],
+    pages: Readonly<Record<string, string>> = {},
+  ) {
+    vi.mocked(fetch).mockImplementation((input) => {
+      const path = String(input);
+      if (path === "/api/v1/workspace")
+        return Promise.resolve(jsonResponse(workspace));
+      if (path === "/api/v1/review")
+        return Promise.resolve(
+          jsonResponse({ ...review, diff, changed_paths: changedPaths }),
+        );
+      const id = path.replace("/api/v1/concepts/", "");
+      const markdown = pages[id];
+      if (markdown === undefined)
+        return Promise.resolve(
+          errorResponse("review_not_found", "concept does not exist"),
+        );
+      return Promise.resolve(
+        jsonResponse({
+          concept_id: id,
+          type: "Topic",
+          title: "Agents",
+          description: "Knowledge about agents.",
+          tags: [],
+          markdown,
+          digest: "a".repeat(64),
+        }),
+      );
+    });
+    renderReview();
+    return screen.findByRole("heading", { name: "Review proposal" });
+  }
+
+  function proposedPage() {
+    return screen.findByRole("article", { name: "Proposed page" });
+  }
+
+  test("shows a new page as a page and counts the lines it leaves out", async () => {
+    const user = userEvent.setup();
+    await open(newSource, ["sources/browser-notes"]);
+
+    const page = await proposedPage();
+    expect(
+      within(page).getByRole("heading", { name: "Browser notes", level: 2 }),
+    ).toBeTruthy();
+    expect(within(page).getByText("Notes from the browser.")).toBeTruthy();
+    expect(within(page).getByText("Complete evidence [1].")).toBeTruthy();
+    expect(within(page).getByText("New")).toBeTruthy();
+    expect(page.querySelector("ins, del")).toBeNull();
+    expect(page.textContent).toContain(
+      "Not shown here: 5 changed metadata lines.",
+    );
+    expect(screen.queryByTestId("review-diff")).toBeNull();
+
+    await user.click(
+      within(page).getByRole("button", { name: "See them in the exact diff" }),
+    );
+
+    expect(screen.getByTestId("review-diff").textContent).toContain(
+      "+title: Browser notes",
+    );
+    expect(screen.queryByRole("article", { name: "Proposed page" })).toBeNull();
+  });
+
+  test("marks in words and in the text what changes on a page", async () => {
+    await open(changedTopic, ["topics/agents"], {
+      "topics/agents": agentsPage,
+    });
+
+    const page = await proposedPage();
+    expect(
+      [...page.querySelectorAll(".proof-row[data-change]")].map((row) => [
+        row.getAttribute("data-change"),
+        row.textContent,
+      ]),
+    ).toEqual([
+      ["none", "Agents act in a loop [1]."],
+      [
+        "reworded",
+        "RewordedA host such as MCP makesoffers tools availableto several agents [2].",
+      ],
+    ]);
+    expect(
+      [...page.querySelectorAll("del")].map((node) => node.textContent),
+    ).toEqual(["makes", "available"]);
+    expect(
+      [...page.querySelectorAll("ins")].map((node) => node.textContent),
+    ).toEqual(["offers", "to several agents [2]"]);
+    expect(
+      within(within(page).getByRole("list", { name: "Citations" }))
+        .getAllByRole("listitem")
+        .map((item) => item.textContent),
+    ).toEqual([
+      "[1] Loop notes raw lines 4–9 /sources/loop.md",
+      "[2] Browser notes raw lines 1–3 /sources/browser-notes.md Added",
+    ]);
+    expect(page.textContent).toContain(
+      "Not shown here: 2 changed metadata lines.",
+    );
+  });
+
+  test("marks a title and a description that change", async () => {
+    await open(
+      "--- wiki/topics/agents.md\n+++ wiki/topics/agents.md\n" +
+        "@@ -1,7 +1,7 @@\n ---\n type: Topic\n-title: Agents\n+title: AI agents\n" +
+        "-description: Knowledge about agents.\n+description: What agents are.\n" +
+        " timestamp: 2026-07-25 12:00:00+00:00\n ---\n # Agents\n",
+      ["topics/agents"],
+      { "topics/agents": agentsPage },
+    );
+
+    const page = await proposedPage();
+    expect(within(page).getByRole("heading", { level: 2 }).textContent).toBe(
+      "Agents AI agents",
+    );
+    expect(
+      [...page.querySelectorAll("del, ins")].map((node) => node.textContent),
+    ).toEqual([
+      "Agents",
+      "AI agents",
+      "Knowledge about agents.",
+      "What agents are.",
+    ]);
+    // The heading still has the old title, so it is not left out as a repetition.
+    expect(
+      within(page).getByRole("heading", { name: "Agents", level: 3 }),
+    ).toBeTruthy();
+    expect(page.textContent).toContain(
+      "The text of this page does not change. Not shown here: 4 changed metadata lines.",
+    );
+  });
+
+  test("names the address of everything and lets nothing in a proposal act", async () => {
+    const text =
+      "Read [the guide](https://example.com/guide 'A hidden title'), [this](javascript:alert(1)) " +
+      "and [agents](/topics/agents.md).\n\n" +
+      "![A chart](https://example.com/chart.png)\n\n" +
+      "<script>alert('bad')</script>\n";
+    const lines = text.split("\n").slice(0, -1);
+    await open(
+      "--- /dev/null\n+++ wiki/topics/links.md\n" +
+        `@@ -0,0 +1,${lines.length} @@\n` +
+        lines.map((line) => `+${line}\n`).join(""),
+      ["topics/links"],
+    );
+
+    const page = await proposedPage();
+    expect(page.querySelector("a, img, script, iframe, [href], [src]")).toBe(
+      null,
+    );
+    for (const address of [
+      "https://example.com/guide “A hidden title”",
+      "javascript:alert(1)",
+      "/topics/agents.md",
+      "https://example.com/chart.png",
+      "<script>alert('bad')</script>",
+    ])
+      expect(page.textContent).toContain(address);
+    expect(page.textContent).not.toContain("Not shown here");
+  });
+
+  test.each([
+    ["does not fit the current text", "---\ntitle: Agents\n---\nOther.\n"],
+    ["could not be loaded", undefined],
+  ])("shows only the exact diff of a page that %s", async (reason, current) => {
+    await open(
+      changedTopic,
+      ["topics/agents"],
+      current === undefined ? {} : { "topics/agents": current },
+    );
+
+    expect(await screen.findByText(new RegExp(reason))).toBeTruthy();
+    expect(screen.getByTestId("review-diff").textContent).toContain(
+      "+A host such as MCP offers tools to several agents [2].",
+    );
+    expect(screen.queryByRole("article", { name: "Proposed page" })).toBeNull();
+    expect(
+      (
+        screen.getByRole("button", {
+          name: "Apply proposal",
+        }) as HTMLButtonElement
+      ).disabled,
+    ).toBe(false);
+  });
+
+  test("lists the files that follow from the pages apart and as a diff", async () => {
+    const user = userEvent.setup();
+    await open(
+      log + newSource + changedTopic,
+      ["sources/browser-notes", "topics/agents"],
+      { "topics/agents": agentsPage },
+    );
+
+    const files = screen.getByRole("region", { name: "Files" });
+    await within(files).findByRole("button", { name: /^Agents/ });
+    expect(
+      within(files)
+        .getAllByRole("button")
+        .map((button) => button.textContent),
+    ).toEqual([
+      "Browser notesSource, newViewed",
+      "AgentsTopic, changed",
+      "log.md",
+      "Exact diff of all files",
+    ]);
+    expect(screen.getByText(/1 of 2 pages viewed/)).toBeTruthy();
+
+    await user.click(within(files).getByRole("button", { name: /^Agents/ }));
+    expect(await screen.findByText(/2 of 2 pages viewed/)).toBeTruthy();
+    expect(screen.getByText("wiki/topics/agents.md")).toBeTruthy();
+
+    await user.click(within(files).getByRole("button", { name: "log.md" }));
+    expect(screen.queryByRole("radio", { name: "As a page" })).toBeNull();
+    expect(
+      screen.getByRole("region", { name: "Unified diff of wiki/log.md" })
+        .textContent,
+    ).toBe(log);
+  });
+
+  test("shows the complete diff of the proposal in one piece", async () => {
+    const user = userEvent.setup();
+    await open(log + newSource, ["sources/browser-notes"]);
+
+    await user.click(
+      screen.getByRole("button", { name: "Exact diff of all files" }),
+    );
+
+    expect(
+      screen.getByRole("region", { name: "Complete unified diff evidence" })
+        .textContent,
+    ).toBe(log + newSource);
+  });
+
+  test("shows a diff that it cannot split as it is, with the changed paths", async () => {
+    const diff = "--- odd\n+++ odd\n@@ -1 +1 @@\n-a\n+b\n";
+    await open(diff, ["topics/agents"]);
+
+    expect(screen.getByText(/could not be split into its pages/)).toBeTruthy();
+    expect(screen.getByText("topics/agents")).toBeTruthy();
+    expect(
+      screen.getByRole("region", { name: "Complete unified diff evidence" })
+        .textContent,
+    ).toBe(diff);
+  });
+
+  test("names a changed path that has no lines in the diff", async () => {
+    await open(newSource, ["sources/browser-notes", "topics/agents"]);
+
+    expect(screen.getByRole("region", { name: "Files" }).textContent).toContain(
+      "No line changes in topics/agents",
+    );
+  });
 });
