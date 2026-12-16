@@ -103,7 +103,7 @@ async def test_semantic_lint_agent_has_the_strict_read_only_contract(tmp_path: P
     details = cast(Any, agent)
 
     assert agent.deps_type is AgentDependencies
-    assert agent.output_type == SemanticFindings
+    assert details.output_type.output == SemanticFindings
     assert TypeAdapter(SemanticFindings).json_schema()["maxItems"] == MAX_SEMANTIC_FINDINGS
     assert details._max_output_retries == 2
     assert details._max_tool_retries == 2

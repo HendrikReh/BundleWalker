@@ -111,6 +111,14 @@ going back to `0.5.0`, read `docs/workspace-compatibility.md`.
 
 ### Fixed
 
+#### Commands that run a model
+
+- Fixed questions, refreshes, ingestions, and semantic lint being able to fail after 50 requests
+  although a Claude 5 model had answered. Newer versions of the model library take the answer of
+  these models as text, and a text does not end the run when the model asks to read a page in the
+  same reply. Every model now hands in its answer by calling a tool. `0.5.0` has the same problem
+  when it is installed with a current model library.
+
 #### Reviews and recovery
 
 - Fixed recovery deleting what was written into the wiki after an interrupted apply, together with
