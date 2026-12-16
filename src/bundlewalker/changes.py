@@ -236,7 +236,7 @@ def build_prospective_wiki(
                 ),
                 encoding="utf-8",
             )
-        regenerate_indexes(destination)
+        regenerate_indexes(destination, preserve_custom=True)
         prepend_log_entry(destination, change_set.summary, date=occurred_at)
     except (OSError, OkfError) as exc:
         raise ChangeSetError(f"could not build prospective wiki: {exc}") from exc

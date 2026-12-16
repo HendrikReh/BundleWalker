@@ -11,6 +11,7 @@ from urllib.parse import quote
 
 from bundlewalker.domain import OkfDocument
 from bundlewalker.files import path_exists, path_is_dir, path_is_file, path_is_symlink
+from bundlewalker.okf.bundle import index_kind
 from bundlewalker.okf.bundle import split_bundle_metadata as split_bundle_metadata
 from bundlewalker.okf.provenance import OKF_VERSION
 from bundlewalker.okf.repository import OkfRepository
@@ -31,10 +32,17 @@ def with_bundle_metadata(bundle_metadata: str, listing: str) -> str:
     return f"{bundle_metadata}{terminator}\n{listing}"
 
 
-def regenerate_indexes(root: Path) -> None:
+def regenerate_indexes(root: Path, *, preserve_custom: bool = False) -> None:
     """Rewrite every generated index, keeping the bundle metadata of the root index."""
     root.mkdir(parents=True, exist_ok=True)
     documents = OkfRepository(root).scan()
+    managed_tree = True
+    if preserve_custom:
+        main = root / "index.md"
+        managed_tree = (
+            main.is_file()
+            and index_kind(main.read_text(encoding="utf-8"), "# Knowledge Index") == "managed"
+        )
     directories = {root}
     directories.update(
         path for path in bundle_entries(root) if path_is_dir(path) and not path_is_symlink(path)
@@ -63,6 +71,15 @@ def regenerate_indexes(root: Path) -> None:
             child_directories,
             child_documents,
         )
+        if preserve_custom:
+            if not index_path.is_file():
+                if not managed_tree:
+                    continue
+            elif (
+                index_kind(index_path.read_text(encoding="utf-8"), listing.splitlines()[0])
+                != "managed"
+            ):
+                continue
         if directory == root:
             listing = with_bundle_metadata(_existing_bundle_metadata(index_path), listing)
         index_path.write_text(listing, encoding="utf-8")

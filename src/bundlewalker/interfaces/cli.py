@@ -321,12 +321,20 @@ def ask_command(
 def lint_command(
     context: typer.Context,
     semantic: bool = typer.Option(False, "--semantic"),
+    okf: bool = typer.Option(
+        False, "--okf", help="Check OKF conformance without workspace authoring rules."
+    ),
     model: str | None = typer.Option(None, "--model"),
 ) -> None:
     """Check deterministic wiki health and optionally add semantic advisories."""
     application = WorkspaceApplication(current_workspace(context))
     try:
-        result = _run(application.lint(semantic=semantic, explicit_model=model))
+        if okf and semantic:
+            raise typer.BadParameter("--okf and --semantic are mutually exclusive")
+        if okf:
+            result = _run(application.lint(semantic=False, explicit_model=model, profile="okf"))
+        else:
+            result = _run(application.lint(semantic=semantic, explicit_model=model))
     except ApplicationError as exc:
         _exit_for_application_error(exc)
 

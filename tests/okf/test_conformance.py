@@ -1,0 +1,51 @@
+# Copyright (C) 2026 Hendrik Reh
+# SPDX-License-Identifier: GPL-3.0-or-later
+
+from pathlib import Path
+
+import pytest
+from typer.testing import CliRunner
+
+from bundlewalker.changes import build_prospective_wiki
+from bundlewalker.cli import app
+from bundlewalker.okf.lint import has_errors, lint_bundle
+from bundlewalker.okf.repository import OkfRepository
+from bundlewalker.workspace import initialize_workspace
+from tests.test_changes import (
+    NOW,
+    _ingest_context,  # pyright: ignore[reportPrivateUsage]
+    _valid_ingest,  # pyright: ignore[reportPrivateUsage]
+)
+
+
+def test_foreign_bundle(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    ws = initialize_workspace(tmp_path / "docs")
+    root = ws.wiki_dir
+    (root / "index.md").write_text(
+        "---\nokf_version: '0.3'\n---\n# Curated\n\n* [Source](ref.md)\n"
+    )
+    (root / "ref.md").write_text("---\ntype: Source\n---\n[Later](later.md)")
+    (root / "README.md").write_text("Notes")
+    (root / "topics/index.md").unlink()
+    assert len(OkfRepository(root).scan()) == 1
+    assert has_errors(lint_bundle(root, ws))
+    assert not has_errors(lint_bundle(root, ws, profile="okf"))
+    monkeypatch.chdir(ws.root)
+    result = CliRunner().invoke(app, ["lint", "--okf"])
+    assert result.exit_code == 0, result.output
+    assert "LINK001" in result.output
+    assert CliRunner().invoke(app, ["lint", "--okf", "--semantic"]).exit_code == 2
+    for name in ("log.md", "topics/index.md"):
+        (root / name).write_text("---\ntitle: invalid\n---\n# Listing\n")
+        assert has_errors(lint_bundle(root, profile="okf"))
+        (root / name).unlink()
+
+
+def test_preserve_foreign_listing(tmp_path: Path) -> None:
+    ws, source, ctx = _ingest_context(tmp_path)
+    (ws.root / source.stored_relative_path).write_bytes(source.content)
+    index = ws.wiki_dir / "index.md"
+    index.write_bytes(b"---\nokf_version: '0.3'\n---\n# Custom\n\nKeep these notes.\n")
+    dest = tmp_path / "proposed"
+    build_prospective_wiki(ws, _valid_ingest(source), ctx, dest, NOW)
+    assert (dest / "index.md").read_bytes() == index.read_bytes()

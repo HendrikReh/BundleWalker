@@ -56,7 +56,7 @@ def normalize_fields(raw: Mapping[str, object]) -> FieldView:
     generation = None
     if isinstance(generated, dict) and text(cast(dict[str, object], generated).get("by")):
         generation = cast(dict[str, object], generated)
-    elif items(generated):
+    elif items(raw.get("generated")):
         issues.append("generated requires by")
     return FieldView(
         raw,

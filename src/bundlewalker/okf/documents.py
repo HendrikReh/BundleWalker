@@ -5,6 +5,7 @@ from __future__ import annotations
 
 from hashlib import sha256
 from pathlib import Path, PurePosixPath
+from typing import cast
 
 import yaml
 from pydantic import ValidationError
@@ -110,6 +111,7 @@ def _parse_metadata(frontmatter: str, path: Path) -> OkfMetadata:
         raise InvalidDocumentError("invalid frontmatter", path) from exc
     if not isinstance(raw_metadata, dict):
         raise InvalidDocumentError("frontmatter must be a mapping", path)
+    raw_metadata = cast(dict[str, object], raw_metadata)
     kind = raw_metadata.get("type")
     if not isinstance(kind, str) or not kind.strip():
         raise NonConcept("invalid frontmatter", path)

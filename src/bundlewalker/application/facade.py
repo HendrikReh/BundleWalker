@@ -16,7 +16,7 @@ from dataclasses import dataclass
 from datetime import UTC, datetime
 from functools import partial
 from pathlib import Path, PurePosixPath
-from typing import NoReturn
+from typing import Literal, NoReturn
 from urllib.parse import quote
 
 from bundlewalker.application.contracts import (
@@ -226,7 +226,13 @@ class WorkspaceApplication:
         except BundleWalkerError as exc:
             raise translate_error(exc) from exc
 
-    async def lint(self, *, semantic: bool, explicit_model: str | None) -> LintResult:
+    async def lint(
+        self,
+        *,
+        semantic: bool,
+        explicit_model: str | None,
+        profile: Literal["workspace", "okf"] = "workspace",
+    ) -> LintResult:
         try:
             result = await lint_workflow.run_lint(
                 self.workspace,
@@ -234,6 +240,7 @@ class WorkspaceApplication:
                 explicit_model=explicit_model,
                 environment=self.dependencies.environment,
                 runner=self.dependencies.semantic_lint_runner,
+                profile=profile,
             )
             return LintResult(
                 findings=result.findings,

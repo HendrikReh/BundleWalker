@@ -14,7 +14,7 @@ from hashlib import sha256
 from itertools import pairwise
 from pathlib import Path, PurePosixPath
 from types import MappingProxyType
-from typing import Protocol
+from typing import Literal, Protocol
 from urllib.parse import unquote, urlsplit
 
 import yaml
@@ -30,6 +30,7 @@ from bundlewalker.domain import (
 )
 from bundlewalker.errors import OkfError
 from bundlewalker.files import path_is_dir, path_is_file, path_is_symlink
+from bundlewalker.okf.bundle import index_kind, read_bundle_info
 from bundlewalker.okf.citations import parse_references, read_citations
 from bundlewalker.okf.derived import render_index, split_bundle_metadata, with_bundle_metadata
 from bundlewalker.okf.discovery import NonConcept
@@ -73,6 +74,7 @@ def lint_bundle(
     workspace: BundleWorkspace | None = None,
     *,
     staged_raw: Mapping[str, Path] = _NOTHING_STAGED,
+    profile: Literal["workspace", "okf"] = "workspace",
 ) -> list[LintFinding]:
     """Return all deterministic conformance and health findings for an OKF bundle.
 
@@ -107,13 +109,28 @@ def lint_bundle(
     findings = _lint_path_structure(wiki_root)
     documents, parse_findings = _parse_documents(wiki_root)
     findings.extend(parse_findings)
-    findings.extend(_lint_indexes(wiki_root, documents))
+    findings.extend(_lint_indexes(wiki_root, documents, workspace_checks=profile == "workspace"))
+    if profile == "okf":
+        try:
+            info = read_bundle_info(wiki_root)
+        except OkfError:
+            pass  # The structural check already reported the index.
+        else:
+            if info.version not in {(0, 1), (0, 2), (0, 3)}:
+                findings.append(
+                    _finding(
+                        Severity.WARNING,
+                        "VERSION001",
+                        "missing or unfamiliar OKF version",
+                        "index.md",
+                    )
+                )
     findings.extend(_lint_logs(wiki_root))
     link_findings, inbound_counts = _lint_links(wiki_root, documents)
     findings.extend(link_findings)
     findings.extend(_lint_orphans(wiki_root, documents, inbound_counts))
 
-    if workspace is not None:
+    if workspace is not None and profile == "workspace":
         raw_sources, source_findings = _lint_sources(
             wiki_root,
             workspace,
@@ -256,7 +273,9 @@ def _parse_documents(root: Path) -> tuple[list[OkfDocument], list[LintFinding]]:
     return documents, findings
 
 
-def _lint_indexes(root: Path, documents: list[OkfDocument]) -> list[LintFinding]:
+def _lint_indexes(
+    root: Path, documents: list[OkfDocument], *, workspace_checks: bool
+) -> list[LintFinding]:
     findings: list[LintFinding] = []
     try:
         directories = {root}
@@ -266,6 +285,15 @@ def _lint_indexes(root: Path, documents: list[OkfDocument]) -> list[LintFinding]
     except OSError:
         return [_finding(Severity.ERROR, "INDEX001", "cannot scan bundle directories")]
 
+    main = root / "index.md"
+    try:
+        managed = not main.exists() or (
+            not main.is_symlink()
+            and main.is_file()
+            and index_kind(main.read_text(encoding="utf-8"), "# Knowledge Index") == "managed"
+        )
+    except (OSError, UnicodeError):
+        managed = False
     ordered_directories = sorted(
         directories,
         key=lambda path: path.relative_to(root).as_posix(),
@@ -295,17 +323,31 @@ def _lint_indexes(root: Path, documents: list[OkfDocument]) -> list[LintFinding]
             child_documents,
         )
         findings.extend(
-            _finding(Severity.ERROR, "INDEX001", problem, relative_index)
-            for problem in _index_problems(index_path, expected, is_root=directory == root)
+            _finding(
+                Severity.WARNING if problem == "custom index retained" else Severity.ERROR,
+                "INDEX001",
+                problem,
+                relative_index,
+            )
+            for problem in _index_problems(
+                index_path,
+                expected,
+                is_root=directory == root,
+                workspace_checks=workspace_checks,
+                managed=managed,
+            )
         )
     return findings
 
 
-def _index_problems(path: Path, listing: str, *, is_root: bool) -> Iterator[str]:
+def _index_problems(
+    path: Path, listing: str, *, is_root: bool, workspace_checks: bool, managed: bool
+) -> Iterator[str]:
     """Compare an index with its listing, which may follow bundle metadata in the root."""
     try:
         if not path_is_file(path) or path_is_symlink(path):
-            yield "missing generated index"
+            if workspace_checks and managed:
+                yield "missing generated index"
             return
         actual = path.read_text(encoding="utf-8")
     except (OSError, UnicodeDecodeError):
@@ -314,8 +356,16 @@ def _index_problems(path: Path, listing: str, *, is_root: bool) -> Iterator[str]
     bundle_metadata = split_bundle_metadata(actual)[0] if is_root else ""
     if bundle_metadata and not _is_yaml_mapping(bundle_metadata):
         yield "bundle metadata frontmatter must be a YAML mapping"
-    if actual != with_bundle_metadata(bundle_metadata, listing):
-        yield "stale generated index"
+    if actual.splitlines()[:1] == ["---"] and not bundle_metadata:
+        yield "stale generated index" if not is_root else "unclosed root metadata"
+    elif workspace_checks and actual != with_bundle_metadata(bundle_metadata, listing):
+        if (
+            index_kind(actual, listing.splitlines()[0]) == "custom"
+            and len(split_bundle_metadata(actual)[1].strip().splitlines()) > 1
+        ):
+            yield "custom index retained"
+        else:
+            yield "stale generated index"
 
 
 def _is_yaml_mapping(frontmatter_block: str) -> bool:
@@ -365,6 +415,12 @@ def _lint_logs(root: Path) -> list[LintFinding]:
                 )
             )
             continue
+        if lines[:1] == ["---"]:
+            findings.append(
+                _finding(
+                    Severity.ERROR, "LOG001", "log must not contain frontmatter", relative_path
+                )
+            )
         valid_dates: list[date] = []
         for line in lines:
             match = _LOG_HEADING.fullmatch(line)

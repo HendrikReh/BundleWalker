@@ -7,7 +7,7 @@ import pytest
 
 from bundlewalker.errors import WorkspaceError
 from bundlewalker.okf.repository import OkfRepository
-from bundlewalker.workflows.ask import _query_dependencies
+from bundlewalker.workflows.ask import _query_dependencies  # pyright: ignore[reportPrivateUsage]
 from bundlewalker.workspace import initialize_workspace
 
 

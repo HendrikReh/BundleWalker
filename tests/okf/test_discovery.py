@@ -8,7 +8,11 @@ import pytest
 from bundlewalker.changes import validate_change_set
 from bundlewalker.errors import ChangeSetError, InvalidDocumentError
 from bundlewalker.okf.repository import OkfRepository
-from tests.test_changes import _draft, _ingest_context, _valid_ingest
+from tests.test_changes import (
+    _draft,  # pyright: ignore[reportPrivateUsage]
+    _ingest_context,  # pyright: ignore[reportPrivateUsage]
+    _valid_ingest,  # pyright: ignore[reportPrivateUsage]
+)
 
 
 def test_mixed_tree(tmp_path: Path) -> None:

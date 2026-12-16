@@ -77,3 +77,18 @@ def read_bundle_info(root: Path) -> BundleInfo:
         return bundle_info(index.read_bytes().decode("utf-8"))
     except (OSError, UnicodeError) as exc:
         raise OkfError("cannot read root index") from exc
+
+
+def index_kind(content: str | None, heading: str) -> str:
+    """Only overwrite the listing grammar emitted by render_index."""
+    if content is None:
+        return "absent"
+    lines = split_bundle_metadata(content)[1].strip().splitlines()
+    if not lines or lines[0] != heading:
+        return "custom"
+    for line in lines[1:]:
+        if line in {"", "## Directories", "## Concepts"}:
+            continue
+        if not re.fullmatch(r"\* \[.*\]\([^ )]+\) - .*", line):
+            return "custom"
+    return "managed"

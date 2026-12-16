@@ -8,6 +8,7 @@ from collections.abc import Awaitable, Callable, Mapping
 from dataclasses import dataclass
 from functools import partial
 from pathlib import Path
+from typing import Literal
 
 from bundlewalker.agents.common import AgentDependencies, AgentModel, resolve_model
 from bundlewalker.agents.semantic_lint import (
@@ -60,6 +61,7 @@ async def run_lint(
     explicit_model: str | None,
     environment: Mapping[str, str] | None = None,
     runner: SemanticLintRunner | None = None,
+    profile: Literal["workspace", "okf"] = "workspace",
 ) -> LintRun:
     """Run deterministic lint and, when requested, one read-only semantic pass.
 
@@ -68,7 +70,7 @@ async def run_lint(
     """
     deterministic = await off_event_loop(
         workspace,
-        partial(_deterministic_lint, workspace, semantic, explicit_model, environment),
+        partial(_deterministic_lint, workspace, semantic, explicit_model, environment, profile),
     )
     if isinstance(deterministic, LintRun):
         return deterministic
@@ -96,10 +98,15 @@ def _deterministic_lint(
     semantic: bool,
     explicit_model: str | None,
     environment: Mapping[str, str] | None,
+    profile: Literal["workspace", "okf"],
 ) -> LintRun | _SemanticPass:
     """Lint without a model; return the finished run unless a semantic pass is to follow."""
     recover_transactions(workspace)
-    deterministic_findings = tuple(lint_bundle(workspace.wiki_dir, workspace))
+    deterministic_findings = tuple(
+        lint_bundle(workspace.wiki_dir, workspace)
+        if profile == "workspace"
+        else lint_bundle(workspace.wiki_dir, workspace, profile="okf")
+    )
     deterministic_has_errors = has_errors(deterministic_findings)
     if not semantic:
         return _lint_run(deterministic_findings, deterministic_has_errors)
