@@ -5,6 +5,7 @@ from __future__ import annotations
 
 import os
 import re
+from dataclasses import replace
 from pathlib import Path
 from typing import Literal, Self, cast
 
@@ -13,6 +14,7 @@ import yaml
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 
 from bundlewalker.domain import CitedAnswer, OkfMetadata
+from bundlewalker.okf.attribution import read_attribution
 from bundlewalker.okf.derived import regenerate_indexes
 from bundlewalker.okf.documents import render_document
 from bundlewalker.okf.lint import has_errors, lint_bundle
@@ -314,7 +316,16 @@ async def _evaluate_refresh_case(
     assert refreshed.path == target_path
     assert refreshed.digest != target_digest
     assert refreshed.metadata.type == "Synthesis"
-    assert answered.answer.body in refreshed.body
+    # A new 0.3 workspace persists numbered claims as native footnotes. Check the
+    # saved sources and replay the same answer without another model request.
+    attribution = read_attribution(refreshed)
+    assert attribution.style == "footnote"
+    assert not attribution.issues
+    assert {binding.resource for binding in attribution.bindings} == {
+        f"/{citation.concept_id}.md" for citation in answered.answer.citations
+    }
+    replay = prepare_synthesis_refresh(workspace, replace(answered, target=refreshed))
+    assert isinstance(replay, SynthesisAlreadyCurrent)
     assert not has_errors(lint_bundle(workspace.wiki_dir, workspace))
 
 

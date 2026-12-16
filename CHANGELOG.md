@@ -4,6 +4,13 @@ All notable BundleWalker releases are recorded here.
 
 ## [Unreleased]
 
+## [v0.6.0] - 2026-12-16
+
+Workspace format `1` stays, and nothing has to be migrated. Before the upgrade, read under
+**Changed** what happens to a pending review when other programs keep files in `wiki/`. Before
+the first write, keep a verified backup. Older versions can misinterpret native footnotes.
+Follow [workspace compatibility](docs/workspace-compatibility.md) before downgrading.
+
 ### Added
 
 - Check OKF v0.3 structure with `lint --okf`, inspect provenance with `ask --show-evidence`
@@ -11,21 +18,6 @@ All notable BundleWalker releases are recorded here.
   also shows evidence and relationships. Computations are displayed as data only.
 - Read flexible metadata, custom concept types and Markdown footnotes alongside numbered
   citations. Plain Markdown stays outside discovery and is protected from replacement.
-
-### Changed
-
-- New and materially revised cited pages in 0.3 bundles use stable footnote IDs. Preserve
-  existing proposal bytes, equivalent refreshes, curated indexes and unowned metadata.
-  Workspace format stays at `1`. Take a verified backup before the first new write and
-  follow [workspace compatibility](docs/workspace-compatibility.md) before downgrading.
-
-## [v0.6.0] - 2026-12-16
-
-Workspace format `1` stays, and nothing has to be migrated. Before the upgrade, read under
-**Changed** what happens to a pending review when other programs keep files in `wiki/`. Before
-going back to `0.5.0`, read `docs/workspace-compatibility.md`.
-
-### Added
 
 - Added `bundlewalker workspace repair [PATH]`. It moves transaction state that recovery refuses
   to `.bundlewalker/quarantine/`, deletes nothing, and puts back a wiki directory that an
@@ -63,8 +55,10 @@ going back to `0.5.0`, read `docs/workspace-compatibility.md`.
   stay in view, and a long line of a diff wraps instead of widening the page.
 - Moved the produced Open Knowledge Format from v0.1 to v0.3 as an additive step. Every page that
   BundleWalker writes now records `generated` (`by: bundlewalker/<version>`, `at`) and, when it
-  has citations, a `sources` list derived from them. The `timestamp` key and the numbered
-  `# Citations` list are still written.
+  has citations, a `sources` list derived from them. The `timestamp` key is still written.
+- New and materially revised cited pages in 0.3 bundles use stable footnote IDs. Unversioned,
+  0.1 and 0.2 bundles keep numbered citations by default. Existing proposals retain their
+  reviewed bytes. Edits preserve curated indexes and unowned metadata.
 - `wiki/index.md` may now start with a bundle metadata frontmatter block. Index regeneration keeps
   it byte for byte, deterministic lint accepts it, and newly initialized workspaces declare
   `okf_version: "0.3"` there.

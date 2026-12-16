@@ -1,18 +1,53 @@
 # Copyright (C) 2026 Hendrik Reh
 # SPDX-License-Identifier: GPL-3.0-or-later
 
+from pathlib import Path
 from typing import cast
 
 import pytest
 from pydantic import ValidationError
 
-from bundlewalker.domain import Citation, CitedAnswer
+import bundlewalker.workflows.ask as ask_workflow
+from bundlewalker.agents.common import AgentDependencies, AgentModel
+from bundlewalker.domain import Citation, CitedAnswer, OkfDocument
+from bundlewalker.okf.attribution import read_attribution
+from bundlewalker.okf.repository import OkfRepository
 from tests.evals import test_model_quality as quality
 from tests.evals.test_model_quality import QualityCase
 
 TARGET = "syntheses/decision-framework-for-repository-guidance"
 CONTROLLED_EVIDENCE = "topics/repository-guidance-controlled-comparison"
 CASE_NAME = "stale-synthesis-refresh"
+
+
+async def test_refresh_evaluation_round_trips_native_footnotes(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    async def runner(
+        model: AgentModel,
+        dependencies: AgentDependencies,
+        question: str,
+        target: OkfDocument,
+    ) -> tuple[CitedAnswer, frozenset[str]]:
+        dependencies.read_ids.add(CONTROLLED_EVIDENCE)
+        answer = _answer(
+            "The controlled comparison has a limitation [1]. Only three Python repositories "
+            "were observed for four weeks. Transfer to other languages remains uncertain [1]."
+        )
+        return answer, frozenset(dependencies.read_ids)
+
+    monkeypatch.setattr(ask_workflow, "run_refresh_query_agent", runner)
+    monkeypatch.setattr(quality, "MODEL", "test:model")
+    await quality.test_live_model_quality(_live_refresh_case(), tmp_path)
+
+    saved = OkfRepository(tmp_path / CASE_NAME / "wiki").get(TARGET)
+    attribution = read_attribution(saved)
+    assert attribution.style == "footnote"
+    assert not attribution.issues
+    assert [binding.resource for binding in attribution.bindings] == [
+        f"/{CONTROLLED_EVIDENCE}.md",
+        f"/{CONTROLLED_EVIDENCE}.md",
+    ]
 
 
 def test_refresh_case_preserves_required_phrase_contract() -> None:
