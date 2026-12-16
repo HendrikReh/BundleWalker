@@ -245,6 +245,7 @@ jobs:
         with:
           version: ${{ env.UV_VERSION }}
           python-version: ${{ matrix.python-version }}
+          enable-cache: false
       - name: Install wheel without repository checkout
         shell: bash
         run: |
@@ -276,6 +277,7 @@ jobs:
         with:
           version: ${{ env.UV_VERSION }}
           python-version: ${{ matrix.python-version }}
+          enable-cache: false
       - name: Build and install from source distribution
         shell: bash
         run: |
