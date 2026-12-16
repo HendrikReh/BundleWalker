@@ -351,6 +351,8 @@ main[tabindex="-1"]:focus {
 }
 
 .nav-link {
+  /* Contains the hidden count label, so the scrolling narrow nav clips it. */
+  position: relative;
   display: flex;
   gap: 0.625rem;
   align-items: center;
@@ -1408,6 +1410,11 @@ form[role="search"] label {
 .diff-fallback {
   display: grid;
   gap: 0.75rem;
+}
+
+.review-diff {
+  /* Contains the hidden line labels, so the diff clips them. */
+  position: relative;
 }
 
 .review-diff,
