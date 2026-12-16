@@ -68,9 +68,9 @@ def bundle_info(content: str) -> BundleInfo:
 
 def read_bundle_info(root: Path) -> BundleInfo:
     index = root / "index.md"
-    if path_is_symlink(index):
-        raise OkfError("unsafe root index")
     try:
+        if path_is_symlink(index):
+            raise OkfError("unsafe root index")
         if not path_is_file(index):
             if path_exists(index):
                 raise OkfError("invalid root index")

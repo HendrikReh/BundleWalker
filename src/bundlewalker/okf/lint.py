@@ -31,8 +31,9 @@ from bundlewalker.okf.bundle import BundleInfo, index_kind, read_bundle_info
 from bundlewalker.okf.citations import parse_references, read_citations
 from bundlewalker.okf.derived import render_index, split_bundle_metadata, with_bundle_metadata
 from bundlewalker.okf.discovery import NonConcept
-from bundlewalker.okf.documents import RESERVED_NAMES, document_links, parse_document
+from bundlewalker.okf.documents import RESERVED_NAMES, parse_document
 from bundlewalker.okf.frontmatter import load_frontmatter
+from bundlewalker.okf.graph import references_for
 from bundlewalker.okf.references import Inventory, resolve_reference
 from bundlewalker.okf.tree import bundle_entries
 from bundlewalker.paths import belongs_to_another_program, relative_parts
@@ -468,11 +469,12 @@ def _lint_links(
     documents_by_path = _by_path(root, documents)
     reported_broken_links: set[tuple[str, str]] = set()
 
+    try:
+        bundle = read_bundle_info(root)
+    except OkfError:
+        bundle = BundleInfo()
     for relative_path, document in documents_by_path.items():
-        for href in document_links(document):
-            result = resolve_reference(
-                href, owner=relative_path, field="body", bundle=BundleInfo(), inventory=inventory
-            )
+        for field, href, result in references_for(document, bundle=bundle, inventory=inventory):
             target = result.target
             if result.kind in {"hidden", "external", "local"}:
                 continue
@@ -485,7 +487,9 @@ def _lint_links(
                         _finding(
                             Severity.WARNING,
                             "LINK001",
-                            f"broken internal link: {href}",
+                            f"broken internal link: {href}"
+                            if field == "body"
+                            else f"unresolved {field} reference",
                             relative_path,
                         )
                     )

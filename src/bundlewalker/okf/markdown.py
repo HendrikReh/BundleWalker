@@ -31,7 +31,7 @@ _NUMBER = re.compile(r"\d+")
 
 
 def _parser() -> MarkdownIt:
-    parser = MarkdownIt("commonmark")
+    parser = MarkdownIt("commonmark").enable("table")
     # A backslash before a bracket says that the bracket is only a bracket. Left to itself the
     # parser joins an escaped character to the text around it, and after that the escaped
     # bracket cannot be told from a plain one.
@@ -73,6 +73,7 @@ class LastBlock:
 class MarkdownReading:
     """What was read out of one text."""
 
+    visible_links: tuple[str, ...]
     links: tuple[str, ...]
     """The target of every link, in reading order."""
     numbers: tuple[BracketedNumber, ...]
@@ -107,6 +108,7 @@ def extract_links(markdown: str) -> tuple[str, ...]:
 
 def _read(markdown: str) -> MarkdownReading:
     links: list[str] = []
+    visible: list[str] = []
     numbers = _Numbers()
     heading_lines: set[int] = set()
     last: Token | None = None
@@ -120,6 +122,7 @@ def _read(markdown: str) -> MarkdownReading:
         if kind == "inline":
             children = token.children or []
             links.extend(_links(children))
+            visible.extend(_links(children, visible_only=True))
             _read_inline(children, line, numbers)
         elif kind == "fence":
             numbers.add_lines(token.content, line + 1, in_text=False)
@@ -132,6 +135,7 @@ def _read(markdown: str) -> MarkdownReading:
             heading_lines.add(line)
     return MarkdownReading(
         links=tuple(links),
+        visible_links=tuple(visible),
         numbers=tuple(numbers.found),
         heading_lines=frozenset(heading_lines),
         last_block=_last_block(last),
@@ -145,12 +149,12 @@ def _last_block(token: Token | None) -> LastBlock | None:
     return LastBlock(first_line, end_line, token.markup if token.type == "fence" else None)
 
 
-def _links(tokens: Iterable[Token]) -> Iterator[str]:
+def _links(tokens: Iterable[Token], *, visible_only: bool = False) -> Iterator[str]:
     for token in tokens:
         if token.type == "link_open" and isinstance(href := token.attrGet("href"), str):
             yield href
-        if token.children:
-            yield from _links(token.children)
+        if token.children and (not visible_only or token.type != "image"):
+            yield from _links(token.children, visible_only=visible_only)
 
 
 def _read_inline(children: Sequence[Token], line: int, numbers: _Numbers) -> None:
@@ -205,4 +209,4 @@ def _cost(reading: MarkdownReading) -> int:
     """Estimate the memory that a reading takes, in bytes."""
     links = sum(64 + len(link) for link in reading.links)
     numbers = sum(120 + len(number.digits) for number in reading.numbers)
-    return 512 + links + numbers + 64 * len(reading.heading_lines)
+    return 512 + 8 * len(reading.visible_links) + links + numbers + 64 * len(reading.heading_lines)
