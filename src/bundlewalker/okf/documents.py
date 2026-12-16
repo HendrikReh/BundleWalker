@@ -116,7 +116,7 @@ def _parse_metadata(frontmatter: str, path: Path) -> OkfMetadata:
     try:
         values = dict(raw_metadata)
         if "tags" in values:
-            values["tags"] = [tag for tag in items(values["tags"]) if isinstance(tag, str) and tag]
+            values["tags"] = [tag for tag in items(values["tags"]) if isinstance(tag, str)]
         for field in ("title", "description", "resource"):
             if field in values and not isinstance(values[field], str):
                 values[field] = None
