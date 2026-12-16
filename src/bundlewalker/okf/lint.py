@@ -26,12 +26,17 @@ from bundlewalker.domain import (
     Severity,
 )
 from bundlewalker.errors import OkfError
-from bundlewalker.files import path_exists, path_is_dir, path_is_file, path_is_symlink
+from bundlewalker.files import path_is_dir, path_is_file, path_is_symlink
 from bundlewalker.okf.attribution import read_attribution
-from bundlewalker.okf.bundle import BundleInfo, index_kind, read_bundle_info
+from bundlewalker.okf.bundle import BundleInfo, read_bundle_info
 from bundlewalker.okf.citations import parse_references, read_citations
 from bundlewalker.okf.computations import computation_state
-from bundlewalker.okf.derived import render_index, split_bundle_metadata, with_bundle_metadata
+from bundlewalker.okf.derived import (
+    index_kind,
+    render_index,
+    split_bundle_metadata,
+    with_bundle_metadata,
+)
 from bundlewalker.okf.discovery import NonConcept
 from bundlewalker.okf.documents import RESERVED_NAMES, parse_document
 from bundlewalker.okf.fields import items, normalize_fields, parse_okf_instant
@@ -332,7 +337,7 @@ def _lint_indexes(
 
     main = root / "index.md"
     try:
-        managed = not path_exists(main) or (
+        managed = (
             not path_is_symlink(main)
             and path_is_file(main)
             and index_kind(main.read_text(encoding="utf-8"), "# Knowledge Index") == "managed"
@@ -720,7 +725,8 @@ def _lint_attribution(
     owner = document.concept_id + ".md"
     managed = (recorded_generator(document.metadata) or "").startswith("bundlewalker/")
     for issue in attribution.issues:
-        yield _finding(Severity.ERROR if managed else Severity.WARNING, "ATTR001", issue, owner)
+        fatal = managed and issue != "explanatory footnote has no structured source"
+        yield _finding(Severity.ERROR if fatal else Severity.WARNING, "ATTR001", issue, owner)
     if not managed:
         return
     for binding in set(attribution.bindings):

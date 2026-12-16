@@ -42,12 +42,14 @@ class LexicalRetriever:
         _require_search_limit(limit)
         if not _normalize(query):
             return []
+        docs = self.repository.scan()
         return search_documents(
-            self.repository.scan().values(),
+            docs.values(),
             query,
             concept_type,
             limit,
             current_only=current_only,
+            inventory=Inventory.for_concepts(self.repository.root, docs) if current_only else None,
             bundle=read_bundle_info(self.repository.root) if current_only else None,
         )
 
@@ -60,6 +62,7 @@ def search_documents(
     *,
     current_only: bool = False,
     bundle: BundleInfo | None = None,
+    inventory: Inventory | None = None,
 ) -> list[ConceptSummary]:
     """Rank ``documents`` against ``query`` and return the best ``limit`` of them."""
     _require_search_limit(limit)
@@ -73,7 +76,7 @@ def search_documents(
     for document in documents:
         if current_only:
             docs[document.concept_id] = document
-        if concept_type is not None and document.metadata.type != concept_type:
+        elif concept_type is not None and document.metadata.type != concept_type:
             continue
         score = _score_document(document, normalized_query, query_tokens)
         if score.phrase == 0 and score.tokens == 0:
@@ -83,7 +86,8 @@ def search_documents(
     ranked.sort(key=lambda item: (-item[0].phrase, -item[0].tokens, item[1]))
     if not current_only:
         return [summary for _, _, summary in ranked[:limit]]
-    inventory = Inventory({name + ".md": "concept" for name in docs})
+    if inventory is None:
+        raise UsageError("current search requires the bundle inventory")
     results: dict[str, ConceptSummary] = {}
     for _, key, _ in ranked:
         actual = current_target(

@@ -387,6 +387,7 @@ stable concepts and inspect their evidence. Current-only follows local deprecate
 and excludes drafts, unknown statuses and cycles. It does not exclude stale concepts. Without
 the option historical concepts remain searchable. The browser has corresponding checkboxes
 and a Show evidence control. Only an actual read of the final concept authorizes a citation.
+If the file changed after you opened the page, reload it to see evidence for the new contents.
 
 Trust counts valid verification events at or after generation, including equality. A current
 human verification takes precedence over a machine check. With no generation record all valid
@@ -812,7 +813,7 @@ String limits are part of those schemas: `query` is 1–2,000 characters; `quest
 1,000,000; and `concept_id` is 1–4,096. Every complete `ReviewResult` includes its ID, kind,
 pending-or-stale status, summary, complete diff, changed paths, creation time, and resource URI.
 
-The eleven tools fall into three groups. The optional `current_only` flag applies to search, ask, synthesis and refresh.
+The eleven tools fall into three groups. The optional `current_only` flag defaults to `false`.
 
 - **Read and inspect:** `workspace_status`, `search_concepts`, `concept_evidence`, `ask`, `lint`, and
   `get_pending_review` never apply knowledge changes.
@@ -824,13 +825,13 @@ The eleven tools fall into three groups. The optional `current_only` flag applie
 | Tool | Strict input fields | Structured result | Provider use | State effect |
 | --- | --- | --- | --- | --- |
 | `workspace_status` | none | `WorkspaceStatus` (name, config version, concept counts, optional review summary, number of invalid documents) | Never | Read-only. |
-| `search_concepts` | `query`; optional `concept_type`; optional `limit` 1–10 (default 10) | `ConceptSearchResult` (concept summaries and resource URIs) | Never | Read-only lexical search. |
+| `search_concepts` | `query`; optional `concept_type`; optional `limit` 1–10 (default 10) and `current_only` | `ConceptSearchResult` (concept summaries and resource URIs) | Never | Read-only lexical search. |
 | `concept_evidence` | `concept_ids` array with 1–100 IDs | `EvidenceResult` with a digest and evaluation time for each concept | Never | Read-only. |
-| `ask` | `question`; optional `model` | `AnswerResult` (validated cited answer and rendered Markdown) | Yes | Read-only. |
+| `ask` | `question`, optional `model` and `current_only` | `AnswerResult` (validated cited answer and rendered Markdown) | Yes | Read-only. |
 | `lint` | optional `semantic` and `model` | `LintResult` (findings and deterministic-error flag) | Only when `semantic` is true | Read-only. |
 | `prepare_ingestion` | `source_name`, `content`; optional `model` | `IngestionResult` (`duplicate` or `pending` with optional `ReviewResult`) | For a new source; duplicates are pre-model | Creates only private pending state. |
-| `prepare_synthesis` | `question`; optional `model` | `SynthesisResult` (answer plus required `ReviewResult`) | Yes | Creates only private pending state. |
-| `prepare_refresh` | `instruction`, `concept_id`; optional `model` | `RefreshResult` (`current` or `pending`, answer, optional review) | Yes | Creates private pending state when changed; a current result creates none. |
+| `prepare_synthesis` | `question`, optional `model` and `current_only` | `SynthesisResult` (answer plus required `ReviewResult`) | Yes | Creates only private pending state. |
+| `prepare_refresh` | `instruction`, `concept_id`, optional `model` and `current_only` | `RefreshResult` (`current` or `pending`, answer, optional review) | Yes | Creates private pending state when changed; a current result creates none. |
 | `get_pending_review` | none | `PendingReviewResult` (optional complete `ReviewResult`) | Never | Read-only. |
 | `apply_review` | lowercase 32-hex-character `review_id` | `MutationResult` (`applied`) | Never | Mutates live content after revalidation. |
 | `discard_review` | lowercase 32-hex-character `review_id` | `MutationResult` (`discarded`) | Never | Removes private pending state; never applies content. |
@@ -1182,11 +1183,13 @@ okf_version: "0.3"
 
 You may edit that block by hand to describe the bundle, for example with `title`, a one-sentence
 `description` that tells an agent when to use the bundle, a `license`, or your own `x-` keys.
-BundleWalker regenerates managed listings and keeps the root block byte for byte. It preserves custom listings. Indexes are optional when reading a bundle. Without a root index the agent receives a temporary listing in memory. Category indexes never have frontmatter. Model-backed operations
-receive the root index as context, so they read this block too.
+BundleWalker regenerates managed listings and keeps the root block byte for byte. It preserves
+custom listings. When a bundle has no root index, the agent receives a temporary listing in
+memory and reviewed changes leave that index absent. Category indexes never have frontmatter.
+Model-backed operations receive the root index as context, so they read this block too.
 
-A workspace created by an earlier release has no block, and BundleWalker does not add one. Add it
-yourself when you want the bundle to declare its version.
+Workspaces created by 0.5.0 or earlier usually have no block. BundleWalker leaves them that
+way. Add a block yourself when you want the bundle to declare its version.
 
 **Page provenance.** Every page that BundleWalker writes records how it was made:
 
@@ -1196,7 +1199,7 @@ generated:
   by: bundlewalker/<version>
   at: '2026-12-14T12:00:00Z'
 sources:
-- id: '1'
+- id: bw-29d727e779d2ea4d
   resource: /sources/7fb0df98f02f-source-notes.md
   title: Source notes
   x-bundlewalker-raw-lines:

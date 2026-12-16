@@ -219,3 +219,36 @@ test("follows a relative link and shows the current successor", async ({
     rmSync(notes, { force: true });
   }
 });
+
+test("hides evidence for a newer revision until the page is reloaded", async ({
+  page,
+}) => {
+  const path = join(smokeState.workspace, "wiki", "topics", "newer.md");
+  try {
+    writeFileSync(
+      path,
+      "---\ntype: Topic\ntitle: Earlier revision\n---\nEarlier text\n",
+    );
+    await page.goto("/browse/topics/newer");
+    await expect(
+      page.getByRole("heading", { name: "Earlier revision" }),
+    ).toBeVisible();
+    writeFileSync(
+      path,
+      "---\ntype: Topic\ntitle: Later revision\nverified: {by: 'human:reader', at: 2026-01-02T00:00:00Z}\n---\nNew text\n",
+    );
+    await page.getByRole("button", { name: "Show evidence" }).click();
+    await expect(
+      page.getByText("This concept changed. Reload to see its evidence."),
+    ).toBeVisible();
+    await expect(page.getByText(/past verifications/)).toHaveCount(0);
+    await page.reload();
+    await expect(
+      page.getByRole("heading", { name: "Later revision" }),
+    ).toBeVisible();
+    await page.getByRole("button", { name: "Show evidence" }).click();
+    await expect(page.getByText(/past verifications/)).toBeVisible();
+  } finally {
+    rmSync(path, { force: true });
+  }
+});

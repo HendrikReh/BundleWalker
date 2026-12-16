@@ -9,6 +9,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from urllib.parse import unquote, urlsplit
 
+from bundlewalker.errors import OkfError
 from bundlewalker.files import path_is_dir, path_is_file, path_is_symlink
 from bundlewalker.okf.bundle import BundleInfo
 from bundlewalker.okf.tree import bundle_entries
@@ -18,6 +19,14 @@ from bundlewalker.paths import belongs_to_another_program
 @dataclass(frozen=True)
 class Inventory:
     entries: dict[str, str]
+
+    @classmethod
+    def for_concepts(cls, root: Path, ids: Iterable[str]) -> "Inventory":
+        """Include non-concept neighbours that suppress legacy root fallback."""
+        try:
+            return cls.scan(root, (name + ".md" for name in ids))
+        except OSError as exc:
+            raise OkfError("cannot inspect bundle entries") from exc
 
     @classmethod
     def scan(cls, root: Path, concepts: Iterable[str]) -> "Inventory":

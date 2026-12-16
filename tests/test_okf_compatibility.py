@@ -116,3 +116,46 @@ def test_refresh_on_released_tree(tmp_path: Path, release: str) -> None:
     assert snapshot(ws.wiki_dir) == before
     apply_pending_review(ws, revised.transaction_id)
     assert "Updated claim" in doc.path.read_text()
+
+
+@pytest.mark.parametrize("name", ["synthesis", "aside"])
+def test_released_numbered_synthesis(tmp_path: Path, name: str) -> None:
+    from bundlewalker.domain import Citation, CitedAnswer
+    from bundlewalker.workflows.ask import (
+        AnsweredSynthesisRefresh,
+        SynthesisAlreadyCurrent,
+        prepare_synthesis_refresh,
+    )
+
+    data = json.loads(
+        (Path(__file__).parent / "fixtures" / "okf" / f"0.6.0-{name}.json").read_bytes()
+    )
+    for path, value in data["pending"].items():
+        target = tmp_path / path
+        if value is None:
+            target.mkdir()
+        else:
+            target.write_bytes(value.encode())
+            assert sha256(target.read_bytes()).hexdigest() == data["sha256"][path]
+    ws = discover_workspace(tmp_path)
+    pending = get_pending_review(ws)
+    assert pending
+    expected = snapshot(
+        tmp_path / ".bundlewalker/transactions" / pending.review_id / "prospective-wiki"
+    )
+    assert b'okf_version: "0.3"' in (expected["index.md"] or b"")
+    assert b"# Citations" in (expected["syntheses/query.md"] or b"")
+    apply_pending_review(ws, pending.review_id)
+    assert snapshot(ws.wiki_dir) == expected
+    doc = OkfRepository(ws.wiki_dir).get("syntheses/query")
+    answer = CitedAnswer(
+        title="Query",
+        body=data["answer"],
+        citations=[Citation(concept_id="topics/agents", number=1)],
+    )
+    result = prepare_synthesis_refresh(
+        ws, AnsweredSynthesisRefresh(answer, frozenset({"topics/agents"}), doc)
+    )
+    assert isinstance(result, SynthesisAlreadyCurrent)
+    assert snapshot(ws.wiki_dir) == expected
+    assert get_pending_review(ws) is None

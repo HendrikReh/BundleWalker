@@ -7,10 +7,16 @@ import { Link } from "react-router";
 import { apiClient } from "../api/queries";
 import { encodeConceptRoute } from "../routing/conceptRoute";
 
-export function Evidence({ ids }: { readonly ids: readonly string[] }) {
+export function Evidence({
+  ids,
+  expectedDigest,
+}: {
+  readonly ids: readonly string[];
+  readonly expectedDigest?: string;
+}) {
   const [open, setOpen] = useState(false);
   const evidence = useQuery({
-    queryKey: ["concept-evidence", ids],
+    queryKey: ["concept-evidence", ids, expectedDigest],
     queryFn: () => apiClient.evidence(ids),
     enabled: open && ids.length > 0,
     staleTime: 0,
@@ -27,6 +33,9 @@ export function Evidence({ ids }: { readonly ids: readonly string[] }) {
           <p role="alert">Evidence unavailable.</p>
         ) : evidence.isFetching ? (
           <p role="status">Checking evidence…</p>
+        ) : expectedDigest &&
+          evidence.data?.items[0]?.digest !== expectedDigest ? (
+          <p role="status">This concept changed. Reload to see its evidence.</p>
         ) : (
           <ul>
             {evidence.data?.items.map((item) => (

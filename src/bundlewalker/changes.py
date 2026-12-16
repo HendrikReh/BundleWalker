@@ -35,7 +35,8 @@ from bundlewalker.okf.citations import (
 from bundlewalker.okf.derived import prepend_log_entry, regenerate_indexes
 from bundlewalker.okf.discovery import occupied_paths, path_key
 from bundlewalker.okf.documents import concept_path, render_document
-from bundlewalker.okf.editing import edit_page
+from bundlewalker.okf.editing import authenticated_text, edit_page
+from bundlewalker.okf.equivalence import equivalent_content
 from bundlewalker.okf.lint import has_errors, lint_bundle
 from bundlewalker.okf.provenance import (
     GENERATED_FIELD,
@@ -44,6 +45,7 @@ from bundlewalker.okf.provenance import (
     generated_record,
     producer_actor,
 )
+from bundlewalker.okf.references import Inventory
 from bundlewalker.okf.repository import OkfRepository
 from bundlewalker.okf.tree import bundle_entries
 from bundlewalker.okf.writer import render_attribution
@@ -124,6 +126,7 @@ def render_draft(
     generated_by: str | None = None,
     legacy_shape: bool = False,
     bundle: BundleInfo | None = None,
+    inventory: Inventory | None = None,
 ) -> str:
     """Render one validated draft as deterministic OKF Markdown.
 
@@ -199,14 +202,33 @@ def render_draft(
                 for citation in citations
             ),
         )
+    if existing is not None and not legacy_shape:
+        inventory = inventory or Inventory.for_concepts(context.repository.root, live_documents)
+        if (
+            bundle is not None
+            and context.mode == "ingest"
+            and draft.type in {ConceptType.TOPIC, ConceptType.ENTITY}
+        ):
+            candidate = existing.model_copy(
+                update={
+                    "body": body + "\n",
+                    "metadata": OkfMetadata.model_validate(metadata_values),
+                }
+            )
+            if equivalent_content(existing, candidate, bundle=bundle, inventory=inventory):
+                return authenticated_text(existing)
     if entries:
         if bundle is not None:
-            body, entries = render_attribution(body, entries, existing, bundle)
+            body, entries = render_attribution(body, entries, existing, bundle, inventory)
         metadata_values[SOURCES_FIELD] = entries
     metadata = OkfMetadata.model_validate(metadata_values)
     if existing is not None and not legacy_shape:
         return edit_page(
-            existing, metadata_values, f"{body}\n", bundle=read_bundle_info(context.repository.root)
+            existing,
+            metadata_values,
+            f"{body}\n",
+            bundle=bundle or read_bundle_info(context.repository.root),
+            inventory=inventory,
         )
     return render_document(metadata, f"{body}\n")
 
@@ -235,6 +257,11 @@ def build_prospective_wiki(
             ignore=names_of_other_programs,
         )
         bundle = read_bundle_info(destination)
+        inventory = (
+            Inventory.for_concepts(destination, live_documents)
+            if any(d.operation is ChangeOperation.REPLACE for d in change_set.drafts)
+            else None
+        )
         for draft in change_set.drafts:
             target = concept_path(destination, _normalized_draft_path(draft.path))
             target.parent.mkdir(parents=True, exist_ok=True)
@@ -250,6 +277,7 @@ def build_prospective_wiki(
                     occurred_at=occurred_at,
                     prospective_drafts=change_set.drafts,
                     bundle=bundle,
+                    inventory=inventory,
                     live_documents=live_documents,
                 ),
                 encoding="utf-8",

@@ -328,6 +328,9 @@ class WorkspaceApplication:
                 limit,
                 current_only=current_only,
                 bundle=read_bundle_info(self.workspace.wiki_dir) if current_only else None,
+                inventory=Inventory.for_concepts(self.workspace.wiki_dir, bundle.documents)
+                if current_only
+                else None,
             )
             return ConceptSearchResult(
                 items=tuple(_concept_summary_result(item) for item in matches)

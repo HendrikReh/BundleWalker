@@ -93,7 +93,7 @@ export function ConceptPage() {
             ) : null}
           </p>
           <h1>{title}</h1>
-          <Evidence ids={[concept_id]} />
+          <Evidence ids={[concept_id]} expectedDigest={concept.data.digest} />
           {description ? <p className="page-lead">{description}</p> : null}
         </header>
         <MarkdownContent

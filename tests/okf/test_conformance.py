@@ -66,3 +66,31 @@ def test_optional_issues_are_advisory(tmp_path: Path) -> None:
     findings = lint_bundle(tmp_path, profile="okf")
     assert not has_errors(findings)
     assert any(item.code == "FIELD001" for item in findings)
+
+
+@pytest.mark.parametrize(
+    "listing",
+    [
+        None,
+        "# Knowledge Index\n\n* [Runbook](https://example.org) - keep this\n",
+        "# Knowledge Index\n\n## Concepts\n\n* [Manual](https://example.org/help.md) - read\n",
+        "# Knowledge Index\n\n## Directories\n\n* [Notes](notes/index.md) - private notes\n",
+    ],
+)
+def test_review_preserves_custom_or_absent_root(tmp_path: Path, listing: str | None) -> None:
+    from bundlewalker.domain import ReviewKind
+    from bundlewalker.transactions import apply_pending_review, prepare_transaction
+
+    ws, source, ctx = _ingest_context(tmp_path)
+    root = ws.wiki_dir / "index.md"
+    if listing is None:
+        for index in ws.wiki_dir.rglob("index.md"):
+            index.unlink()
+    else:
+        root.write_text(listing)
+    tx = prepare_transaction(ws, _valid_ingest(source), ctx, source, NOW, kind=ReviewKind.INGESTION)
+    apply_pending_review(ws, tx.transaction_id)
+    if listing is None:
+        assert not list(ws.wiki_dir.rglob("index.md"))
+    else:
+        assert root.read_bytes() == listing.encode()

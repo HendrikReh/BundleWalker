@@ -6,7 +6,7 @@
 import json
 import re
 from collections import Counter
-from collections.abc import Sequence
+from collections.abc import Mapping, Sequence
 from hashlib import sha256
 
 from bundlewalker.domain import OkfDocument
@@ -17,6 +17,7 @@ from bundlewalker.okf.citations import read_citations
 from bundlewalker.okf.editing import source_key
 from bundlewalker.okf.fields import normalize_fields, text
 from bundlewalker.okf.markdown import read_markdown
+from bundlewalker.okf.references import Inventory
 
 _LABEL = re.compile(r"[A-Za-z0-9][A-Za-z0-9_.-]{0,127}")
 _MARKER = re.compile(r"\[([0-9]{1,4})\]")
@@ -30,15 +31,24 @@ def citation_style(bundle: BundleInfo, existing: Attribution | None) -> str:
     return "footnote" if bundle.version == (0, 3) else "numbered"
 
 
-def _stable_ids(entries: Sequence[dict[str, object]], existing: OkfDocument | None) -> list[str]:
+def _stable_ids(
+    entries: Sequence[dict[str, object]],
+    existing: OkfDocument | None,
+    bundle: BundleInfo,
+    inventory: Inventory | None,
+) -> list[str]:
+    def identity(entry: Mapping[str, object]) -> tuple[object, object, object]:
+        owner = existing.concept_id + ".md" if existing else ""
+        return source_key(entry, owner=owner, bundle=bundle, inventory=inventory)
+
     previous = normalize_fields(existing.metadata.model_extra or {}).sources if existing else ()
     counts = Counter(text(entry.get("id")) for entry in previous)
     assigned: dict[str, str] = {}
     result: list[str] = []
     for entry in entries:
-        key = source_key(entry)
+        key = identity(entry)
         canonical = json.dumps(key, separators=(",", ":"), ensure_ascii=False)
-        prior = [text(e.get("id")) for e in previous if source_key(e) == key]
+        prior = [text(e.get("id")) for e in previous if identity(e) == key]
         label = prior[0] if len(prior) == 1 else None
         if not label or not _LABEL.fullmatch(label) or counts[label] != 1:
             digest = sha256(canonical.encode()).hexdigest()
@@ -84,12 +94,13 @@ def render_attribution(
     entries: list[dict[str, object]],
     existing: OkfDocument | None,
     bundle: BundleInfo,
+    inventory: Inventory | None = None,
 ) -> tuple[str, list[dict[str, object]]]:
     previous = read_attribution(existing) if existing else None
     if citation_style(bundle, previous) == "numbered":
         return numbered, entries
     layout = read_citations(numbered)
-    ids = _stable_ids(entries, existing)
+    ids = _stable_ids(entries, existing, bundle, inventory)
     claims, expected = _convert(layout.claims.rstrip(), ids)
     sources: dict[str, dict[str, object]] = {}
     definitions: list[str] = []

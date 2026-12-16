@@ -38,11 +38,12 @@ from bundlewalker.errors import (
     UsageError,
     WorkspaceError,
 )
-from bundlewalker.okf.bundle import split_bundle_metadata
+from bundlewalker.okf.bundle import read_bundle_info, split_bundle_metadata
 from bundlewalker.okf.citations import render_reference, with_references
 from bundlewalker.okf.documents import document_digest
 from bundlewalker.okf.equivalence import equivalent_content
 from bundlewalker.okf.provenance import GENERATED_FIELD, recorded_generator
+from bundlewalker.okf.references import Inventory
 from bundlewalker.okf.repository import OkfRepository
 from bundlewalker.retrieval import LexicalRetriever
 from bundlewalker.transactions import (
@@ -77,6 +78,7 @@ _DEFAULT_SYNTHESIS_DESCRIPTION = "A saved answer to a knowledge query."
 class AnsweredQuestion:
     answer: CitedAnswer
     read_ids: frozenset[str]
+    current_only: bool = False
 
 
 @dataclass(frozen=True, slots=True)
@@ -84,6 +86,7 @@ class AnsweredSynthesisRefresh:
     answer: CitedAnswer
     read_ids: frozenset[str]
     target: OkfDocument
+    current_only: bool = False
 
 
 @dataclass(frozen=True, slots=True)
@@ -144,7 +147,7 @@ async def answer_question(
         if reported_reads != actual_reads:
             raise AgentRunError("query runner read history does not match the actual read ledger")
         validate_cited_answer(answer, prepared.repository, actual_reads, current_only=current_only)
-        return AnsweredQuestion(answer=answer, read_ids=actual_reads)
+        return AnsweredQuestion(answer=answer, read_ids=actual_reads, current_only=current_only)
 
     return await off_event_loop(workspace, answered)
 
@@ -209,6 +212,7 @@ async def answer_synthesis_refresh(
             answer=answer,
             read_ids=actual_reads,
             target=target,
+            current_only=current_only,
         )
 
     return await off_event_loop(workspace, answered)
@@ -224,7 +228,9 @@ def prepare_synthesis(
     recover_transactions(workspace)
     validate_repository_path(workspace)
     repository = OkfRepository(workspace.wiki_dir)
-    validate_cited_answer(answered.answer, repository, answered.read_ids)
+    validate_cited_answer(
+        answered.answer, repository, answered.read_ids, current_only=answered.current_only
+    )
     slug = _available_synthesis_slug(workspace, answered.answer.title)
     draft = DraftConcept(
         operation=ChangeOperation.CREATE,
@@ -272,6 +278,7 @@ def prepare_synthesis_refresh(
         repository,
         refresh.read_ids,
         refreshed=refresh.target.concept_id,
+        current_only=refresh.current_only,
     )
     description = refresh.target.metadata.description
     draft = DraftConcept(
@@ -318,7 +325,10 @@ def prepare_synthesis_refresh(
         }
     )
     if document_digest(canonical.encode("utf-8")) == refresh.target.digest or equivalent_content(
-        refresh.target, candidate
+        refresh.target,
+        candidate,
+        bundle=read_bundle_info(repository.root),
+        inventory=Inventory.for_concepts(repository.root, live_documents),
     ):
         _require_current_refresh_target(repository, refresh.target)
         return SynthesisAlreadyCurrent(refresh.target.concept_id)

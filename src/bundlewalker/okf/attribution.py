@@ -91,6 +91,9 @@ def read_attribution(document: OkfDocument) -> Attribution:
         binding = _binding(label, entries.get(label, {}))
         if binding:
             bindings.append(binding)
+        elif layout.heading and label not in entries and definitions[label] == 1:
+            # Numbered pages may have ordinary explanatory Markdown notes.
+            issues.append("explanatory footnote has no structured source")
         else:
             issues.append("footnote without a unique valid source")
     if definitions.keys() - set(labels):

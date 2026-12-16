@@ -39,3 +39,46 @@ with tempfile.TemporaryDirectory() as tmp:
 PY_CAPTURE
 done
 ```
+
+## Numbered 0.6.0 Syntheses
+
+After building the 0.6.0 environment above, apply its original ingestion and capture its
+numbered synthesis reviews with and without an explanatory footnote. These additional
+snapshots test historical apply and equivalent refresh against the same 0.3 declaration.
+
+```sh
+D=.superpowers/sdd/2026-12-16-okf-v0.3-alignment
+folder="$D/build-8bbe480"
+PYTHONPATH="$folder/pkg:$folder" .venv/bin/python -P - <<'PY_CAPTURE'
+import sys,json,hashlib,tempfile,uuid
+from datetime import datetime,UTC
+from pathlib import Path
+from unittest.mock import patch
+import bundlewalker
+from bundlewalker.domain import Citation,CitedAnswer
+from bundlewalker.transactions import apply_pending_review,get_pending_review
+from bundlewalker.workflows.ask import AnsweredQuestion,prepare_synthesis
+from bundlewalker.workspace import discover_workspace
+assert bundlewalker.__version__=="0.6.0" and 'build-8bbe480/pkg' in bundlewalker.__file__
+base=Path("tests/fixtures/okf")
+data=json.loads((base/"0.6.0.json").read_bytes())
+for name,body in [("synthesis","Claim [1]."),("aside","Claim [1]. More[^aside].\n\n[^aside]: Additional narrative.")]:
+    with tempfile.TemporaryDirectory() as tmp:
+        root=Path(tmp)
+        for path, value in data["pending"].items():
+            if value is None: (root/path).mkdir()
+            else: (root/path).write_bytes(value.encode())
+        ws=discover_workspace(root)
+        apply_pending_review(ws,get_pending_review(ws).review_id)
+        answer=CitedAnswer(title="Query",body=body,citations=[Citation(concept_id="topics/agents",number=1)])
+        with patch.object(uuid,'uuid4',return_value=uuid.UUID(int=43)):
+            tx=prepare_synthesis(ws,AnsweredQuestion(answer,frozenset({"topics/agents"})),occurred_at=datetime(2026,12,16,tzinfo=UTC))
+        pending={p.relative_to(root).as_posix():p.read_bytes().decode() if p.is_file() else None for p in sorted(root.rglob('*'))}
+        out=json.dumps({"commit":data["commit"],"answer":body,"pending":pending,"sha256":{k:hashlib.sha256(v.encode()).hexdigest() for k,v in pending.items() if v is not None}},indent=2,ensure_ascii=False)
+        assert tmp not in out
+        print(name,len(out))
+        target=base/f"0.6.0-{name}.json"
+        assert not target.exists() or target.read_text()==out+'\n'
+        target.write_text(out+'\n')
+PY_CAPTURE
+```

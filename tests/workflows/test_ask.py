@@ -1319,3 +1319,48 @@ def test_prepare_no_op_rechecks_live_target_after_canonical_render(
         prepare_synthesis_refresh(workspace, answered, occurred_at=NOW)
 
     assert not (workspace.root / ".bundlewalker").exists()
+
+
+@pytest.mark.parametrize("refresh", [False, True])
+async def test_staging_rechecks_current_citations(tmp_path: Path, refresh: bool) -> None:
+    workspace = _workspace(tmp_path)
+    target = _write_refresh_target(workspace)
+
+    async def runner(
+        _model: AgentModel,
+        dependencies: AgentDependencies,
+        _question: str,
+        _target: OkfDocument | None = None,
+    ) -> tuple[CitedAnswer, frozenset[str]]:
+        assert dependencies.current_only
+        dependencies.read_ids.add("topics/agents")
+        return _refreshed_answer(), frozenset({"topics/agents"})
+
+    def retire() -> None:
+        page = workspace.wiki_dir / "topics/agents.md"
+        page.write_text(page.read_text().replace("---\n", "---\nstatus: deprecated\n", 1))
+
+    if refresh:
+        revised = await answer_synthesis_refresh(
+            workspace,
+            "Update?",
+            target.concept_id,
+            explicit_model="test:model",
+            current_only=True,
+            runner=runner,
+        )
+        retire()
+        with pytest.raises(AgentRunError, match="not current"):
+            prepare_synthesis_refresh(workspace, revised)
+    else:
+        result = await answer_question(
+            workspace,
+            "Update?",
+            explicit_model="test:model",
+            current_only=True,
+            runner=runner,
+        )
+        retire()
+        with pytest.raises(AgentRunError, match="not current"):
+            prepare_synthesis(workspace, result)
+    assert get_pending_review(workspace) is None

@@ -80,7 +80,7 @@ def list_concepts(
         if ctx.deps.current_only:
             docs = ctx.deps.repository.scan()
             bundle = read_bundle_info(ctx.deps.repository.root)
-            inventory = Inventory({name + ".md": "concept" for name in docs})
+            inventory = Inventory.for_concepts(ctx.deps.repository.root, docs)
             actuals = dict.fromkeys(
                 current_target(s.concept_id, documents=docs, bundle=bundle, inventory=inventory)
                 for s in concepts
@@ -145,7 +145,7 @@ def read_concept(
                 concept_id,
                 documents=docs,
                 bundle=read_bundle_info(ctx.deps.repository.root),
-                inventory=Inventory({name + ".md": "concept" for name in docs}),
+                inventory=Inventory.for_concepts(ctx.deps.repository.root, docs),
             )
             if not actual:
                 return ToolError(error="no current concept")

@@ -7,9 +7,11 @@ from dataclasses import dataclass
 
 from bundlewalker.domain import OkfDocument
 from bundlewalker.okf.attribution import read_attribution
+from bundlewalker.okf.bundle import BundleInfo
 from bundlewalker.okf.citations import Reference, parse_references, read_citations
 from bundlewalker.okf.editing import mapping, source_key
 from bundlewalker.okf.fields import items, parse_okf_instant
+from bundlewalker.okf.references import Inventory
 
 
 @dataclass(frozen=True)
@@ -32,7 +34,16 @@ def content_key(document: OkfDocument) -> ContentKey | None:
     )
 
 
-def equivalent_content(before: OkfDocument, candidate: OkfDocument) -> bool:
+def equivalent_content(
+    before: OkfDocument,
+    candidate: OkfDocument,
+    *,
+    bundle: BundleInfo | None = None,
+    inventory: Inventory | None = None,
+) -> bool:
+    bundle = bundle or BundleInfo()
+    if before.metadata.type != candidate.metadata.type:
+        return False
     attribution = read_attribution(before)
     if attribution.style == "footnote":
         record = mapping((before.metadata.model_extra or {}).get("generated"))
@@ -40,7 +51,7 @@ def equivalent_content(before: OkfDocument, candidate: OkfDocument) -> bool:
             not record.get("by") or not parse_okf_instant(record.get("at"))
         ):
             return False
-        return _matches_native(before, candidate)
+        return _matches_native(before, candidate, bundle, inventory)
     key = content_key(before)
     if key is None or key != content_key(candidate):
         return False
@@ -59,18 +70,22 @@ def equivalent_content(before: OkfDocument, candidate: OkfDocument) -> bool:
         for ref in key.references:
             if not any(
                 str(entry.get("id")) == str(ref.number)
-                and source_key(entry) == (ref.target, ref.start_line, ref.end_line)
+                and source_key(
+                    entry, owner=before.concept_id + ".md", bundle=bundle, inventory=inventory
+                )
+                == (ref.target, ref.start_line, ref.end_line)
                 for entry in sources
             ):
                 return False
     return True
 
 
-def _matches_native(before: OkfDocument, candidate: OkfDocument) -> bool:
+def _matches_native(
+    before: OkfDocument, candidate: OkfDocument, bundle: BundleInfo, inventory: Inventory | None
+) -> bool:
     import re
 
     from bundlewalker.errors import ChangeSetError
-    from bundlewalker.okf.bundle import BundleInfo
     from bundlewalker.okf.writer import render_attribution
 
     a, b = before.metadata, candidate.metadata
@@ -87,7 +102,7 @@ def _matches_native(before: OkfDocument, candidate: OkfDocument) -> bool:
             entry["x-bundlewalker-raw-lines"] = {"start": ref.start_line, "end": ref.end_line}
         entries.append(entry)
     try:
-        native, _ = render_attribution(candidate.body, entries, before, BundleInfo())
+        native, _ = render_attribution(candidate.body, entries, before, bundle, inventory)
     except ChangeSetError:
         return False
 

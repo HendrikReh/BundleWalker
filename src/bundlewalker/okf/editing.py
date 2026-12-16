@@ -35,21 +35,26 @@ def mapping(value: object) -> dict[str, object]:
     return cast(dict[str, object], value) if isinstance(value, dict) else {}
 
 
-def source_key(entry: Mapping[str, object]) -> tuple[object, object, object]:
-    lines = mapping(entry.get(RAW_LINES_FIELD))
-    return entry.get("resource"), lines.get("start"), lines.get("end")
-
-
 _UNVERSIONED = BundleInfo()
 
 
-def _identity(
-    entry: Mapping[str, object], owner: str, bundle: BundleInfo
+def source_key(
+    entry: Mapping[str, object],
+    *,
+    owner: str = "",
+    bundle: BundleInfo = _UNVERSIONED,
+    inventory: Inventory | None = None,
 ) -> tuple[object, object, object]:
-    value, start, end = source_key(entry)
+    """Resolve equivalent spellings without collapsing distinct raw line ranges."""
+    lines = mapping(entry.get(RAW_LINES_FIELD))
+    value, start, end = entry.get("resource"), lines.get("start"), lines.get("end")
     if isinstance(value, str) and owner and "#" not in value and "?" not in value:
         result = resolve_reference(
-            value, owner=owner, field="sources.resource", bundle=bundle, inventory=Inventory({})
+            value,
+            owner=owner,
+            field="sources.resource",
+            bundle=bundle,
+            inventory=inventory or Inventory({}),
         )
         if result.target:
             return "/" + result.target, start, end
@@ -62,7 +67,11 @@ def merge_provenance(
     *,
     owner: str = "",
     bundle: BundleInfo = _UNVERSIONED,
+    inventory: Inventory | None = None,
 ) -> dict[str, object]:
+    def identity(entry: Mapping[str, object]) -> tuple[object, object, object]:
+        return source_key(entry, owner=owner, bundle=bundle, inventory=inventory)
+
     old = existing.mapping
     result = {**old, **proposed}
     if "generated" in proposed:
@@ -72,9 +81,8 @@ def merge_provenance(
 
     for item in items(proposed.get("sources")):
         entry = mapping(item)
-        matches = [
-            e for e in remaining if _identity(e, owner, bundle) == _identity(entry, owner, bundle)
-        ]
+        key = identity(entry)
+        matches = [e for e in remaining if identity(e) == key]
         if len(matches) > 1:
             matches = [e for e in matches if e.get("id") and e.get("id") == entry.get("id")]
             if len(matches) != 1:
@@ -147,20 +155,33 @@ def patch_frontmatter(existing: ParsedFrontmatter, updated: Mapping[str, object]
     return raw
 
 
+def authenticated_text(document: OkfDocument) -> str:
+    if path_is_symlink(document.path):
+        raise ChangeSetError("unsafe replacement target")
+    raw = document.path.read_bytes()
+    if document_digest(raw) != document.digest:
+        raise ChangeSetError("stale base digest")
+    return raw.decode()
+
+
 def edit_page(
-    document: OkfDocument, proposed: dict[str, object], body: str, *, bundle: BundleInfo
+    document: OkfDocument,
+    proposed: dict[str, object],
+    body: str,
+    *,
+    bundle: BundleInfo,
+    inventory: Inventory | None = None,
 ) -> str:
     try:
-        if path_is_symlink(document.path):
-            raise ChangeSetError("unsafe replacement target")
-        raw = document.path.read_bytes()
-        if document_digest(raw) != document.digest:
-            raise ChangeSetError("stale base digest")
-        lines = raw.decode().splitlines(keepends=True)
+        lines = authenticated_text(document).splitlines(keepends=True)
         end = next(i for i, line in enumerate(lines[1:], 1) if line.rstrip("\r\n") == "---")
         existing = parse_frontmatter("".join(lines[1:end]))
         merged = merge_provenance(
-            existing, proposed, owner=document.concept_id + ".md", bundle=bundle
+            existing,
+            proposed,
+            owner=document.concept_id + ".md",
+            bundle=bundle,
+            inventory=inventory,
         )
         if document.metadata.tags == proposed["tags"] and "tags" in existing.mapping:
             merged["tags"] = existing.mapping["tags"]
