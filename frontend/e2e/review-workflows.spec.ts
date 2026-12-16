@@ -30,9 +30,8 @@ test("prepares pasted and uploaded text, then applies and discards exact diffs",
 }) => {
   await preparePaste(page, "pasted-smoke.md");
   const proposed = page.getByRole("article", { name: "Proposed page" });
-  await expect(
-    proposed.getByText("The source contains browser evidence [1]."),
-  ).toBeVisible();
+  await expect(proposed).toContainText("The source contains browser evidence");
+  await expect(proposed.getByRole("link")).toHaveCount(0);
   await expect(
     proposed.getByText(/^Not shown here: \d+ changed metadata lines\./),
   ).toBeVisible();
@@ -48,6 +47,9 @@ test("prepares pasted and uploaded text, then applies and discards exact diffs",
     page.getByText(/^wiki\/sources\/.*-pasted-smoke\.md$/),
   ).toBeVisible();
   await expect(page.getByTestId("review-diff")).toContainText("+type: Source");
+  await expect(page.getByTestId("review-diff")).toContainText(
+    /\[\^bw-[0-9a-f]{16}\]:/,
+  );
   await page.getByRole("button", { name: "Exact diff of all files" }).click();
   await expect(
     page.getByRole("region", { name: "Complete unified diff evidence" }),

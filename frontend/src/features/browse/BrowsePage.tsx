@@ -24,6 +24,7 @@ const GROUP_NAMES: ReadonlyMap<string, string> = new Map([
 
 /** The list of concepts beside the one that is open. */
 export function BrowsePage() {
+  const [currentOnly, setCurrentOnly] = useState(false);
   const [input, setInput] = useState("");
   const [conceptType, setConceptType] = useState("");
   const [submittedQuery, setSubmittedQuery] = useState("");
@@ -31,7 +32,11 @@ export function BrowsePage() {
   const openId = useMatch("/browse/*")?.params["*"] ?? "";
   const workspace = useWorkspace({ refetchOnMount: false });
   const pages = useConceptPages();
-  const search = useConceptSearch(submittedQuery, submittedType || undefined);
+  const search = useConceptSearch(
+    submittedQuery,
+    submittedType || undefined,
+    currentOnly,
+  );
   const isSearch = submittedQuery.length > 0;
   const conceptTypes = useMemo(
     () =>
@@ -106,6 +111,14 @@ export function BrowsePage() {
                 </option>
               ))}
             </select>
+          </label>
+          <label>
+            <input
+              type="checkbox"
+              checked={currentOnly}
+              onChange={(event) => setCurrentOnly(event.target.checked)}
+            />{" "}
+            Current sources only (follow replacements)
           </label>
           <div className="search-actions">
             <button type="submit">Search</button>

@@ -1,5 +1,6 @@
 // Copyright (C) 2026 Hendrik Reh
 // SPDX-License-Identifier: GPL-3.0-or-later
+import { Evidence } from "../../components/Evidence";
 
 import { useState } from "react";
 import type { FormEvent } from "react";
@@ -15,6 +16,7 @@ const MAX_MODEL_CHARACTERS = 255;
 
 export function AskPage() {
   const [question, setQuestion] = useState("");
+  const [currentOnly, setCurrentOnly] = useState(false);
   const [model, setModel] = useState("");
   const ask = useAsk();
 
@@ -24,6 +26,7 @@ export function AskPage() {
     ask.mutate({
       question,
       model: model.trim() || null,
+      ...(currentOnly ? { current_only: true } : {}),
     });
   }
 
@@ -44,6 +47,14 @@ export function AskPage() {
         </p>
       </div>
       <form className="form card" onSubmit={submit}>
+        <label>
+          <input
+            type="checkbox"
+            checked={currentOnly}
+            onChange={(event) => setCurrentOnly(event.target.checked)}
+          />{" "}
+          Current sources only (follow replacements)
+        </label>
         <div className="field">
           <label htmlFor="ask-question">Question</label>
           <textarea
@@ -83,7 +94,11 @@ export function AskPage() {
           >
             Ask
           </button>
-          <SynthesisAction question={question} model={model} />
+          <SynthesisAction
+            currentOnly={currentOnly}
+            question={question}
+            model={model}
+          />
         </div>
       </form>
       {status ? <OperationProgress message={status} /> : null}
@@ -91,6 +106,7 @@ export function AskPage() {
       {ask.data ? (
         <article className="answer" aria-labelledby="ask-answer-title">
           <h2 id="ask-answer-title">{ask.data.title}</h2>
+          <Evidence ids={ask.data.citations.map((c) => c.concept_id)} />
           <MarkdownContent
             markdown={ask.data.markdown}
             repeatedTitle={ask.data.title}

@@ -30,6 +30,7 @@ from bundlewalker.application import (
 from bundlewalker.interfaces.mcp_schemas import (
     TOOL_SPECS,
     AskInput,
+    EvidenceInput,
     LintInput,
     PrepareIngestionInput,
     PrepareRefreshInput,
@@ -172,12 +173,17 @@ async def _call_application_tool(
         status = await application.status()
         return success_result(status, _render_workspace_status(status))
 
+    if name == "concept_evidence":
+        evidence = await application.evidence(tuple(cast(EvidenceInput, tool_input).concept_ids))
+        return success_result(evidence, evidence.model_dump_json())
+
     if name == "search_concepts":
         search = cast(SearchInput, tool_input)
         result = await application.search_concepts(
             search.query,
             concept_type=search.concept_type,
             limit=search.limit,
+            current_only=search.current_only,
         )
         return success_result(result, _render_search_results(result))
 
@@ -185,6 +191,7 @@ async def _call_application_tool(
         request = cast(AskInput, tool_input)
         answer = await application.ask(
             request.question,
+            current_only=request.current_only,
             explicit_model=request.model,
         )
         return success_result(answer, answer.markdown)
@@ -209,6 +216,7 @@ async def _call_application_tool(
         request = cast(PrepareSynthesisInput, tool_input)
         synthesis = await application.prepare_synthesis(
             request.question,
+            current_only=request.current_only,
             explicit_model=request.model,
         )
         return success_result(synthesis, _render_synthesis(synthesis))
@@ -218,6 +226,7 @@ async def _call_application_tool(
         refresh = await application.prepare_refresh(
             request.instruction,
             request.concept_id,
+            current_only=request.current_only,
             explicit_model=request.model,
         )
         return success_result(refresh, _render_refresh(refresh))

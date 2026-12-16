@@ -19,6 +19,7 @@ from benchmarks.fixtures import GeneratedFixture
 EXPECTED_TOOL_NAMES = (
     "apply_review",
     "ask",
+    "concept_evidence",
     "discard_review",
     "get_pending_review",
     "lint",

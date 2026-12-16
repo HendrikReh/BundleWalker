@@ -31,9 +31,12 @@ from bundlewalker.interfaces.web.contracts import (
     WebBookmarkRequest,
     WebBookmarksResponse,
     WebEditBookmarkRequest,
+    WebEvidenceRequest,
+    WebEvidenceResponse,
     WebIngestionRequest,
     WebLintRequest,
     WebRefreshRequest,
+    WebRelationshipResponse,
     WebSynthesisRequest,
     to_web_answer,
     to_web_concept,
@@ -85,6 +88,28 @@ async def _read_json[ModelT: BaseModel](request: Request, model: type[ModelT]) -
         ) from None
 
 
+def _relationships_handler(application: WorkspaceApplication) -> _Handler:
+    @_bounded
+    async def relationships(request: Request) -> Response:
+        key = request.path_params["concept_id"]
+        if not isinstance(key, str) or not is_concept_id(key):
+            raise _invalid_concept_id()
+        result = await application.relationships(key)
+        return _json_response(WebRelationshipResponse(digest=result.digest, items=result.items))
+
+    return relationships
+
+
+def _evidence_handler(application: WorkspaceApplication) -> _Handler:
+    @_bounded
+    async def evidence(request: Request) -> Response:
+        payload = await _read_json(request, WebEvidenceRequest)
+        result = await application.evidence(tuple(payload.concept_ids))
+        return _json_response(WebEvidenceResponse(items=result.items))
+
+    return evidence
+
+
 def create_api_routes(
     application: WorkspaceApplication, manager: WorkspaceManager
 ) -> tuple[Route, ...]:
@@ -122,9 +147,11 @@ def create_api_routes(
             maximum=_MAX_SEARCH_LIMIT,
             label="search limit",
         )
+        current = _current(request)
         result = await application.search_concepts(
             query,
             concept_type=request.query_params.get("type"),
+            current_only=current == "true",
             limit=limit,
         )
         return _json_response(to_web_search(result))
@@ -142,6 +169,7 @@ def create_api_routes(
         payload = await _read_json(request, WebAskRequest)
         result = await application.ask(
             payload.question,
+            current_only=payload.current_only,
             explicit_model=payload.model,
         )
         return _json_response(to_web_answer(result))
@@ -172,6 +200,7 @@ def create_api_routes(
         payload = await _read_json(request, WebSynthesisRequest)
         result = await application.prepare_synthesis(
             payload.question,
+            current_only=payload.current_only,
             explicit_model=payload.model,
         )
         return _json_response(to_web_synthesis(result))
@@ -182,6 +211,7 @@ def create_api_routes(
         result = await application.prepare_refresh(
             payload.instruction,
             payload.concept_id,
+            current_only=payload.current_only,
             explicit_model=payload.model,
         )
         return _json_response(to_web_refresh(result))
@@ -217,12 +247,25 @@ def create_api_routes(
             methods=["POST"],
         ),
         Route("/api/v1/concepts/{concept_id:path}", concept, methods=["GET"]),
+        Route(
+            "/api/v1/relationships/{concept_id:path}",
+            _relationships_handler(application),
+            methods=["GET"],
+        ),
+        Route("/api/v1/evidence", _evidence_handler(application), methods=["POST"]),
         Route("/api/v1/ask", ask, methods=["POST"]),
         Route("/api/v1/lint", lint, methods=["POST"]),
         Route("/api/v1/ingestions", ingestion, methods=["POST"]),
         Route("/api/v1/syntheses", synthesis, methods=["POST"]),
         Route("/api/v1/refreshes", refresh, methods=["POST"]),
     )
+
+
+def _current(request: Request) -> str:
+    current = request.query_params.get("current_only", "false")
+    if current not in {"true", "false"}:
+        raise ApplicationError(ApplicationErrorCode.INVALID_INPUT, "invalid current_only value")
+    return current
 
 
 def _bounded_integer(

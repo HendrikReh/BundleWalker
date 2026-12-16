@@ -25,10 +25,12 @@ from bundlewalker.application import (
     ConceptPage,
     ConceptSearchResult,
     ConceptSummaryResult,
+    EvidenceItem,
     IngestionResult,
     LintResult,
     MutationResult,
     RefreshResult,
+    Relationship,
     ReviewResult,
     SynthesisResult,
     WorkspaceStatus,
@@ -150,7 +152,21 @@ class WebSearchResponse(_WebModel):
     items: tuple[WebConceptSummary, ...]
 
 
+class WebRelationshipResponse(_WebModel):
+    digest: str
+    items: tuple[Relationship, ...]
+
+
+class WebEvidenceRequest(_WebModel):
+    concept_ids: list[ConceptId] = Field(min_length=1, max_length=100)
+
+
+class WebEvidenceResponse(_WebModel):
+    items: tuple[EvidenceItem, ...]
+
+
 class WebAskRequest(_WebModel):
+    current_only: bool = False
     question: str = Field(min_length=1, max_length=MAX_QUESTION_CHARACTERS)
     model: ModelName | None = None
 
@@ -290,6 +306,7 @@ class WebSynthesisResponse(_WebModel):
 
 
 class WebRefreshRequest(_WebModel):
+    current_only: bool = False
     instruction: str = Field(min_length=1, max_length=MAX_QUESTION_CHARACTERS)
     concept_id: ConceptId
     model: ModelName | None = None

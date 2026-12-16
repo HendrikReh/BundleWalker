@@ -32,6 +32,8 @@ from bundlewalker.workflows.ask import AnsweredQuestion, prepare_synthesis
 
 
 class AuthenticatedWebClient(Protocol):
+    def get(self, path: str) -> Response: ...
+
     def post_json(self, path: str, body: object) -> Response: ...
 
 
@@ -80,7 +82,9 @@ async def test_ask_returns_cited_markdown_once_without_changing_review(
         question: str,
         *,
         explicit_model: str | None,
+        current_only: bool = False,
     ) -> AnswerResult:
+        assert not current_only
         facade_calls.append((question, explicit_model))
         return await original_ask(question, explicit_model=explicit_model)
 
@@ -422,3 +426,25 @@ def _assert_server_fault(response: Response) -> None:
     assert error["code"] == "internal_error"
     assert error["message"] == "An unexpected error occurred"
     assert len(error["diagnostic_id"]) == 32
+
+
+async def test_evidence_api(authenticated_client: AuthenticatedWebClient) -> None:
+    response = authenticated_client.post_json(
+        "/api/v1/evidence", {"concept_ids": ["topics/agents"]}
+    )
+    assert response.status_code == 200
+    assert response.json()["items"][0]["trust"] == "unverified"
+    assert (
+        authenticated_client.post_json("/api/v1/evidence", {"concept_ids": []}).status_code == 422
+    )
+
+
+async def test_relative_relationship(
+    application: WorkspaceApplication, authenticated_client: AuthenticatedWebClient
+) -> None:
+    page = application.workspace.wiki_dir / "topics/agents.md"
+    page.write_text(page.read_text() + "\n[Tools](../entities/tools.md#api)\n")
+    response = authenticated_client.get("/api/v1/relationships/topics/agents")
+    assert response.status_code == 200
+    assert response.json()["items"][0]["target"] == "entities/tools"
+    assert response.json()["items"][0]["fragment"] == "api"

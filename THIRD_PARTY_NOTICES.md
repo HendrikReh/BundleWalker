@@ -196,3 +196,7 @@ AUTHOR BE LIABLE FOR ANY SPECIAL, DIRECT, INDIRECT, OR CONSEQUENTIAL DAMAGES OR 
 WHATSOEVER RESULTING FROM LOSS OF USE, DATA OR PROFITS, WHETHER IN AN ACTION OF CONTRACT,
 NEGLIGENCE OR OTHER TORTIOUS ACTION, ARISING OUT OF OR IN CONNECTION WITH THE USE OR PERFORMANCE
 OF THIS SOFTWARE.
+
+## Python Markdown support
+
+The Python reader uses the MIT-licensed [mdit-py-plugins](https://github.com/executablebooks/mdit-py-plugins) footnote parser. Its license ships with the installed dependency.

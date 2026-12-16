@@ -1,5 +1,6 @@
 // Copyright (C) 2026 Hendrik Reh
 // SPDX-License-Identifier: GPL-3.0-or-later
+import { Evidence } from "../../components/Evidence";
 
 import { useQueryClient } from "@tanstack/react-query";
 import { useState } from "react";
@@ -21,6 +22,7 @@ const MAX_MODEL_CHARACTERS = 255;
 export function RefreshPage() {
   const conceptId = useParams()["*"] ?? "";
   const [instruction, setInstruction] = useState("");
+  const [currentOnly, setCurrentOnly] = useState(false);
   const [model, setModel] = useState("");
   const [prepared, setPrepared] = useState<WebRefreshResponse | null>(null);
   const [reconciliation, setReconciliation] = useState<
@@ -65,6 +67,7 @@ export function RefreshPage() {
         instruction,
         concept_id: concept.data.concept_id,
         model: model.trim() || null,
+        ...(currentOnly ? { current_only: true } : {}),
       },
       {
         onSuccess: (result) => {
@@ -131,6 +134,14 @@ export function RefreshPage() {
         </p>
       </div>
       <form className="form card" onSubmit={submit}>
+        <label>
+          <input
+            type="checkbox"
+            checked={currentOnly}
+            onChange={(event) => setCurrentOnly(event.target.checked)}
+          />{" "}
+          Current sources only (follow replacements)
+        </label>
         <div className="field">
           <label htmlFor="refresh-instruction">Refresh instruction</label>
           <textarea
@@ -184,6 +195,7 @@ export function RefreshPage() {
       {prepared ? (
         <article className="answer" aria-labelledby="refresh-answer-title">
           <h2 id="refresh-answer-title">{prepared.answer.title}</h2>
+          <Evidence ids={prepared.answer.citations.map((c) => c.concept_id)} />
           <MarkdownContent
             markdown={prepared.answer.markdown}
             repeatedTitle={prepared.answer.title}

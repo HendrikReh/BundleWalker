@@ -142,7 +142,7 @@ async def test_query_agent_has_the_strict_read_only_contract(tmp_path: Path) -> 
     details = cast(Any, agent)
 
     assert agent.deps_type is AgentDependencies
-    assert agent.output_type is CitedAnswer
+    assert details.output_type.output is CitedAnswer
     assert details._max_output_retries == 2
     assert details._max_tool_retries == 2
     assert tuple(details._function_toolset.tools) == tuple(tool.__name__ for tool in read_tools)
@@ -536,9 +536,9 @@ def test_an_answer_whose_only_marker_stands_in_code_is_accepted_as_before(tmp_pa
 def test_a_wiki_that_cannot_be_read_is_not_blamed_on_the_answer(tmp_path: Path) -> None:
     dependencies = _dependencies(tmp_path)
     invalid = dependencies.repository.root / "topics" / "invalid.md"
-    invalid.write_text("no front matter\n", encoding="utf-8")
+    invalid.write_text("---\ntype: [\n---\n", encoding="utf-8")
 
-    with pytest.raises(InvalidDocumentError, match="missing frontmatter"):
+    with pytest.raises(InvalidDocumentError, match="invalid frontmatter"):
         validate_cited_answer(_answer(), dependencies.repository, frozenset({"topics/agents"}))
 
 

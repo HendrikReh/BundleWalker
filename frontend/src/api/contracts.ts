@@ -24,6 +24,7 @@ export interface WebAddBookmarkRequest {
 }
 
 export interface WebAskRequest {
+  readonly current_only?: boolean;
   readonly question: string;
   readonly model?: string | null;
 }
@@ -38,6 +39,10 @@ export interface WebEditBookmarkRequest {
   readonly favorite: boolean;
 }
 
+export interface WebEvidenceRequest {
+  readonly concept_ids: readonly string[];
+}
+
 export interface WebIngestionRequest {
   readonly source_name: string;
   readonly content: string;
@@ -50,15 +55,45 @@ export interface WebLintRequest {
 }
 
 export interface WebRefreshRequest {
+  readonly current_only?: boolean;
   readonly instruction: string;
   readonly concept_id: string;
   readonly model?: string | null;
 }
 
 export interface WebSynthesisRequest {
+  readonly current_only?: boolean;
   readonly question: string;
   readonly model?: string | null;
 }
+
+export interface EvidenceItem {
+  readonly concept_id: string;
+  readonly digest: string;
+  readonly trust: string;
+  readonly current: number;
+  readonly historical: number;
+  readonly status: string;
+  readonly raw_status: string | null;
+  readonly freshness: string;
+  readonly computation: string;
+  readonly successor: string | null;
+  readonly as_of: string;
+}
+
+export const isEvidenceItem: Check<EvidenceItem> = objectOf({
+  concept_id: isString,
+  digest: isString,
+  trust: isString,
+  current: isNumber,
+  historical: isNumber,
+  status: isString,
+  raw_status: anyOf(isString, isNull),
+  freshness: isString,
+  computation: isString,
+  successor: anyOf(isString, isNull),
+  as_of: isString,
+});
 
 export type FindingOrigin = "deterministic" | "semantic";
 
@@ -66,6 +101,28 @@ export const isFindingOrigin: Check<FindingOrigin> = oneOf(
   "deterministic",
   "semantic",
 );
+
+export interface Relationship {
+  readonly target: string;
+  readonly title: string;
+  readonly field: string;
+  readonly href: string | null;
+  readonly fragment: string;
+  readonly label: string | null;
+  readonly start: number | null;
+  readonly end: number | null;
+}
+
+export const isRelationship: Check<Relationship> = objectOf({
+  target: isString,
+  title: isString,
+  field: isString,
+  href: anyOf(isString, isNull),
+  fragment: isString,
+  label: anyOf(isString, isNull),
+  start: anyOf(isNumber, isNull),
+  end: anyOf(isNumber, isNull),
+});
 
 export type ReviewKind = "ingestion" | "synthesis" | "refresh";
 
@@ -227,6 +284,14 @@ export const isWebErrorResponse: Check<WebErrorResponse> = objectOf({
   error: isWebErrorDetail,
 });
 
+export interface WebEvidenceResponse {
+  readonly items: readonly EvidenceItem[];
+}
+
+export const isWebEvidenceResponse: Check<WebEvidenceResponse> = objectOf({
+  items: arrayOf(isEvidenceItem),
+});
+
 export interface WebReviewResponse {
   readonly review_id: string;
   readonly kind: ReviewKind;
@@ -347,6 +412,14 @@ export const isWebRefreshResponse: Check<WebRefreshResponse> = anyOf(
   isWebCurrentRefreshResponse,
   isWebPendingRefreshResponse,
 );
+
+export interface WebRelationshipResponse {
+  readonly digest: string;
+  readonly items: readonly Relationship[];
+}
+
+export const isWebRelationshipResponse: Check<WebRelationshipResponse> =
+  objectOf({ digest: isString, items: arrayOf(isRelationship) });
 
 export interface WebSearchResponse {
   readonly items: readonly WebConceptSummary[];

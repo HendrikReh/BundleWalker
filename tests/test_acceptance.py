@@ -396,8 +396,14 @@ def test_complete_offline_review_first_workflow_and_recovery(
     assert len(refresh_calls) == 2
     refreshed_text = synthesis_path.read_text(encoding="utf-8")
     assert "title: Why review knowledge changes now?" in refreshed_text
-    assert "Current evidence still supports inspectable review [1]." in refreshed_text
-    assert "[1] [Review-first knowledge](/topics/review-first-knowledge.md)" in refreshed_text
+    assert (
+        "Current evidence still supports inspectable review [^bw-fc1bac1822ca87c2]."
+        in refreshed_text
+    )
+    assert (
+        "[^bw-fc1bac1822ca87c2]: [Review-first knowledge](/topics/review-first-knowledge.md)"
+        in refreshed_text
+    )
     assert "Refreshed synthesis: Why review knowledge changes now?" in (
         root / "wiki" / "log.md"
     ).read_text(encoding="utf-8")

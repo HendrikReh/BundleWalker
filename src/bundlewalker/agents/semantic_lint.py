@@ -21,7 +21,6 @@ if TYPE_CHECKING:
     # At run time the model library is reached through bundlewalker.agents.runtime, which
     # the functions below import when they are called: see that module.
     from pydantic_ai import Agent
-    from pydantic_ai.output import OutputSpec
 
 SemanticFindings: TypeAlias = Annotated[  # noqa: UP040 - PydanticAI needs runtime Annotated
     list[LintFinding],
@@ -50,7 +49,7 @@ def create_semantic_lint_agent(
         .joinpath("semantic-lint.md")
         .read_text(encoding="utf-8")
     )
-    return create_agent(model, cast("OutputSpec[SemanticFindings]", SemanticFindings), instructions)
+    return create_agent(model, cast("type[SemanticFindings]", SemanticFindings), instructions)
 
 
 async def run_semantic_lint_agent(

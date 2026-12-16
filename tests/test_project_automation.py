@@ -14,6 +14,8 @@ from typing import Any, cast
 import pytest
 import yaml
 
+from bundlewalker.interfaces.mcp_schemas import TOOL_SPECS
+
 PROJECT_ROOT = Path(__file__).resolve().parents[1]
 FULL_SHA = re.compile(r"^[^@]+@[0-9a-f]{40}$")
 NODE_VERSION = "22.22.3"
@@ -391,8 +393,8 @@ def test_testpypi_workflow_is_manual_oidc_only_and_verifies_publication() -> Non
     build = workflow["jobs"]["build"]
     assert build["if"] == "github.ref == 'refs/heads/master'"
     build_commands = _run_commands(workflow, "build")
-    assert "0.5.0a*|0.5.0rc*" in build_commands
-    assert "0.4.0a*|0.4.0rc*" not in build_commands
+    assert "0.6.0a*|0.6.0rc*" in build_commands
+    assert "0.5.0a*|0.5.0rc*" not in build_commands
     assert "uv build --clear --no-sources" in build_commands
     assert "uv run twine check dist/*" in build_commands
     build_run_steps = [step["run"] for step in _steps(workflow, "build") if "run" in step]
@@ -591,6 +593,34 @@ def test_mcp_host_documentation_is_published() -> None:
         assert f"`{tool}`" in compatibility
 
 
+def test_mcp_record_keeps_the_scripted_check_apart_from_the_host_certification() -> None:
+    compatibility = (PROJECT_ROOT / "docs/mcp-compatibility.md").read_text(encoding="utf-8")
+
+    installed = compatibility.split("## Installed 0.6.0 package\n", maxsplit=1)[1].split(
+        "\n## ", maxsplit=1
+    )[0]
+    normalized = " ".join(installed.split())
+    for phrase in (
+        "BundleWalker 0.6.0",
+        "MCP Python SDK 1.30.0",
+        "MCP protocol 2025-11-25",
+        "does not renew the VS Code/Copilot certification",
+        "says nothing about a real provider",
+    ):
+        assert phrase in normalized
+    for spec in TOOL_SPECS:
+        assert f"`{spec.name}`" in installed
+
+    host = next(
+        line
+        for line in compatibility.splitlines()
+        if line.startswith("| Visual Studio Code with GitHub Copilot |")
+    )
+    assert "Certified with `0.4.0rc2`" in host
+    assert "Not repeated for a later release" in host
+    assert "experimental" not in compatibility
+
+
 def test_contributor_documentation_keeps_historical_records_immutable() -> None:
     contributing = (PROJECT_ROOT / "CONTRIBUTING.md").read_text(encoding="utf-8")
 
@@ -636,7 +666,7 @@ def test_pypi_workflow_is_tag_gated_oidc_only_and_reuses_exact_artifacts() -> No
     for required in (
         'test "$GITHUB_REF_TYPE" = "tag"',
         'test "$GITHUB_REF_NAME" = "v${version}"',
-        r"0\.5\.0(?:rc[1-9][0-9]*)?",
+        r"0\.6\.0(?:rc[1-9][0-9]*)?",
         "uv sync --locked",
         "uv lock --check",
         "uv run pytest -m 'not eval' -q",
@@ -713,9 +743,9 @@ def test_pypi_workflow_uses_its_release_lane_and_prerelease_branches() -> None:
     assert pattern_match is not None
     version_pattern = pattern_match.group("pattern")
 
-    for version in ("0.5.0rc1", "0.5.0rc2", "0.5.0rc10", "0.5.0"):
+    for version in ("0.6.0rc1", "0.6.0rc2", "0.6.0rc10", "0.6.0"):
         assert re.fullmatch(version_pattern, version), version
-    for version in ("0.5.0rc0", "0.5.1rc1", "0.5.0a2", "0.4.0", "1.0.0"):
+    for version in ("0.6.0rc0", "0.6.1rc1", "0.6.0a2", "0.5.0", "1.0.0"):
         assert re.fullmatch(version_pattern, version) is None, version
 
     release_script = _step(workflow, "github-release", "Create or complete the GitHub release")[
@@ -728,10 +758,10 @@ def test_pypi_workflow_uses_its_release_lane_and_prerelease_branches() -> None:
     )
     assert prerelease_match is not None
     prerelease_pattern = prerelease_match.group("pattern")
-    for version in ("0.5.0rc1", "0.5.0rc2", "0.5.0rc10"):
+    for version in ("0.6.0rc1", "0.6.0rc2", "0.6.0rc10"):
         assert fnmatchcase(version, prerelease_pattern), version
-    assert not fnmatchcase("0.5.0", prerelease_pattern)
-    assert not fnmatchcase("0.4.0rc3", prerelease_pattern)
+    assert not fnmatchcase("0.6.0", prerelease_pattern)
+    assert not fnmatchcase("0.5.0rc1", prerelease_pattern)
 
 
 def test_pypi_workflow_requires_exact_artifacts_in_every_downstream_job() -> None:

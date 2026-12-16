@@ -15,6 +15,7 @@ from bundlewalker.application import (
     MAX_SOURCE_NAME_CHARACTERS,
     AnswerResult,
     ConceptSearchResult,
+    EvidenceResult,
     IngestionResult,
     LintResult,
     MutationResult,
@@ -34,11 +35,17 @@ class EmptyInput(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
 
+class EvidenceInput(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    concept_ids: list[str] = Field(min_length=1, max_length=100)
+
+
 class SearchInput(BaseModel):
     """A bounded lexical concept search request."""
 
     model_config = ConfigDict(extra="forbid")
 
+    current_only: bool = False
     query: str = Field(min_length=1, max_length=MAX_SEARCH_CHARACTERS)
     concept_type: ConceptType | None = None
     limit: int = Field(default=10, ge=1, le=10)
@@ -49,6 +56,7 @@ class AskInput(BaseModel):
 
     model_config = ConfigDict(extra="forbid")
 
+    current_only: bool = False
     question: str = Field(min_length=1, max_length=MAX_QUESTION_CHARACTERS)
     model: str | None = Field(
         default=None,
@@ -93,6 +101,7 @@ class PrepareRefreshInput(BaseModel):
 
     model_config = ConfigDict(extra="forbid")
 
+    current_only: bool = False
     instruction: str = Field(min_length=1, max_length=MAX_QUESTION_CHARACTERS)
     concept_id: str = Field(min_length=1, max_length=MAX_CONCEPT_ID_CHARACTERS)
     model: str | None = Field(
@@ -163,6 +172,14 @@ TOOL_SPECS: tuple[ToolSpec, ...] = (
         description="Search concepts in the configured workspace by bounded lexical query.",
         input_model=SearchInput,
         output_model=ConceptSearchResult,
+        annotations=_READ_ONLY_CLOSED_WORLD,
+    ),
+    ToolSpec(
+        name="concept_evidence",
+        title="Concept Evidence",
+        description="Inspect verification, freshness and successors for up to 100 concepts.",
+        input_model=EvidenceInput,
+        output_model=EvidenceResult,
         annotations=_READ_ONLY_CLOSED_WORLD,
     ),
     ToolSpec(

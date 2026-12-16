@@ -18,7 +18,7 @@ const dateFormat = new Intl.DateTimeFormat(undefined, {
   timeStyle: "short",
 });
 
-export function WorkspaceManager() {
+export default function WorkspaceManager() {
   const bookmarks = useBookmarks();
   const launch = useOpenWorkspace();
   const change = useChangeBookmarks();

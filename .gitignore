@@ -4,6 +4,7 @@ __pycache__/
 .pytest_cache/
 .ruff_cache/
 .superpowers/
+.claude/settings.local.json
 .bundlewalker/
 .worktrees/
 .env*

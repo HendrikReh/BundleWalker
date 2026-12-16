@@ -3,19 +3,16 @@
 
 from __future__ import annotations
 
-import os
 import re
 import stat
 from collections.abc import Iterable, Iterator, Mapping
 from dataclasses import dataclass
 from datetime import date
-from functools import cache, partial
 from hashlib import sha256
 from itertools import pairwise
 from pathlib import Path, PurePosixPath
 from types import MappingProxyType
-from typing import Protocol
-from urllib.parse import unquote, urlsplit
+from typing import Literal, Protocol
 
 import yaml
 
@@ -30,10 +27,23 @@ from bundlewalker.domain import (
 )
 from bundlewalker.errors import OkfError
 from bundlewalker.files import path_is_dir, path_is_file, path_is_symlink
+from bundlewalker.okf.attribution import read_attribution
+from bundlewalker.okf.bundle import BundleInfo, read_bundle_info
 from bundlewalker.okf.citations import parse_references, read_citations
-from bundlewalker.okf.derived import render_index, split_bundle_metadata, with_bundle_metadata
-from bundlewalker.okf.documents import RESERVED_NAMES, document_links, parse_document
+from bundlewalker.okf.computations import computation_state
+from bundlewalker.okf.derived import (
+    index_kind,
+    render_index,
+    split_bundle_metadata,
+    with_bundle_metadata,
+)
+from bundlewalker.okf.discovery import NonConcept
+from bundlewalker.okf.documents import RESERVED_NAMES, parse_document
+from bundlewalker.okf.fields import items, normalize_fields, parse_okf_instant
 from bundlewalker.okf.frontmatter import load_frontmatter
+from bundlewalker.okf.graph import references_for
+from bundlewalker.okf.provenance import recorded_generator
+from bundlewalker.okf.references import Inventory, resolve_reference
 from bundlewalker.okf.tree import bundle_entries
 from bundlewalker.paths import belongs_to_another_program, relative_parts
 
@@ -72,6 +82,7 @@ def lint_bundle(
     workspace: BundleWorkspace | None = None,
     *,
     staged_raw: Mapping[str, Path] = _NOTHING_STAGED,
+    profile: Literal["workspace", "okf"] = "workspace",
 ) -> list[LintFinding]:
     """Return all deterministic conformance and health findings for an OKF bundle.
 
@@ -104,15 +115,43 @@ def lint_bundle(
         ]
 
     findings = _lint_path_structure(wiki_root)
-    documents, parse_findings = _parse_documents(wiki_root)
+    documents, parse_findings = _parse_documents(wiki_root, exact=profile == "okf")
     findings.extend(parse_findings)
-    findings.extend(_lint_indexes(wiki_root, documents))
-    findings.extend(_lint_logs(wiki_root))
-    link_findings, inbound_counts = _lint_links(wiki_root, documents)
+    findings.extend(_lint_indexes(wiki_root, documents, workspace_checks=profile == "workspace"))
+    if profile == "okf":
+        try:
+            info = read_bundle_info(wiki_root)
+        except OkfError:
+            pass  # The structural check already reported the index.
+        else:
+            if info.version not in {(0, 1), (0, 2), (0, 3)}:
+                findings.append(
+                    _finding(
+                        Severity.WARNING,
+                        "VERSION001",
+                        "missing or unfamiliar OKF version",
+                        "index.md",
+                    )
+                )
+    findings.extend(_lint_logs(wiki_root, exact=profile == "okf"))
+    try:
+        inventory = Inventory.scan(wiki_root, (d.concept_id + ".md" for d in documents))
+    except OSError:
+        findings.append(_finding(Severity.ERROR, "PATH001", "cannot inspect bundle entries"))
+        inventory = Inventory({})
+    link_findings, inbound_counts = _lint_links(wiki_root, documents, inventory)
     findings.extend(link_findings)
     findings.extend(_lint_orphans(wiki_root, documents, inbound_counts))
 
-    if workspace is not None:
+    if profile == "okf":
+        findings.extend(_optional_fields(documents, inventory, wiki_root))
+    if workspace is None or profile == "okf":
+        for document in documents:
+            findings.extend(
+                _finding(Severity.WARNING, "ATTR001", issue, document.concept_id + ".md")
+                for issue in read_attribution(document).issues
+            )
+    if workspace is not None and profile == "workspace":
         raw_sources, source_findings = _lint_sources(
             wiki_root,
             workspace,
@@ -125,6 +164,7 @@ def lint_bundle(
                 wiki_root,
                 documents,
                 raw_sources,
+                inventory,
             )
         )
 
@@ -141,6 +181,28 @@ def lint_bundle(
 
 def has_errors(findings: Iterable[LintFinding]) -> bool:
     return any(finding.severity is Severity.ERROR for finding in findings)
+
+
+def _optional_fields(
+    documents: list[OkfDocument], inventory: Inventory, root: Path
+) -> Iterator[LintFinding]:
+    try:
+        bundle = read_bundle_info(root)
+    except OkfError:
+        bundle = BundleInfo()
+    for doc in documents:
+        extra = doc.metadata.model_extra or {}
+        fields = normalize_fields(extra)
+        issues = list(fields.issues)
+        if any(parse_okf_instant(e.get("at")) is None for e in fields.verified):
+            issues.append("invalid verification instant")
+        if fields.generated and parse_okf_instant(fields.generated.get("at")) is None:
+            issues.append("unknown generation time")
+        if items(extra.get("stale_after")) and parse_okf_instant(extra["stale_after"]) is None:
+            issues.append("invalid stale_after")
+        issues.extend(computation_state(doc, bundle=bundle, inventory=inventory).issues)
+        for issue in issues[:16]:
+            yield _finding(Severity.WARNING, "FIELD001", issue, doc.concept_id + ".md")
 
 
 def _lint_path_structure(root: Path) -> list[LintFinding]:
@@ -199,7 +261,9 @@ def _lint_path_structure(root: Path) -> list[LintFinding]:
     return findings
 
 
-def _parse_documents(root: Path) -> tuple[list[OkfDocument], list[LintFinding]]:
+def _parse_documents(
+    root: Path, *, exact: bool = False
+) -> tuple[list[OkfDocument], list[LintFinding]]:
     documents: list[OkfDocument] = []
     findings: list[LintFinding] = []
     folded_ids: dict[str, OkfDocument] = {}
@@ -209,8 +273,8 @@ def _parse_documents(root: Path) -> tuple[list[OkfDocument], list[LintFinding]]:
             (
                 path
                 for path in bundle_entries(root)
-                if path.suffix.casefold() == ".md"
-                and path.name.casefold() not in RESERVED_NAMES
+                if (path.suffix if exact else path.suffix.casefold()) == ".md"
+                and (path.name if exact else path.name.casefold()) not in RESERVED_NAMES
                 and not path_is_symlink(path)
                 and path_is_file(path)
             ),
@@ -222,13 +286,24 @@ def _parse_documents(root: Path) -> tuple[list[OkfDocument], list[LintFinding]]:
     for path in paths:
         relative_path = path.relative_to(root).as_posix()
         try:
-            document = parse_document(path, root)
+            document = (
+                parse_document(path, root, exact_names=True)
+                if exact
+                else parse_document(path, root)
+            )
+        except NonConcept:
+            findings.append(
+                _finding(
+                    Severity.WARNING, "OKF002", "Markdown without a concept type", relative_path
+                )
+            )
+            continue
         except OkfError as exc:
             message = str(exc).replace(str(path), relative_path)
             findings.append(_finding(Severity.ERROR, "OKF001", message, relative_path))
             continue
 
-        if previous := folded_ids.get(document.concept_id.casefold()):
+        if not exact and (previous := folded_ids.get(document.concept_id.casefold())):
             findings.append(
                 _finding(
                     Severity.ERROR,
@@ -248,7 +323,9 @@ def _parse_documents(root: Path) -> tuple[list[OkfDocument], list[LintFinding]]:
     return documents, findings
 
 
-def _lint_indexes(root: Path, documents: list[OkfDocument]) -> list[LintFinding]:
+def _lint_indexes(
+    root: Path, documents: list[OkfDocument], *, workspace_checks: bool
+) -> list[LintFinding]:
     findings: list[LintFinding] = []
     try:
         directories = {root}
@@ -258,6 +335,15 @@ def _lint_indexes(root: Path, documents: list[OkfDocument]) -> list[LintFinding]
     except OSError:
         return [_finding(Severity.ERROR, "INDEX001", "cannot scan bundle directories")]
 
+    main = root / "index.md"
+    try:
+        managed = (
+            not path_is_symlink(main)
+            and path_is_file(main)
+            and index_kind(main.read_text(encoding="utf-8"), "# Knowledge Index") == "managed"
+        )
+    except (OSError, UnicodeError):
+        managed = False
     ordered_directories = sorted(
         directories,
         key=lambda path: path.relative_to(root).as_posix(),
@@ -287,17 +373,33 @@ def _lint_indexes(root: Path, documents: list[OkfDocument]) -> list[LintFinding]
             child_documents,
         )
         findings.extend(
-            _finding(Severity.ERROR, "INDEX001", problem, relative_index)
-            for problem in _index_problems(index_path, expected, is_root=directory == root)
+            _finding(
+                Severity.WARNING if problem == "custom index retained" else Severity.ERROR,
+                "INDEX001",
+                problem,
+                relative_index,
+            )
+            for problem in _index_problems(
+                index_path,
+                expected,
+                is_root=directory == root,
+                workspace_checks=workspace_checks,
+                managed=managed,
+            )
         )
     return findings
 
 
-def _index_problems(path: Path, listing: str, *, is_root: bool) -> Iterator[str]:
+def _index_problems(
+    path: Path, listing: str, *, is_root: bool, workspace_checks: bool, managed: bool
+) -> Iterator[str]:
     """Compare an index with its listing, which may follow bundle metadata in the root."""
     try:
+        if not workspace_checks and not any(p.name == "index.md" for p in path.parent.iterdir()):
+            return
         if not path_is_file(path) or path_is_symlink(path):
-            yield "missing generated index"
+            if workspace_checks and managed:
+                yield "missing generated index"
             return
         actual = path.read_text(encoding="utf-8")
     except (OSError, UnicodeDecodeError):
@@ -306,8 +408,16 @@ def _index_problems(path: Path, listing: str, *, is_root: bool) -> Iterator[str]
     bundle_metadata = split_bundle_metadata(actual)[0] if is_root else ""
     if bundle_metadata and not _is_yaml_mapping(bundle_metadata):
         yield "bundle metadata frontmatter must be a YAML mapping"
-    if actual != with_bundle_metadata(bundle_metadata, listing):
-        yield "stale generated index"
+    if actual.splitlines()[:1] == ["---"] and not bundle_metadata:
+        yield "stale generated index" if not is_root else "unclosed root metadata"
+    elif workspace_checks and actual != with_bundle_metadata(bundle_metadata, listing):
+        if (
+            index_kind(actual, listing.splitlines()[0]) == "custom"
+            and len(split_bundle_metadata(actual)[1].strip().splitlines()) > 1
+        ):
+            yield "custom index retained"
+        else:
+            yield "stale generated index"
 
 
 def _is_yaml_mapping(frontmatter_block: str) -> bool:
@@ -320,14 +430,14 @@ def _is_yaml_mapping(frontmatter_block: str) -> bool:
     return isinstance(parsed, dict)
 
 
-def _lint_logs(root: Path) -> list[LintFinding]:
+def _lint_logs(root: Path, *, exact: bool = False) -> list[LintFinding]:
     findings: list[LintFinding] = []
     try:
         log_paths = sorted(
             (
                 path
                 for path in bundle_entries(root)
-                if path.name.casefold() == "log.md"
+                if (path.name if exact else path.name.casefold()) == "log.md"
                 and not path_is_symlink(path)
                 and path_is_file(path)
             ),
@@ -357,6 +467,12 @@ def _lint_logs(root: Path) -> list[LintFinding]:
                 )
             )
             continue
+        if lines[:1] == ["---"]:
+            findings.append(
+                _finding(
+                    Severity.ERROR, "LOG001", "log must not contain frontmatter", relative_path
+                )
+            )
         valid_dates: list[date] = []
         for line in lines:
             match = _LOG_HEADING.fullmatch(line)
@@ -393,29 +509,34 @@ def _lint_logs(root: Path) -> list[LintFinding]:
 def _lint_links(
     root: Path,
     documents: list[OkfDocument],
+    inventory: Inventory,
 ) -> tuple[list[LintFinding], dict[str, int]]:
     findings: list[LintFinding] = []
     inbound_counts = {document.concept_id: 0 for document in documents}
     documents_by_path = _by_path(root, documents)
     reported_broken_links: set[tuple[str, str]] = set()
-    absolute_root = os.path.abspath(root)
-    is_file = cache(partial(_is_regular_file, root))
 
+    try:
+        bundle = read_bundle_info(root)
+    except OkfError:
+        bundle = BundleInfo()
     for relative_path, document in documents_by_path.items():
-        for href in document_links(document):
-            internal, target = _resolve_internal_link(absolute_root, relative_path, href)
-            if not internal:
+        for field, href, result in references_for(document, bundle=bundle, inventory=inventory):
+            target = result.target
+            if result.kind in {"hidden", "external", "local"}:
                 continue
             if target is not None and (linked_document := documents_by_path.get(target)):
                 inbound_counts[linked_document.concept_id] += 1
-            elif target is None or not is_file(target):
+            elif result.kind in {"invalid", "missing"}:
                 key = (document.concept_id, href)
                 if key not in reported_broken_links:
                     findings.append(
                         _finding(
                             Severity.WARNING,
                             "LINK001",
-                            f"broken internal link: {href}",
+                            f"broken internal link: {href}"
+                            if field == "body"
+                            else f"unresolved {field} reference",
                             relative_path,
                         )
                     )
@@ -588,16 +709,58 @@ def _lint_sources(
     return sources, findings
 
 
+def verified_line_counts(
+    root: Path, workspace: BundleWorkspace, documents: list[OkfDocument]
+) -> dict[str, int]:
+    sources, findings = _lint_sources(root, workspace, documents, {})
+    if has_errors(findings):
+        return {}
+    return {name: source.line_count for name, source in sources.items()}
+
+
+def _lint_attribution(
+    document: OkfDocument, inventory: Inventory, raw_sources: dict[str, _RawSource]
+) -> Iterator[LintFinding]:
+    attribution = read_attribution(document)
+    owner = document.concept_id + ".md"
+    managed = (recorded_generator(document.metadata) or "").startswith("bundlewalker/")
+    for issue in attribution.issues:
+        fatal = managed and issue != "explanatory footnote has no structured source"
+        yield _finding(Severity.ERROR if fatal else Severity.WARNING, "ATTR001", issue, owner)
+    if not managed:
+        return
+    for binding in set(attribution.bindings):
+        target = resolve_reference(
+            binding.resource,
+            owner=owner,
+            field="sources.resource",
+            bundle=BundleInfo(declared="0.3", version=(0, 3)),
+            inventory=inventory,
+        )
+        if document.metadata.type == "Source" and document.metadata.resource == binding.resource:
+            key = document.concept_id
+        elif target.kind == "concept" and target.target:
+            key = target.target.removesuffix(".md")
+        else:
+            yield _finding(Severity.ERROR, "ATTR001", "invalid evidence target", owner)
+            continue
+        if binding.end is not None and (
+            key not in raw_sources or binding.end > raw_sources[key].line_count
+        ):
+            yield _finding(Severity.ERROR, "CITATION001", "invalid raw line range", owner)
+
+
 def _lint_citations(
     root: Path,
     documents: list[OkfDocument],
     raw_sources: dict[str, _RawSource],
+    inventory: Inventory,
 ) -> list[LintFinding]:
     findings: list[LintFinding] = []
     documents_by_path = _by_path(root, documents)
-    absolute_root = os.path.abspath(root)
 
     for relative_path, document in documents_by_path.items():
+        findings.extend(_lint_attribution(document, inventory, raw_sources))
         layout = read_citations(document.body)
         references, malformed_numbers = parse_references(layout.references)
         reference_numbers = [reference.number for reference in references]
@@ -645,8 +808,16 @@ def _lint_citations(
             )
 
         for reference in references:
-            internal, path = _resolve_internal_link(absolute_root, relative_path, reference.target)
-            target = documents_by_path.get(path) if internal and path is not None else None
+            resolved = resolve_reference(
+                reference.target,
+                owner=relative_path,
+                field="citation",
+                bundle=BundleInfo(),
+                inventory=inventory,
+            )
+            target = (
+                documents_by_path.get(resolved.target or "") if resolved.kind == "concept" else None
+            )
             if target is None:
                 findings.append(
                     _finding(
@@ -702,50 +873,6 @@ def _lint_citations(
 
 def _by_path(root: Path, documents: list[OkfDocument]) -> dict[str, OkfDocument]:
     return {document.path.relative_to(root).as_posix(): document for document in documents}
-
-
-def _resolve_internal_link(root: str, source: str, href: str) -> tuple[bool, str | None]:
-    """Follow a link in a document by its text alone, whether there is something or not.
-
-    Returns whether the link stays with the bundle, and the path in the bundle that it leads to.
-    There is none if the link is malformed or leaves the directory of the bundle.
-    """
-    try:
-        parsed = urlsplit(href)
-        if parsed.scheme or parsed.netloc or not parsed.path:
-            return False, None
-        target = unquote(parsed.path)
-        if target.endswith("/"):
-            target += "index.md"
-        if not target.startswith("/"):
-            target = f"{os.path.dirname(source)}/{target}"
-        path = os.path.normpath(f"{root}/{target.lstrip('/')}")
-    except ValueError:
-        return True, None
-    inside = os.path.join(root, "")
-    if not path.startswith(inside):
-        return True, None
-    path = path.removeprefix(inside)
-    if any(belongs_to_another_program(part) for part in path.split("/")):
-        # What another program keeps in the bundle is not part of it, so a link into it
-        # leaves the bundle as a link to another site does, and is checked as little.
-        return False, None
-    return True, path
-
-
-def _is_regular_file(root: Path, path: str) -> bool:
-    """Return whether a path in a bundle leads to a regular file, and there through no link."""
-    current = root
-    mode = 0
-    try:
-        for part in path.split("/"):
-            current /= part
-            mode = current.lstat().st_mode
-            if stat.S_ISLNK(mode):
-                return False
-    except (OSError, ValueError):
-        return False
-    return stat.S_ISREG(mode)
 
 
 def _workspace_relative_path(value: object) -> PurePosixPath | None:

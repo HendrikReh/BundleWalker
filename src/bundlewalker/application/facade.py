@@ -16,7 +16,7 @@ from dataclasses import dataclass
 from datetime import UTC, datetime
 from functools import partial
 from pathlib import Path, PurePosixPath
-from typing import NoReturn
+from typing import Literal, NoReturn
 from urllib.parse import quote
 
 from bundlewalker.application.contracts import (
@@ -28,12 +28,16 @@ from bundlewalker.application.contracts import (
     ConceptPage,
     ConceptSearchResult,
     ConceptSummaryResult,
+    EvidenceItem,
+    EvidenceResult,
     IngestionResult,
     InlineSource,
     LintResult,
     MutationResult,
     PendingReviewSummary,
     RefreshResult,
+    Relationship,
+    RelationshipResult,
     ReviewResult,
     SynthesisResult,
     WorkspaceStatus,
@@ -46,7 +50,17 @@ from bundlewalker.application.errors import (
 from bundlewalker.coordination import off_event_loop
 from bundlewalker.domain import CitedAnswer, OkfDocument, is_concept_id
 from bundlewalker.errors import BundleWalkerError, TransactionError
+from bundlewalker.okf.attribution import read_attribution
+from bundlewalker.okf.bundle import read_bundle_info
+from bundlewalker.okf.computations import computation_state
+from bundlewalker.okf.current import current_target
+from bundlewalker.okf.fields import normalize_fields
+from bundlewalker.okf.graph import edges_for
+from bundlewalker.okf.lint import verified_line_counts
+from bundlewalker.okf.provenance import format_timestamp
+from bundlewalker.okf.references import Inventory
 from bundlewalker.okf.repository import ConceptSummary, OkfRepository, SkippedDocument
+from bundlewalker.okf.signals import evaluate
 from bundlewalker.retrieval import search_documents
 from bundlewalker.transactions import (
     TransactionReview,
@@ -142,6 +156,117 @@ class WorkspaceApplication:
         except BundleWalkerError as exc:
             raise translate_error(exc) from exc
 
+    async def relationships(self, concept_id: str) -> RelationshipResult:
+        _validate_public_concept_id(concept_id)
+
+        def read() -> RelationshipResult:
+            recover_transactions(self.workspace)
+            root = self.workspace.wiki_dir
+            docs = OkfRepository(root).scan_readable().documents
+            doc = docs.get(concept_id)
+            if doc is None:
+                raise ApplicationError(
+                    ApplicationErrorCode.CONCEPT_NOT_FOUND, "concept unavailable"
+                )
+            bundle = read_bundle_info(root)
+            inventory = Inventory.scan(root, (key + ".md" for key in docs))
+            edges = edges_for(doc, bundle=bundle, inventory=inventory)
+            attribution = read_attribution(doc)
+            bindings = attribution.bindings if not attribution.issues else ()
+            targets = {edge.target for edge in edges if edge.field == "sources.resource"}
+            counts = (
+                verified_line_counts(root, self.workspace, [docs[k] for k in targets])
+                if any(b.end for b in bindings)
+                else {}
+            )
+            result: dict[Relationship, None] = {}
+            for edge in edges:
+                if not is_concept_id(edge.target):
+                    continue
+                target = docs[edge.target]
+                matched = (
+                    [b for b in bindings if b.resource == edge.href]
+                    if edge.field == "sources.resource"
+                    else []
+                )
+                for item in matched or [None]:
+                    valid = item and item.end and counts.get(edge.target, 0) >= item.end
+                    result[
+                        Relationship(
+                            target=edge.target,
+                            title=(target.metadata.title or edge.target)[:512],
+                            field=edge.field,
+                            href=edge.href if edge.field == "body" else None,
+                            fragment=edge.fragment,
+                            label=item.label if item else None,
+                            start=item.start if item and valid else None,
+                            end=item.end if item and valid else None,
+                        )
+                    ] = None
+                    if len(result) >= 1000:
+                        return RelationshipResult(digest=doc.digest, items=tuple(result))
+            return RelationshipResult(digest=doc.digest, items=tuple(result))
+
+        try:
+            return await off_event_loop(self.workspace, read)
+        except BundleWalkerError as exc:
+            raise translate_error(exc) from exc
+        except OSError as exc:
+            raise ApplicationError(
+                ApplicationErrorCode.OKF_ERROR, "cannot inspect relationships"
+            ) from exc
+
+    async def evidence(self, concept_ids: tuple[str, ...]) -> EvidenceResult:
+        if not 1 <= len(concept_ids) <= 100:
+            raise ApplicationError(ApplicationErrorCode.INVALID_INPUT, "request 1 to 100 concepts")
+        for key in concept_ids:
+            _validate_public_concept_id(key)
+
+        def read() -> EvidenceResult:
+            recover_transactions(self.workspace)
+            now = self.dependencies.clock()
+            root = self.workspace.wiki_dir
+            docs = OkfRepository(root).scan_readable().documents
+            bundle = read_bundle_info(root)
+            inventory = Inventory.scan(root, (name + ".md" for name in docs))
+            result: list[EvidenceItem] = []
+            for key in dict.fromkeys(concept_ids):
+                doc = docs.get(key)
+                if doc is None:
+                    raise ApplicationError(
+                        ApplicationErrorCode.CONCEPT_NOT_FOUND, "concept unavailable"
+                    )
+                signals = evaluate(normalize_fields(doc.metadata.model_extra or {}), now=now)
+                successor = current_target(key, documents=docs, bundle=bundle, inventory=inventory)
+                computation = computation_state(doc, bundle=bundle, inventory=inventory)
+                result.append(
+                    EvidenceItem(
+                        concept_id=key,
+                        digest=doc.digest,
+                        as_of=format_timestamp(now),
+                        trust=signals.trust,
+                        freshness=signals.freshness,
+                        status=signals.status,
+                        raw_status=signals.raw_status[:128] if signals.raw_status else None,
+                        current=signals.current,
+                        historical=signals.historical,
+                        computation=computation.state,
+                        successor=successor
+                        if successor != key and successor and is_concept_id(successor)
+                        else None,
+                    )
+                )
+            return EvidenceResult(items=tuple(result))
+
+        try:
+            return await off_event_loop(self.workspace, read)
+        except BundleWalkerError as exc:
+            raise translate_error(exc) from exc
+        except OSError as exc:
+            raise ApplicationError(
+                ApplicationErrorCode.OKF_ERROR, "cannot inspect evidence"
+            ) from exc
+
     async def read_concept(self, concept_id: str) -> ConceptContent:
         _validate_public_concept_id(concept_id)
 
@@ -185,6 +310,7 @@ class WorkspaceApplication:
         *,
         concept_type: str | None = None,
         limit: int = 10,
+        current_only: bool = False,
     ) -> ConceptSearchResult:
         if not query.strip() or len(query) > MAX_SEARCH_CHARACTERS:
             raise ApplicationError(
@@ -195,7 +321,17 @@ class WorkspaceApplication:
         def search() -> ConceptSearchResult:
             recover_transactions(self.workspace)
             bundle = OkfRepository(self.workspace.wiki_dir).scan_readable()
-            matches = search_documents(bundle.documents.values(), query, concept_type, limit)
+            matches = search_documents(
+                bundle.documents.values(),
+                query,
+                concept_type,
+                limit,
+                current_only=current_only,
+                bundle=read_bundle_info(self.workspace.wiki_dir) if current_only else None,
+                inventory=Inventory.for_concepts(self.workspace.wiki_dir, bundle.documents)
+                if current_only
+                else None,
+            )
             return ConceptSearchResult(
                 items=tuple(_concept_summary_result(item) for item in matches)
             )
@@ -205,17 +341,22 @@ class WorkspaceApplication:
         except BundleWalkerError as exc:
             raise translate_error(exc) from exc
 
-    async def ask(self, question: str, *, explicit_model: str | None) -> AnswerResult:
+    async def ask(
+        self, question: str, *, explicit_model: str | None, current_only: bool = False
+    ) -> AnswerResult:
         if len(question) > MAX_QUESTION_CHARACTERS:
             raise ApplicationError(
                 ApplicationErrorCode.INVALID_INPUT,
                 "question exceeds the supported limit",
             )
         try:
+            occurred_at = self.dependencies.clock()
             answered = await ask_workflow.answer_question(
                 self.workspace,
                 question,
                 explicit_model=explicit_model,
+                current_only=current_only,
+                as_of=occurred_at,
                 environment=self.dependencies.environment,
                 runner=self.dependencies.query_runner,
             )
@@ -226,7 +367,13 @@ class WorkspaceApplication:
         except BundleWalkerError as exc:
             raise translate_error(exc) from exc
 
-    async def lint(self, *, semantic: bool, explicit_model: str | None) -> LintResult:
+    async def lint(
+        self,
+        *,
+        semantic: bool,
+        explicit_model: str | None,
+        profile: Literal["workspace", "okf"] = "workspace",
+    ) -> LintResult:
         try:
             result = await lint_workflow.run_lint(
                 self.workspace,
@@ -234,6 +381,7 @@ class WorkspaceApplication:
                 explicit_model=explicit_model,
                 environment=self.dependencies.environment,
                 runner=self.dependencies.semantic_lint_runner,
+                profile=profile,
             )
             return LintResult(
                 findings=result.findings,
@@ -307,8 +455,10 @@ class WorkspaceApplication:
         question: str,
         *,
         explicit_model: str | None,
+        current_only: bool = False,
     ) -> SynthesisResult:
         try:
+            occurred_at = self.dependencies.clock()
             await off_event_loop(
                 self.workspace,
                 partial(ensure_no_pending_review, self.workspace),
@@ -317,10 +467,11 @@ class WorkspaceApplication:
                 self.workspace,
                 question,
                 explicit_model=explicit_model,
+                current_only=current_only,
+                as_of=occurred_at,
                 environment=self.dependencies.environment,
                 runner=self.dependencies.query_runner,
             )
-            occurred_at = self.dependencies.clock()
 
             def prepare() -> SynthesisResult:
                 ask_workflow.prepare_synthesis(self.workspace, answered, occurred_at=occurred_at)
@@ -340,6 +491,7 @@ class WorkspaceApplication:
         concept_id: str,
         *,
         explicit_model: str | None,
+        current_only: bool = False,
     ) -> RefreshResult:
         if not instruction.strip():
             raise ApplicationError(
@@ -352,15 +504,17 @@ class WorkspaceApplication:
                 "refresh instruction exceeds the supported limit",
             )
         try:
+            occurred_at = self.dependencies.clock()
             refreshed = await ask_workflow.answer_synthesis_refresh(
                 self.workspace,
                 instruction,
                 concept_id,
                 explicit_model=explicit_model,
+                current_only=current_only,
+                as_of=occurred_at,
                 environment=self.dependencies.environment,
                 runner=self.dependencies.refresh_runner,
             )
-            occurred_at = self.dependencies.clock()
 
             def prepare() -> RefreshResult:
                 answer = _answer_result(self.workspace, refreshed.answer)

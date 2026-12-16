@@ -57,10 +57,22 @@ test("manages local workspaces and keeps open tabs bound to their own knowledge"
   const quickTab = cockpit.waitForEvent("popup");
   await cockpit.getByRole("button", { name: "knowledge", exact: true }).click();
   const quick = await quickTab;
+  await quick.waitForURL("**/w/*/browse");
+  const base = new URL(".", quick.url());
+  const relationships = quick.waitForResponse(
+    new URL("api/v1/relationships/topics/agents", base).href,
+  );
   await quick.getByRole("link", { name: "Agents" }).click();
+  expect((await relationships).ok()).toBe(true);
   await expect(
     quick.getByRole("heading", { name: "Agents", level: 1 }),
   ).toBeVisible();
+  const evidence = quick.waitForResponse(new URL("api/v1/evidence", base).href);
+  await quick.getByRole("button", { name: "Show evidence" }).click();
+  expect((await evidence).ok()).toBe(true);
+  await expect(
+    quick.getByRole("region", { name: "Source evidence" }),
+  ).toContainText("unverified");
   await quick.close();
 
   await page.reload();

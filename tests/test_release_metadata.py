@@ -34,17 +34,17 @@ PROJECT_ROOT = Path(__file__).resolve().parents[1]
 EVIDENCE_ROOT = PROJECT_ROOT / "benchmarks/evidence"
 
 REVIEWED_EVIDENCE_SHA256 = {
-    "suite-1-dfaa31dfca3a431e7b2e2cb1ceda1e2cc0df286c-Linux-py3.13-29789436063.json": (
-        "cb22e213cbd7af4ac7203d055cab95b1207d5d232a2daf8fe2bf60f677d2d645"
+    "suite-1-cf517815bdd7855cd42ba80ff31d56fbf959080a-Linux-py3.13-49741962883.json": (
+        "379a0203e0364cd8c4eaea7ff68eecefc9fee5312527d48b440affb44846ffbd"
     ),
-    "suite-1-dfaa31dfca3a431e7b2e2cb1ceda1e2cc0df286c-Linux-py3.14-29789436063.json": (
-        "6abfd90b0fba6b2f7fcbcffd6aa6e7ef91a485262bceac5cab6e49f815c8311e"
+    "suite-1-cf517815bdd7855cd42ba80ff31d56fbf959080a-Linux-py3.14-49741962883.json": (
+        "a040c38c4a1f833c3c55bcdd22d9de098029c597cc2af15b440fdb1ea7735cbc"
     ),
-    "suite-1-dfaa31dfca3a431e7b2e2cb1ceda1e2cc0df286c-macOS-py3.13-29789436063.json": (
-        "624a81b85f69b41bec7680c3b69b1ec45e6f8b91c9f0303ec0ed36d953ff4b84"
+    "suite-1-cf517815bdd7855cd42ba80ff31d56fbf959080a-macOS-py3.13-49741962883.json": (
+        "a884ea0781f0d1679ce9f7b28afe519811e8366138a0d193375d7813b0ad22e9"
     ),
-    "suite-1-dfaa31dfca3a431e7b2e2cb1ceda1e2cc0df286c-macOS-py3.14-29789436063.json": (
-        "5edc699e5fd4fd2becf6d52d24bd471d93e9b287f585a194742664df1fbe6689"
+    "suite-1-cf517815bdd7855cd42ba80ff31d56fbf959080a-macOS-py3.14-49741962883.json": (
+        "558485822e9add6c0d7daebc340e938bfa9480bef68995235ac57e25e9f82047"
     ),
 }
 
@@ -489,7 +489,9 @@ def test_performance_document_marks_reported_large_and_probe_boundaries_unsuppor
     )
     performance = (PROJECT_ROOT / "docs/performance-and-capacity.md").read_text(encoding="utf-8")
 
-    assert f"{' and '.join(boundary_labels)} are unsupported boundary evidence." in performance
+    assert boundary_labels
+    verb = "is" if len(boundary_labels) == 1 else "are"
+    assert f"{' and '.join(boundary_labels)} {verb} unsupported boundary evidence." in performance
 
 
 @pytest.mark.parametrize(
@@ -690,9 +692,9 @@ def test_reviewed_benchmark_evidence_has_complete_immutable_provenance() -> None
             7,
             5,
         )
-        assert record.git_commit == "dfaa31dfca3a431e7b2e2cb1ceda1e2cc0df286c"
-        assert record.run_id == "github-29789436063"
-        assert record.bundlewalker_version == "0.4.0a2"
+        assert record.git_commit == "cf517815bdd7855cd42ba80ff31d56fbf959080a"
+        assert record.run_id == "github-49741962883"
+        assert record.bundlewalker_version == "0.6.0"
 
     assert {
         (record.environment.os_name, ".".join(record.environment.python_version.split(".")[:2]))
@@ -912,13 +914,32 @@ def test_active_documentation_publishes_the_standard_local_web_contract() -> Non
 def test_development_version_is_public_beta() -> None:
     project = tomllib.loads((PROJECT_ROOT / "pyproject.toml").read_text(encoding="utf-8"))
 
-    assert project["project"]["version"] == "0.5.0"
-    assert bundlewalker.__version__ == "0.5.0"
+    assert project["project"]["version"] == "0.6.0"
+    assert bundlewalker.__version__ == "0.6.0"
     assert "Development Status :: 4 - Beta" in project["project"]["classifiers"]
     assert "Development Status :: 3 - Alpha" not in project["project"]["classifiers"]
 
 
-def test_source_distribution_excludes_untracked_superpowers_worker_state(
+def test_release_procedure_and_publishing_workflows_name_the_package_version() -> None:
+    project = tomllib.loads((PROJECT_ROOT / "pyproject.toml").read_text(encoding="utf-8"))
+    version = project["project"]["version"]
+    releases = " ".join(
+        (PROJECT_ROOT / "docs/maintainers/releases.md").read_text(encoding="utf-8").split()
+    )
+    changelog = (PROJECT_ROOT / "CHANGELOG.md").read_text(encoding="utf-8")
+    publish = (PROJECT_ROOT / ".github/workflows/publish-pypi.yml").read_text(encoding="utf-8")
+
+    assert f"accepts only `{version}rcN` or final `{version}`" in releases
+    assert f"must contain exactly one tag rule `v{version}*`" in releases
+    assert f"### Prepared {version} " in releases
+    assert f"Create annotated tag `v{version}` only at the exact reviewed release merge" in releases
+    # The GitHub release takes its notes from this section.
+    newest = re.findall(r"^## \[(?P<name>[^\]]+)\]", changelog, re.MULTILINE)[:2]
+    assert newest == ["Unreleased", f"v{version}"]
+    assert f're.fullmatch(r"{re.escape(version)}(?:rc[1-9][0-9]*)?", value)' in publish
+
+
+def test_source_distribution_excludes_untracked_state_of_coding_agents(
     tmp_path: Path,
 ) -> None:
     source = tmp_path / "source"
@@ -939,6 +960,10 @@ def test_source_distribution_excludes_untracked_superpowers_worker_state(
     worker_state = source / ".superpowers/sdd/sentinel.txt"
     worker_state.parent.mkdir(parents=True)
     worker_state.write_text("must not be packaged\n", encoding="utf-8")
+    # A private ignore file of the user can hide this from Git, but Hatch reads only the project's.
+    settings = source / ".claude/settings.local.json"
+    settings.parent.mkdir(exist_ok=True)
+    settings.write_text("{}\n", encoding="utf-8")
     gitignore = source / ".gitignore"
     gitignore.write_text(
         gitignore.read_text(encoding="utf-8").replace(".superpowers/\n", ""),
@@ -957,8 +982,9 @@ def test_source_distribution_excludes_untracked_superpowers_worker_state(
         packaged_paths = archive.getnames()
 
     assert not any("/.superpowers/" in path for path in packaged_paths)
+    assert not any(path.endswith("/.claude/settings.local.json") for path in packaged_paths)
     assert (
-        "bundlewalker-0.5.0/docs/superpowers/plans/2026-07-19-bundlewalker-0.4.0a2-release.md"
+        "bundlewalker-0.6.0/docs/superpowers/plans/2026-07-19-bundlewalker-0.4.0a2-release.md"
     ) in packaged_paths
 
 
@@ -1035,10 +1061,12 @@ def test_public_beta_documents_preserve_release_candidate_history() -> None:
     normalized_user_guide = " ".join(user_guide.split())
     normalized_performance = " ".join(performance.split())
 
-    assert "current public beta is `0.5.0`" in readme
-    assert 'uv tool install "bundlewalker==0.5.0"' in readme
-    assert "current public beta is `0.5.0`" in user_guide
-    assert 'uv tool install "bundlewalker==0.5.0"' in user_guide
+    assert "current public beta is `0.6.0`" in readme
+    assert 'uv tool install "bundlewalker==0.6.0"' in readme
+    assert "pip install bundlewalker==0.6.0" in readme
+    assert "current public beta is `0.6.0`" in user_guide
+    assert 'uv tool install "bundlewalker==0.6.0"' in user_guide
+    assert "pip install bundlewalker==0.6.0" in user_guide
     for active_guide in (
         normalized_readme,
         normalized_support,
@@ -1049,8 +1077,9 @@ def test_public_beta_documents_preserve_release_candidate_history() -> None:
         assert "proof of concept" not in active_guide.casefold()
         assert "approaching beta" not in active_guide.casefold()
         assert "release candidate" not in active_guide.casefold()
-    assert "BundleWalker `0.5.0` installed as a tool" in vscode_setup
+    assert "BundleWalker `0.6.0` installed as a tool" in vscode_setup
     assert "## [Unreleased]" in changelog
+    assert "## [v0.6.0] - 2026-12-16" in changelog
     assert "## [v0.5.0] - 2026-07-30" in changelog
     assert "## [v0.4.0] - 2026-07-25" in changelog
     assert "## [v0.4.0rc3] - 2026-07-24" in changelog
@@ -1064,7 +1093,10 @@ def test_public_beta_documents_preserve_release_candidate_history() -> None:
         "## [v0.4.0rc2] - 2026-07-21", maxsplit=1
     )[0]
     assert (
-        "[Unreleased]: https://github.com/HendrikReh/BundleWalker/compare/v0.5.0...HEAD"
+        "[Unreleased]: https://github.com/HendrikReh/BundleWalker/compare/v0.6.0...HEAD"
+    ) in changelog
+    assert (
+        "[v0.6.0]: https://github.com/HendrikReh/BundleWalker/compare/v0.5.0...v0.6.0"
     ) in changelog
     assert (
         "[v0.5.0]: https://github.com/HendrikReh/BundleWalker/compare/v0.4.0...v0.5.0"

@@ -10,6 +10,27 @@ All notable BundleWalker releases are recorded here.
   Run `bundlewalker-web` outside a workspace or select the workspace name in the cockpit.
   Search, rename, favorite and open existing workspaces in separate tabs. The CLI shares
   the list through `workspace add`, `workspace list`, `workspace open` and `workspace remove`.
+- Check OKF v0.3 structure with `lint --okf`, inspect provenance with `ask --show-evidence`
+  or the `concept_evidence` MCP tool, and opt into `ask --current-only`. The web interface
+  also shows evidence and relationships. Computations are displayed as data only.
+- Read flexible metadata, custom concept types and Markdown footnotes alongside numbered
+  citations. Plain Markdown stays outside discovery and is protected from replacement.
+
+### Changed
+
+- New and materially revised cited pages in 0.3 bundles use stable footnote IDs. Preserve
+  existing proposal bytes, equivalent refreshes, curated indexes and unowned metadata.
+  Workspace format stays at `1`. Take a verified backup before the first new write and
+  follow [workspace compatibility](docs/workspace-compatibility.md) before downgrading.
+
+## [v0.6.0] - 2026-12-16
+
+Workspace format `1` stays, and nothing has to be migrated. Before the upgrade, read under
+**Changed** what happens to a pending review when other programs keep files in `wiki/`. Before
+going back to `0.5.0`, read `docs/workspace-compatibility.md`.
+
+### Added
+
 - Added `bundlewalker workspace repair [PATH]`. It moves transaction state that recovery refuses
   to `.bundlewalker/quarantine/`, deletes nothing, and puts back a wiki directory that an
   interrupted apply had moved aside. `doctor` and the errors of the command line name it.
@@ -30,7 +51,7 @@ All notable BundleWalker releases are recorded here.
 - The web cockpit has a new look. It takes its colours from the BundleWalker logo, shows the mark,
   and follows the system's light or dark mode. The navigation stands at the top, marks the open
   page, and says on every page when a proposal waits for a decision. Lint counts its findings by
-  severity.
+  severity. The routes and the API are unchanged.
 - The web cockpit uses IBM Plex Sans, Serif, and Mono, so it looks the same on every system. The
   fonts ship with the package, unchanged and under the SIL Open Font License 1.1; the cockpit loads
   nothing from another host. The package license expression is now
@@ -102,6 +123,9 @@ All notable BundleWalker releases are recorded here.
 - The MCP server and the web cockpit keep answering while they work on a large wiki. A lint of 1,000
   to 4,000 documents stopped every other request for 1.5 to 4 seconds; a ping sent during it is now
   answered within about 60 ms.
+- Checked the installed package through the client of MCP SDK 1.30: all ten tools, the resources,
+  and a restart with a pending review. The certification of Visual Studio Code with GitHub Copilot
+  dates from `0.4.0rc2` and was not repeated.
 - Commands that run no model start without the model library. `bundlewalker lint` in a new workspace
   takes 0.18 s where it took 0.69 s on the machine that measured it.
 - Work on a large wiki is faster. Front matter and Markdown are parsed once for each text, not on
@@ -113,8 +137,23 @@ All notable BundleWalker releases are recorded here.
 - Front matter is parsed about six times as fast, with libyaml, which most installations of PyYAML
   contain. Where libyaml reads a text differently from PyYAML's own parser, that parser still
   decides, so the same pages are valid as before.
+- The benchmark harness of a repository checkout names the step and the reason when a run fails. It
+  printed only the type of the error. It reads the Git commit before it measures, not after.
+- The reviewed envelope is now the Large profile: 5,000 knowledge documents, approximately 50 MiB
+  of wiki content, and a 100,000-character ingestion source. It was the Medium profile of 1,000
+  documents. New evidence from this release, measured on the same four macOS and Linux reference
+  environments, meets every Large target in all four; see the performance and capacity
+  documentation. Remote-model latency stays excluded.
 
 ### Fixed
+
+#### Commands that run a model
+
+- Fixed questions, refreshes, ingestions, and semantic lint being able to fail after 50 requests
+  although a Claude 5 model had answered. Newer versions of the model library take the answer of
+  these models as text, and a text does not end the run when the model asks to read a page in the
+  same reply. Every model now hands in its answer by calling a tool. `0.5.0` has the same problem
+  when it is installed with a current model library.
 
 #### Reviews and recovery
 
@@ -168,6 +207,8 @@ All notable BundleWalker releases are recorded here.
 
 #### Web cockpit
 
+- Fixed the cockpit opening Browse when it is started while a proposal waits for a decision. It opens
+  the proposal, as the user guide says.
 - Fixed the cockpit showing the front matter of a concept as running text above it. A concept shows
   its description and tags, and **Metadata** opens all of its front matter as it is in the file.
 - Fixed the cockpit answering 500 for a review whose summary or documents mention file paths,
@@ -363,7 +404,8 @@ All notable BundleWalker releases are recorded here.
 - Added configurable conventions and presets for personal, agent, software, and research knowledge
   workspaces.
 
-[Unreleased]: https://github.com/HendrikReh/BundleWalker/compare/v0.5.0...HEAD
+[Unreleased]: https://github.com/HendrikReh/BundleWalker/compare/v0.6.0...HEAD
+[v0.6.0]: https://github.com/HendrikReh/BundleWalker/compare/v0.5.0...v0.6.0
 [v0.5.0]: https://github.com/HendrikReh/BundleWalker/compare/v0.4.0...v0.5.0
 [v0.4.0]: https://github.com/HendrikReh/BundleWalker/compare/v0.4.0rc3...v0.4.0
 [v0.4.0rc3]: https://github.com/HendrikReh/BundleWalker/compare/v0.4.0rc2...v0.4.0rc3

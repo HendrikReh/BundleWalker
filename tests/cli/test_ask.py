@@ -261,8 +261,8 @@ def test_ask_save_accepts_review_without_second_model_call(
     synthesis = cli_workspace / "wiki" / "syntheses" / "agent-tool-use.md"
     assert synthesis.is_file()
     text = synthesis.read_text(encoding="utf-8")
-    assert "Agents can use tools [1]." in text
-    assert "[1] [Agents](/topics/agents.md)" in text
+    assert "Agents can use tools [^bw-816d57a1c386e484]." in text
+    assert "[^bw-816d57a1c386e484]: [Agents](/topics/agents.md)" in text
     assert "Saved synthesis: Agent Tool Use" in (cli_workspace / "wiki" / "log.md").read_text(
         encoding="utf-8"
     )
@@ -459,11 +459,13 @@ def test_ask_refresh_accepts_in_place_and_preserves_metadata_extensions(
             "by": f"bundlewalker/{__version__}",
             "at": format_timestamp(refreshed.metadata.timestamp),
         },
-        "sources": [{"id": "1", "resource": "/topics/agents.md", "title": "Agents"}],
+        "sources": [
+            {"id": "bw-816d57a1c386e484", "resource": "/topics/agents.md", "title": "Agents"}
+        ],
         "owner": "hendrik",
     }
-    assert "Current evidence supports tool use [1]." in refreshed.body
-    assert "[1] [Agents](/topics/agents.md)" in refreshed.body
+    assert "Current evidence supports tool use [^bw-816d57a1c386e484]." in refreshed.body
+    assert "[^bw-816d57a1c386e484]: [Agents](/topics/agents.md)" in refreshed.body
     assert "Refreshed synthesis: Updated Agent Framework" in (
         cli_workspace / "wiki" / "log.md"
     ).read_text(encoding="utf-8")

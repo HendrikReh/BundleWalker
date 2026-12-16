@@ -79,7 +79,7 @@ uv run bundlewalker --help
 For the current public beta without a checkout, install the exact release as an isolated tool:
 
 ```bash
-uv tool install "bundlewalker==0.5.0"
+uv tool install "bundlewalker==0.6.0"
 bundlewalker --help
 bundlewalker-web --help
 ```
@@ -88,7 +88,7 @@ The local web cockpit ships in the standard Python package rather than a separat
 The equivalent conventional installation is:
 
 ```bash
-pip install bundlewalker==0.5.0
+pip install bundlewalker==0.6.0
 bundlewalker-web --help
 ```
 
@@ -376,6 +376,25 @@ Deterministic lint checks UTF-8 and OKF parsing, safe paths, internal links, gen
 log structure, raw-source identity, citation structure, source line ranges, and orphan concepts.
 Broken internal links and orphans are warnings. Deterministic errors set process status `1`; a
 clean run or warnings-only run exits `0`.
+
+Use `bundlewalker lint --okf` in a configured workspace to check the wiki as an exchange
+bundle. This profile accepts custom or missing indexes, independent Sources and unknown types.
+It reports broken local links as warnings. It does not inspect the private raw store. The
+default lint and all reviews still enforce workspace integrity. Use `--semantic` separately.
+
+Use `bundlewalker ask --current-only --show-evidence "What changed?"` to restrict citations to
+stable concepts and inspect their evidence. Current-only follows local deprecated successors
+and excludes drafts, unknown statuses and cycles. It does not exclude stale concepts. Without
+the option historical concepts remain searchable. The browser has corresponding checkboxes
+and a Show evidence control. Only an actual read of the final concept authorizes a citation.
+If the file changed after you opened the page, reload it to see evidence for the new contents.
+
+Trust counts valid verification events at or after generation, including equality. A current
+human verification takes precedence over a machine check. With no generation record all valid
+events count. An unknown generation time prevents promotion. A deadline expires at its UTC
+instant, including midnight for a date alone. Unknown and malformed deadlines remain distinct.
+Computation contracts are inspected as data. BundleWalker never runs the SQL, executor or
+attester and never certifies a result.
 
 `--semantic` runs one additional read-only model-backed pass for contradictions, staleness,
 unsupported claims, missing concepts, and knowledge gaps. Semantic findings may use `ERROR`,
@@ -805,9 +824,9 @@ String limits are part of those schemas: `query` is 1–2,000 characters; `quest
 1,000,000; and `concept_id` is 1–4,096. Every complete `ReviewResult` includes its ID, kind,
 pending-or-stale status, summary, complete diff, changed paths, creation time, and resource URI.
 
-The ten tools form three operational groups:
+The eleven tools fall into three groups. The optional `current_only` flag defaults to `false`.
 
-- **Read and inspect:** `workspace_status`, `search_concepts`, `ask`, `lint`, and
+- **Read and inspect:** `workspace_status`, `search_concepts`, `concept_evidence`, `ask`, `lint`, and
   `get_pending_review` never apply knowledge changes.
 - **Prepare:** `prepare_ingestion`, `prepare_synthesis`, and `prepare_refresh` may create only the
   one private pending review after validation.
@@ -817,17 +836,18 @@ The ten tools form three operational groups:
 | Tool | Strict input fields | Structured result | Provider use | State effect |
 | --- | --- | --- | --- | --- |
 | `workspace_status` | none | `WorkspaceStatus` (name, config version, concept counts, optional review summary, number of invalid documents) | Never | Read-only. |
-| `search_concepts` | `query`; optional `concept_type`; optional `limit` 1–10 (default 10) | `ConceptSearchResult` (concept summaries and resource URIs) | Never | Read-only lexical search. |
-| `ask` | `question`; optional `model` | `AnswerResult` (validated cited answer and rendered Markdown) | Yes | Read-only. |
+| `search_concepts` | `query`; optional `concept_type`; optional `limit` 1–10 (default 10) and `current_only` | `ConceptSearchResult` (concept summaries and resource URIs) | Never | Read-only lexical search. |
+| `concept_evidence` | `concept_ids` array with 1–100 IDs | `EvidenceResult` with a digest and evaluation time for each concept | Never | Read-only. |
+| `ask` | `question`, optional `model` and `current_only` | `AnswerResult` (validated cited answer and rendered Markdown) | Yes | Read-only. |
 | `lint` | optional `semantic` and `model` | `LintResult` (findings and deterministic-error flag) | Only when `semantic` is true | Read-only. |
 | `prepare_ingestion` | `source_name`, `content`; optional `model` | `IngestionResult` (`duplicate` or `pending` with optional `ReviewResult`) | For a new source; duplicates are pre-model | Creates only private pending state. |
-| `prepare_synthesis` | `question`; optional `model` | `SynthesisResult` (answer plus required `ReviewResult`) | Yes | Creates only private pending state. |
-| `prepare_refresh` | `instruction`, `concept_id`; optional `model` | `RefreshResult` (`current` or `pending`, answer, optional review) | Yes | Creates private pending state when changed; a current result creates none. |
+| `prepare_synthesis` | `question`, optional `model` and `current_only` | `SynthesisResult` (answer plus required `ReviewResult`) | Yes | Creates only private pending state. |
+| `prepare_refresh` | `instruction`, `concept_id`, optional `model` and `current_only` | `RefreshResult` (`current` or `pending`, answer, optional review) | Yes | Creates private pending state when changed; a current result creates none. |
 | `get_pending_review` | none | `PendingReviewResult` (optional complete `ReviewResult`) | Never | Read-only. |
 | `apply_review` | lowercase 32-hex-character `review_id` | `MutationResult` (`applied`) | Never | Mutates live content after revalidation. |
 | `discard_review` | lowercase 32-hex-character `review_id` | `MutationResult` (`discarded`) | Never | Removes private pending state; never applies content. |
 
-The annotations distinguish these boundaries too: `workspace_status`, `search_concepts`, and
+The annotations distinguish these boundaries too. `workspace_status`, `search_concepts`, `concept_evidence`, and
 `get_pending_review` are read-only, idempotent, closed-world tools; `ask` and `lint` are read-only
 but non-idempotent, open-world tools; the three `prepare_*` tools are non-destructive,
 non-idempotent, open-world private-state operations; and `apply_review` and `discard_review` are
@@ -1072,7 +1092,13 @@ A portable backup still contains every file below `wiki/`, these entries include
 
 ### Citations in a document
 
-A claim carries a marker, a number in square brackets. Below the heading `# Citations`, which
+A new cited concept in an OKF 0.3 bundle uses Markdown footnotes. For example, the
+claim `Revenue rose.[^policy]` refers to the definition `[^policy]: Revenue policy` and
+to the `sources` entry whose `id` is `policy`. Source order and the text of the definition
+do not establish identity. Keep IDs unique. In the reader, follow a claim to the note
+and use Sources for the linked concept and any validated raw lines.
+
+Answers, draft inputs and older pages use a number in square brackets. Below the heading `# Citations`, which
 stands alone on its line, one line for each number names the cited concept, and for a Source it
 may name the raw lines that support the claim:
 
@@ -1151,7 +1177,7 @@ which would print request bodies.
 
 ## Limits and compatibility
 
-BundleWalker is a public beta for technical solo users. The current public beta is `0.5.0`. It runs
+BundleWalker is a public beta for technical solo users. The current public beta is `0.6.0`. It runs
 on macOS and Linux. Windows is not supported. The local web cockpit is included in the standard
 installation.
 
@@ -1161,8 +1187,8 @@ rollback, and portability. Check compatibility before moving a workspace between
 versions or machines.
 
 The reviewed [performance and capacity evidence](performance-and-capacity.md) establishes a local
-workspace envelope of 1,000 knowledge documents, approximately 10 MiB of wiki content, and a
-50,000-character ingestion source on four named macOS/Linux reference environments. Model-provider
+workspace envelope of 5,000 knowledge documents, approximately 50 MiB of wiki content, and a
+100,000-character ingestion source on four named macOS/Linux reference environments. Model-provider
 latency is not controlled by BundleWalker and is excluded; the envelope is not a promise for every
 machine, filesystem, workspace, or provider.
 
@@ -1212,13 +1238,13 @@ okf_version: "0.3"
 
 You may edit that block by hand to describe the bundle, for example with `title`, a one-sentence
 `description` that tells an agent when to use the bundle, a `license`, or your own `x-` keys.
-BundleWalker regenerates only the listing below the block and keeps the block byte for byte. The
-block must stay a YAML mapping, with one blank line between it and the listing; deterministic lint
-reports `INDEX001` otherwise. Category indexes never have frontmatter. Model-backed operations
-receive the root index as context, so they read this block too.
+BundleWalker regenerates managed listings and keeps the root block byte for byte. It preserves
+custom listings. When a bundle has no root index, the agent receives a temporary listing in
+memory and reviewed changes leave that index absent. Category indexes never have frontmatter.
+Model-backed operations receive the root index as context, so they read this block too.
 
-A workspace created by an earlier release has no block, and BundleWalker does not add one. Add it
-yourself when you want the bundle to declare its version.
+Workspaces created by 0.5.0 or earlier usually have no block. BundleWalker leaves them that
+way. Add a block yourself when you want the bundle to declare its version.
 
 **Page provenance.** Every page that BundleWalker writes records how it was made:
 
@@ -1228,7 +1254,7 @@ generated:
   by: bundlewalker/<version>
   at: '2026-12-14T12:00:00Z'
 sources:
-- id: '1'
+- id: bw-29d727e779d2ea4d
   resource: /sources/7fb0df98f02f-source-notes.md
   title: Source notes
   x-bundlewalker-raw-lines:
@@ -1238,25 +1264,23 @@ sources:
 
 - `generated.by` names the BundleWalker version that rendered the page, and `generated.at` is the
   operation timestamp, the same instant as `timestamp`. The model is not recorded.
-- `sources` has one entry for each citation. `id` is the citation number used by the `[n]` marker
-  in the body, `resource` is the cited page as a path from the bundle root, and
+- `sources` has one entry per distinct resource and span in native output. `id` matches the footnote label. New IDs start with `bw-`. The `resource` is the cited page as a path from the bundle root, and
   `x-bundlewalker-raw-lines` repeats an evidence line span. A Source page that cites its own
   evidence names the raw bytes instead: `urn:bundlewalker:source:sha256:<digest>`.
 - A page without citations has no `sources` key.
 
-BundleWalker rewrites `generated` and `sources` on every accepted write of a page, and removes a
-`usage_window` that described replaced sources. It keeps every other key it does not own,
-including `verified`, `status`, and `stale_after` set by you or by another OKF tool. An OKF v0.3
-consumer treats a `verified` event that is older than the new `generated.at` as history.
-BundleWalker writes no `verified` event itself: applying a review is not recorded as a check
-against the sources.
+On a substantive revision the producer updates generation and source facts. It matches retained
+entries by resource and raw line range, preserving extension values and prior verification
+events. A removed source can make a shared usage window obsolete. If an edit would discard an
+unknown extension or an anchored mapping cannot be patched safely, preparation fails before a
+review is published. Resolve the ambiguity in the source file first. Applying a change never
+creates a verification event.
 
-**What stays from OKF v0.1.** The `timestamp` key and the numbered `# Citations` list in the body
-are still written, so existing pages, older BundleWalker releases, and v0.1 readers keep working.
-The list remains what deterministic lint checks; `sources` is derived from the same citations and
-is not checked against the list. If you correct a citation by hand, edit the list. The next
-accepted write of that page writes both anew. Pages written before this change are valid as they
-are and are not rewritten.
+**Existing files.** Earlier pages with numbered lists stay readable. The writer keeps numbered
+lists in unversioned, 0.1 and 0.2 bundles. In 0.3 bundles it writes native footnotes for newly
+cited or materially revised pages. Equivalent refreshes leave the original bytes intact.
+The legacy `timestamp` field remains available. A native page keeps footnotes even in an
+unversioned bundle. Ambiguous mixed representations require a manual edit.
 
 BundleWalker `0.5.0` and earlier do not know these additions. The
 [workspace compatibility policy](workspace-compatibility.md#okf-version-of-the-bundle) describes

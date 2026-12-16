@@ -16,8 +16,14 @@ from pydantic_ai import RunContext
 
 from bundlewalker.agents.common import AgentDependencies, metadata_for_agent
 from bundlewalker.errors import OkfError, UsageError
+from bundlewalker.okf.bundle import read_bundle_info
+from bundlewalker.okf.current import current_target
 from bundlewalker.okf.documents import document_links
+from bundlewalker.okf.fields import normalize_fields
+from bundlewalker.okf.graph import path_fields
+from bundlewalker.okf.references import Inventory
 from bundlewalker.okf.repository import ConceptSummary
+from bundlewalker.okf.signals import evaluate
 
 _MAX_LIST_ENTRIES = 50
 _MAX_SEARCH_RESULTS = 10
@@ -49,6 +55,8 @@ class ReadResult(TypedDict):
     links: list[str]
     digest: str
     truncated: bool
+    structured_references: list[tuple[str, str]]
+    signals: dict[str, str]
 
 
 type ListResult = list[DirectoryEntry | ConceptEntry] | ToolError
@@ -68,13 +76,23 @@ def list_concepts(
     """
     try:
         listing = ctx.deps.repository.children(path)
+        concepts = listing.concepts
+        if ctx.deps.current_only:
+            docs = ctx.deps.repository.scan()
+            bundle = read_bundle_info(ctx.deps.repository.root)
+            inventory = Inventory.for_concepts(ctx.deps.repository.root, docs)
+            actuals = dict.fromkeys(
+                current_target(s.concept_id, documents=docs, bundle=bundle, inventory=inventory)
+                for s in concepts
+            )
+            concepts = tuple(ConceptSummary.from_document(docs[k]) for k in actuals if k)
     except OkfError as exc:
         return _tool_error(exc)
 
     entries: list[DirectoryEntry | ConceptEntry] = [
         DirectoryEntry(kind="directory", path=directory) for directory in listing.directories
     ]
-    entries.extend(_summary_entry(summary) for summary in listing.concepts)
+    entries.extend(_summary_entry(summary) for summary in concepts)
     return entries[:_MAX_LIST_ENTRIES]
 
 
@@ -96,7 +114,11 @@ def search_concepts(
         return ToolError(error="search limit must be at least 1")
     bounded_limit = min(limit, _MAX_SEARCH_RESULTS)
     try:
-        summaries = ctx.deps.retriever.search(query, type, bounded_limit)
+        summaries = (
+            ctx.deps.retriever.search(query, type, bounded_limit, current_only=True)
+            if ctx.deps.current_only
+            else ctx.deps.retriever.search(query, type, bounded_limit)
+        )
     except (OkfError, UsageError) as exc:
         return _tool_error(exc)
     return [_summary_entry(summary) for summary in summaries]
@@ -117,12 +139,34 @@ def read_concept(
     """
     try:
         document = ctx.deps.repository.get(concept_id)
+        if ctx.deps.current_only:
+            docs = ctx.deps.repository.scan()
+            actual = current_target(
+                concept_id,
+                documents=docs,
+                bundle=read_bundle_info(ctx.deps.repository.root),
+                inventory=Inventory.for_concepts(ctx.deps.repository.root, docs),
+            )
+            if not actual:
+                return ToolError(error="no current concept")
+            document = docs[actual]
     except OkfError as exc:
         return _tool_error(exc)
 
     try:
         body = document.body[:_MAX_BODY_CHARACTERS]
+        signals = evaluate(
+            normalize_fields(document.metadata.model_extra or {}), now=ctx.deps.as_of
+        )
         result = ReadResult(
+            structured_references=[
+                (field, path[:4096]) for field, path in list(path_fields(document))[:100]
+            ],
+            signals={
+                "trust": signals.trust,
+                "status": signals.status,
+                "freshness": signals.freshness,
+            },
             concept_id=document.concept_id,
             metadata=metadata_for_agent(document.metadata),
             body=body,

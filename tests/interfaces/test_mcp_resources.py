@@ -296,7 +296,7 @@ async def test_one_invalid_wiki_file_does_not_hide_the_other_resources(
     application: WorkspaceApplication,
 ) -> None:
     broken = application.workspace.wiki_dir / "topics" / "broken.md"
-    broken.write_text("not front matter\n", encoding="utf-8")
+    broken.write_text("---\ntype: [\n---\n", encoding="utf-8")
     server = create_mcp_server(application)
 
     async with create_connected_server_and_client_session(server) as session:

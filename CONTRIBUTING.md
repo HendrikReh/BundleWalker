@@ -293,8 +293,12 @@ output. Transaction commit, discard, and authenticated recovery must remain inta
 interruption and concurrency.
 
 BundleWalker produces [OKF v0.3](https://github.com/open-knowledge-format/open-knowledge-format). The
-[OKF v0.3 adoption design](docs/superpowers/specs/2026-12-14-okf-v0.3-adoption-design.md) records
-what is written, what stays from v0.1, and the deviations that remain. Index regeneration must
+[OKF interoperability design](docs/superpowers/specs/2026-12-16-okf-v0.3-interoperability-design.md)
+covers the separate structural and workspace checks, both citation forms and the limits of edits.
+Run `uv run pytest tests/okf tests/test_okf_compatibility.py tests/test_historical_compatibility.py`
+offline. To compare with the pinned validator, follow the
+[upstream check](docs/superpowers/plans/2026-12-16-okf-v0.3-alignment.md#upstream-comparison).
+Index regeneration must
 keep the frontmatter block of `wiki/index.md` byte for byte, and a change to the produced OKF
 shape must leave every existing workspace valid without rewriting it.
 

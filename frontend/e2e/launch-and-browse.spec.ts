@@ -169,7 +169,7 @@ test("keeps browsing and points to lint when a wiki file is invalid", async ({
   page,
 }) => {
   const broken = join(smokeState.workspace, "wiki", "topics", "broken.md");
-  writeFileSync(broken, "no front matter\n", "utf8");
+  writeFileSync(broken, "---\ntype: [\n---\n", "utf8");
   try {
     await page.reload();
     const explorer = page.getByRole("banner", { name: "Workspace" });
@@ -190,5 +190,65 @@ test("keeps browsing and points to lint when a wiki file is invalid", async ({
     await expect(page.getByText("topics/broken.md").first()).toBeVisible();
   } finally {
     rmSync(broken, { force: true });
+  }
+});
+
+test("follows a relative link and shows the current successor", async ({
+  page,
+}) => {
+  const root = join(smokeState.workspace, "wiki");
+  const old = join(root, "topics", "earlier.md");
+  const notes = join(root, "README.md");
+  try {
+    writeFileSync(notes, "Local observations\n");
+    writeFileSync(
+      old,
+      "---\ntype: Topic\ntitle: Earlier\nstatus: deprecated\nsuperseded_by: ./agents.md\n---\n[Related](../entities/tools.md#api)\n",
+    );
+    await page.goto("/browse/topics/earlier");
+    await expect(
+      page.locator(".markdown-content").getByRole("link", { name: "Related" }),
+    ).toHaveAttribute("href", "/browse/entities/tools#api");
+    await page.getByRole("button", { name: "Show evidence" }).click();
+    await page.getByRole("link", { name: "Replacement topics/agents" }).click();
+    await expect(
+      page.getByRole("heading", { name: "Agents", level: 1 }),
+    ).toBeVisible();
+  } finally {
+    rmSync(old, { force: true });
+    rmSync(notes, { force: true });
+  }
+});
+
+test("hides evidence for a newer revision until the page is reloaded", async ({
+  page,
+}) => {
+  const path = join(smokeState.workspace, "wiki", "topics", "newer.md");
+  try {
+    writeFileSync(
+      path,
+      "---\ntype: Topic\ntitle: Earlier revision\n---\nEarlier text\n",
+    );
+    await page.goto("/browse/topics/newer");
+    await expect(
+      page.getByRole("heading", { name: "Earlier revision" }),
+    ).toBeVisible();
+    writeFileSync(
+      path,
+      "---\ntype: Topic\ntitle: Later revision\nverified: {by: 'human:reader', at: 2026-01-02T00:00:00Z}\n---\nNew text\n",
+    );
+    await page.getByRole("button", { name: "Show evidence" }).click();
+    await expect(
+      page.getByText("This concept changed. Reload to see its evidence."),
+    ).toBeVisible();
+    await expect(page.getByText(/past verifications/)).toHaveCount(0);
+    await page.reload();
+    await expect(
+      page.getByRole("heading", { name: "Later revision" }),
+    ).toBeVisible();
+    await page.getByRole("button", { name: "Show evidence" }).click();
+    await expect(page.getByText(/past verifications/)).toBeVisible();
+  } finally {
+    rmSync(path, { force: true });
   }
 });

@@ -7,7 +7,7 @@ import { Link } from "react-router";
 import remarkGfm from "remark-gfm";
 
 import { citationId } from "./citations";
-import { classifyLink } from "./links";
+import { classifyLink, resolvedHref } from "./links";
 import type { MarkdownNode } from "./markdownTree";
 
 const LEADING_TITLE = /^\s*#[ \t]+([^\r\n]*?)[ \t]*#*[ \t]*(?:\r?\n|$)/;
@@ -67,8 +67,10 @@ export function MarkdownContent({
   markdown,
   repeatedTitle,
   cited,
+  targets,
 }: {
   readonly markdown: string;
+  readonly targets?: ReadonlyMap<string, string>;
   /** The title already rendered above this content, if any. */
   readonly repeatedTitle?: string;
   /** The numbers of the citations that are shown beside this content, if any. */
@@ -87,7 +89,10 @@ export function MarkdownContent({
             withCitationLinks(tree, new Set(cited)) as never,
         ]}
         components={{
-          a: SafeLink,
+          a: ({ href, ...props }) => (
+            <SafeLink {...props} href={resolvedHref(href, targets)} />
+          ),
+          img: ({ alt }) => <span>{alt}</span>,
           h1: "h2",
         }}
       >

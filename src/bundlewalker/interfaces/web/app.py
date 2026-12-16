@@ -66,7 +66,7 @@ def create_web_app(
             # A damaged or read-only list must not prevent a direct launch.
             with suppress(ApplicationError):
                 await asyncio.to_thread(manager.remember, application.workspace.root)
-        response = RedirectResponse("/browse" if application else "/workspaces", status_code=303)
+        response = RedirectResponse("/" if application else "/workspaces", status_code=303)
         response.set_cookie(
             _session_cookie(expected_host),
             session.session_id,
