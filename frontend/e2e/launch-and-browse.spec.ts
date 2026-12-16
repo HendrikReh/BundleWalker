@@ -80,6 +80,59 @@ test("searches and reads one hierarchical concept", async ({ page }) => {
   ).toEqual([]);
 });
 
+test("reads a concept beside the list and follows a claim to its citation", async ({
+  page,
+}) => {
+  await page
+    .getByRole("link", { name: "Agent Framework", exact: true })
+    .click();
+  await expect(
+    page.getByRole("heading", { name: "Agent Framework", level: 1 }),
+  ).toBeFocused();
+
+  const list = page.getByRole("navigation", { name: "Concepts" });
+  await expect(
+    list.getByRole("link", { name: "Agent Framework", exact: true }),
+  ).toHaveAttribute("aria-current", "page");
+  await page.getByRole("link", { name: "Citation 1" }).click();
+  const citation = page.locator("#citation-1");
+  await expect(citation).toBeInViewport();
+  expect(await citation.evaluate((element) => element.matches(":target"))).toBe(
+    true,
+  );
+  await expect(
+    page.getByRole("heading", { name: "Agent Framework", level: 1 }),
+  ).toBeVisible();
+
+  await citation.getByRole("link", { name: "Agents" }).click();
+  await expect(
+    page.getByRole("heading", { name: "Agents", level: 1 }),
+  ).toBeFocused();
+  await expect(list.getByRole("link", { name: "Agents" })).toBeVisible();
+});
+
+test("shows the list or the concept in a narrow viewport", async ({ page }) => {
+  await page.setViewportSize({ width: 390, height: 844 });
+  const list = page.getByRole("navigation", { name: "Concepts" });
+  await list.getByRole("link", { name: "Agents" }).click();
+
+  await expect(
+    page.getByRole("heading", { name: "Agents", level: 1 }),
+  ).toBeFocused();
+  await expect(list).toBeHidden();
+  expect(
+    await page.evaluate(
+      () => document.documentElement.scrollWidth <= window.innerWidth,
+    ),
+  ).toBe(true);
+
+  await page.getByRole("link", { name: "All concepts" }).click();
+  await expect(
+    page.getByRole("heading", { name: "Browse concepts" }),
+  ).toBeFocused();
+  await expect(list.getByRole("link", { name: "Agents" })).toBeVisible();
+});
+
 test("keeps reading when the browser reports that the network is gone", async ({
   page,
 }) => {
@@ -119,7 +172,7 @@ test("keeps browsing and points to lint when a wiki file is invalid", async ({
   writeFileSync(broken, "no front matter\n", "utf8");
   try {
     await page.reload();
-    const explorer = page.getByRole("complementary", { name: "Workspace" });
+    const explorer = page.getByRole("banner", { name: "Workspace" });
     await expect(explorer.getByRole("status")).toContainText(
       "1 wiki file is not a valid OKF document and is left out.",
     );

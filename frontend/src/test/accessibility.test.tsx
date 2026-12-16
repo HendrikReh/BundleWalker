@@ -85,9 +85,12 @@ test("offers a skip link and focuses the single page heading after navigation", 
 });
 
 test("focuses and titles a route-level concept error", async () => {
-  vi.mocked(fetch)
-    .mockResolvedValueOnce(jsonResponse(workspace))
-    .mockResolvedValueOnce(
+  vi.mocked(fetch).mockImplementation((input) => {
+    if (input === "/api/v1/workspace")
+      return Promise.resolve(jsonResponse(workspace));
+    if (input === "/api/v1/concepts")
+      return Promise.resolve(jsonResponse({ items: [], next_cursor: null }));
+    return Promise.resolve(
       new Response(
         JSON.stringify({
           error: {
@@ -101,6 +104,7 @@ test("focuses and titles a route-level concept error", async () => {
         { status: 404, headers: { "Content-Type": "application/json" } },
       ),
     );
+  });
   renderRoutes("/browse/topics/missing");
 
   const heading = await screen.findByRole("heading", {
@@ -184,26 +188,78 @@ test("has no serious or critical automated accessibility violations", async () =
 });
 
 test("opens the metadata of a concept without accessibility violations", async () => {
-  vi.mocked(fetch)
-    .mockResolvedValueOnce(jsonResponse(workspace))
-    .mockResolvedValueOnce(
+  const agents = {
+    concept_id: "topics/agents",
+    type: "Topic",
+    title: "Agents",
+    description: "What agents do.",
+    tags: ["agents"],
+  };
+  vi.mocked(fetch).mockImplementation((input) => {
+    if (input === "/api/v1/workspace")
+      return Promise.resolve(jsonResponse(workspace));
+    if (input === "/api/v1/concepts")
+      return Promise.resolve(
+        jsonResponse({ items: [agents], next_cursor: null }),
+      );
+    return Promise.resolve(
       jsonResponse({
-        concept_id: "topics/agents",
-        type: "Topic",
-        title: "Agents",
-        description: "What agents do.",
-        tags: ["agents"],
+        ...agents,
         markdown:
-          "---\ntype: Topic\ntitle: Agents\n---\n# Agents\n\nUse tools.\n",
+          "---\ntype: Topic\ntitle: Agents\n---\n# Agents\n\nUse tools [1].\n\n" +
+          "# Citations\n\n[1] [Notes](/sources/notes.md) — raw lines 1–2\n",
         digest: "a".repeat(64),
       }),
     );
+  });
   const user = userEvent.setup();
   const { container } = renderRoutes("/browse/topics/agents");
 
   await user.click(await screen.findByText("Metadata"));
 
   expect(container.querySelector("details")?.open).toBe(true);
+  expect(await blockingViolations(container)).toEqual([]);
+});
+
+test("shows a proposal as a page without accessibility violations", async () => {
+  const page =
+    "---\ntype: Topic\ntitle: Agents\n---\n# Agents\n\nUse tools.\n\nOld text.\n";
+  vi.mocked(fetch).mockImplementation((input) => {
+    if (input === "/api/v1/workspace")
+      return Promise.resolve(jsonResponse(workspace));
+    if (input === "/api/v1/review")
+      return Promise.resolve(
+        jsonResponse({
+          review_id: "a".repeat(32),
+          kind: "ingestion",
+          status: "pending",
+          summary: "Integrate notes",
+          diff:
+            "--- wiki/log.md\n+++ wiki/log.md\n@@ -1 +1,2 @@\n # Log\n+* Entry\n" +
+            "--- wiki/topics/agents.md\n+++ wiki/topics/agents.md\n" +
+            "@@ -7,3 +7,5 @@\n-Use tools.\n+Use reviewed tools [1].\n \n" +
+            "-Old text.\n+# Citations\n+\n" +
+            "+[1] [Notes](/sources/notes.md) — raw lines 1–2\n",
+          changed_paths: ["topics/agents"],
+          created_at: "2026-07-25T12:00:00Z",
+        }),
+      );
+    return Promise.resolve(
+      jsonResponse({
+        concept_id: "topics/agents",
+        type: "Topic",
+        title: "Agents",
+        description: "",
+        tags: [],
+        markdown: page,
+        digest: "a".repeat(64),
+      }),
+    );
+  });
+  const { container } = renderRoutes(`/review/${"a".repeat(32)}`);
+
+  await screen.findByRole("article", { name: "Proposed page" });
+
   expect(await blockingViolations(container)).toEqual([]);
 });
 
