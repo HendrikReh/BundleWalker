@@ -900,15 +900,21 @@ In the development checkout, run `bundlewalker-web` outside a workspace or click
 workspace name in the cockpit header and choose **Manage workspaces**. The dropdown also
 offers favorites and recently opened workspaces for quick access.
 
-1. Choose **Add workspace**. Enter the full path to an existing folder containing
-   `bundlewalker.toml`. A display name is optional. If two folders share a name, BundleWalker
-   numbers the second entry.
+1. Choose **Add workspace**, then **Browse…**. Select the existing folder that contains
+   `bundlewalker.toml`. You can also type or paste its full path. Optionally enter a display
+   name, then choose **Save workspace**. If two folders share a name, BundleWalker numbers
+   the second entry.
 2. Select the star to pin a favorite. Search matches names and paths. **Save** keeps a
    recent entry, and **Edit** lets you rename it. These choices affect only the local list.
 3. Choose **Open** to launch the workspace in a new tab. If the browser blocks new tabs,
    the current tab opens it instead. Each cockpit stays bound to its own workspace.
 4. To forget a workspace, choose **Edit** or **Save**, then **Remove from list**.
    The folder, its pending review and existing sessions stay intact.
+
+**Browse…** opens the folder picker on the computer running `bundlewalker-web`. On macOS
+it uses the system dialog. On Linux it needs a graphical desktop with Zenity or KDialog.
+If the picker is unavailable, enter the path manually. Canceling keeps the form intact.
+Choosing a folder fills in the path without uploading files or adding a bookmark.
 
 The same list is available from the terminal. For example, with an existing
 `./research` workspace, run the following commands. Stop the foreground server with

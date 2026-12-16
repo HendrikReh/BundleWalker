@@ -172,8 +172,9 @@ single-use URL without launching a browser. Keep that URL private. The
 lets you compare rendered changes with the exact diff.
 
 In the development checkout, run `bundlewalker-web` outside a workspace to open
-the **Workspaces** page. Bookmark existing folders, star favorites and search by
-name or path. Inside a cockpit, select the workspace name to open another in a
+the **Workspaces** page. Choose **Add workspace** and **Browse…** to select an
+existing folder, or enter its full path. Star favorites and search by name or path.
+Inside a cockpit, select the workspace name to open another in a
 new tab. The [workspace commands](docs/user-guide.md#workspace) share this list.
 
 Each cockpit serves one workspace on the local machine and loads its assets

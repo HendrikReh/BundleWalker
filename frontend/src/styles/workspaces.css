@@ -179,9 +179,23 @@
   display: grid;
   gap: 1.25rem;
 }
+.workspace-directory,
 .bookmark-editor label:not(.favorite-option) {
   display: grid;
   gap: 0.375rem;
+}
+.directory-controls {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  gap: 0.5rem;
+}
+.directory-controls input {
+  min-width: 0;
+}
+@media (max-width: 26rem) {
+  .directory-controls {
+    grid-template-columns: minmax(0, 1fr);
+  }
 }
 .forget-workspace {
   border-block-start: 1px solid var(--border);

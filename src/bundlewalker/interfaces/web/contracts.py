@@ -91,6 +91,14 @@ class WebBookmarkRequest(_WebModel):
     id: str = Field(pattern=r"^[0-9a-f]{32}$")
 
 
+class WebPickDirectoryRequest(_WebModel):
+    """The desktop chooser receives no client-supplied parameters."""
+
+
+class WebPickDirectoryResponse(_WebModel):
+    path: str | None = Field(max_length=4096, pattern=r"^/")
+
+
 class WebAddBookmarkRequest(_WebModel):
     path: str = Field(min_length=1, max_length=4096, pattern=r"^/")
     name: str | None = Field(default=None, min_length=1, max_length=128)
