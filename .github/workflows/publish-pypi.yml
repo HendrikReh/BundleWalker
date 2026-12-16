@@ -201,7 +201,34 @@ jobs:
         shell: bash
         run: |
           version="${{ needs.build.outputs.version }}"
-          curl --fail --silent --show-error --location "https://pypi.org/pypi/bundlewalker/${version}/json" --output "$RUNNER_TEMP/pypi.json"
+          retry_delays=(5 10 20 40 80)
+          max_attempts=$(( ${#retry_delays[@]} + 1 ))
+          wait_for_pypi() {
+            local stage="$1" attempt="$2"
+            if (( attempt >= max_attempts )); then
+              echo "::error::Production PyPI ${stage} unavailable for bundlewalker==${version} after ${attempt} attempts."
+              exit 1
+            fi
+            local delay="${retry_delays[attempt-1]}"
+            echo "::notice::Waiting for PyPI ${stage} for bundlewalker==${version}. Retrying in ${delay}s after attempt ${attempt}/${max_attempts}."
+            sleep "$delay"
+          }
+
+          # The version endpoint can return 404 just after upload. Validate the first
+          # successful response immediately, even when it lists only one distribution.
+          for ((attempt=1; attempt<=max_attempts; attempt++)); do
+            status=$(curl --silent --show-error --location --max-time 30 \
+              --output "$RUNNER_TEMP/pypi.json" --write-out '%{http_code}' \
+              "https://pypi.org/pypi/bundlewalker/${version}/json")
+            case "$status" in
+              200) break ;;
+              404) wait_for_pypi "version metadata (HTTP 404)" "$attempt" ;;
+              *)
+                echo "::error::PyPI metadata request for bundlewalker==${version} returned HTTP ${status}."
+                exit 1
+                ;;
+            esac
+          done
           uv run --no-project python - "$RUNNER_TEMP/pypi.json" "$version" <<'PY'
           import hashlib
           import json
@@ -228,18 +255,11 @@ jobs:
           .pypi-venv/bin/bundlewalker-web --help
           .pypi-venv/bin/python -c "from importlib.resources import files; assert files('bundlewalker.interfaces.web').joinpath('static/index.html').is_file()"
           uv pip uninstall --python .pypi-venv/bin/python bundlewalker
-          retry_delays=(5 10 20 40 80)
-          for attempt in 1 2 3 4 5 6; do
+          for ((attempt=1; attempt<=max_attempts; attempt++)); do
             if uv pip install --python .pypi-venv/bin/python --no-deps --default-index https://pypi.org/simple "bundlewalker==${version}"; then
               break
             fi
-            if [ "$attempt" -eq 6 ]; then
-              echo "::error::Production PyPI did not expose bundlewalker==${version} after 6 attempts."
-              exit 1
-            fi
-            delay="${retry_delays[$((attempt - 1))]}"
-            echo "::notice::Production PyPI has not exposed bundlewalker==${version}; retrying in ${delay}s after attempt ${attempt}/6."
-            sleep "$delay"
+            wait_for_pypi "index installation" "$attempt"
           done
           test "$(.pypi-venv/bin/python -c 'from importlib.metadata import version; print(version("bundlewalker"))')" = "$version"
           .pypi-venv/bin/bundlewalker --help
