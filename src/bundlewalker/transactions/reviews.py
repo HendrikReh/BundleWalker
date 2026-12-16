@@ -12,6 +12,7 @@ from pathlib import Path
 from bundlewalker.domain import ChangeOperation, ReviewKind, ReviewStatus
 from bundlewalker.errors import OkfError, TransactionError
 from bundlewalker.files import path_is_dir, path_is_symlink
+from bundlewalker.okf.discovery import occupied_paths, path_key
 from bundlewalker.okf.repository import OkfRepository
 from bundlewalker.transactions import disk, journal, raw_files, storage
 from bundlewalker.transactions.journal import (
@@ -163,13 +164,13 @@ def _draft_preconditions_match(
         live_documents = OkfRepository(workspace.wiki_dir).scan()
     except OkfError:
         return False
-    folded_live = {concept_id.casefold(): concept_id for concept_id in live_documents}
+    occupied = occupied_paths(workspace.wiki_dir)
     for draft in drafts:
         if draft.operation is ChangeOperation.REPLACE:
             existing = live_documents.get(draft.path)
             if existing is None or existing.digest != draft.base_digest:
                 return False
-        elif draft.path.casefold() in folded_live:
+        elif path_key(f"{draft.path}.md") in occupied:
             return False
     return True
 

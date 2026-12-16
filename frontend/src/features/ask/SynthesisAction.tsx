@@ -1,5 +1,6 @@
 // Copyright (C) 2026 Hendrik Reh
 // SPDX-License-Identifier: GPL-3.0-or-later
+import { Evidence } from "../../components/Evidence";
 
 import { useQueryClient } from "@tanstack/react-query";
 import { useState } from "react";
@@ -13,10 +14,15 @@ import { RequestError } from "../../components/RequestError";
 
 interface SynthesisActionProps {
   readonly question: string;
+  readonly currentOnly?: boolean;
   readonly model: string;
 }
 
-export function SynthesisAction({ question, model }: SynthesisActionProps) {
+export function SynthesisAction({
+  question,
+  model,
+  currentOnly,
+}: SynthesisActionProps) {
   const queryClient = useQueryClient();
   const synthesis = usePrepareSynthesis();
   const [prepared, setPrepared] = useState<WebSynthesisResponse | null>(null);
@@ -67,6 +73,7 @@ export function SynthesisAction({ question, model }: SynthesisActionProps) {
       {
         question,
         model: model.trim() || null,
+        ...(currentOnly ? { current_only: true } : {}),
       },
       {
         onSuccess: (result) => {
@@ -118,6 +125,7 @@ export function SynthesisAction({ question, model }: SynthesisActionProps) {
       {prepared ? (
         <article className="answer" aria-labelledby="synthesis-answer-title">
           <h2 id="synthesis-answer-title">{prepared.answer.title}</h2>
+          <Evidence ids={prepared.answer.citations.map((c) => c.concept_id)} />
           <MarkdownContent
             markdown={prepared.answer.markdown}
             repeatedTitle={prepared.answer.title}

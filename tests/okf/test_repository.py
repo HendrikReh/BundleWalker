@@ -214,7 +214,7 @@ def test_scan_readable_skips_and_names_each_invalid_document(wiki_root: Path) ->
     )
     (wiki_root / "binary.md").write_bytes(b"---\ntype: Topic\n---\n\xff")
     (wiki_root / "topics" / "impossible-date.md").write_text(
-        "---\ntype: Topic\ncreated: 2026-02-30\n---\n",
+        "---\ntype: Topic\ncreated: !!timestamp 2026-02-30\n---\n",
         encoding="utf-8",
     )
     repository = OkfRepository(wiki_root)
@@ -230,13 +230,11 @@ def test_scan_readable_skips_and_names_each_invalid_document(wiki_root: Path) ->
         SkippedDocument("binary.md", "document is not UTF-8"),
         SkippedDocument("topics/impossible-date.md", "invalid frontmatter"),
         SkippedDocument("topics/nested/bad-yaml.md", "invalid frontmatter"),
-        SkippedDocument("topics/no-front-matter.md", "missing frontmatter"),
     )
     assert [skipped.concept_id for skipped in readable.skipped] == [
         "binary",
         "topics/impossible-date",
         "topics/nested/bad-yaml",
-        "topics/no-front-matter",
     ]
     with pytest.raises(OkfError):
         repository.scan()
@@ -559,7 +557,7 @@ def test_find_readable_reads_only_the_document_it_was_asked_for(
 
     assert isinstance(found, OkfDocument)
     assert found.metadata.title == "Python"
-    assert broken == SkippedDocument("topics/broken.md", "missing frontmatter")
+    assert broken is None
     assert missing is None
     assert parsed_paths == [
         wiki_root / "topics" / "python.md",
@@ -586,7 +584,7 @@ def test_find_readable_agrees_with_a_whole_scan(
     skipped = {entry.concept_id: entry for entry in readable.skipped}
 
     assert len(readable.documents) >= 4
-    assert len(skipped) >= 2
+    assert len(skipped) >= 1
     for concept_id, document in readable.documents.items():
         assert repository.find_readable(concept_id) == document
     for concept_id, entry in skipped.items():

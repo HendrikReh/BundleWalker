@@ -4,6 +4,21 @@ All notable BundleWalker releases are recorded here.
 
 ## [Unreleased]
 
+### Added
+
+- Check OKF v0.3 structure with `lint --okf`, inspect provenance with `ask --show-evidence`
+  or the `concept_evidence` MCP tool, and opt into `ask --current-only`. The web interface
+  also shows evidence and relationships. Computations are displayed as data only.
+- Read flexible metadata, custom concept types and Markdown footnotes alongside numbered
+  citations. Plain Markdown stays outside discovery and is protected from replacement.
+
+### Changed
+
+- New and materially revised cited pages in 0.3 bundles use stable footnote IDs. Preserve
+  existing proposal bytes, equivalent refreshes, curated indexes and unowned metadata.
+  Workspace format stays at `1`. Take a verified backup before the first new write and
+  follow [workspace compatibility](docs/workspace-compatibility.md) before downgrading.
+
 ## [v0.6.0] - 2026-12-16
 
 Workspace format `1` stays, and nothing has to be migrated. Before the upgrade, read under

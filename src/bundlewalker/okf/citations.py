@@ -107,6 +107,7 @@ class Reference:
 
 def read_citations(body: str) -> CitationLayout:
     """Find the heading that divides a body into claims and references."""
+    body = body.replace("\r\n", "\n")
     reading = read_markdown(body)
     numbers = reading.numbers
     heading = _find_heading(body, reading)

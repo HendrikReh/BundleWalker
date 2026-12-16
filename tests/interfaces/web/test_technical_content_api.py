@@ -10,6 +10,7 @@ model's summary as much as in the proposed documents.
 
 from __future__ import annotations
 
+import re
 from typing import Protocol
 
 import pytest
@@ -107,7 +108,9 @@ def test_technical_text_in_a_proposed_document_stays_reviewable(
 
     assert prepared.status_code == 200, prepared.text
     review = prepared.json()["review"]
-    assert f"+{text} [1]" in review["diff"]
+    claim = re.search(rf"^\+{re.escape(text)} \[\^(bw-[0-9a-f]{{16}})\]$", review["diff"], re.M)
+    assert claim is not None, review["diff"]
+    assert f"\n+[^{claim[1]}]: " in review["diff"]
 
     workspace = authenticated_client.get("/api/v1/workspace")
     assert workspace.status_code == 200, workspace.text

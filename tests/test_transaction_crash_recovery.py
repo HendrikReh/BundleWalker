@@ -189,3 +189,28 @@ def _tree_bytes(root: Path) -> dict[str, bytes]:
         for path in sorted(root.rglob("*"))
         if path.is_file() and not path.is_symlink()
     }
+
+
+def test_interrupted_mixed_write_recovers_one_tree(tmp_path: Path) -> None:
+    from bundlewalker.backups import create_workspace_backup, restore_workspace_backup
+    from bundlewalker.okf.derived import regenerate_indexes
+
+    workspace = initialize_workspace(tmp_path / "mixed", occurred_at=NOW)
+    page = workspace.wiki_dir / "topics/old.md"
+    page.write_bytes(
+        b"---\ntype: Topic\n---\nHistorical [1].\n\n# Citations\n\n[1] [Old](/topics/old.md)\n"
+    )
+    regenerate_indexes(workspace.wiki_dir)
+    historical = page.read_bytes()
+    tx, source = _prepare_review(workspace)
+    expected = _tree_bytes(tx.prospective_wiki)
+    _run_child(workspace, "swapping", tx.transaction_id)
+    recover_transactions(workspace)
+    assert _tree_bytes(workspace.wiki_dir) == expected
+    assert page.read_bytes() == historical
+    assert b"[^bw-" in (workspace.wiki_dir / (source.concept_id + ".md")).read_bytes()
+    archive = tmp_path / "mixed.zip"
+    create_workspace_backup(workspace, archive)
+    restored = restore_workspace_backup(archive, tmp_path / "copy").workspace
+    assert _tree_bytes(restored.wiki_dir) == expected
+    assert _tree_bytes(restored.raw_dir) == _tree_bytes(workspace.raw_dir)

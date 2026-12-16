@@ -710,3 +710,36 @@ test("renders a bounded request error instead of raw response text", async () =>
   expect(document.body.textContent).not.toContain("private traceback");
   expect(document.body.textContent).not.toContain("/private/workspace");
 });
+
+test("uses a matching relationship digest for relative links and keeps footnotes", async () => {
+  serve({
+    "/api/v1/workspace": workspaceWithoutReview,
+    "/api/v1/concepts": { items: [], next_cursor: null },
+    "/api/v1/concepts/topics/agents": concept(
+      agents,
+      "[Related](../entities/tools.md#api) [^p]\n\n[^p]: Note.",
+    ),
+    "/api/v1/relationships/topics/agents": {
+      digest: "a".repeat(64),
+      items: [
+        {
+          field: "body",
+          href: "../entities/tools.md#api",
+          fragment: "api",
+          target: "entities/tools",
+          title: "Tools",
+          label: null,
+          start: null,
+          end: null,
+        },
+      ],
+    },
+  });
+  const { container } = renderRoutes("/browse/topics/agents");
+  await waitFor(() =>
+    expect(
+      container.querySelector(".markdown-content a")?.getAttribute("href"),
+    ).toBe("/browse/entities/tools#api"),
+  );
+  expect(container.querySelector(".footnotes")?.textContent).toContain("Note.");
+});

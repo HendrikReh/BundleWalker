@@ -5,6 +5,7 @@ from __future__ import annotations
 
 from hashlib import sha256
 from pathlib import Path, PurePosixPath
+from typing import cast
 
 import yaml
 from pydantic import ValidationError
@@ -12,7 +13,9 @@ from pydantic import ValidationError
 from bundlewalker.domain import OkfDocument, OkfMetadata
 from bundlewalker.errors import InvalidDocumentError, OkfError
 from bundlewalker.okf.cache import BoundedCache
-from bundlewalker.okf.frontmatter import load_frontmatter
+from bundlewalker.okf.discovery import NonConcept
+from bundlewalker.okf.fields import items
+from bundlewalker.okf.frontmatter import CoreDumper, load_frontmatter
 from bundlewalker.okf.markdown import forget_readings, read_markdown
 from bundlewalker.paths import can_name_a_file
 
@@ -69,9 +72,9 @@ def clear_parse_cache() -> None:
     forget_readings()
 
 
-def parse_document(path: Path, root: Path) -> OkfDocument:
+def parse_document(path: Path, root: Path, *, exact_names: bool = False) -> OkfDocument:
     relative = _relative_document_path(path, root)
-    if relative.name.casefold() in RESERVED_NAMES:
+    if (relative.name if exact_names else relative.name.casefold()) in RESERVED_NAMES:
         raise OkfError(f"reserved concept path: {relative.as_posix()}")
 
     try:
@@ -103,13 +106,21 @@ def _parse_metadata(frontmatter: str, path: Path) -> OkfMetadata:
     except RecursionError as exc:
         raise InvalidDocumentError("frontmatter is nested too deeply", path) from exc
     except (yaml.YAMLError, ValueError, OverflowError) as exc:
-        # PyYAML reports a value that it cannot build, such as the date 2026-02-30 or an
-        # integer with more digits than Python converts, with an error that is not its own.
         raise InvalidDocumentError("invalid frontmatter", path) from exc
     if not isinstance(raw_metadata, dict):
         raise InvalidDocumentError("frontmatter must be a mapping", path)
+    raw_metadata = cast(dict[str, object], raw_metadata)
+    kind = raw_metadata.get("type")
+    if not isinstance(kind, str) or not kind.strip():
+        raise NonConcept("invalid frontmatter", path)
     try:
-        metadata = OkfMetadata.model_validate(raw_metadata)
+        values = dict(raw_metadata)
+        if "tags" in values:
+            values["tags"] = [tag for tag in items(values["tags"]) if isinstance(tag, str)]
+        for field in ("title", "description", "resource"):
+            if field in values and not isinstance(values[field], str):
+                values[field] = None
+        metadata = OkfMetadata.model_validate(values)
     except ValidationError as exc:
         raise InvalidDocumentError("invalid frontmatter", path) from exc
 
@@ -130,8 +141,9 @@ def _independent_copy(metadata: OkfMetadata) -> OkfMetadata | None:
 
 
 def render_document(metadata: OkfMetadata, body: str) -> str:
-    frontmatter = yaml.safe_dump(
+    frontmatter = yaml.dump(
         metadata.model_dump(mode="python", exclude_unset=True),
+        Dumper=CoreDumper,
         sort_keys=False,
         allow_unicode=True,
     )
@@ -159,7 +171,7 @@ def _split_frontmatter(text: str, path: Path) -> tuple[str, str]:
         raise InvalidDocumentError("byte-order mark before the frontmatter", path)
     lines = text.splitlines(keepends=True)
     if not lines or lines[0].rstrip("\r\n") != "---":
-        raise InvalidDocumentError("missing frontmatter", path)
+        raise NonConcept("missing frontmatter", path)
     for index, line in enumerate(lines[1:], start=1):
         if line.rstrip("\r\n") == "---":
             return "".join(lines[1:index]), "".join(lines[index + 1 :])

@@ -38,9 +38,12 @@ from bundlewalker.errors import (
     UsageError,
     WorkspaceError,
 )
+from bundlewalker.okf.bundle import read_bundle_info, split_bundle_metadata
 from bundlewalker.okf.citations import render_reference, with_references
 from bundlewalker.okf.documents import document_digest
+from bundlewalker.okf.equivalence import equivalent_content
 from bundlewalker.okf.provenance import GENERATED_FIELD, recorded_generator
+from bundlewalker.okf.references import Inventory
 from bundlewalker.okf.repository import OkfRepository
 from bundlewalker.retrieval import LexicalRetriever
 from bundlewalker.transactions import (
@@ -52,6 +55,7 @@ from bundlewalker.transactions import (
 from bundlewalker.workflows.context import (
     open_workspace_directory,
     read_context,
+    root_context,
     safe_configured_parts,
     validate_repository_path,
 )
@@ -74,6 +78,7 @@ _DEFAULT_SYNTHESIS_DESCRIPTION = "A saved answer to a knowledge query."
 class AnsweredQuestion:
     answer: CitedAnswer
     read_ids: frozenset[str]
+    current_only: bool = False
 
 
 @dataclass(frozen=True, slots=True)
@@ -81,6 +86,7 @@ class AnsweredSynthesisRefresh:
     answer: CitedAnswer
     read_ids: frozenset[str]
     target: OkfDocument
+    current_only: bool = False
 
 
 @dataclass(frozen=True, slots=True)
@@ -103,6 +109,8 @@ async def answer_question(
     *,
     explicit_model: str | None,
     environment: Mapping[str, str] | None = None,
+    current_only: bool = False,
+    as_of: datetime | None = None,
     runner: QueryRunner | None = None,
 ) -> AnsweredQuestion:
     """Recover interrupted persistence, then run and validate one cited query.
@@ -121,6 +129,9 @@ async def answer_question(
         # An answer cites the wiki, so every document must be valid before a model is asked.
         repository.scan()
         dependencies = _query_dependencies(workspace, repository)
+        dependencies.current_only = current_only
+        if as_of is not None:
+            dependencies.as_of = as_of
         model = resolve_model(
             explicit_model,
             environment if environment is not None else os.environ,
@@ -135,8 +146,8 @@ async def answer_question(
         actual_reads = frozenset(prepared.dependencies.read_ids)
         if reported_reads != actual_reads:
             raise AgentRunError("query runner read history does not match the actual read ledger")
-        validate_cited_answer(answer, prepared.repository, actual_reads)
-        return AnsweredQuestion(answer=answer, read_ids=actual_reads)
+        validate_cited_answer(answer, prepared.repository, actual_reads, current_only=current_only)
+        return AnsweredQuestion(answer=answer, read_ids=actual_reads, current_only=current_only)
 
     return await off_event_loop(workspace, answered)
 
@@ -148,6 +159,8 @@ async def answer_synthesis_refresh(
     *,
     explicit_model: str | None,
     environment: Mapping[str, str] | None = None,
+    current_only: bool = False,
+    as_of: datetime | None = None,
     runner: RefreshQueryRunner | None = None,
 ) -> AnsweredSynthesisRefresh:
     """Recover, validate one refresh target, then run one cited revision query.
@@ -166,6 +179,9 @@ async def answer_synthesis_refresh(
         target = _load_refresh_target(repository, concept_id)
         ensure_no_pending_review(workspace)
         dependencies = _query_dependencies(workspace, repository)
+        dependencies.current_only = current_only
+        if as_of is not None:
+            dependencies.as_of = as_of
         model = resolve_model(
             explicit_model,
             environment if environment is not None else os.environ,
@@ -190,11 +206,13 @@ async def answer_synthesis_refresh(
             prepared.repository,
             actual_reads,
             refreshed=target.concept_id,
+            current_only=current_only,
         )
         return AnsweredSynthesisRefresh(
             answer=answer,
             read_ids=actual_reads,
             target=target,
+            current_only=current_only,
         )
 
     return await off_event_loop(workspace, answered)
@@ -210,7 +228,9 @@ def prepare_synthesis(
     recover_transactions(workspace)
     validate_repository_path(workspace)
     repository = OkfRepository(workspace.wiki_dir)
-    validate_cited_answer(answered.answer, repository, answered.read_ids)
+    validate_cited_answer(
+        answered.answer, repository, answered.read_ids, current_only=answered.current_only
+    )
     slug = _available_synthesis_slug(workspace, answered.answer.title)
     draft = DraftConcept(
         operation=ChangeOperation.CREATE,
@@ -258,6 +278,7 @@ def prepare_synthesis_refresh(
         repository,
         refresh.read_ids,
         refreshed=refresh.target.concept_id,
+        current_only=refresh.current_only,
     )
     description = refresh.target.metadata.description
     draft = DraftConcept(
@@ -295,7 +316,20 @@ def prepare_synthesis_refresh(
         generated_by=recorded_generator(refresh.target.metadata),
         legacy_shape=GENERATED_FIELD not in (refresh.target.metadata.model_extra or {}),
     )
-    if document_digest(canonical.encode("utf-8")) == refresh.target.digest:
+    candidate = refresh.target.model_copy(
+        update={
+            "body": split_bundle_metadata(canonical)[1],
+            "metadata": refresh.target.metadata.model_copy(
+                update={"title": draft.title, "description": draft.description, "tags": draft.tags}
+            ),
+        }
+    )
+    if document_digest(canonical.encode("utf-8")) == refresh.target.digest or equivalent_content(
+        refresh.target,
+        candidate,
+        bundle=read_bundle_info(repository.root),
+        inventory=Inventory.for_concepts(repository.root, live_documents),
+    ):
         _require_current_refresh_target(repository, refresh.target)
         return SynthesisAlreadyCurrent(refresh.target.concept_id)
     ensure_no_pending_review(workspace)
@@ -360,11 +394,7 @@ def _query_dependencies(
         workspace.config.conventions_file,
         "workspace conventions",
     )
-    root_index = read_context(
-        workspace,
-        (PurePosixPath(workspace.config.wiki_dir) / "index.md").as_posix(),
-        "root index",
-    )
+    root_index = root_context(workspace)
     return AgentDependencies(
         repository=repository,
         retriever=LexicalRetriever(repository),

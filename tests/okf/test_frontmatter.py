@@ -77,7 +77,7 @@ def test_ordinary_front_matter_is_read_by_libyaml(
     text: str,
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    expected = yaml.safe_load(text)
+    expected = frontmatter_module.load_python(text)
 
     def not_asked(_text: str) -> object:
         raise AssertionError("PyYAML's own parser was asked")
@@ -104,17 +104,17 @@ def test_ordinary_front_matter_is_read_by_libyaml(
         pytest.param("tags: [\n", id="unclosed-list"),
     ],
 )
-def test_unusual_front_matter_is_read_as_before(text: str) -> None:
-    assert _outcome(load_frontmatter, text) == _outcome(yaml.safe_load, text)
+def test_unusual_front_matter_is_read_like_python_core(text: str) -> None:
+    assert _outcome(load_frontmatter, text) == _outcome(frontmatter_module.load_python, text)
 
 
-def test_every_short_text_is_read_as_before() -> None:
+def test_every_short_text_is_read_like_python_core() -> None:
     characters = "-:? \n\ta\"'#[]{},|>&*!0\\\ufeff"
     different = [
         text
         for length in range(4)
         for text in map("".join, product(characters, repeat=length))
-        if _outcome(load_frontmatter, text) != _outcome(yaml.safe_load, text)
+        if _outcome(load_frontmatter, text) != _outcome(frontmatter_module.load_python, text)
     ]
 
     assert different == []
@@ -138,4 +138,4 @@ def test_front_matter_is_read_without_libyaml(monkeypatch: pytest.MonkeyPatch) -
     monkeypatch.delattr(yaml, "CSafeLoader", raising=False)
     module = runpy.run_path(frontmatter_module.__file__)
 
-    assert module["load_frontmatter"](WRITTEN) == yaml.safe_load(WRITTEN)
+    assert module["load_frontmatter"](WRITTEN) == frontmatter_module.load_python(WRITTEN)

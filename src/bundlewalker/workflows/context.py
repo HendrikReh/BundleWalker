@@ -8,9 +8,13 @@ import os
 import stat
 from collections.abc import Generator
 from contextlib import AbstractContextManager, contextmanager, suppress
+from pathlib import Path
 
 from bundlewalker.errors import WorkspaceError
 from bundlewalker.files import open_directory_below
+from bundlewalker.okf.bundle import bundle_info
+from bundlewalker.okf.derived import render_index
+from bundlewalker.okf.repository import OkfRepository
 from bundlewalker.paths import relative_parts
 from bundlewalker.workspace import Workspace
 
@@ -87,3 +91,23 @@ def read_context(workspace: Workspace, relative_path: str, description: str) -> 
         return b"".join(chunks).decode("utf-8", errors="strict")
     except UnicodeDecodeError as exc:
         raise WorkspaceError(f"could not decode {description} as UTF-8") from exc
+
+
+def root_context(workspace: Workspace) -> str:
+    """Only a genuinely absent index permits a synthetic navigation page."""
+    try:
+        content = read_context(workspace, f"{workspace.config.wiki_dir}/index.md", "root index")
+    except WorkspaceError as exc:
+        if not isinstance(exc.__cause__, FileNotFoundError):
+            raise
+        root = workspace.wiki_dir
+        listing = OkfRepository(root).children()
+        repo = OkfRepository(root)
+        return render_index(
+            root,
+            Path(),
+            [root / name for name in listing.directories],
+            [repo.get(item.concept_id) for item in listing.concepts],
+        )
+    bundle_info(content)
+    return content

@@ -7,7 +7,8 @@ import os
 from collections.abc import Awaitable, Callable, Mapping
 from dataclasses import dataclass
 from functools import partial
-from pathlib import Path, PurePosixPath
+from pathlib import Path
+from typing import Literal
 
 from bundlewalker.agents.common import AgentDependencies, AgentModel, resolve_model
 from bundlewalker.agents.semantic_lint import (
@@ -21,7 +22,7 @@ from bundlewalker.okf.lint import has_errors, lint_bundle
 from bundlewalker.okf.repository import OkfRepository
 from bundlewalker.retrieval import LexicalRetriever
 from bundlewalker.transactions import recover_transactions
-from bundlewalker.workflows.context import read_context, validate_repository_path
+from bundlewalker.workflows.context import read_context, root_context, validate_repository_path
 from bundlewalker.workspace import Workspace
 
 type SemanticLintRunner = Callable[
@@ -60,6 +61,7 @@ async def run_lint(
     explicit_model: str | None,
     environment: Mapping[str, str] | None = None,
     runner: SemanticLintRunner | None = None,
+    profile: Literal["workspace", "okf"] = "workspace",
 ) -> LintRun:
     """Run deterministic lint and, when requested, one read-only semantic pass.
 
@@ -68,7 +70,7 @@ async def run_lint(
     """
     deterministic = await off_event_loop(
         workspace,
-        partial(_deterministic_lint, workspace, semantic, explicit_model, environment),
+        partial(_deterministic_lint, workspace, semantic, explicit_model, environment, profile),
     )
     if isinstance(deterministic, LintRun):
         return deterministic
@@ -96,10 +98,15 @@ def _deterministic_lint(
     semantic: bool,
     explicit_model: str | None,
     environment: Mapping[str, str] | None,
+    profile: Literal["workspace", "okf"],
 ) -> LintRun | _SemanticPass:
     """Lint without a model; return the finished run unless a semantic pass is to follow."""
     recover_transactions(workspace)
-    deterministic_findings = tuple(lint_bundle(workspace.wiki_dir, workspace))
+    deterministic_findings = tuple(
+        lint_bundle(workspace.wiki_dir, workspace)
+        if profile == "workspace"
+        else lint_bundle(workspace.wiki_dir, workspace, profile="okf")
+    )
     deterministic_has_errors = has_errors(deterministic_findings)
     if not semantic:
         return _lint_run(deterministic_findings, deterministic_has_errors)
@@ -123,11 +130,7 @@ def _deterministic_lint(
         workspace.config.conventions_file,
         "workspace conventions",
     )
-    root_index = read_context(
-        workspace,
-        (PurePosixPath(workspace.config.wiki_dir) / "index.md").as_posix(),
-        "root index",
-    )
+    root_index = root_context(workspace)
     dependencies = AgentDependencies(
         repository=repository,
         retriever=LexicalRetriever(repository),
