@@ -5,7 +5,7 @@ import { Navigate, Route, Routes } from "react-router";
 
 import { PageRequestError } from "../components/RequestError";
 import { AskPage } from "../features/ask/AskPage";
-import { BrowsePage } from "../features/browse/BrowsePage";
+import { BrowsePage, NoOpenConcept } from "../features/browse/BrowsePage";
 import { ConceptPage } from "../features/browse/ConceptPage";
 import { RefreshPage } from "../features/browse/RefreshPage";
 import { LintPage } from "../features/lint/LintPage";
@@ -19,8 +19,10 @@ export function AppRoutes() {
     <Routes>
       <Route element={<App />}>
         <Route index element={<DefaultRoute />} />
-        <Route path="browse" element={<BrowsePage />} />
-        <Route path="browse/*" element={<ConceptPage />} />
+        <Route path="browse" element={<BrowsePage />}>
+          <Route index element={<NoOpenConcept />} />
+          <Route path="*" element={<ConceptPage />} />
+        </Route>
         <Route path="refresh/*" element={<RefreshPage />} />
         <Route path="ask" element={<AskPage />} />
         <Route path="lint" element={<LintPage />} />

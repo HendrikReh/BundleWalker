@@ -16,7 +16,19 @@ interface DiffSplitRow {
   readonly right: DiffLine | null;
 }
 
-export function ReviewDiff({ diff }: { readonly diff: string }) {
+export function ReviewDiff({
+  diff,
+  path,
+}: {
+  readonly diff: string;
+  /** The file that the diff is about, if it is not the diff of a whole proposal. */
+  readonly path?: string;
+}) {
+  const heading = path === undefined ? "Exact proposal diff" : "Exact diff";
+  const evidence =
+    path === undefined
+      ? "Complete unified diff evidence"
+      : `Unified diff of ${path}`;
   const [mode, setMode] = useState<DiffMode>(() =>
     typeof window.matchMedia === "function" &&
     window.matchMedia("(max-width: 48rem)").matches
@@ -29,11 +41,7 @@ export function ReviewDiff({ diff }: { readonly diff: string }) {
     return (
       <section className="diff-fallback">
         <h2>Unified diff (presentation fallback)</h2>
-        <pre
-          aria-label="Complete unified diff evidence"
-          role="region"
-          tabIndex={0}
-        >
+        <pre aria-label={evidence} role="region" tabIndex={0}>
           {diff}
         </pre>
       </section>
@@ -41,9 +49,9 @@ export function ReviewDiff({ diff }: { readonly diff: string }) {
   }
 
   return (
-    <section className="review-section" aria-label="Proposal diff">
+    <section className="review-section" aria-label={heading}>
       <div className="diff-toolbar">
-        <h2>Exact proposal diff</h2>
+        <h2>{heading}</h2>
         <button
           type="button"
           onClick={() => {
@@ -53,11 +61,7 @@ export function ReviewDiff({ diff }: { readonly diff: string }) {
           Switch to {mode === "split" ? "unified" : "split"} diff
         </button>
       </div>
-      <pre
-        className="visually-hidden"
-        aria-label="Complete unified diff evidence"
-        role="region"
-      >
+      <pre className="visually-hidden" aria-label={evidence} role="region">
         {diff}
       </pre>
       <div

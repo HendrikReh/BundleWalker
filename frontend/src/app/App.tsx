@@ -5,8 +5,7 @@ import { useEffect, useRef } from "react";
 import { Link, Outlet, useLocation } from "react-router";
 
 import { useWorkspace } from "../api/queries";
-import { BrandMark, Icon } from "../components/Icon";
-import type { IconName } from "../components/Icon";
+import { BrandMark } from "../components/Icon";
 import { PageRequestError, RequestError } from "../components/RequestError";
 
 function InvalidDocumentsNotice({ count }: { readonly count: number }) {
@@ -24,16 +23,15 @@ function InvalidDocumentsNotice({ count }: { readonly count: number }) {
 
 function NavItem({
   to,
-  icon,
   label,
-  count = 0,
   active,
+  waiting = false,
 }: {
   readonly to: string;
-  readonly icon: IconName;
   readonly label: string;
-  readonly count?: number;
   readonly active: boolean;
+  /** Whether something behind this link waits for a decision. */
+  readonly waiting?: boolean;
 }) {
   return (
     <Link
@@ -41,47 +39,16 @@ function NavItem({
       to={to}
       aria-current={active ? "page" : undefined}
     >
-      <Icon name={icon} />
-      <span className="nav-link-label">
-        {label}
-        {count > 0 ? (
-          <span className="visually-hidden">{` (${count})`}</span>
-        ) : null}
-      </span>
-      {count > 0 ? (
-        <span className="nav-count" aria-hidden="true">
-          {count}
-        </span>
+      {label}
+      {waiting ? (
+        <>
+          {" "}
+          <span className="nav-waiting">
+            1 <span className="nav-waiting-word">waiting</span>
+          </span>
+        </>
       ) : null}
     </Link>
-  );
-}
-
-function ConceptStats({
-  counts,
-}: {
-  readonly counts: Readonly<Record<string, number>>;
-}) {
-  const entries = Object.entries(counts)
-    .filter(([, count]) => count > 0)
-    .sort(([left], [right]) => (left < right ? -1 : left > right ? 1 : 0))
-    .slice(0, 8);
-  if (entries.length === 0) return null;
-  return (
-    <div className="sidebar-footer">
-      <span className="eyebrow">Knowledge bundle</span>
-      <dl className="concept-stats">
-        {entries.map(([type, count]) => (
-          <div key={type}>
-            <dt>
-              <span className="type-dot" data-type={type} />
-              {type}
-            </dt>
-            <dd>{count}</dd>
-          </div>
-        ))}
-      </dl>
-    </div>
   );
 }
 
@@ -94,7 +61,9 @@ export function App() {
   const pendingReview = workspace.data?.pending_review;
   const location = useLocation();
   const mainRef = useRef<HTMLElement>(null);
-  const onReview = isSection(location.pathname, "/review");
+  const preparesChange = ["/ask", "/ingest", "/refresh"].some((section) =>
+    isSection(location.pathname, section),
+  );
 
   useEffect(() => {
     const main = mainRef.current;
@@ -130,29 +99,14 @@ export function App() {
         Skip to main content
       </a>
       <div className="app-shell">
-        <aside className="sidebar" aria-label="Workspace">
-          <header className="workspace-header">
-            <div className="brand">
-              <BrandMark />
-              <strong>BundleWalker</strong>
-            </div>
-            {workspace.data ? (
-              <div className="workspace-name">
-                <span className="workspace-name-label">Workspace</span>
-                <p>{workspace.data.display_name}</p>
-              </div>
-            ) : null}
-          </header>
-          {workspace.data && workspace.error ? (
-            <RequestError error={workspace.error} />
-          ) : null}
-          {workspace.data ? (
-            <InvalidDocumentsNotice count={workspace.data.invalid_documents} />
-          ) : null}
-          <nav className="sidebar-nav" aria-label="Explorer">
+        <header className="app-header" aria-label="Workspace">
+          <div className="brand">
+            <BrandMark />
+            <strong>BundleWalker</strong>
+          </div>
+          <nav className="app-nav" aria-label="Explorer">
             <NavItem
               to="/browse"
-              icon="browse"
               label="Browse"
               active={
                 isSection(location.pathname, "/browse") ||
@@ -161,13 +115,11 @@ export function App() {
             />
             <NavItem
               to="/ask"
-              icon="ask"
               label="Ask"
               active={isSection(location.pathname, "/ask")}
             />
             <NavItem
               to="/lint"
-              icon="lint"
               label="Lint"
               active={isSection(location.pathname, "/lint")}
             />
@@ -177,26 +129,32 @@ export function App() {
                   ? `/review/${pendingReview.review_id}`
                   : "/review/unavailable"
               }
-              icon="review"
               label="Review"
-              count={pendingReview ? 1 : 0}
-              active={onReview}
+              waiting={Boolean(pendingReview)}
+              active={isSection(location.pathname, "/review")}
             />
             <NavItem
               to="/ingest"
-              icon="ingest"
               label="New ingestion"
               active={isSection(location.pathname, "/ingest")}
             />
           </nav>
           {workspace.data ? (
-            <ConceptStats counts={workspace.data.concept_counts} />
+            <p className="workspace-name">
+              <span className="visually-hidden">Workspace </span>
+              {workspace.data.display_name}
+            </p>
           ) : null}
-        </aside>
+          {workspace.data && workspace.error ? (
+            <RequestError error={workspace.error} />
+          ) : null}
+          {workspace.data ? (
+            <InvalidDocumentsNotice count={workspace.data.invalid_documents} />
+          ) : null}
+        </header>
         <main id="main-content" ref={mainRef} tabIndex={-1}>
-          {pendingReview && !onReview ? (
+          {pendingReview && preparesChange ? (
             <div className="review-banner">
-              <Icon name="alert" />
               <p>
                 A proposal is waiting for a decision. Apply or discard it before
                 preparing another change.

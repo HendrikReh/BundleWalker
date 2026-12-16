@@ -16,7 +16,7 @@ import {
 import type { WebReviewResponse } from "../../api/contracts";
 import { Icon } from "../../components/Icon";
 import { PageRequestError, RequestError } from "../../components/RequestError";
-import { ReviewDiff } from "../../components/ReviewDiff";
+import { ProposalWorkbench } from "./ProposalWorkbench";
 
 type Resolution = "apply" | "discard";
 
@@ -181,98 +181,47 @@ export function ReviewPage() {
   const mutationError = apply.error ?? discard.error;
 
   return (
-    <section className="page page--wide review-workbench">
-      <div className="page-header">
-        <h1>Review proposal</h1>
-        <p className="page-lead">{review.summary}</p>
-      </div>
-      <ReviewStateNotices
-        announcement={announcement}
-        reconciliationError={reconciliationError}
-      />
-      <dl className="review-metadata">
-        <div>
-          <dt>Kind</dt>
-          <dd>{review.kind}</dd>
-        </div>
-        <div>
-          <dt>Status</dt>
-          <dd>{review.status}</dd>
-        </div>
-        <div>
-          <dt>Review ID</dt>
-          <dd>
-            <code>{review.review_id}</code>
-          </dd>
-        </div>
-        <div>
-          <dt>Created</dt>
-          <dd>
-            <CreatedAt value={review.created_at} />
-          </dd>
-        </div>
-      </dl>
-      <section
-        className="review-section"
-        aria-labelledby="changed-paths-heading"
-      >
-        <h2 id="changed-paths-heading">Changed paths</h2>
-        <ul className="changed-paths">
-          {review.changed_paths.map((path) => (
-            <li key={path}>
-              <Icon name="file" />
-              <code>{path}</code>
-            </li>
-          ))}
-        </ul>
-      </section>
-      <ReviewDiff diff={review.diff} />
-      <div className="review-actions" aria-label="Resolve whole proposal">
-        <button
-          className="button--primary"
-          type="button"
-          disabled={busy}
-          onClick={() => void resolve("apply")}
+    <ProposalWorkbench
+      key={review.review_id}
+      review={review}
+      actions={
+        <div
+          className="review-actions"
+          role="group"
+          aria-label="Resolve whole proposal"
         >
-          Apply proposal
-        </button>
-        <button
-          className="button--danger"
-          type="button"
-          disabled={busy}
-          onClick={() => void resolve("discard")}
-        >
-          Discard proposal
-        </button>
-        <span className="review-actions-hint">
-          The decision covers the entire proposal.
-        </span>
-      </div>
-      {busy ? (
-        <p className="loading-state" role="status">
-          Reconciling authoritative workspace state…
-        </p>
-      ) : null}
-      {mutationError ? <RequestError error={mutationError} /> : null}
-    </section>
-  );
-}
-
-const CREATED_FORMAT = new Intl.DateTimeFormat(undefined, {
-  dateStyle: "medium",
-  timeStyle: "short",
-});
-
-function CreatedAt({ value }: { readonly value: string }) {
-  const parsed = new Date(value);
-  if (Number.isNaN(parsed.getTime())) return <>{value}</>;
-  return (
-    <>
-      {CREATED_FORMAT.format(parsed)}
-      <time className="review-created-exact" dateTime={value}>
-        {value}
-      </time>
-    </>
+          <button
+            type="button"
+            disabled={busy}
+            onClick={() => void resolve("discard")}
+          >
+            Discard proposal
+          </button>
+          <button
+            className="button--primary"
+            type="button"
+            disabled={busy}
+            onClick={() => void resolve("apply")}
+          >
+            Apply proposal
+          </button>
+        </div>
+      }
+      notices={
+        <div className="proposal-notices">
+          <ReviewStateNotices
+            announcement={announcement}
+            reconciliationError={reconciliationError}
+          />
+          {busy ? (
+            <p className="loading-state" role="status">
+              Reconciling authoritative workspace state…
+            </p>
+          ) : null}
+          {mutationError ? <RequestError error={mutationError} /> : null}
+        </div>
+      }
+    />
   );
 }
 
