@@ -45,12 +45,15 @@ BundleWalker is designed for technical solo users. The current public beta is `0
 BundleWalker runs on macOS and Linux. Windows is not supported.
 
 BundleWalker records [OKF v0.3 provenance](docs/user-guide.md#okf-version-bundle-metadata-and-page-provenance)
-on the pages it writes. The [development checkout](CONTRIBUTING.md#development-setup)
-adds a [workspace manager](docs/user-guide.md#manage-workspace-bookmarks) and supports
-native footnotes in 0.3 bundles. Older pages with numbered citations
-remain readable. Workspace format stays at `1`. See the [changelog](CHANGELOG.md#unreleased)
+on the pages it writes. Version 0.6.0 uses native footnotes for new and materially revised
+cited pages in 0.3 bundles. Older pages with numbered citations remain readable.
+Workspace format stays at `1`. See the [changelog](CHANGELOG.md#v060---2026-12-16)
 and [compatibility notes](docs/workspace-compatibility.md#okf-version-of-the-bundle)
 before switching versions.
+
+The [development checkout](CONTRIBUTING.md#development-setup) adds a local
+[workspace manager](docs/user-guide.md#manage-workspace-bookmarks) for opening saved workspaces
+in separate browser tabs.
 
 ## Install BundleWalker
 
