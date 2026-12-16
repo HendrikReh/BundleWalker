@@ -27,6 +27,7 @@ from bundlewalker.domain import (
 )
 from bundlewalker.errors import OkfError
 from bundlewalker.files import path_exists, path_is_dir, path_is_file, path_is_symlink
+from bundlewalker.okf.attribution import read_attribution
 from bundlewalker.okf.bundle import BundleInfo, index_kind, read_bundle_info
 from bundlewalker.okf.citations import parse_references, read_citations
 from bundlewalker.okf.derived import render_index, split_bundle_metadata, with_bundle_metadata
@@ -34,6 +35,7 @@ from bundlewalker.okf.discovery import NonConcept
 from bundlewalker.okf.documents import RESERVED_NAMES, parse_document
 from bundlewalker.okf.frontmatter import load_frontmatter
 from bundlewalker.okf.graph import references_for
+from bundlewalker.okf.provenance import recorded_generator
 from bundlewalker.okf.references import Inventory, resolve_reference
 from bundlewalker.okf.tree import bundle_entries
 from bundlewalker.paths import belongs_to_another_program, relative_parts
@@ -134,6 +136,12 @@ def lint_bundle(
     findings.extend(link_findings)
     findings.extend(_lint_orphans(wiki_root, documents, inbound_counts))
 
+    if workspace is None or profile == "okf":
+        for document in documents:
+            findings.extend(
+                _finding(Severity.WARNING, "ATTR001", issue, document.concept_id + ".md")
+                for issue in read_attribution(document).issues
+            )
     if workspace is not None and profile == "workspace":
         raw_sources, source_findings = _lint_sources(
             wiki_root,
@@ -662,6 +670,37 @@ def _lint_sources(
     return sources, findings
 
 
+def _lint_attribution(
+    document: OkfDocument, inventory: Inventory, raw_sources: dict[str, _RawSource]
+) -> Iterator[LintFinding]:
+    attribution = read_attribution(document)
+    owner = document.concept_id + ".md"
+    managed = (recorded_generator(document.metadata) or "").startswith("bundlewalker/")
+    for issue in attribution.issues:
+        yield _finding(Severity.ERROR if managed else Severity.WARNING, "ATTR001", issue, owner)
+    if not managed:
+        return
+    for binding in set(attribution.bindings):
+        target = resolve_reference(
+            binding.resource,
+            owner=owner,
+            field="sources.resource",
+            bundle=BundleInfo(declared="0.3", version=(0, 3)),
+            inventory=inventory,
+        )
+        if document.metadata.type == "Source" and document.metadata.resource == binding.resource:
+            key = document.concept_id
+        elif target.kind == "concept" and target.target:
+            key = target.target.removesuffix(".md")
+        else:
+            yield _finding(Severity.ERROR, "ATTR001", "invalid evidence target", owner)
+            continue
+        if binding.end is not None and (
+            key not in raw_sources or binding.end > raw_sources[key].line_count
+        ):
+            yield _finding(Severity.ERROR, "CITATION001", "invalid raw line range", owner)
+
+
 def _lint_citations(
     root: Path,
     documents: list[OkfDocument],
@@ -672,6 +711,7 @@ def _lint_citations(
     documents_by_path = _by_path(root, documents)
 
     for relative_path, document in documents_by_path.items():
+        findings.extend(_lint_attribution(document, inventory, raw_sources))
         layout = read_citations(document.body)
         references, malformed_numbers = parse_references(layout.references)
         reference_numbers = [reference.number for reference in references]
