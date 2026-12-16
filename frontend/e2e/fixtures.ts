@@ -37,6 +37,7 @@ export const test = base.extend<
       const context = await browser.newContext({ baseURL: smokeState.origin });
       const bootstrapPage = await context.newPage();
       await bootstrapPage.goto(smokeState.bootstrap_url);
+      await bootstrapPage.waitForURL("**/browse");
       const redirectedUrl = bootstrapPage.url();
       await bootstrapPage.close();
       await provide({ context, redirectedUrl });

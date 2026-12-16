@@ -173,6 +173,8 @@ going back to `0.5.0`, read `docs/workspace-compatibility.md`.
 
 #### Web cockpit
 
+- Fixed the cockpit opening Browse when it is started while a proposal waits for a decision. It opens
+  the proposal, as the user guide says.
 - Fixed the cockpit showing the front matter of a concept as running text above it. A concept shows
   its description and tags, and **Metadata** opens all of its front matter as it is in the file.
 - Fixed the cockpit answering 500 for a review whose summary or documents mention file paths,
