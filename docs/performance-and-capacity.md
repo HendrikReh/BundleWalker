@@ -10,7 +10,7 @@ Status: reviewed evidence.
 BundleWalker is a public beta for technical solo users. The reviewed, reproducible evidence
 establishes one conservative envelope for the local CLI and workspace-bound MCP server.
 
-Supported capacity is 1,000 knowledge documents, approximately 10 MiB of wiki content, and a 50,000-character ingestion source.
+Supported capacity is 5,000 knowledge documents, approximately 50 MiB of wiki content, and a 100,000-character ingestion source.
 
 This statement is limited to the deterministic synthetic workload, the scenarios below, and the
 four reference environments. It is not a universal hardware SLA or a promise for every
@@ -24,32 +24,34 @@ backup and portability decisions, and the [support policy](../SUPPORT.md) when r
 ## Reviewed provenance
 
 The evidence was measured from [source commit
-`dfaa31dfca3a431e7b2e2cb1ceda1e2cc0df286c`](https://github.com/HendrikReh/BundleWalker/commit/dfaa31dfca3a431e7b2e2cb1ceda1e2cc0df286c)
-in [GitHub Actions run 29789436063](https://github.com/HendrikReh/BundleWalker/actions/runs/29789436063).
+`cf517815bdd7855cd42ba80ff31d56fbf959080a`](https://github.com/HendrikReh/BundleWalker/commit/cf517815bdd7855cd42ba80ff31d56fbf959080a)
+in [GitHub Actions run 49741962883](https://github.com/HendrikReh/BundleWalker/actions/runs/49741962883).
 The immutable records and [deterministic rendered report](../benchmarks/evidence/report.md) are
 committed with this repository:
 
-- [Linux, Python 3.13 evidence](../benchmarks/evidence/suite-1-dfaa31dfca3a431e7b2e2cb1ceda1e2cc0df286c-Linux-py3.13-29789436063.json)
-- [Linux, Python 3.14 evidence](../benchmarks/evidence/suite-1-dfaa31dfca3a431e7b2e2cb1ceda1e2cc0df286c-Linux-py3.14-29789436063.json)
-- [macOS, Python 3.13 evidence](../benchmarks/evidence/suite-1-dfaa31dfca3a431e7b2e2cb1ceda1e2cc0df286c-macOS-py3.13-29789436063.json)
-- [macOS, Python 3.14 evidence](../benchmarks/evidence/suite-1-dfaa31dfca3a431e7b2e2cb1ceda1e2cc0df286c-macOS-py3.14-29789436063.json)
+- [Linux, Python 3.13 evidence](../benchmarks/evidence/suite-1-cf517815bdd7855cd42ba80ff31d56fbf959080a-Linux-py3.13-49741962883.json)
+- [Linux, Python 3.14 evidence](../benchmarks/evidence/suite-1-cf517815bdd7855cd42ba80ff31d56fbf959080a-Linux-py3.14-49741962883.json)
+- [macOS, Python 3.13 evidence](../benchmarks/evidence/suite-1-cf517815bdd7855cd42ba80ff31d56fbf959080a-macOS-py3.13-49741962883.json)
+- [macOS, Python 3.14 evidence](../benchmarks/evidence/suite-1-cf517815bdd7855cd42ba80ff31d56fbf959080a-macOS-py3.14-49741962883.json)
 
 The four reference environments were:
 
-- Darwin 24.6.0, CPython 3.13.14, arm64, apfs (runner macos15)
-- Darwin 24.6.0, CPython 3.14.6, arm64, apfs (runner macos15)
-- Linux 6.17.0-1020-azure, CPython 3.13.14, x86_64, ext2/ext3 (runner ubuntu24)
-- Linux 6.17.0-1020-azure, CPython 3.14.6, x86_64, ext2/ext3 (runner ubuntu24)
+- Darwin 24.6.0, CPython 3.13.17, arm64, apfs (runner macos15)
+- Darwin 24.6.0, CPython 3.14.10, arm64, apfs (runner macos15)
+- Linux 7.0.0-1020-azure, CPython 3.13.14, x86_64, ext2/ext3 (runner ubuntu24)
+- Linux 7.0.0-1020-azure, CPython 3.14.6, x86_64, ext2/ext3 (runner ubuntu24)
 
 Each record also retains the runner CPU and memory inventory, generated tree digest, complete
-samples, and checkpoint observations. The complete matrix meets the Medium targets. The overall
-report disposition is `capacity_exceeded` because the larger profiles miss targets or reach their
-deadline; that result is the measured boundary above Medium, not a failure of its completed,
-passing lower profile. Large and Probe are unsupported boundary evidence.
+samples, and checkpoint observations. The complete matrix meets every Large target: in each of the
+four environments, every Large scenario's median is within its target. The overall report
+disposition is `target_missed` because, on Linux with Python 3.13, the four read-only Probe
+scenarios (status, listing, and both searches) have medians of 2.1 to 2.4 seconds against their
+2-second target. That result is the measured boundary above Large, not a failure of its completed,
+passing lower profile. Probe is unsupported boundary evidence.
 
 ## Observed disk behavior
 
-The largest Medium transaction checkpoint observed across the matrix was 12,951,552 bytes. That
+The largest Large transaction checkpoint observed across the matrix was 64,409,600 bytes. That
 is an observation of this workload, not a reservation calculation or a guarantee that a write will
 fit on another workspace. `bundlewalker doctor` retains its conservative 1-GiB free-space advisory:
 it warns below that threshold and cannot determine whether any particular ingestion, backup, or

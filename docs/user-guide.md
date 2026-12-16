@@ -1106,8 +1106,8 @@ rollback, and portability. Check compatibility before moving a workspace between
 versions or machines.
 
 The reviewed [performance and capacity evidence](performance-and-capacity.md) establishes a local
-workspace envelope of 1,000 knowledge documents, approximately 10 MiB of wiki content, and a
-50,000-character ingestion source on four named macOS/Linux reference environments. Model-provider
+workspace envelope of 5,000 knowledge documents, approximately 50 MiB of wiki content, and a
+100,000-character ingestion source on four named macOS/Linux reference environments. Model-provider
 latency is not controlled by BundleWalker and is excluded; the envelope is not a promise for every
 machine, filesystem, workspace, or provider.
 

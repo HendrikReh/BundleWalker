@@ -116,6 +116,11 @@ going back to `0.5.0`, read `docs/workspace-compatibility.md`.
   decides, so the same pages are valid as before.
 - The benchmark harness of a repository checkout names the step and the reason when a run fails. It
   printed only the type of the error. It reads the Git commit before it measures, not after.
+- The reviewed envelope is now the Large profile: 5,000 knowledge documents, approximately 50 MiB
+  of wiki content, and a 100,000-character ingestion source. It was the Medium profile of 1,000
+  documents. New evidence from this release, measured on the same four macOS and Linux reference
+  environments, meets every Large target in all four; see the performance and capacity
+  documentation. Remote-model latency stays excluded.
 
 ### Fixed
 

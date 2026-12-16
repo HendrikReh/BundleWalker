@@ -1,24 +1,19 @@
 {
-  "bundlewalker_version": "0.4.0a2",
-  "capacity_stop": {
-    "deadline_ns": 180000000000,
-    "profile": "probe",
-    "reason": "deadline_exceeded",
-    "scenario": "recover_swapping"
-  },
-  "completed_at": "2026-07-21T02:18:25.526844Z",
+  "bundlewalker_version": "0.6.0",
+  "capacity_stop": null,
+  "completed_at": "2026-12-16T08:39:49.718062Z",
   "correctness_only": false,
-  "disposition": "capacity_exceeded",
+  "disposition": "pass",
   "environment": {
-    "architecture": "x86_64",
-    "filesystem_type": "ext2/ext3",
-    "logical_cpu_count": 4,
-    "os_name": "Linux",
-    "os_release": "6.17.0-1020-azure",
+    "architecture": "arm64",
+    "filesystem_type": "apfs",
+    "logical_cpu_count": 3,
+    "os_name": "Darwin",
+    "os_release": "24.6.0",
     "python_implementation": "CPython",
-    "python_version": "3.14.6",
-    "runner_image": "ubuntu24",
-    "total_memory_bytes": 16765382656
+    "python_version": "3.13.17",
+    "runner_image": "macos15",
+    "total_memory_bytes": 7516192768
   },
   "fixtures": [
     {
@@ -67,7 +62,7 @@
       "tree_sha256": "fa6f7de49a3d3ebd2e032e5a421f4946465ec606d5d19c14523cc3257029d644"
     }
   ],
-  "git_commit": "dfaa31dfca3a431e7b2e2cb1ceda1e2cc0df286c",
+  "git_commit": "cf517815bdd7855cd42ba80ff31d56fbf959080a",
   "mutation_repetitions": 5,
   "profiles": [
     {
@@ -107,25 +102,25 @@
     }
   ],
   "read_only_repetitions": 7,
-  "run_id": "github-29789436063",
+  "run_id": "github-49741962883",
   "scenarios": [
     {
       "checkpoint_bytes": {
-        "initialized_workspace": 1060
+        "initialized_workspace": 1088
       },
       "disposition": "pass",
-      "median_ns": 1703199,
+      "median_ns": 4018834,
       "output_sha256": "abcf8b0a9d5941251c1ac5379e6824349dc5af04f6cd95839034320f1bcf974a",
-      "p95_ns": 1920403,
+      "p95_ns": 5998208,
       "profile": null,
       "samples_ns": [
-        1706724,
-        1697551,
-        1696146,
-        1697246,
-        1889353,
-        1920403,
-        1703199
+        3872667,
+        3321041,
+        4115917,
+        3718875,
+        5998208,
+        4018834,
+        5174000
       ],
       "scenario": "initialize",
       "scenario_version": 1,
@@ -134,18 +129,18 @@
     {
       "checkpoint_bytes": {},
       "disposition": "pass",
-      "median_ns": 37004124,
-      "output_sha256": "a104a88faa0ba24529ba951d507813062bd5e158beb6ea7bf8bcbe48bab02026",
-      "p95_ns": 38124280,
+      "median_ns": 8298458,
+      "output_sha256": "5b990563a9dda9fec9a43f0fe017ebbe983cc1ce206e3475570863ace83ff3bd",
+      "p95_ns": 69977041,
       "profile": "smoke",
       "samples_ns": [
-        36964924,
-        37004124,
-        38124280,
-        37090182,
-        37109977,
-        36823500,
-        36653907
+        9417792,
+        8228125,
+        8298458,
+        7684500,
+        11206791,
+        8203416,
+        69977041
       ],
       "scenario": "status",
       "scenario_version": 1,
@@ -154,18 +149,18 @@
     {
       "checkpoint_bytes": {},
       "disposition": "pass",
-      "median_ns": 36998408,
+      "median_ns": 11908667,
       "output_sha256": "176dc8908b412754740c84e4c687db3eb47c87921c8976e47e2f061e13602c8d",
-      "p95_ns": 37891601,
+      "p95_ns": 18636333,
       "profile": "smoke",
       "samples_ns": [
-        36832324,
-        37171845,
-        36956112,
-        36998408,
-        37891601,
-        36929930,
-        37056657
+        9843667,
+        17351167,
+        18636333,
+        7871875,
+        10268459,
+        11908667,
+        14040625
       ],
       "scenario": "list_concepts",
       "scenario_version": 1,
@@ -174,18 +169,18 @@
     {
       "checkpoint_bytes": {},
       "disposition": "pass",
-      "median_ns": 36865468,
+      "median_ns": 2426125,
       "output_sha256": "fed2da06143b451d193f9b6a96873cc78344e82b32930148d4f5a79ebed4d3ed",
-      "p95_ns": 36959920,
+      "p95_ns": 4244583,
       "profile": "smoke",
       "samples_ns": [
-        36732559,
-        36865468,
-        36827351,
-        36928633,
-        36715059,
-        36898991,
-        36959920
+        2830500,
+        2426125,
+        4244583,
+        2184917,
+        2935000,
+        2075333,
+        1824250
       ],
       "scenario": "read_concept",
       "scenario_version": 1,
@@ -194,18 +189,18 @@
     {
       "checkpoint_bytes": {},
       "disposition": "pass",
-      "median_ns": 37719704,
+      "median_ns": 9337416,
       "output_sha256": "6af90ed90b751b1c8e09f081d65837172a346ca2279c28a77f64cec4a0b3dfdf",
-      "p95_ns": 37998401,
+      "p95_ns": 43414458,
       "profile": "smoke",
       "samples_ns": [
-        37648826,
-        37589543,
-        37803007,
-        37682985,
-        37998401,
-        37719704,
-        37982993
+        8788167,
+        43414458,
+        19903541,
+        11109083,
+        9134125,
+        9155792,
+        9337416
       ],
       "scenario": "search_present",
       "scenario_version": 1,
@@ -214,18 +209,18 @@
     {
       "checkpoint_bytes": {},
       "disposition": "pass",
-      "median_ns": 37685579,
+      "median_ns": 12409250,
       "output_sha256": "eef46741adfc3a9f76294d3b78f37a45f113092ac9d44ee77c7a038a88ff09a1",
-      "p95_ns": 38002256,
+      "p95_ns": 19197292,
       "profile": "smoke",
       "samples_ns": [
-        37877324,
-        37613535,
-        37685579,
-        38002256,
-        37688654,
-        37665677,
-        37571642
+        14823459,
+        14738875,
+        9450667,
+        12409250,
+        19197292,
+        9288875,
+        9373250
       ],
       "scenario": "search_absent",
       "scenario_version": 1,
@@ -234,18 +229,18 @@
     {
       "checkpoint_bytes": {},
       "disposition": "pass",
-      "median_ns": 46565349,
+      "median_ns": 17121584,
       "output_sha256": "e2f10d9e47eee372ee21ccd40b282edb8a49c698120248817d0c5a6096c82d2e",
-      "p95_ns": 46735084,
+      "p95_ns": 33879708,
       "profile": "smoke",
       "samples_ns": [
-        46387948,
-        46565349,
-        46606212,
-        46700625,
-        46550417,
-        46735084,
-        46469292
+        15950667,
+        17121584,
+        16779500,
+        16332750,
+        20367000,
+        18457250,
+        33879708
       ],
       "scenario": "lint",
       "scenario_version": 1,
@@ -253,19 +248,19 @@
     },
     {
       "checkpoint_bytes": {
-        "prepared": 696320
+        "prepared": 667648
       },
       "disposition": "pass",
-      "median_ns": 384639313,
-      "output_sha256": "4e623543581839c38eab0ec57ca7051e46f257a75e2c9ac244cc5feb6cc11dd3",
-      "p95_ns": 388904463,
+      "median_ns": 146486833,
+      "output_sha256": "fa8974040ab7ec57166d09fd5a3656d33874ce8cd446bcfc6b3cf86901389485",
+      "p95_ns": 254278583,
       "profile": "smoke",
       "samples_ns": [
-        383682288,
-        384639313,
-        388904463,
-        387742012,
-        383772670
+        231210083,
+        254278583,
+        142255250,
+        146486833,
+        127580875
       ],
       "scenario": "prepare_ingestion",
       "scenario_version": 1,
@@ -273,21 +268,21 @@
     },
     {
       "checkpoint_bytes": {
-        "cleaned": 4096,
-        "committed": 720896,
-        "prepared": 696320
+        "cleaned": 0,
+        "committed": 684032,
+        "prepared": 667648
       },
       "disposition": "pass",
-      "median_ns": 339333682,
-      "output_sha256": "4ce4f8f5f8add63359f3b06998831a45528b68ea1fe4b4b208916f32262fc471",
-      "p95_ns": 362472743,
+      "median_ns": 63211875,
+      "output_sha256": "ce27481efac57c95438e228bb8a3edd567642742034a9dac7e62b014bf48ddd3",
+      "p95_ns": 76591542,
       "profile": "smoke",
       "samples_ns": [
-        337017660,
-        362472743,
-        339333682,
-        347033016,
-        326028949
+        68652042,
+        50271250,
+        60590375,
+        76591542,
+        63211875
       ],
       "scenario": "commit",
       "scenario_version": 1,
@@ -295,19 +290,19 @@
     },
     {
       "checkpoint_bytes": {
-        "prepared": 696320
+        "prepared": 667648
       },
       "disposition": "pass",
-      "median_ns": 43239963,
+      "median_ns": 424625,
       "output_sha256": "c52984af6cb5d366899081bcdd09a8bdbb58c25eed89d2266ccfa85fe37c776c",
-      "p95_ns": 43545768,
+      "p95_ns": 570959,
       "profile": "smoke",
       "samples_ns": [
-        43239963,
-        43335233,
-        43136361,
-        43142063,
-        43545768
+        387333,
+        424625,
+        338250,
+        490792,
+        570959
       ],
       "scenario": "recover_prepared",
       "scenario_version": 1,
@@ -315,22 +310,22 @@
     },
     {
       "checkpoint_bytes": {
-        "cleaned": 4096,
-        "committed": 720896,
-        "interrupted": 696320,
-        "prepared": 696320
+        "cleaned": 0,
+        "committed": 684032,
+        "interrupted": 667648,
+        "prepared": 667648
       },
       "disposition": "pass",
-      "median_ns": 216147698,
-      "output_sha256": "4ce4f8f5f8add63359f3b06998831a45528b68ea1fe4b4b208916f32262fc471",
-      "p95_ns": 314997126,
+      "median_ns": 37090417,
+      "output_sha256": "ce27481efac57c95438e228bb8a3edd567642742034a9dac7e62b014bf48ddd3",
+      "p95_ns": 52507875,
       "profile": "smoke",
       "samples_ns": [
-        314997126,
-        215630160,
-        216147698,
-        221734574,
-        215405317
+        37090417,
+        25123041,
+        52507875,
+        48416625,
+        30316250
       ],
       "scenario": "recover_swapping",
       "scenario_version": 1,
@@ -339,18 +334,18 @@
     {
       "checkpoint_bytes": {},
       "disposition": "pass",
-      "median_ns": 773051795,
+      "median_ns": 420868000,
       "output_sha256": "d6e5bd156d7baa6ff7389c1ae7b78afeb097f32f69d2884a9c201ae3686e76b6",
-      "p95_ns": 870258872,
+      "p95_ns": 505657042,
       "profile": "smoke",
       "samples_ns": [
-        770269654,
-        772231372,
-        773075737,
-        772668545,
-        775342974,
-        870258872,
-        773051795
+        418700916,
+        449742458,
+        420868000,
+        414025334,
+        402870834,
+        505657042,
+        453283083
       ],
       "scenario": "mcp_startup",
       "scenario_version": 1,
@@ -359,18 +354,18 @@
     {
       "checkpoint_bytes": {},
       "disposition": "pass",
-      "median_ns": 181414686,
-      "output_sha256": "132f3b905ff5bdc9e1d9f4bb20ca957707662f1b01ee2ea7d72b6bc41f220a5c",
-      "p95_ns": 182219009,
+      "median_ns": 33178042,
+      "output_sha256": "8e33e2a5cc9c7f01edce2d7c7eb76af2081426cd3feb9509b54d674f134a2e16",
+      "p95_ns": 43124792,
       "profile": "small",
       "samples_ns": [
-        182219009,
-        181640669,
-        180217351,
-        181349489,
-        181874223,
-        181271840,
-        181414686
+        33178042,
+        41802417,
+        36564458,
+        43124792,
+        31137750,
+        31500375,
+        30284166
       ],
       "scenario": "status",
       "scenario_version": 1,
@@ -379,18 +374,18 @@
     {
       "checkpoint_bytes": {},
       "disposition": "pass",
-      "median_ns": 181655829,
+      "median_ns": 33097500,
       "output_sha256": "7cd5ec54f26a5b9856fffac30489d977a85f5e8c2ef98c672ca0861a434d00a3",
-      "p95_ns": 182417473,
+      "p95_ns": 44602959,
       "profile": "small",
       "samples_ns": [
-        180558136,
-        182176331,
-        182417473,
-        182232947,
-        181655829,
-        180772059,
-        181167429
+        34416583,
+        32409917,
+        35475750,
+        44602959,
+        32549959,
+        32766125,
+        33097500
       ],
       "scenario": "list_concepts",
       "scenario_version": 1,
@@ -399,18 +394,18 @@
     {
       "checkpoint_bytes": {},
       "disposition": "pass",
-      "median_ns": 181619834,
+      "median_ns": 2174750,
       "output_sha256": "077b19ed7dd50a8f330b9d595bcf76fc2b767fcd1659d9cd3b3453464b9b836f",
-      "p95_ns": 183694354,
+      "p95_ns": 2947917,
       "profile": "small",
       "samples_ns": [
-        180883877,
-        183694354,
-        181871676,
-        180806076,
-        179964374,
-        181997656,
-        181619834
+        2622500,
+        2054500,
+        1996375,
+        2947917,
+        2174750,
+        2101709,
+        2258333
       ],
       "scenario": "read_concept",
       "scenario_version": 1,
@@ -419,18 +414,18 @@
     {
       "checkpoint_bytes": {},
       "disposition": "pass",
-      "median_ns": 186309454,
+      "median_ns": 38970625,
       "output_sha256": "4acc43b474eb5b90560fd9ad6676560fa089522ce69c5d8c499748224a91d5cb",
-      "p95_ns": 213994027,
+      "p95_ns": 77976417,
       "profile": "small",
       "samples_ns": [
-        185540622,
-        185872072,
-        186551873,
-        185198210,
-        186309454,
-        187862256,
-        213994027
+        38861417,
+        41084834,
+        36603458,
+        38970625,
+        50695250,
+        77976417,
+        38237708
       ],
       "scenario": "search_present",
       "scenario_version": 1,
@@ -439,18 +434,18 @@
     {
       "checkpoint_bytes": {},
       "disposition": "pass",
-      "median_ns": 186417604,
+      "median_ns": 43063958,
       "output_sha256": "eef46741adfc3a9f76294d3b78f37a45f113092ac9d44ee77c7a038a88ff09a1",
-      "p95_ns": 186700373,
+      "p95_ns": 97129167,
       "profile": "small",
       "samples_ns": [
-        185863222,
-        186417604,
-        186152927,
-        186656556,
-        186700373,
-        185207386,
-        186596715
+        43063958,
+        47294250,
+        38257417,
+        39572917,
+        37232958,
+        83412917,
+        97129167
       ],
       "scenario": "search_absent",
       "scenario_version": 1,
@@ -459,18 +454,18 @@
     {
       "checkpoint_bytes": {},
       "disposition": "pass",
-      "median_ns": 227185613,
+      "median_ns": 84077792,
       "output_sha256": "e2f10d9e47eee372ee21ccd40b282edb8a49c698120248817d0c5a6096c82d2e",
-      "p95_ns": 228588966,
+      "p95_ns": 106027708,
       "profile": "small",
       "samples_ns": [
-        226530397,
-        227185613,
-        226917871,
-        227742056,
-        228588966,
-        227857384,
-        226950706
+        69971500,
+        101118000,
+        106027708,
+        84077792,
+        69303959,
+        83371875,
+        105338417
       ],
       "scenario": "lint",
       "scenario_version": 1,
@@ -478,19 +473,19 @@
     },
     {
       "checkpoint_bytes": {
-        "prepared": 3186688
+        "prepared": 3158016
       },
       "disposition": "pass",
-      "median_ns": 1811765640,
-      "output_sha256": "dc1f8dbaa771bd203e1fc5f626ff24829fcaf770e5641764dc06c2d2f3f096b6",
-      "p95_ns": 1822385725,
+      "median_ns": 606492708,
+      "output_sha256": "97c3c26bafcbc2d8aad95ae3b9c1d2f4286ee4d92d6ef7aa23d825a71fd505d4",
+      "p95_ns": 1034054167,
       "profile": "small",
       "samples_ns": [
-        1811765640,
-        1807788797,
-        1808673667,
-        1815612334,
-        1822385725
+        505467208,
+        463742125,
+        1034054167,
+        752584292,
+        606492708
       ],
       "scenario": "prepare_ingestion",
       "scenario_version": 1,
@@ -498,21 +493,21 @@
     },
     {
       "checkpoint_bytes": {
-        "cleaned": 4096,
-        "committed": 3293184,
-        "prepared": 3186688
+        "cleaned": 0,
+        "committed": 3256320,
+        "prepared": 3158016
       },
       "disposition": "pass",
-      "median_ns": 1547073289,
-      "output_sha256": "3d16b2ee5f5e12f352b7fa944479f3a132b84b11e3145999eb11b284b8df4729",
-      "p95_ns": 1685764538,
+      "median_ns": 234361541,
+      "output_sha256": "46ac7cb9770945701baa4241b59ae79e55f42d8f17b3cb44ceedc6f9fb9cedf3",
+      "p95_ns": 264059917,
       "profile": "small",
       "samples_ns": [
-        1547073289,
-        1504142433,
-        1540085995,
-        1685764538,
-        1595902869
+        225174042,
+        264059917,
+        248812916,
+        221433875,
+        234361541
       ],
       "scenario": "commit",
       "scenario_version": 1,
@@ -520,19 +515,19 @@
     },
     {
       "checkpoint_bytes": {
-        "prepared": 3186688
+        "prepared": 3158016
       },
       "disposition": "pass",
-      "median_ns": 205637073,
+      "median_ns": 480875,
       "output_sha256": "0a8b39fe1a155c5207b8cc41ffdb0ecce0142f231045e238e0aa89c9be19639e",
-      "p95_ns": 206916584,
+      "p95_ns": 571709,
       "profile": "small",
       "samples_ns": [
-        206711536,
-        205559822,
-        206916584,
-        204775747,
-        205637073
+        510083,
+        469292,
+        480875,
+        415333,
+        571709
       ],
       "scenario": "recover_prepared",
       "scenario_version": 1,
@@ -540,22 +535,22 @@
     },
     {
       "checkpoint_bytes": {
-        "cleaned": 4096,
-        "committed": 3293184,
-        "interrupted": 3186688,
-        "prepared": 3186688
+        "cleaned": 0,
+        "committed": 3256320,
+        "interrupted": 3158016,
+        "prepared": 3158016
       },
       "disposition": "pass",
-      "median_ns": 1008238877,
-      "output_sha256": "3d16b2ee5f5e12f352b7fa944479f3a132b84b11e3145999eb11b284b8df4729",
-      "p95_ns": 1252410844,
+      "median_ns": 104359584,
+      "output_sha256": "46ac7cb9770945701baa4241b59ae79e55f42d8f17b3cb44ceedc6f9fb9cedf3",
+      "p95_ns": 114868875,
       "profile": "small",
       "samples_ns": [
-        1252410844,
-        996990961,
-        1008238877,
-        999992545,
-        1150830157
+        112661958,
+        101350917,
+        98723458,
+        114868875,
+        104359584
       ],
       "scenario": "recover_swapping",
       "scenario_version": 1,
@@ -564,18 +559,18 @@
     {
       "checkpoint_bytes": {},
       "disposition": "pass",
-      "median_ns": 772912564,
+      "median_ns": 651692500,
       "output_sha256": "d6e5bd156d7baa6ff7389c1ae7b78afeb097f32f69d2884a9c201ae3686e76b6",
-      "p95_ns": 775961525,
+      "p95_ns": 717270750,
       "profile": "small",
       "samples_ns": [
-        775961525,
-        768234750,
-        774909007,
-        772912564,
-        771522566,
-        775507431,
-        771425671
+        575259833,
+        659510458,
+        717270750,
+        651692500,
+        680611458,
+        507990333,
+        509331667
       ],
       "scenario": "mcp_startup",
       "scenario_version": 1,
@@ -584,18 +579,18 @@
     {
       "checkpoint_bytes": {},
       "disposition": "pass",
-      "median_ns": 721237290,
-      "output_sha256": "48ba26b11546c13810d3d22ccb59f59112484324f1fd2db009c923f5aea248a1",
-      "p95_ns": 729891871,
+      "median_ns": 235247750,
+      "output_sha256": "e1c18656708630174e329e80d07eba169eac3e53ed1ff6b2d9e66146a43516f1",
+      "p95_ns": 285803750,
       "profile": "medium",
       "samples_ns": [
-        723345545,
-        728590305,
-        719122719,
-        729891871,
-        720487145,
-        719551146,
-        721237290
+        257570000,
+        235247750,
+        265448917,
+        285803750,
+        148862625,
+        192332084,
+        188722084
       ],
       "scenario": "status",
       "scenario_version": 1,
@@ -604,18 +599,18 @@
     {
       "checkpoint_bytes": {},
       "disposition": "pass",
-      "median_ns": 723200161,
+      "median_ns": 209673333,
       "output_sha256": "071c9a1f0d57f164a13112039d35c51ccca615dd9eba140ca08c44ab5ec1a7cc",
-      "p95_ns": 729364981,
+      "p95_ns": 403911625,
       "profile": "medium",
       "samples_ns": [
-        723200161,
-        729364981,
-        727016538,
-        722714035,
-        721230703,
-        727091904,
-        719728889
+        196025625,
+        209673333,
+        249049834,
+        207583833,
+        269651500,
+        403911625,
+        191108667
       ],
       "scenario": "list_concepts",
       "scenario_version": 1,
@@ -624,18 +619,18 @@
     {
       "checkpoint_bytes": {},
       "disposition": "pass",
-      "median_ns": 724059033,
+      "median_ns": 4562542,
       "output_sha256": "dc519b9ffa92ab68a6a770ab90d52c51b67bf6b7a195388130abdea0750848c9",
-      "p95_ns": 729414382,
+      "p95_ns": 6050792,
       "profile": "medium",
       "samples_ns": [
-        721621426,
-        722466587,
-        729414382,
-        728237848,
-        724059033,
-        729183071,
-        723346157
+        4334250,
+        6050792,
+        3012541,
+        4550000,
+        5798125,
+        4562542,
+        5750542
       ],
       "scenario": "read_concept",
       "scenario_version": 1,
@@ -644,18 +639,18 @@
     {
       "checkpoint_bytes": {},
       "disposition": "pass",
-      "median_ns": 741838159,
+      "median_ns": 237578333,
       "output_sha256": "1e5c28c0eb3665fb989c32fa484f3ab5df13327ed79c36eac8b2cce892d5c879",
-      "p95_ns": 852622695,
+      "p95_ns": 290429958,
       "profile": "medium",
       "samples_ns": [
-        852622695,
-        741838159,
-        740543327,
-        742077543,
-        743220232,
-        740936702,
-        737983846
+        290429958,
+        237578333,
+        179632084,
+        261996750,
+        246998708,
+        227523500,
+        214462958
       ],
       "scenario": "search_present",
       "scenario_version": 1,
@@ -664,18 +659,18 @@
     {
       "checkpoint_bytes": {},
       "disposition": "pass",
-      "median_ns": 739751690,
+      "median_ns": 249498500,
       "output_sha256": "eef46741adfc3a9f76294d3b78f37a45f113092ac9d44ee77c7a038a88ff09a1",
-      "p95_ns": 746344003,
+      "p95_ns": 331160083,
       "profile": "medium",
       "samples_ns": [
-        746344003,
-        737847228,
-        737711457,
-        740386705,
-        739751690,
-        738900237,
-        739889014
+        247273750,
+        203011041,
+        331160083,
+        263987042,
+        218820708,
+        249498500,
+        273100834
       ],
       "scenario": "search_absent",
       "scenario_version": 1,
@@ -684,18 +679,18 @@
     {
       "checkpoint_bytes": {},
       "disposition": "pass",
-      "median_ns": 903652896,
+      "median_ns": 416341000,
       "output_sha256": "e2f10d9e47eee372ee21ccd40b282edb8a49c698120248817d0c5a6096c82d2e",
-      "p95_ns": 913098906,
+      "p95_ns": 570579000,
       "profile": "medium",
       "samples_ns": [
-        913098906,
-        900579544,
-        909126034,
-        903652896,
-        896142842,
-        900458774,
-        904208715
+        337455666,
+        351814292,
+        525925833,
+        396701625,
+        430149458,
+        416341000,
+        570579000
       ],
       "scenario": "lint",
       "scenario_version": 1,
@@ -703,19 +698,19 @@
     },
     {
       "checkpoint_bytes": {
-        "prepared": 12537856
+        "prepared": 12464128
       },
       "disposition": "pass",
-      "median_ns": 7141577660,
-      "output_sha256": "201e64e21a51dd267491456f3252a4205c308678317c3a25e5ed28217220f008",
-      "p95_ns": 7214849703,
+      "median_ns": 2919721542,
+      "output_sha256": "d58a64a8bcb932777c1f0c9748ff904df1d3894233f3f14c916080d7700260f7",
+      "p95_ns": 3392099166,
       "profile": "medium",
       "samples_ns": [
-        7190399869,
-        7137411210,
-        7141577660,
-        7137319585,
-        7214849703
+        2375166167,
+        3193710292,
+        2919721542,
+        3392099166,
+        2461174875
       ],
       "scenario": "prepare_ingestion",
       "scenario_version": 1,
@@ -723,21 +718,21 @@
     },
     {
       "checkpoint_bytes": {
-        "cleaned": 4096,
-        "committed": 12951552,
-        "prepared": 12537856
+        "cleaned": 0,
+        "committed": 12869632,
+        "prepared": 12464128
       },
       "disposition": "pass",
-      "median_ns": 5988590829,
-      "output_sha256": "8e775b9c1cb4ad673ea4568f84063b75da4f1248ad324bec6627cf66d443d2eb",
-      "p95_ns": 6223353425,
+      "median_ns": 1207033000,
+      "output_sha256": "d922420b4d04aee229b2d8cd02f089eaa18a8f85fdfb125afd0ddc81d8d25460",
+      "p95_ns": 1652824416,
       "profile": "medium",
       "samples_ns": [
-        6223353425,
-        5984114593,
-        5988590829,
-        5975771599,
-        6001328452
+        1074393250,
+        1207033000,
+        1652824416,
+        1240316958,
+        1012808791
       ],
       "scenario": "commit",
       "scenario_version": 1,
@@ -745,19 +740,19 @@
     },
     {
       "checkpoint_bytes": {
-        "prepared": 12537856
+        "prepared": 12464128
       },
       "disposition": "pass",
-      "median_ns": 822590311,
+      "median_ns": 677959,
       "output_sha256": "d9c013eecd291a5c50993b53022a22dbe277df8c5337d9facac346964a90a7a2",
-      "p95_ns": 933492733,
+      "p95_ns": 1187875,
       "profile": "medium",
       "samples_ns": [
-        933492733,
-        822590311,
-        819604041,
-        910949861,
-        820184879
+        677959,
+        550709,
+        1066625,
+        1187875,
+        544000
       ],
       "scenario": "recover_prepared",
       "scenario_version": 1,
@@ -765,22 +760,22 @@
     },
     {
       "checkpoint_bytes": {
-        "cleaned": 4096,
-        "committed": 12951552,
-        "interrupted": 12537856,
-        "prepared": 12537856
+        "cleaned": 0,
+        "committed": 12869632,
+        "interrupted": 12464128,
+        "prepared": 12464128
       },
       "disposition": "pass",
-      "median_ns": 4075887621,
-      "output_sha256": "8e775b9c1cb4ad673ea4568f84063b75da4f1248ad324bec6627cf66d443d2eb",
-      "p95_ns": 4741229055,
+      "median_ns": 484463250,
+      "output_sha256": "d922420b4d04aee229b2d8cd02f089eaa18a8f85fdfb125afd0ddc81d8d25460",
+      "p95_ns": 694690708,
       "profile": "medium",
       "samples_ns": [
-        4741229055,
-        4003191957,
-        4075887621,
-        4138567106,
-        3969564805
+        419118041,
+        694690708,
+        484463250,
+        539096750,
+        420033250
       ],
       "scenario": "recover_swapping",
       "scenario_version": 1,
@@ -789,18 +784,18 @@
     {
       "checkpoint_bytes": {},
       "disposition": "pass",
-      "median_ns": 773478904,
+      "median_ns": 517470292,
       "output_sha256": "d6e5bd156d7baa6ff7389c1ae7b78afeb097f32f69d2884a9c201ae3686e76b6",
-      "p95_ns": 776348747,
+      "p95_ns": 641001208,
       "profile": "medium",
       "samples_ns": [
-        773478904,
-        774582607,
-        772328386,
-        773802022,
-        769976371,
-        771914534,
-        776348747
+        429923292,
+        476194084,
+        549698917,
+        517470292,
+        641001208,
+        531850959,
+        431810291
       ],
       "scenario": "mcp_startup",
       "scenario_version": 1,
@@ -808,19 +803,19 @@
     },
     {
       "checkpoint_bytes": {},
-      "disposition": "target_missed",
-      "median_ns": 3628532645,
-      "output_sha256": "31214d92da51184732965e89543196facb91fd4b8fa2257503209c072d0de2ee",
-      "p95_ns": 3659908291,
+      "disposition": "pass",
+      "median_ns": 1054916500,
+      "output_sha256": "5806981f4ff6b6bce0442a6cffd593d29121fed09578523f0d53c63a77755bd8",
+      "p95_ns": 1256159334,
       "profile": "large",
       "samples_ns": [
-        3630460396,
-        3615845525,
-        3601268855,
-        3602083348,
-        3628532645,
-        3659908291,
-        3645709558
+        672354625,
+        1054916500,
+        1256159334,
+        1063564250,
+        1093478291,
+        726618292,
+        958910709
       ],
       "scenario": "status",
       "scenario_version": 1,
@@ -828,19 +823,19 @@
     },
     {
       "checkpoint_bytes": {},
-      "disposition": "target_missed",
-      "median_ns": 3629451941,
+      "disposition": "pass",
+      "median_ns": 993785375,
       "output_sha256": "071c9a1f0d57f164a13112039d35c51ccca615dd9eba140ca08c44ab5ec1a7cc",
-      "p95_ns": 3639525181,
+      "p95_ns": 1196312792,
       "profile": "large",
       "samples_ns": [
-        3637187618,
-        3638493554,
-        3629451941,
-        3639525181,
-        3614294062,
-        3617050352,
-        3615576010
+        1012788458,
+        784401709,
+        996171958,
+        1196312792,
+        993785375,
+        838021292,
+        882781667
       ],
       "scenario": "list_concepts",
       "scenario_version": 1,
@@ -848,19 +843,19 @@
     },
     {
       "checkpoint_bytes": {},
-      "disposition": "target_missed",
-      "median_ns": 3627679443,
+      "disposition": "pass",
+      "median_ns": 6844791,
       "output_sha256": "d7db073115265933bef2f61f905af2e79db45f0dfaa814b6a24d56d7c833538a",
-      "p95_ns": 3655755656,
+      "p95_ns": 10107250,
       "profile": "large",
       "samples_ns": [
-        3634323497,
-        3627679443,
-        3649583140,
-        3619168313,
-        3655755656,
-        3625494914,
-        3620068979
+        6844791,
+        6824125,
+        6527666,
+        10107250,
+        8190834,
+        6069417,
+        7597375
       ],
       "scenario": "read_concept",
       "scenario_version": 1,
@@ -868,19 +863,19 @@
     },
     {
       "checkpoint_bytes": {},
-      "disposition": "target_missed",
-      "median_ns": 3719048171,
+      "disposition": "pass",
+      "median_ns": 902060542,
       "output_sha256": "8e113ea750a5d00437a6f897c4ca9089b9bde8372d1a657396b10387a46f2e50",
-      "p95_ns": 3730655794,
+      "p95_ns": 1441955708,
       "profile": "large",
       "samples_ns": [
-        3721901386,
-        3730655794,
-        3710047478,
-        3696551451,
-        3719048171,
-        3710185031,
-        3721322557
+        810420000,
+        902060542,
+        1441955708,
+        1068266208,
+        793019042,
+        967338625,
+        755921417
       ],
       "scenario": "search_present",
       "scenario_version": 1,
@@ -888,19 +883,19 @@
     },
     {
       "checkpoint_bytes": {},
-      "disposition": "target_missed",
-      "median_ns": 3717587511,
+      "disposition": "pass",
+      "median_ns": 904392125,
       "output_sha256": "eef46741adfc3a9f76294d3b78f37a45f113092ac9d44ee77c7a038a88ff09a1",
-      "p95_ns": 3788407845,
+      "p95_ns": 1133805125,
       "profile": "large",
       "samples_ns": [
-        3788407845,
-        3726605340,
-        3716761753,
-        3697387945,
-        3743460467,
-        3715805937,
-        3717587511
+        1005785375,
+        820629666,
+        1133805125,
+        985210833,
+        904392125,
+        759318333,
+        757563917
       ],
       "scenario": "search_absent",
       "scenario_version": 1,
@@ -909,18 +904,18 @@
     {
       "checkpoint_bytes": {},
       "disposition": "pass",
-      "median_ns": 4587224072,
+      "median_ns": 1711894083,
       "output_sha256": "e2f10d9e47eee372ee21ccd40b282edb8a49c698120248817d0c5a6096c82d2e",
-      "p95_ns": 4605430890,
+      "p95_ns": 1880961250,
       "profile": "large",
       "samples_ns": [
-        4587224072,
-        4596705693,
-        4586647136,
-        4605430890,
-        4585570767,
-        4568675878,
-        4599671907
+        1668520417,
+        1711894083,
+        1652470750,
+        1880961250,
+        1433031250,
+        1714052875,
+        1849412459
       ],
       "scenario": "lint",
       "scenario_version": 1,
@@ -928,19 +923,19 @@
     },
     {
       "checkpoint_bytes": {
-        "prepared": 62328832
+        "prepared": 62025728
       },
       "disposition": "pass",
-      "median_ns": 35990555548,
-      "output_sha256": "0b3f9bc0b1da506fdf179c3f2906f69b290a689f4bd005c655b1f2322676b7f3",
-      "p95_ns": 36097364301,
+      "median_ns": 15989826750,
+      "output_sha256": "dbcd7ced2b5d90df339e4783ccb715293358899e34bf930ef6f2dfd03dde26b6",
+      "p95_ns": 17046734208,
       "profile": "large",
       "samples_ns": [
-        36091587675,
-        35806007499,
-        36097364301,
-        35990555548,
-        35819946695
+        15851117000,
+        15967953333,
+        15989826750,
+        17046734208,
+        16751599209
       ],
       "scenario": "prepare_ingestion",
       "scenario_version": 1,
@@ -948,21 +943,21 @@
     },
     {
       "checkpoint_bytes": {
-        "cleaned": 4096,
-        "committed": 64405504,
-        "prepared": 62328832
+        "cleaned": 0,
+        "committed": 64069632,
+        "prepared": 62025728
       },
       "disposition": "pass",
-      "median_ns": 26087469998,
-      "output_sha256": "6f132c624fb39bc366fe6f69febe303f4099500285eb2c597d50b90a94add25d",
-      "p95_ns": 26486438550,
+      "median_ns": 4546896667,
+      "output_sha256": "2a3be417d7825da459ac013c2cb8d54c670c2b19690ceddbdfc7a17355f6f991",
+      "p95_ns": 6101248375,
       "profile": "large",
       "samples_ns": [
-        25962893568,
-        26486438550,
-        26224961011,
-        25710046791,
-        26087469998
+        6101248375,
+        5195015042,
+        4042857500,
+        3953374000,
+        4546896667
       ],
       "scenario": "commit",
       "scenario_version": 1,
@@ -970,19 +965,19 @@
     },
     {
       "checkpoint_bytes": {
-        "prepared": 62337024
+        "prepared": 62025728
       },
       "disposition": "pass",
-      "median_ns": 4127643844,
+      "median_ns": 740834,
       "output_sha256": "075463cc1540b048bedc6bce6cc0b15fc76f23b319d4c331c3ccc1b1e6f04844",
-      "p95_ns": 4166277858,
+      "p95_ns": 876709,
       "profile": "large",
       "samples_ns": [
-        4127643844,
-        4144919012,
-        4113771594,
-        4100442972,
-        4166277858
+        876709,
+        525084,
+        761958,
+        661709,
+        740834
       ],
       "scenario": "recover_prepared",
       "scenario_version": 1,
@@ -990,22 +985,22 @@
     },
     {
       "checkpoint_bytes": {
-        "cleaned": 4096,
-        "committed": 64417792,
-        "interrupted": 62337024,
-        "prepared": 62337024
+        "cleaned": 0,
+        "committed": 64069632,
+        "interrupted": 62025728,
+        "prepared": 62025728
       },
       "disposition": "pass",
-      "median_ns": 17830253981,
-      "output_sha256": "6f132c624fb39bc366fe6f69febe303f4099500285eb2c597d50b90a94add25d",
-      "p95_ns": 18238736261,
+      "median_ns": 2072118083,
+      "output_sha256": "2a3be417d7825da459ac013c2cb8d54c670c2b19690ceddbdfc7a17355f6f991",
+      "p95_ns": 2174797292,
       "profile": "large",
       "samples_ns": [
-        17647380123,
-        17619174403,
-        17975992072,
-        17830253981,
-        18238736261
+        1902788791,
+        2072118083,
+        2154375917,
+        2174797292,
+        1875310834
       ],
       "scenario": "recover_swapping",
       "scenario_version": 1,
@@ -1014,18 +1009,18 @@
     {
       "checkpoint_bytes": {},
       "disposition": "pass",
-      "median_ns": 774668368,
+      "median_ns": 389307708,
       "output_sha256": "d6e5bd156d7baa6ff7389c1ae7b78afeb097f32f69d2884a9c201ae3686e76b6",
-      "p95_ns": 777138792,
+      "p95_ns": 710899250,
       "profile": "large",
       "samples_ns": [
-        774279319,
-        771956198,
-        777138792,
-        775303047,
-        772114410,
-        774765947,
-        774668368
+        710899250,
+        420629708,
+        372032792,
+        389307708,
+        402951083,
+        352393916,
+        354130917
       ],
       "scenario": "mcp_startup",
       "scenario_version": 1,
@@ -1033,19 +1028,19 @@
     },
     {
       "checkpoint_bytes": {},
-      "disposition": "target_missed",
-      "median_ns": 7288977205,
-      "output_sha256": "dba4acffe534e967e3f96900a2862f3e0f6ea91df29751b78ffd344092fb5474",
-      "p95_ns": 7310533436,
+      "disposition": "pass",
+      "median_ns": 1179661458,
+      "output_sha256": "af4dd19005ee35237585e7a17c9151f6f7493da8a140fdb378206de72669271b",
+      "p95_ns": 1233114583,
       "profile": "probe",
       "samples_ns": [
-        7280303118,
-        7302908876,
-        7303001092,
-        7267049033,
-        7310533436,
-        7275806987,
-        7288977205
+        1233114583,
+        1202110917,
+        1193642250,
+        1174218084,
+        1179661458,
+        1155398167,
+        1116024542
       ],
       "scenario": "status",
       "scenario_version": 1,
@@ -1053,19 +1048,19 @@
     },
     {
       "checkpoint_bytes": {},
-      "disposition": "target_missed",
-      "median_ns": 7285066392,
+      "disposition": "pass",
+      "median_ns": 1304087084,
       "output_sha256": "071c9a1f0d57f164a13112039d35c51ccca615dd9eba140ca08c44ab5ec1a7cc",
-      "p95_ns": 7687596204,
+      "p95_ns": 1428785541,
       "profile": "probe",
       "samples_ns": [
-        7285066392,
-        7282915594,
-        7295221214,
-        7260498032,
-        7687596204,
-        7304621071,
-        7258320948
+        1344828542,
+        1281139333,
+        1191976125,
+        1174814291,
+        1376150333,
+        1428785541,
+        1304087084
       ],
       "scenario": "list_concepts",
       "scenario_version": 1,
@@ -1073,19 +1068,19 @@
     },
     {
       "checkpoint_bytes": {},
-      "disposition": "target_missed",
-      "median_ns": 7277859813,
+      "disposition": "pass",
+      "median_ns": 9998875,
       "output_sha256": "d9d7c3eb26a17c8989e661a7a42d8c9d57acafeea1d10e9e6c293852c2476148",
-      "p95_ns": 7312381963,
+      "p95_ns": 10754791,
       "profile": "probe",
       "samples_ns": [
-        7252264269,
-        7300928746,
-        7312381963,
-        7275899601,
-        7277859813,
-        7275917971,
-        7284809705
+        10455958,
+        9758000,
+        10754791,
+        10008500,
+        8891500,
+        9506875,
+        9998875
       ],
       "scenario": "read_concept",
       "scenario_version": 1,
@@ -1093,19 +1088,19 @@
     },
     {
       "checkpoint_bytes": {},
-      "disposition": "target_missed",
-      "median_ns": 7458581220,
+      "disposition": "pass",
+      "median_ns": 1589510625,
       "output_sha256": "547c4c4100d54ac7567f2690fc0354a905c493683a747e59ca9f5c19e7517321",
-      "p95_ns": 7500754356,
+      "p95_ns": 1701635833,
       "profile": "probe",
       "samples_ns": [
-        7488061527,
-        7500754356,
-        7448409785,
-        7423197334,
-        7458581220,
-        7468103619,
-        7458127173
+        1577646792,
+        1701635833,
+        1593891209,
+        1561013541,
+        1540120667,
+        1589510625,
+        1649836958
       ],
       "scenario": "search_present",
       "scenario_version": 1,
@@ -1113,19 +1108,19 @@
     },
     {
       "checkpoint_bytes": {},
-      "disposition": "target_missed",
-      "median_ns": 7457728488,
+      "disposition": "pass",
+      "median_ns": 1684069875,
       "output_sha256": "eef46741adfc3a9f76294d3b78f37a45f113092ac9d44ee77c7a038a88ff09a1",
-      "p95_ns": 7910222861,
+      "p95_ns": 1948749583,
       "profile": "probe",
       "samples_ns": [
-        7457728488,
-        7910222861,
-        7449109555,
-        7443259094,
-        7427771723,
-        7486045732,
-        7463644371
+        1654704208,
+        1524898958,
+        1684069875,
+        1725663417,
+        1948749583,
+        1897862500,
+        1554669916
       ],
       "scenario": "search_absent",
       "scenario_version": 1,
@@ -1134,18 +1129,18 @@
     {
       "checkpoint_bytes": {},
       "disposition": "pass",
-      "median_ns": 9152472439,
+      "median_ns": 2843972917,
       "output_sha256": "e2f10d9e47eee372ee21ccd40b282edb8a49c698120248817d0c5a6096c82d2e",
-      "p95_ns": 9354845254,
+      "p95_ns": 3253003625,
       "profile": "probe",
       "samples_ns": [
-        9147443075,
-        9152472439,
-        9167542934,
-        9112637897,
-        9126951667,
-        9272115506,
-        9354845254
+        3023542709,
+        2786255750,
+        2771841167,
+        2843972917,
+        2742766125,
+        3174942666,
+        3253003625
       ],
       "scenario": "lint",
       "scenario_version": 1,
@@ -1153,19 +1148,19 @@
     },
     {
       "checkpoint_bytes": {
-        "prepared": 124510208
+        "prepared": 123920384
       },
-      "disposition": "target_missed",
-      "median_ns": 72832109222,
-      "output_sha256": "28e4516a25c87147dcb1a1b10b250658e741d213f194b35b9d704831faa7c8d0",
-      "p95_ns": 73444971705,
+      "disposition": "pass",
+      "median_ns": 41377112333,
+      "output_sha256": "a327eca6286373cb6c8075847cdf3e76a26ec91ac529a23175ddcd785ed96e7a",
+      "p95_ns": 45804410375,
       "profile": "probe",
       "samples_ns": [
-        72832109222,
-        72579648623,
-        72274974029,
-        73351203859,
-        73444971705
+        36513846708,
+        33125362500,
+        41377112333,
+        41725288083,
+        45804410375
       ],
       "scenario": "prepare_ingestion",
       "scenario_version": 1,
@@ -1173,21 +1168,21 @@
     },
     {
       "checkpoint_bytes": {
-        "cleaned": 4096,
-        "committed": 128671744,
-        "prepared": 124514304
+        "cleaned": 0,
+        "committed": 128012288,
+        "prepared": 123920384
       },
       "disposition": "pass",
-      "median_ns": 52514882085,
-      "output_sha256": "90371ded263014986911c0c971c2477caf747425404926b459b3f1ba92cbd443",
-      "p95_ns": 53142173227,
+      "median_ns": 13679125125,
+      "output_sha256": "2fc05e31b997dce0d1dd24c4e090d478355b0d59b604e06b50ebcdb13e88ff6a",
+      "p95_ns": 15774251458,
       "profile": "probe",
       "samples_ns": [
-        51869123090,
-        53142173227,
-        52215270292,
-        52514882085,
-        52975421347
+        15774251458,
+        11668825500,
+        14125307291,
+        12137229459,
+        13679125125
       ],
       "scenario": "commit",
       "scenario_version": 1,
@@ -1195,27 +1190,70 @@
     },
     {
       "checkpoint_bytes": {
-        "prepared": 124510208
+        "prepared": 123920384
       },
       "disposition": "pass",
-      "median_ns": 8276937128,
+      "median_ns": 1588167,
       "output_sha256": "ba00f30921747c7701e3472cd276aa96bae1187234155d7c60e2424de0fbe7e6",
-      "p95_ns": 8401426340,
+      "p95_ns": 3599625,
       "profile": "probe",
       "samples_ns": [
-        8247622299,
-        8302458015,
-        8401426340,
-        8171015393,
-        8276937128
+        1106333,
+        3599625,
+        1588167,
+        1712167,
+        784958
       ],
       "scenario": "recover_prepared",
       "scenario_version": 1,
       "target_ns": 60000000000
+    },
+    {
+      "checkpoint_bytes": {
+        "cleaned": 0,
+        "committed": 128012288,
+        "interrupted": 123920384,
+        "prepared": 123920384
+      },
+      "disposition": "pass",
+      "median_ns": 4961430833,
+      "output_sha256": "2fc05e31b997dce0d1dd24c4e090d478355b0d59b604e06b50ebcdb13e88ff6a",
+      "p95_ns": 5779311250,
+      "profile": "probe",
+      "samples_ns": [
+        5779311250,
+        4133773750,
+        5386667459,
+        4961430833,
+        4211614791
+      ],
+      "scenario": "recover_swapping",
+      "scenario_version": 1,
+      "target_ns": 60000000000
+    },
+    {
+      "checkpoint_bytes": {},
+      "disposition": "pass",
+      "median_ns": 473743750,
+      "output_sha256": "d6e5bd156d7baa6ff7389c1ae7b78afeb097f32f69d2884a9c201ae3686e76b6",
+      "p95_ns": 820019875,
+      "profile": "probe",
+      "samples_ns": [
+        820019875,
+        473743750,
+        499873834,
+        583011875,
+        406153166,
+        463107125,
+        444824458
+      ],
+      "scenario": "mcp_startup",
+      "scenario_version": 1,
+      "target_ns": 5000000000
     }
   ],
   "schema_version": 1,
-  "started_at": "2026-07-21T00:09:03.736688Z",
+  "started_at": "2026-12-16T07:15:14.331648Z",
   "suite_version": 1,
   "warmup_count": 1
 }
