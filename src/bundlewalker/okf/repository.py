@@ -13,6 +13,7 @@ from pathlib import Path, PurePosixPath
 from bundlewalker.domain import OkfDocument
 from bundlewalker.errors import InvalidDocumentError, OkfError
 from bundlewalker.files import path_is_dir, path_is_file, path_is_symlink
+from bundlewalker.okf.discovery import NonConcept
 from bundlewalker.okf.documents import RESERVED_NAMES, concept_path, parse_document
 from bundlewalker.okf.tree import bundle_entries
 from bundlewalker.paths import belongs_to_another_program, can_name_a_file, relative_parts
@@ -92,7 +93,10 @@ class OkfRepository:
         documents: list[OkfDocument] = []
         folded_paths: dict[str, str] = {}
         for path in self._document_paths(unlisted=_refuse_unlisted):
-            document = parse_document(path, self.root)
+            try:
+                document = parse_document(path, self.root)
+            except NonConcept:
+                continue
             folded = document.concept_id.casefold()
             if previous := folded_paths.get(folded):
                 raise OkfError(
@@ -124,6 +128,8 @@ class OkfRepository:
             relative = path.relative_to(self.root).as_posix()
             try:
                 document = parse_document(path, self.root)
+            except NonConcept:
+                continue
             except InvalidDocumentError as error:
                 skipped.append(SkippedDocument(relative, error.problem))
                 continue
@@ -187,6 +193,8 @@ class OkfRepository:
             )
         try:
             document = parse_document(located, self.root)
+        except NonConcept:
+            return None
         except InvalidDocumentError as error:
             return SkippedDocument(located.relative_to(self.root).as_posix(), error.problem)
         return document if document.concept_id == concept_id else None

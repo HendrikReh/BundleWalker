@@ -32,6 +32,7 @@ from bundlewalker.errors import OkfError
 from bundlewalker.files import path_is_dir, path_is_file, path_is_symlink
 from bundlewalker.okf.citations import parse_references, read_citations
 from bundlewalker.okf.derived import render_index, split_bundle_metadata, with_bundle_metadata
+from bundlewalker.okf.discovery import NonConcept
 from bundlewalker.okf.documents import RESERVED_NAMES, document_links, parse_document
 from bundlewalker.okf.frontmatter import load_frontmatter
 from bundlewalker.okf.tree import bundle_entries
@@ -223,6 +224,13 @@ def _parse_documents(root: Path) -> tuple[list[OkfDocument], list[LintFinding]]:
         relative_path = path.relative_to(root).as_posix()
         try:
             document = parse_document(path, root)
+        except NonConcept:
+            findings.append(
+                _finding(
+                    Severity.WARNING, "OKF002", "Markdown without a concept type", relative_path
+                )
+            )
+            continue
         except OkfError as exc:
             message = str(exc).replace(str(path), relative_path)
             findings.append(_finding(Severity.ERROR, "OKF001", message, relative_path))

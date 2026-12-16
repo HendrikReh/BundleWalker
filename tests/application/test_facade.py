@@ -407,7 +407,7 @@ async def test_search_concepts_translates_repository_failure(
 
 def _break_one_document(application: WorkspaceApplication) -> Path:
     broken = application.workspace.wiki_dir / "topics" / "broken.md"
-    broken.write_text("not frontmatter, but it mentions agents\n", encoding="utf-8")
+    broken.write_text("---\ntype: [\n---\n", encoding="utf-8")
     return broken
 
 
@@ -450,7 +450,7 @@ async def test_reading_an_invalid_document_says_so_and_keeps_the_reason_local(
     assert raised.value.safe_message == (
         "concept is not a valid OKF document; run lint for the reason"
     )
-    assert raised.value.detail == f"missing frontmatter: {broken}"
+    assert raised.value.detail == f"invalid frontmatter: {broken}"
 
 
 async def test_work_that_cites_the_wiki_refuses_an_invalid_document_and_says_what_to_do(
@@ -472,7 +472,7 @@ async def test_work_that_cites_the_wiki_refuses_an_invalid_document_and_says_wha
         assert raised.value.safe_message == (
             "a wiki file is not a valid OKF document; run lint to find it"
         )
-        assert raised.value.detail == f"missing frontmatter: {broken}"
+        assert raised.value.detail == f"invalid frontmatter: {broken}"
     assert _live_tree_bytes(application.workspace) == before
 
 

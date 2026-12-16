@@ -32,6 +32,7 @@ from bundlewalker.okf.citations import (
     with_references,
 )
 from bundlewalker.okf.derived import prepend_log_entry, regenerate_indexes
+from bundlewalker.okf.discovery import occupied_paths, path_key
 from bundlewalker.okf.documents import concept_path, render_document
 from bundlewalker.okf.lint import has_errors, lint_bundle
 from bundlewalker.okf.provenance import (
@@ -99,9 +100,12 @@ def validate_change_set(
         normalized_drafts[concept_id] = draft
         folded_drafts[folded_id] = concept_id
 
+    occupied = occupied_paths(context.repository.root)
     for concept_id, draft in normalized_drafts.items():
         _validate_category(concept_id, draft.type)
         _validate_operation(concept_id, draft, live_documents)
+        if draft.operation is ChangeOperation.CREATE and path_key(f"{concept_id}.md") in occupied:
+            raise ChangeSetError(f"create target is occupied: {concept_id}")
 
     _validate_mode(change_set, context, normalized_drafts, live_documents)
     _validate_citations(context, normalized_drafts, live_documents)

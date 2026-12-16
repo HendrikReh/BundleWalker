@@ -12,6 +12,7 @@ from pydantic import ValidationError
 from bundlewalker.domain import OkfDocument, OkfMetadata
 from bundlewalker.errors import InvalidDocumentError, OkfError
 from bundlewalker.okf.cache import BoundedCache
+from bundlewalker.okf.discovery import NonConcept
 from bundlewalker.okf.frontmatter import load_frontmatter
 from bundlewalker.okf.markdown import forget_readings, read_markdown
 from bundlewalker.paths import can_name_a_file
@@ -108,6 +109,9 @@ def _parse_metadata(frontmatter: str, path: Path) -> OkfMetadata:
         raise InvalidDocumentError("invalid frontmatter", path) from exc
     if not isinstance(raw_metadata, dict):
         raise InvalidDocumentError("frontmatter must be a mapping", path)
+    kind = raw_metadata.get("type")
+    if not isinstance(kind, str) or not kind.strip():
+        raise NonConcept("invalid frontmatter", path)
     try:
         metadata = OkfMetadata.model_validate(raw_metadata)
     except ValidationError as exc:
@@ -159,7 +163,7 @@ def _split_frontmatter(text: str, path: Path) -> tuple[str, str]:
         raise InvalidDocumentError("byte-order mark before the frontmatter", path)
     lines = text.splitlines(keepends=True)
     if not lines or lines[0].rstrip("\r\n") != "---":
-        raise InvalidDocumentError("missing frontmatter", path)
+        raise NonConcept("missing frontmatter", path)
     for index, line in enumerate(lines[1:], start=1):
         if line.rstrip("\r\n") == "---":
             return "".join(lines[1:index]), "".join(lines[index + 1 :])

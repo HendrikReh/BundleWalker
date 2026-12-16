@@ -79,7 +79,7 @@ def test_one_invalid_wiki_file_does_not_take_the_cockpit_down(
     authenticated_client: AuthenticatedWebClient,
 ) -> None:
     broken = application.workspace.wiki_dir / "topics" / "broken.md"
-    broken.write_text("not front matter, but it mentions agents\n", encoding="utf-8")
+    broken.write_text("---\ntype: [\n---\n", encoding="utf-8")
 
     workspace = authenticated_client.get("/api/v1/workspace")
     page = authenticated_client.get("/api/v1/concepts")
@@ -104,7 +104,7 @@ def test_reading_an_invalid_wiki_file_says_what_is_wrong_without_its_location(
     authenticated_client: AuthenticatedWebClient,
 ) -> None:
     broken = application.workspace.wiki_dir / "topics" / "broken.md"
-    broken.write_text("not front matter\n", encoding="utf-8")
+    broken.write_text("---\ntype: [\n---\n", encoding="utf-8")
 
     response = authenticated_client.get("/api/v1/concepts/topics/broken")
 
