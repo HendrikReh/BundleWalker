@@ -1858,7 +1858,20 @@ def test_create_backup_refuses_an_output_that_exists(tmp_path: Path, kind: str) 
     with pytest.raises(BackupError, match="already exists"):
         create_workspace_backup(workspace, output)
 
-    assert output.lstat() == before
+    # Resolving the destination can advance a symlink's access time on Linux.
+    after = output.lstat()
+    assert os.path.samestat(before, after)
+    assert after.st_mode == before.st_mode
+    assert after.st_nlink == before.st_nlink
+    assert after.st_uid == before.st_uid
+    assert after.st_gid == before.st_gid
+    assert after.st_size == before.st_size
+    assert after.st_mtime_ns == before.st_mtime_ns
+    assert after.st_ctime_ns == before.st_ctime_ns
+    if stat.S_ISLNK(before.st_mode):
+        assert output.readlink() == other
+    if kind in {"file", "link"}:
+        assert output.read_bytes() == b"keep"
     assert other.exists() == (kind == "link")
     assert _temporary_outputs(tmp_path) == []
 
