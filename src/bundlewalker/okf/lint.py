@@ -3,19 +3,16 @@
 
 from __future__ import annotations
 
-import os
 import re
 import stat
 from collections.abc import Iterable, Iterator, Mapping
 from dataclasses import dataclass
 from datetime import date
-from functools import cache, partial
 from hashlib import sha256
 from itertools import pairwise
 from pathlib import Path, PurePosixPath
 from types import MappingProxyType
 from typing import Literal, Protocol
-from urllib.parse import unquote, urlsplit
 
 import yaml
 
@@ -30,12 +27,13 @@ from bundlewalker.domain import (
 )
 from bundlewalker.errors import OkfError
 from bundlewalker.files import path_exists, path_is_dir, path_is_file, path_is_symlink
-from bundlewalker.okf.bundle import index_kind, read_bundle_info
+from bundlewalker.okf.bundle import BundleInfo, index_kind, read_bundle_info
 from bundlewalker.okf.citations import parse_references, read_citations
 from bundlewalker.okf.derived import render_index, split_bundle_metadata, with_bundle_metadata
 from bundlewalker.okf.discovery import NonConcept
 from bundlewalker.okf.documents import RESERVED_NAMES, document_links, parse_document
 from bundlewalker.okf.frontmatter import load_frontmatter
+from bundlewalker.okf.references import Inventory, resolve_reference
 from bundlewalker.okf.tree import bundle_entries
 from bundlewalker.paths import belongs_to_another_program, relative_parts
 
@@ -126,7 +124,12 @@ def lint_bundle(
                     )
                 )
     findings.extend(_lint_logs(wiki_root))
-    link_findings, inbound_counts = _lint_links(wiki_root, documents)
+    try:
+        inventory = Inventory.scan(wiki_root, (d.concept_id + ".md" for d in documents))
+    except OSError:
+        findings.append(_finding(Severity.ERROR, "PATH001", "cannot inspect bundle entries"))
+        inventory = Inventory({})
+    link_findings, inbound_counts = _lint_links(wiki_root, documents, inventory)
     findings.extend(link_findings)
     findings.extend(_lint_orphans(wiki_root, documents, inbound_counts))
 
@@ -143,6 +146,7 @@ def lint_bundle(
                 wiki_root,
                 documents,
                 raw_sources,
+                inventory,
             )
         )
 
@@ -457,22 +461,24 @@ def _lint_logs(root: Path) -> list[LintFinding]:
 def _lint_links(
     root: Path,
     documents: list[OkfDocument],
+    inventory: Inventory,
 ) -> tuple[list[LintFinding], dict[str, int]]:
     findings: list[LintFinding] = []
     inbound_counts = {document.concept_id: 0 for document in documents}
     documents_by_path = _by_path(root, documents)
     reported_broken_links: set[tuple[str, str]] = set()
-    absolute_root = os.path.abspath(root)
-    is_file = cache(partial(_is_regular_file, root))
 
     for relative_path, document in documents_by_path.items():
         for href in document_links(document):
-            internal, target = _resolve_internal_link(absolute_root, relative_path, href)
-            if not internal:
+            result = resolve_reference(
+                href, owner=relative_path, field="body", bundle=BundleInfo(), inventory=inventory
+            )
+            target = result.target
+            if result.kind in {"hidden", "external", "local"}:
                 continue
             if target is not None and (linked_document := documents_by_path.get(target)):
                 inbound_counts[linked_document.concept_id] += 1
-            elif target is None or not is_file(target):
+            elif result.kind in {"invalid", "missing"}:
                 key = (document.concept_id, href)
                 if key not in reported_broken_links:
                     findings.append(
@@ -656,10 +662,10 @@ def _lint_citations(
     root: Path,
     documents: list[OkfDocument],
     raw_sources: dict[str, _RawSource],
+    inventory: Inventory,
 ) -> list[LintFinding]:
     findings: list[LintFinding] = []
     documents_by_path = _by_path(root, documents)
-    absolute_root = os.path.abspath(root)
 
     for relative_path, document in documents_by_path.items():
         layout = read_citations(document.body)
@@ -709,8 +715,16 @@ def _lint_citations(
             )
 
         for reference in references:
-            internal, path = _resolve_internal_link(absolute_root, relative_path, reference.target)
-            target = documents_by_path.get(path) if internal and path is not None else None
+            resolved = resolve_reference(
+                reference.target,
+                owner=relative_path,
+                field="citation",
+                bundle=BundleInfo(),
+                inventory=inventory,
+            )
+            target = (
+                documents_by_path.get(resolved.target or "") if resolved.kind == "concept" else None
+            )
             if target is None:
                 findings.append(
                     _finding(
@@ -766,50 +780,6 @@ def _lint_citations(
 
 def _by_path(root: Path, documents: list[OkfDocument]) -> dict[str, OkfDocument]:
     return {document.path.relative_to(root).as_posix(): document for document in documents}
-
-
-def _resolve_internal_link(root: str, source: str, href: str) -> tuple[bool, str | None]:
-    """Follow a link in a document by its text alone, whether there is something or not.
-
-    Returns whether the link stays with the bundle, and the path in the bundle that it leads to.
-    There is none if the link is malformed or leaves the directory of the bundle.
-    """
-    try:
-        parsed = urlsplit(href)
-        if parsed.scheme or parsed.netloc or not parsed.path:
-            return False, None
-        target = unquote(parsed.path)
-        if target.endswith("/"):
-            target += "index.md"
-        if not target.startswith("/"):
-            target = f"{os.path.dirname(source)}/{target}"
-        path = os.path.normpath(f"{root}/{target.lstrip('/')}")
-    except ValueError:
-        return True, None
-    inside = os.path.join(root, "")
-    if not path.startswith(inside):
-        return True, None
-    path = path.removeprefix(inside)
-    if any(belongs_to_another_program(part) for part in path.split("/")):
-        # What another program keeps in the bundle is not part of it, so a link into it
-        # leaves the bundle as a link to another site does, and is checked as little.
-        return False, None
-    return True, path
-
-
-def _is_regular_file(root: Path, path: str) -> bool:
-    """Return whether a path in a bundle leads to a regular file, and there through no link."""
-    current = root
-    mode = 0
-    try:
-        for part in path.split("/"):
-            current /= part
-            mode = current.lstat().st_mode
-            if stat.S_ISLNK(mode):
-                return False
-    except (OSError, ValueError):
-        return False
-    return stat.S_ISREG(mode)
 
 
 def _workspace_relative_path(value: object) -> PurePosixPath | None:

@@ -24,6 +24,7 @@ from bundlewalker.domain import (
 )
 from bundlewalker.errors import ChangeSetError, OkfError
 from bundlewalker.files import path_exists, path_is_dir, path_is_symlink
+from bundlewalker.okf.bundle import read_bundle_info
 from bundlewalker.okf.citations import (
     MarkerProblem,
     read_citations,
@@ -200,7 +201,9 @@ def render_draft(
             ),
         )
     if existing is not None and not legacy_shape:
-        return edit_page(existing, metadata_values, f"{body}\n")
+        return edit_page(
+            existing, metadata_values, f"{body}\n", bundle=read_bundle_info(context.repository.root)
+        )
     return render_document(metadata, f"{body}\n")
 
 

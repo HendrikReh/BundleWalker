@@ -12,10 +12,12 @@ from yaml.tokens import AliasToken, AnchorToken
 from bundlewalker.domain import OkfDocument
 from bundlewalker.errors import ChangeSetError
 from bundlewalker.files import path_is_symlink
+from bundlewalker.okf.bundle import BundleInfo
 from bundlewalker.okf.documents import document_digest
 from bundlewalker.okf.fields import items
 from bundlewalker.okf.frontmatter import CoreDumper, ParsedFrontmatter, parse_frontmatter
 from bundlewalker.okf.provenance import RAW_LINES_FIELD
+from bundlewalker.okf.references import Inventory, resolve_reference
 
 _SOURCE = {
     "resource",
@@ -39,7 +41,11 @@ def source_key(entry: Mapping[str, object]) -> tuple[object, object, object]:
 
 
 def merge_provenance(
-    existing: ParsedFrontmatter, proposed: Mapping[str, object]
+    existing: ParsedFrontmatter,
+    proposed: Mapping[str, object],
+    *,
+    owner: str = "",
+    bundle: BundleInfo = BundleInfo(),
 ) -> dict[str, object]:
     old = existing.mapping
     result = {**old, **proposed}
@@ -47,9 +53,20 @@ def merge_provenance(
         result["generated"] = {**mapping(old.get("generated")), **mapping(proposed["generated"])}
     remaining = [mapping(entry) for entry in items(old.get("sources"))]
     merged: list[dict[str, object]] = []
+
+    def identity(entry: Mapping[str, object]) -> tuple[object, object, object]:
+        value, start, end = source_key(entry)
+        if isinstance(value, str) and owner:
+            result = resolve_reference(
+                value, owner=owner, field="sources.resource", bundle=bundle, inventory=Inventory({})
+            )
+            if result.target and "#" not in value and "?" not in value:
+                return "/" + result.target, start, end
+        return value, start, end
+
     for item in items(proposed.get("sources")):
         entry = mapping(item)
-        matches = [e for e in remaining if source_key(e) == source_key(entry)]
+        matches = [e for e in remaining if identity(e) == identity(entry)]
         if len(matches) > 1:
             matches = [e for e in matches if e.get("id") and e.get("id") == entry.get("id")]
             if len(matches) != 1:
@@ -122,7 +139,9 @@ def patch_frontmatter(existing: ParsedFrontmatter, updated: Mapping[str, object]
     return raw
 
 
-def edit_page(document: OkfDocument, proposed: dict[str, object], body: str) -> str:
+def edit_page(
+    document: OkfDocument, proposed: dict[str, object], body: str, *, bundle: BundleInfo
+) -> str:
     try:
         if path_is_symlink(document.path):
             raise ChangeSetError("unsafe replacement target")
@@ -132,7 +151,9 @@ def edit_page(document: OkfDocument, proposed: dict[str, object], body: str) -> 
         lines = raw.decode().splitlines(keepends=True)
         end = next(i for i, line in enumerate(lines[1:], 1) if line.rstrip("\r\n") == "---")
         existing = parse_frontmatter("".join(lines[1:end]))
-        merged = merge_provenance(existing, proposed)
+        merged = merge_provenance(
+            existing, proposed, owner=document.concept_id + ".md", bundle=bundle
+        )
         if document.metadata.tags == proposed["tags"] and "tags" in existing.mapping:
             merged["tags"] = existing.mapping["tags"]
         front = patch_frontmatter(existing, merged)

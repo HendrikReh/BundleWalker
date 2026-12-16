@@ -419,9 +419,7 @@ def test_lint_looks_for_the_target_of_links_once_and_for_no_concept(
     without_links = lint_with("No links.\n")
     links = "[1](one.md) [2](two.md) [picture](picture.png) [missing](missing.md)\n"
 
-    assert lint_with(links * 5) - without_links == Counter(
-        {"topics": 2, "picture.png": 1, "missing.md": 1}
-    )
+    assert lint_with(links * 5) - without_links == Counter()
 
 
 def test_internal_links_do_not_follow_a_symlinked_directory(tmp_path: Path) -> None:
@@ -481,6 +479,7 @@ def _link_findings(tmp_path: Path, href: str) -> list[str]:
         "mailto:missing.md",
         "#missing",
         "/topics/",
+        "/topics",
         "../topics/",
         "agents.md#missing",
         "agents.md?missing",
@@ -495,7 +494,7 @@ def test_a_link_that_leaves_the_bundle_or_leads_to_something_is_no_finding(
 
 @pytest.mark.parametrize(
     "href",
-    ["missing.md", "/missing/", "/topics", "../../outside.md", "/../outside.md"],
+    ["missing.md", "/missing/", "../../outside.md", "/../outside.md"],
 )
 def test_a_link_that_leads_to_nothing_in_the_bundle_is_broken(tmp_path: Path, href: str) -> None:
     (tmp_path / "outside.md").write_text("# Outside the bundle\n", encoding="utf-8")
