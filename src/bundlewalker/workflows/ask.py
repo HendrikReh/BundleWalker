@@ -38,8 +38,10 @@ from bundlewalker.errors import (
     UsageError,
     WorkspaceError,
 )
+from bundlewalker.okf.bundle import split_bundle_metadata
 from bundlewalker.okf.citations import render_reference, with_references
 from bundlewalker.okf.documents import document_digest
+from bundlewalker.okf.equivalence import equivalent_content
 from bundlewalker.okf.provenance import GENERATED_FIELD, recorded_generator
 from bundlewalker.okf.repository import OkfRepository
 from bundlewalker.retrieval import LexicalRetriever
@@ -296,7 +298,17 @@ def prepare_synthesis_refresh(
         generated_by=recorded_generator(refresh.target.metadata),
         legacy_shape=GENERATED_FIELD not in (refresh.target.metadata.model_extra or {}),
     )
-    if document_digest(canonical.encode("utf-8")) == refresh.target.digest:
+    candidate = refresh.target.model_copy(
+        update={
+            "body": split_bundle_metadata(canonical)[1],
+            "metadata": refresh.target.metadata.model_copy(
+                update={"title": draft.title, "description": draft.description, "tags": draft.tags}
+            ),
+        }
+    )
+    if document_digest(canonical.encode("utf-8")) == refresh.target.digest or equivalent_content(
+        refresh.target, candidate
+    ):
         _require_current_refresh_target(repository, refresh.target)
         return SynthesisAlreadyCurrent(refresh.target.concept_id)
     ensure_no_pending_review(workspace)

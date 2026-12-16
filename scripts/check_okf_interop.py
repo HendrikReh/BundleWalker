@@ -154,12 +154,20 @@ def exercise(tmp: Path, script: Path, milestone: int) -> None:
         apply_pending_review(ws, tx.transaction_id)
         compare(script, root)
         saved = OkfRepository(root).get("syntheses/resume-of-agent-design")
+        note = ""
+        if milestone >= 2:
+            note = "verified: {by: 'human:editor', at: 2026-07-14, x-ticket: keep}\n"
+            note += "stale_after: 2027-01-01\n"
+            saved.path.write_text(saved.path.read_text().replace("---\n", "---\n" + note, 1))
+            saved = OkfRepository(root).get(saved.concept_id)
         revised = prepare_synthesis_refresh(
             ws, AnsweredSynthesisRefresh(_refreshed_answer(), ids, saved), occurred_at=NOW
         )
         if not isinstance(revised, PreparedTransaction):
             raise ValueError("missing refresh")
         apply_pending_review(ws, revised.transaction_id)
+        if milestone >= 2 and note not in saved.path.read_text():
+            raise ValueError("lost verification metadata")
         compare(script, root)
 
 
