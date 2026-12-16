@@ -21,7 +21,7 @@ export function PageRequestError({
   readonly error: unknown;
 }) {
   return (
-    <section>
+    <section className="page page--narrow">
       <h1>{title}</h1>
       <RequestError error={error} />
     </section>

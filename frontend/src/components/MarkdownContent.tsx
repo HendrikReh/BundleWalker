@@ -6,7 +6,30 @@ import ReactMarkdown from "react-markdown";
 import { Link } from "react-router";
 import remarkGfm from "remark-gfm";
 
-export function MarkdownContent({ markdown }: { readonly markdown: string }) {
+const LEADING_TITLE = /^\s*#[ \t]+([^\r\n]*?)[ \t]*#*[ \t]*(?:\r?\n|$)/;
+
+/** Drop a leading level-one heading that only repeats the title shown above. */
+function withoutRepeatedTitle(markdown: string, title: string): string {
+  const match = LEADING_TITLE.exec(markdown);
+  if (match === null) return markdown;
+  const heading = (match[1] ?? "").trim().toLowerCase();
+  return heading === title.trim().toLowerCase()
+    ? markdown.slice(match[0].length)
+    : markdown;
+}
+
+export function MarkdownContent({
+  markdown,
+  repeatedTitle,
+}: {
+  readonly markdown: string;
+  /** The title already rendered above this content, if any. */
+  readonly repeatedTitle?: string;
+}) {
+  const content =
+    repeatedTitle === undefined
+      ? markdown
+      : withoutRepeatedTitle(markdown, repeatedTitle);
   return (
     <div className="markdown-content">
       <ReactMarkdown
@@ -16,7 +39,7 @@ export function MarkdownContent({ markdown }: { readonly markdown: string }) {
           h1: "h2",
         }}
       >
-        {markdown}
+        {content}
       </ReactMarkdown>
     </div>
   );

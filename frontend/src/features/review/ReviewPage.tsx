@@ -3,7 +3,7 @@
 
 import { useQueryClient } from "@tanstack/react-query";
 import { useEffect, useState } from "react";
-import { useNavigate, useParams } from "react-router";
+import { Link, useNavigate, useParams } from "react-router";
 
 import { ApiError } from "../../api/client";
 import {
@@ -14,6 +14,7 @@ import {
   useReview,
 } from "../../api/queries";
 import type { WebReviewResponse } from "../../api/contracts";
+import { Icon } from "../../components/Icon";
 import { PageRequestError, RequestError } from "../../components/RequestError";
 import { ReviewDiff } from "../../components/ReviewDiff";
 
@@ -138,16 +139,36 @@ export function ReviewPage() {
       <PageRequestError title="Review unavailable" error={reviewQuery.error} />
     );
   }
-  if (review === undefined) return <p role="status">Loading review…</p>;
+  if (review === undefined)
+    return (
+      <p className="loading-state" role="status">
+        Loading review…
+      </p>
+    );
   if (review === null) {
     return (
-      <section>
+      <section className="page page--narrow">
         <h1>No pending review</h1>
         <ReviewStateNotices
           announcement={announcement}
           reconciliationError={reconciliationError}
         />
-        <p>The workspace does not currently have a proposal to resolve.</p>
+        <div className="empty-state">
+          <Icon name="inbox" />
+          <p>The workspace does not currently have a proposal to resolve.</p>
+          <p>
+            Proposals appear here after you add a source, draft a synthesis, or
+            refresh one.
+          </p>
+          <div className="empty-state-actions">
+            <Link className="button" to="/ingest">
+              Add a source
+            </Link>
+            <Link className="button" to="/ask">
+              Draft a synthesis
+            </Link>
+          </div>
+        </div>
       </section>
     );
   }
@@ -160,13 +181,15 @@ export function ReviewPage() {
   const mutationError = apply.error ?? discard.error;
 
   return (
-    <section className="review-workbench">
-      <h1>Review proposal</h1>
+    <section className="page page--wide review-workbench">
+      <div className="page-header">
+        <h1>Review proposal</h1>
+        <p className="page-lead">{review.summary}</p>
+      </div>
       <ReviewStateNotices
         announcement={announcement}
         reconciliationError={reconciliationError}
       />
-      <p>{review.summary}</p>
       <dl className="review-metadata">
         <div>
           <dt>Kind</dt>
@@ -184,14 +207,20 @@ export function ReviewPage() {
         </div>
         <div>
           <dt>Created</dt>
-          <dd>{review.created_at}</dd>
+          <dd>
+            <CreatedAt value={review.created_at} />
+          </dd>
         </div>
       </dl>
-      <section aria-labelledby="changed-paths-heading">
+      <section
+        className="review-section"
+        aria-labelledby="changed-paths-heading"
+      >
         <h2 id="changed-paths-heading">Changed paths</h2>
-        <ul>
+        <ul className="changed-paths">
           {review.changed_paths.map((path) => (
             <li key={path}>
+              <Icon name="file" />
               <code>{path}</code>
             </li>
           ))}
@@ -200,6 +229,7 @@ export function ReviewPage() {
       <ReviewDiff diff={review.diff} />
       <div className="review-actions" aria-label="Resolve whole proposal">
         <button
+          className="button--primary"
           type="button"
           disabled={busy}
           onClick={() => void resolve("apply")}
@@ -207,18 +237,42 @@ export function ReviewPage() {
           Apply proposal
         </button>
         <button
+          className="button--danger"
           type="button"
           disabled={busy}
           onClick={() => void resolve("discard")}
         >
           Discard proposal
         </button>
+        <span className="review-actions-hint">
+          The decision covers the entire proposal.
+        </span>
       </div>
       {busy ? (
-        <p role="status">Reconciling authoritative workspace state…</p>
+        <p className="loading-state" role="status">
+          Reconciling authoritative workspace state…
+        </p>
       ) : null}
       {mutationError ? <RequestError error={mutationError} /> : null}
     </section>
+  );
+}
+
+const CREATED_FORMAT = new Intl.DateTimeFormat(undefined, {
+  dateStyle: "medium",
+  timeStyle: "short",
+});
+
+function CreatedAt({ value }: { readonly value: string }) {
+  const parsed = new Date(value);
+  if (Number.isNaN(parsed.getTime())) return <>{value}</>;
+  return (
+    <>
+      {CREATED_FORMAT.format(parsed)}
+      <time className="review-created-exact" dateTime={value}>
+        {value}
+      </time>
+    </>
   );
 }
 
@@ -232,13 +286,21 @@ function ReviewStateNotices({
   return (
     <>
       {announcement ? (
-        <p role="status" aria-label="Review state changed">
+        <p
+          className="notice notice--info"
+          role="status"
+          aria-label="Review state changed"
+        >
           {announcement}
         </p>
       ) : null}
       {reconciliationError !== null ? (
         <>
-          <p role="status" aria-label="Review reconciliation failed">
+          <p
+            className="notice notice--danger"
+            role="status"
+            aria-label="Review reconciliation failed"
+          >
             Authoritative reconciliation failed. Resolution controls remain
             unavailable.
           </p>
