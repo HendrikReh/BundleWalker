@@ -104,6 +104,7 @@ export function SynthesisAction({ question, model }: SynthesisActionProps) {
       </button>
       {reconciliationWarning ? (
         <p
+          className="notice notice--warning"
           aria-label="Synthesis reconciliation warning"
           aria-live="polite"
           role="status"
@@ -115,12 +116,18 @@ export function SynthesisAction({ question, model }: SynthesisActionProps) {
       ) : null}
       {synthesis.error ? <RequestError error={synthesis.error} /> : null}
       {prepared ? (
-        <article aria-labelledby="synthesis-answer-title">
+        <article className="answer" aria-labelledby="synthesis-answer-title">
           <h2 id="synthesis-answer-title">{prepared.answer.title}</h2>
-          <MarkdownContent markdown={prepared.answer.markdown} />
+          <MarkdownContent
+            markdown={prepared.answer.markdown}
+            repeatedTitle={prepared.answer.title}
+          />
           {reconciliation === "complete" ? (
             <p>
-              <Link to={`/review/${prepared.review.review_id}`}>
+              <Link
+                className="button button--primary"
+                to={`/review/${prepared.review.review_id}`}
+              >
                 Review the synthesis proposal
               </Link>
             </p>

@@ -8,9 +8,11 @@ import { Link, useNavigate, useParams } from "react-router";
 
 import { queryKeys, useConcept, usePrepareRefresh } from "../../api/queries";
 import type { WebRefreshResponse } from "../../api/contracts";
+import { Icon } from "../../components/Icon";
 import { MarkdownContent } from "../../components/MarkdownContent";
 import { OperationProgress } from "../../components/OperationProgress";
 import { PageRequestError, RequestError } from "../../components/RequestError";
+import { encodeConceptRoute } from "../../routing/conceptRoute";
 import { isRefreshEligibleConcept } from "./refresh";
 
 const MAX_INSTRUCTION_CHARACTERS = 20_000;
@@ -79,12 +81,17 @@ export function RefreshPage() {
     return (
       <PageRequestError title="Refresh unavailable" error={concept.error} />
     );
-  if (concept.data === undefined) return <p role="status">Loading concept…</p>;
+  if (concept.data === undefined)
+    return (
+      <p className="loading-state" role="status">
+        Loading concept…
+      </p>
+    );
   if (!isRefreshEligibleConcept(concept.data)) {
     return (
-      <section>
+      <section className="page page--narrow">
         <h1>Prepare refresh</h1>
-        <p role="alert">
+        <p className="notice notice--danger" role="alert">
           Only generated Synthesis concepts with canonical IDs can be refreshed.
         </p>
       </section>
@@ -109,37 +116,61 @@ export function RefreshPage() {
       : "";
 
   return (
-    <section className="knowledge-workbench">
-      <h1>Prepare refresh</h1>
-      <p>
-        Update <strong>{concept.data.title}</strong> using current knowledge.
-      </p>
-      <form onSubmit={submit}>
-        <label htmlFor="refresh-instruction">Refresh instruction</label>
-        <textarea
-          id="refresh-instruction"
-          required
-          maxLength={MAX_INSTRUCTION_CHARACTERS}
-          value={instruction}
-          onChange={(event) => {
-            setInstruction(event.currentTarget.value);
-          }}
-        />
-        <label htmlFor="refresh-model">Model (optional)</label>
-        <input
-          id="refresh-model"
-          maxLength={MAX_MODEL_CHARACTERS}
-          value={model}
-          onChange={(event) => {
-            setModel(event.currentTarget.value);
-          }}
-        />
-        <button type="submit" disabled={refresh.isPending || prepared !== null}>
-          Prepare refresh
-        </button>
+    <section className="page page--narrow knowledge-workbench">
+      <Link
+        className="back-link"
+        to={`/browse/${encodeConceptRoute(concept.data.concept_id)}`}
+      >
+        <Icon name="back" />
+        Back to the concept
+      </Link>
+      <div className="page-header">
+        <h1>Prepare refresh</h1>
+        <p className="page-lead">
+          Update <strong>{concept.data.title}</strong> using current knowledge.
+        </p>
+      </div>
+      <form className="form card" onSubmit={submit}>
+        <div className="field">
+          <label htmlFor="refresh-instruction">Refresh instruction</label>
+          <textarea
+            id="refresh-instruction"
+            required
+            maxLength={MAX_INSTRUCTION_CHARACTERS}
+            value={instruction}
+            onChange={(event) => {
+              setInstruction(event.currentTarget.value);
+            }}
+          />
+        </div>
+        <div className="field field--compact">
+          <label htmlFor="refresh-model">Model (optional)</label>
+          <input
+            id="refresh-model"
+            maxLength={MAX_MODEL_CHARACTERS}
+            value={model}
+            aria-describedby="refresh-model-help"
+            onChange={(event) => {
+              setModel(event.currentTarget.value);
+            }}
+          />
+          <span className="field-hint" id="refresh-model-help">
+            Leave empty to use <code>BUNDLEWALKER_MODEL</code>.
+          </span>
+        </div>
+        <div className="form-actions">
+          <button
+            className="button--primary"
+            type="submit"
+            disabled={refresh.isPending || prepared !== null}
+          >
+            Prepare refresh
+          </button>
+        </div>
       </form>
       {reconciliationWarning ? (
         <p
+          className="notice notice--warning"
           aria-label="Refresh reconciliation warning"
           aria-live="polite"
           role="status"
@@ -151,12 +182,18 @@ export function RefreshPage() {
       ) : null}
       {refresh.error ? <RequestError error={refresh.error} /> : null}
       {prepared ? (
-        <article aria-labelledby="refresh-answer-title">
+        <article className="answer" aria-labelledby="refresh-answer-title">
           <h2 id="refresh-answer-title">{prepared.answer.title}</h2>
-          <MarkdownContent markdown={prepared.answer.markdown} />
+          <MarkdownContent
+            markdown={prepared.answer.markdown}
+            repeatedTitle={prepared.answer.title}
+          />
           {prepared.status === "pending" ? (
             <p>
-              <Link to={`/review/${prepared.review.review_id}`}>
+              <Link
+                className="button button--primary"
+                to={`/review/${prepared.review.review_id}`}
+              >
                 Review the refresh proposal
               </Link>
             </p>

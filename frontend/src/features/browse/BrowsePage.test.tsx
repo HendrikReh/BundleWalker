@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { render, screen, waitFor } from "@testing-library/react";
+import { render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { MemoryRouter, Route, Routes, useLocation } from "react-router";
 import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
@@ -389,7 +389,11 @@ test("shows the metadata of a concept apart from its text", async () => {
 
   await screen.findByRole("heading", { name: "What the notes say", level: 1 });
   expect(screen.getByText("A saved answer.")).toBeTruthy();
-  expect(screen.getByText("Tags: synthesis, notes")).toBeTruthy();
+  expect(
+    within(screen.getByRole("list", { name: "Tags" }))
+      .getAllByRole("listitem")
+      .map((tag) => tag.textContent),
+  ).toEqual(["synthesis", "notes"]);
   expect(container.querySelector(".markdown-content")?.textContent.trim()).toBe(
     "The notes have two lines [1].",
   );
@@ -447,7 +451,7 @@ test("leaves out what a concept does not say about itself", async () => {
 
   await screen.findByRole("heading", { name: "Agents", level: 1 });
   expect(container.querySelector("article p:empty")).toBeNull();
-  expect(screen.queryByText(/^Tags:/u)).toBeNull();
+  expect(screen.queryByRole("list", { name: "Tags" })).toBeNull();
   expect(container.querySelector("details")).toBeNull();
 });
 

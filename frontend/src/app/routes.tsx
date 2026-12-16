@@ -38,7 +38,11 @@ function DefaultRoute() {
       <PageRequestError title="Workspace unavailable" error={workspace.error} />
     );
   if (workspace.data === undefined)
-    return <p role="status">Loading workspace…</p>;
+    return (
+      <p className="loading-state" role="status">
+        Loading workspace…
+      </p>
+    );
   return (
     <Navigate
       replace

@@ -23,6 +23,13 @@ All notable BundleWalker releases are recorded here.
 
 ### Changed
 
+- The web cockpit has a new look. It takes its colours from the BundleWalker logo, shows the mark,
+  and follows the system's light or dark mode. The sidebar marks the open page, counts the concepts
+  of each type, and counts a pending review. Every page but Review says when a proposal waits for a
+  decision and links to it. Concepts show their type, tags, and last update; a concept's text no
+  longer repeats its title. Lint counts its findings by severity. Apply and Discard stay in view
+  while the diff scrolls, and a long line of a diff wraps instead of widening the page. The labels,
+  routes, and API are unchanged.
 - Moved the produced Open Knowledge Format from v0.1 to v0.3 as an additive step. Every page that
   BundleWalker writes now records `generated` (`by: bundlewalker/<version>`, `at`) and, when it
   has citations, a `sources` list derived from them. The `timestamp` key and the numbered

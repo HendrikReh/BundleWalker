@@ -11,6 +11,7 @@ import {
 } from "../../api/queries";
 import type { WebConceptSummary } from "../../api/contracts";
 import { RequestError } from "../../components/RequestError";
+import { TagList, TypeBadge } from "../../components/TypeBadge";
 import { encodeConceptRoute } from "../../routing/conceptRoute";
 
 const MAX_CONCEPT_TYPE_OPTIONS = 100;
@@ -50,9 +51,23 @@ export function BrowsePage() {
     ? "No concepts match your search."
     : "This workspace has no concepts yet.";
 
+  const totalConcepts = Object.values(
+    workspace.data?.concept_counts ?? {},
+  ).reduce((total, count) => total + count, 0);
+  const summary = isSearch
+    ? `${concepts.length} ${concepts.length === 1 ? "match" : "matches"} for “${submittedQuery}”${submittedType ? ` in ${submittedType}` : ""}`
+    : totalConcepts > concepts.length
+      ? `Showing ${concepts.length} of ${totalConcepts} concepts`
+      : `${concepts.length} ${concepts.length === 1 ? "concept" : "concepts"}`;
+
   return (
-    <section>
-      <h1>Browse concepts</h1>
+    <section className="page">
+      <div className="page-header">
+        <h1>Browse concepts</h1>
+        <p className="page-lead">
+          Read the compiled knowledge of this workspace, or search it by words.
+        </p>
+      </div>
       <form
         role="search"
         onSubmit={(event) => {
@@ -84,32 +99,55 @@ export function BrowsePage() {
             ))}
           </select>
         </label>
-        <button type="submit">Search</button>
+        <div className="search-actions">
+          <button className="button--primary" type="submit">
+            Search
+          </button>
+          {isSearch ? (
+            <button
+              type="button"
+              onClick={() => {
+                setInput("");
+                setSubmittedQuery("");
+                setSubmittedType("");
+              }}
+            >
+              Show all
+            </button>
+          ) : null}
+        </div>
       </form>
       {error ? <RequestError error={error} /> : null}
       {isLoading ? (
-        <p role="status">
+        <p className="loading-state" role="status">
           {isSearch ? "Searching concepts…" : "Loading concepts…"}
         </p>
       ) : null}
       {!isLoading && !error && concepts.length === 0 ? (
-        <p role="status">{emptyMessage}</p>
+        <p className="empty-state" role="status">
+          {emptyMessage}
+        </p>
       ) : null}
       {concepts.length > 0 ? (
-        <ul className="concept-list">
-          {concepts.map((concept) => (
-            <li key={concept.concept_id}>
-              <Link to={`/browse/${encodeConceptRoute(concept.concept_id)}`}>
-                {concept.title}
-              </Link>
-              <span>{concept.type}</span>
-              {concept.description ? <p>{concept.description}</p> : null}
-            </li>
-          ))}
-        </ul>
+        <>
+          <p className="list-summary">{summary}</p>
+          <ul className="concept-list">
+            {concepts.map((concept) => (
+              <li key={concept.concept_id}>
+                <Link to={`/browse/${encodeConceptRoute(concept.concept_id)}`}>
+                  {concept.title}
+                </Link>
+                <TypeBadge type={concept.type} />
+                {concept.description ? <p>{concept.description}</p> : null}
+                <TagList tags={concept.tags} />
+              </li>
+            ))}
+          </ul>
+        </>
       ) : null}
       {!isSearch && pages.hasNextPage ? (
         <button
+          className="load-more"
           type="button"
           disabled={pages.isFetchingNextPage}
           onClick={() => void pages.fetchNextPage()}
