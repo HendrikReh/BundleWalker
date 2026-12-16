@@ -863,12 +863,16 @@ command lines. Until the page has opened, whoever reads the URL there can use it
 
 ### Browse, ask, lint, and prepare work
 
-The Explorer identifies the bound workspace and opens Review first when a proposal is pending;
-otherwise it opens Browse. The workbenches provide:
+The header names the bound workspace and leads to the workbenches. The cockpit opens Review first
+when a proposal is pending; otherwise it opens Browse. While a proposal is pending, Review says
+`1 waiting` on every page. The workbenches provide:
 
-- **Browse:** page through concepts, run bounded lexical search, and read safe rendered Markdown.
-  A concept shows its description and tags above its text, and **Metadata** opens all of its
-  frontmatter as it is in the file.
+- **Browse:** page through concepts or run bounded lexical search in the list, and read safe
+  rendered Markdown beside it. The list and a search stay while you open one concept after
+  another. The margin of a concept has its citations, the links in its text, its tags, and its
+  concept ID; a marker such as `[1]` leads to its citation there. **Metadata** opens all of the
+  frontmatter as it is in the file. A `# Citations` section with anything but citations in it
+  stays in the text. A narrow screen shows either the list or the concept.
 - **Ask:** request a cited, read-only answer without creating a review.
 - **Lint:** run deterministic checks or an explicit model-backed semantic advisory pass.
 - **New ingestion:** paste text or select one bounded UTF-8 `.md` or `.txt` file. The browser sends
@@ -882,7 +886,7 @@ Long-running model operations use one ordinary request. Their forms prevent dupl
 and show progress, but closing the tab does not promise provider cancellation. Reopen the cockpit
 to reload authoritative workspace and pending-review state.
 
-If a wiki file is not a valid OKF document, the Explorer says how many files are left out and
+If a wiki file is not a valid OKF document, the header says how many files are left out and
 links to Lint, which names them. Browse and search keep working with the valid documents.
 
 The cockpit loads the current state when it opens, after each change it makes, and when its
@@ -895,10 +899,24 @@ model-backed operations still have to reach their provider.
 
 ### Inspect and resolve the exact proposal
 
-Review displays the proposal kind, summary, changed paths, opaque review ID, and complete persisted
-diff. Wide screens default to side-by-side presentation; narrow screens default to unified
-presentation, and a visible control can switch modes. Added and removed rows include text labels
-and signs as well as color.
+Review displays the proposal kind, summary, changed pages, opaque review ID, and complete persisted
+diff. It opens one page of the proposal at a time, and each page in two ways:
+
+- **As a page** shows the page as it would be, with the changes marked in its text. Every changed
+  part has a label, such as `Reworded` or `Added`, so nothing depends on color. The view states
+  how many changed metadata lines it leaves out. Every link and image names its address, and
+  nothing in the view can be followed or loaded.
+- **Exact diff** shows the lines of the persisted diff for that page. **Exact diff of all files**
+  shows the diff of the whole proposal in one piece.
+
+The diff is the authority, and the page is made from it. If the diff does not fit the current text
+of a page, for example because the page was edited meanwhile, the view says so and shows only the
+exact diff. `index.md` and `log.md` follow from the pages; they are listed apart and shown as a
+diff.
+
+Wide screens default to a side-by-side diff; narrow screens default to a unified one, and a
+visible control can switch modes. Added and removed rows include text labels and signs as well as
+color.
 
 Apply and Discard act on the whole proposal only and require confirmation. They send the exact
 review ID and reload authoritative workspace, concept, lint, and review state before navigation.
