@@ -17,6 +17,11 @@ provider, or transaction boundaries.
 
 ## Installed 0.6.0 package
 
+The ten-tool check below predates the addition of `concept_evidence`. The
+[OKF interoperability check](maintainers/evidence/2026-12-16-okf-v0.3-interoperability.md)
+verified that the later wheel exposes eleven tools. Editor discovery of the new tool
+remains unverified.
+
 On 2026-12-16 a script called the installed `bundlewalker-mcp` through the client of the MCP Python
 SDK. This checks the server and the protocol, not a host: no editor and no AI agent took part, so it
 does not renew the VS Code/Copilot certification below.
