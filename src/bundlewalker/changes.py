@@ -34,6 +34,7 @@ from bundlewalker.okf.citations import (
 from bundlewalker.okf.derived import prepend_log_entry, regenerate_indexes
 from bundlewalker.okf.discovery import occupied_paths, path_key
 from bundlewalker.okf.documents import concept_path, render_document
+from bundlewalker.okf.editing import edit_page
 from bundlewalker.okf.lint import has_errors, lint_bundle
 from bundlewalker.okf.provenance import (
     GENERATED_FIELD,
@@ -180,7 +181,8 @@ def render_draft(
                 )
                 for citation in citations
             ]
-    metadata_values.update(extras)
+    if legacy_shape:
+        metadata_values.update(extras)
     metadata_values.update(source_fields)
 
     metadata = OkfMetadata.model_validate(metadata_values)
@@ -197,6 +199,8 @@ def render_draft(
                 for citation in citations
             ),
         )
+    if existing is not None and not legacy_shape:
+        return edit_page(existing, metadata_values, f"{body}\n")
     return render_document(metadata, f"{body}\n")
 
 
@@ -226,6 +230,11 @@ def build_prospective_wiki(
         for draft in change_set.drafts:
             target = concept_path(destination, _normalized_draft_path(draft.path))
             target.parent.mkdir(parents=True, exist_ok=True)
+            # Patch the authenticated copy. A permitted internal symlink has been
+            # materialized as a regular file by copytree.
+            key = _normalized_draft_path(draft.path)
+            if key in live_documents:
+                live_documents[key] = live_documents[key].model_copy(update={"path": target})
             target.write_text(
                 render_draft(
                     draft,
