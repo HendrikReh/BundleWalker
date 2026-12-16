@@ -87,6 +87,40 @@ class WebPendingReviewSummary(_WebModel):
     summary: str
 
 
+class WebBookmarkRequest(_WebModel):
+    id: str = Field(pattern=r"^[0-9a-f]{32}$")
+
+
+class WebAddBookmarkRequest(_WebModel):
+    path: str = Field(min_length=1, max_length=4096, pattern=r"^/")
+    name: str | None = Field(default=None, min_length=1, max_length=128)
+    favorite: bool = False
+
+
+class WebEditBookmarkRequest(WebBookmarkRequest):
+    name: str = Field(min_length=1, max_length=128)
+    favorite: bool
+
+
+class WebBookmark(_WebModel):
+    id: str
+    name: str
+    path: str
+    favorite: bool
+    saved: bool
+    last_opened: AwareDatetime | None
+    available: bool
+
+
+class WebBookmarksResponse(_WebModel):
+    items: tuple[WebBookmark, ...]
+    csrf_token: str
+
+
+class WebOpenBookmarkResponse(_WebModel):
+    key: str = Field(pattern=r"^[0-9a-f]{32}$")
+
+
 class WebWorkspaceResponse(_WebModel):
     display_name: str
     config_version: int
@@ -315,11 +349,13 @@ class WebErrorResponse(_WebModel):
 def to_web_workspace(
     status: WorkspaceStatus,
     csrf_token: str,
+    *,
+    display_name: str | None = None,
 ) -> WebWorkspaceResponse:
     """Map workspace status without exposing server or session identity."""
     pending = status.pending_review
     return WebWorkspaceResponse(
-        display_name=status.display_name,
+        display_name=display_name or status.display_name,
         config_version=status.config_version,
         concept_counts=dict(status.concept_counts),
         pending_review=(

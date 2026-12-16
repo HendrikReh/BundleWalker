@@ -11,8 +11,10 @@ BundleWalker v3 ingests one UTF-8 Markdown or text source at a time and produces
 concept types: Source, Topic, Entity, and Synthesis. Agents never write files directly. The
 project does not perform automatic Git operations and does not run a background, hosted, or remote
 service. Its MCP adapter is a foreground local `stdio` process bound to one workspace at startup.
-Its separately launched web adapter binds an ephemeral `127.0.0.1` port and serves one workspace
-until Ctrl-C; it is not a daemon, remote service, or lifecycle-management interface.
+Its separately launched web adapter binds an ephemeral `127.0.0.1` port until Ctrl-C.
+The [local workspace manager](docs/superpowers/specs/2026-12-16-local-workspace-manager-design.md)
+opens existing workspaces in independently bound cockpits. Each workspace route keeps its own
+facade and each cockpit has a separate session. Keep lifecycle administration in the CLI.
 
 Before proposing an expansion of that scope, read the original
 [v1 design](docs/superpowers/specs/2026-07-15-bundlewalker-v1-design.md), the accepted
@@ -29,7 +31,7 @@ change should begin with an explicit design decision, not an incidental implemen
 | CLI compatibility | `src/bundlewalker/cli.py` | Re-export `app` and `main` for existing imports and the `bundlewalker` console entry point. |
 | Delivery adapters | `src/bundlewalker/interfaces/cli.py`, `src/bundlewalker/interfaces/mcp.py`, `src/bundlewalker/interfaces/mcp_schemas.py`, `src/bundlewalker/interfaces/mcp_tools.py`, `src/bundlewalker/interfaces/web/` | Typer parsing, display, and bounded exits; local `stdio` MCP resources, strict tool schemas, and dispatch; plus loopback browser security, explicit web DTOs/API mapping, packaged assets, and foreground lifecycle. |
 | Browser UI | `frontend/` | React presentation and temporary view/query state; it consumes only the versioned same-origin web API and cannot own workspace or transaction authority. |
-| Application | `src/bundlewalker/application/` | Workspace-bound async facade, serializable contracts, and bounded error translation shared by delivery adapters |
+| Application | `src/bundlewalker/application/` | Workspace-bound async facade, local bookmark manager, serializable contracts and bounded error translation shared by delivery adapters |
 | Workflows | `src/bundlewalker/workflows/` | Recovery, orchestration, pre-model checks, dependency construction, and transaction preparation |
 | Agents | `src/bundlewalker/agents/` | PydanticAI prompts, read-only tools, typed model output, and output validation |
 | Domain | `src/bundlewalker/domain.py` | Pydantic models and bounded proposal/answer/finding types |

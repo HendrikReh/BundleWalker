@@ -14,6 +14,7 @@ from starlette.applications import Starlette
 
 from bundlewalker.application import ApplicationError, ApplicationErrorCode
 from bundlewalker.coordination import prompt_thread_switches
+from bundlewalker.errors import ConfigurationError
 from bundlewalker.interfaces.web import server as server_module
 from bundlewalker.interfaces.web.security import BrowserSessionStore
 from bundlewalker.interfaces.web.server import bind_loopback_socket, main, serve_web
@@ -435,3 +436,22 @@ def test_main_bounds_unexpected_server_failure_and_cleans_up(
     assert str(private_path) not in error_output
     assert listener.fileno() == -1
     assert stores[0].cleared is True
+
+
+async def test_implicit_launch_falls_back_only_outside_a_workspace(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.chdir(tmp_path)
+    servers: list[FakeServer] = []
+    await serve_web(browser_opener=lambda _: True, server_factory=_server_factory([], servers))
+    assert servers[0].app.state.application is None
+
+    workspace = initialize_workspace(tmp_path / "existing")
+    monkeypatch.chdir(workspace.wiki_dir)
+    await serve_web(browser_opener=lambda _: True, server_factory=_server_factory([], servers))
+    assert servers[1].app.state.application.workspace == workspace
+    (workspace.root / "bundlewalker.toml").write_text("broken", encoding="utf-8")
+    with pytest.raises(ConfigurationError):
+        await serve_web(browser_opener=lambda _: True, server_factory=_server_factory([], servers))
+    assert len(servers) == 2

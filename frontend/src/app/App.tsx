@@ -5,6 +5,7 @@ import { useEffect, useRef } from "react";
 import { Link, Outlet, useLocation } from "react-router";
 
 import { useWorkspace } from "../api/queries";
+import { WorkspaceSwitcher } from "../features/workspaces/WorkspaceSwitcher";
 import { BrandMark } from "../components/Icon";
 import { PageRequestError, RequestError } from "../components/RequestError";
 
@@ -140,10 +141,7 @@ export function App() {
             />
           </nav>
           {workspace.data ? (
-            <p className="workspace-name">
-              <span className="visually-hidden">Workspace </span>
-              {workspace.data.display_name}
-            </p>
+            <WorkspaceSwitcher name={workspace.data.display_name} />
           ) : null}
           {workspace.data && workspace.error ? (
             <RequestError error={workspace.error} />

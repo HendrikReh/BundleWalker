@@ -311,9 +311,11 @@ test("reloads and announces the current proposal after a resolution conflict wit
     ).textContent,
   ).toContain("A newer authoritative proposal");
   expect(screen.getByText(replacementId)).toBeTruthy();
-  expect(screen.getByTestId("location").textContent).toBe(
-    `/review/${replacementId}`,
-  );
+  await waitFor(() => {
+    expect(screen.getByTestId("location").textContent).toBe(
+      `/review/${replacementId}`,
+    );
+  });
   expect(
     vi
       .mocked(fetch)

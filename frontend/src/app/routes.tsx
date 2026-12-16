@@ -1,6 +1,7 @@
 // Copyright (C) 2026 Hendrik Reh
 // SPDX-License-Identifier: GPL-3.0-or-later
 
+import { lazy, Suspense } from "react";
 import { Navigate, Route, Routes } from "react-router";
 
 import { PageRequestError } from "../components/RequestError";
@@ -14,9 +15,27 @@ import { ReviewPage } from "../features/review/ReviewPage";
 import { useWorkspace } from "../api/queries";
 import { App } from "./App";
 
+const WorkspaceManager = lazy(
+  () => import("../features/workspaces/WorkspaceManager"),
+);
+
 export function AppRoutes() {
   return (
     <Routes>
+      <Route
+        path="workspaces"
+        element={
+          <Suspense
+            fallback={
+              <p className="loading-state" role="status">
+                Loading workspaces…
+              </p>
+            }
+          >
+            <WorkspaceManager />
+          </Suspense>
+        }
+      />
       <Route element={<App />}>
         <Route index element={<DefaultRoute />} />
         <Route path="browse" element={<BrowsePage />}>

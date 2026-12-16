@@ -15,6 +15,7 @@ class BrowserSession:
 
     session_id: str
     csrf_token: str
+    prefix: str = ""
 
 
 class BrowserSessionStore:
@@ -40,6 +41,13 @@ class BrowserSessionStore:
                 session_id=secrets.token_urlsafe(32),
                 csrf_token=secrets.token_urlsafe(32),
             )
+            self._sessions[session.session_id] = session
+            return session
+
+    def cockpit(self, prefix: str) -> BrowserSession:
+        """Issue an independent session for one immutable workspace binding."""
+        with self._lock:
+            session = BrowserSession(secrets.token_urlsafe(32), secrets.token_urlsafe(32), prefix)
             self._sessions[session.session_id] = session
             return session
 

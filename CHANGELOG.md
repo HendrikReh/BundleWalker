@@ -4,6 +4,13 @@ All notable BundleWalker releases are recorded here.
 
 ## [Unreleased]
 
+### Added
+
+- Added a local [workspace manager](docs/user-guide.md#manage-workspace-bookmarks).
+  Run `bundlewalker-web` outside a workspace or select the workspace name in the cockpit.
+  Search, rename, favorite and open existing workspaces in separate tabs. The CLI shares
+  the list through `workspace add`, `workspace list`, `workspace open` and `workspace remove`.
+
 ## [v0.6.0] - 2026-12-16
 
 Workspace format `1` stays, and nothing has to be migrated. Before the upgrade, read under

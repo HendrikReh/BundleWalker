@@ -46,6 +46,11 @@ workflow context to the selected provider. The local MCP server is a foreground 
 bound to one workspace at startup. BundleWalker does not provide a hosted service, remote MCP
 transport, automatic telemetry, or remote crash reporting.
 
+The [workspace manager](docs/user-guide.md#manage-workspace-bookmarks) gives the authenticated
+local browser access to saved paths and the ability to add and open existing workspace folders.
+Treat a launch link as access to this local account's workspaces. Keep it private and stop the
+foreground process to end all its sessions. Omit the bookmark file from support reports.
+
 Source files, model output, the files of a wiki, requests from a browser or an MCP host, and backup
 archives are untrusted input. A program that runs under the same user account and works against
 BundleWalker on purpose is outside of these boundaries: it can already read and change every file

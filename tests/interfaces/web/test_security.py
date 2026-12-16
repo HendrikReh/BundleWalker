@@ -66,7 +66,7 @@ def test_bootstrap_is_single_use_and_redirects_to_the_clean_start_page(
     assert response.status_code == 303
     # The start page opens a pending review, or Browse when there is none.
     assert response.headers["location"] == "/"
-    assert "bundlewalker_session=" in response.headers["set-cookie"]
+    assert "bundlewalker_session_43123=" in response.headers["set-cookie"]
     assert "HttpOnly" in response.headers["set-cookie"]
     assert "SameSite=strict" in response.headers["set-cookie"]
     assert "Path=/" in response.headers["set-cookie"]
@@ -290,7 +290,7 @@ async def _bodies_passed_on(incoming: list[Message]) -> tuple[list[bytes], list[
             (b"x-bundlewalker-csrf", session.csrf_token.encode("ascii")),
             (b"content-type", b"application/json"),
             (b"content-length", b"2"),
-            (b"cookie", f"bundlewalker_session={session.session_id}".encode("ascii")),
+            (b"cookie", f"bundlewalker_session_43123={session.session_id}".encode("ascii")),
         ],
         "state": {},
     }

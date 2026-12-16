@@ -70,7 +70,9 @@ def main(argv: Sequence[str] | None = None) -> None:
 async def _run_smoke(command: Sequence[str]) -> int:
     with tempfile.TemporaryDirectory(prefix="bundlewalker-web-smoke-") as temporary:
         temporary_root = Path(temporary)
+        os.environ["XDG_CONFIG_HOME"] = str(temporary_root / "settings")
         workspace = _create_workspace(temporary_root / "knowledge")
+        initialize_workspace(temporary_root / "research", occurred_at=_NOW)
         application = WorkspaceApplication(workspace, _dependencies())
         listener = bind_loopback_socket()
         sessions: BrowserSessionStore | None = None
