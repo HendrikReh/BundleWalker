@@ -41,7 +41,7 @@ export function ReviewDiff({ diff }: { readonly diff: string }) {
   }
 
   return (
-    <section aria-label="Proposal diff">
+    <section className="review-section" aria-label="Proposal diff">
       <div className="diff-toolbar">
         <h2>Exact proposal diff</h2>
         <button

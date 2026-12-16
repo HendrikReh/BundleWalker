@@ -54,38 +54,62 @@ export function LintPage() {
   );
 
   return (
-    <section className="knowledge-workbench">
-      <h1>Lint</h1>
-      <p>Run deterministic checks, with an optional read-only semantic pass.</p>
-      <form onSubmit={submit}>
-        <label>
+    <section className="page knowledge-workbench">
+      <div className="page-header">
+        <h1>Lint</h1>
+        <p className="page-lead">
+          Run deterministic checks, with an optional read-only semantic pass.
+        </p>
+      </div>
+      <form className="form card" onSubmit={submit}>
+        <div className="field">
+          <label className="choice">
+            <input
+              type="checkbox"
+              checked={semantic}
+              onChange={(event) => {
+                setSemantic(event.currentTarget.checked);
+              }}
+            />
+            Include semantic lint
+          </label>
+          <span className="field-hint">
+            Adds advisory findings from a model. It reads the bundle and changes
+            nothing.
+          </span>
+        </div>
+        <div className="field field--compact">
+          <label htmlFor="lint-model">Model (optional)</label>
           <input
-            type="checkbox"
-            checked={semantic}
+            id="lint-model"
+            value={model}
+            disabled={!semantic}
+            maxLength={MAX_MODEL_CHARACTERS}
+            aria-describedby="lint-model-help"
             onChange={(event) => {
-              setSemantic(event.currentTarget.checked);
+              setModel(event.currentTarget.value);
             }}
           />
-          Include semantic lint
-        </label>
-        <label htmlFor="lint-model">Model (optional)</label>
-        <input
-          id="lint-model"
-          value={model}
-          disabled={!semantic}
-          maxLength={MAX_MODEL_CHARACTERS}
-          onChange={(event) => {
-            setModel(event.currentTarget.value);
-          }}
-        />
-        <button type="submit" disabled={lint.isPending}>
-          Run lint
-        </button>
+          <span className="field-hint" id="lint-model-help">
+            Only used by the semantic pass. Leave empty to use{" "}
+            <code>BUNDLEWALKER_MODEL</code>.
+          </span>
+        </div>
+        <div className="form-actions">
+          <button
+            className="button--primary"
+            type="submit"
+            disabled={lint.isPending}
+          >
+            Run lint
+          </button>
+        </div>
       </form>
       <OperationProgress message={status} />
       {lint.error ? <RequestError error={lint.error} /> : null}
       {lint.data ? (
         <>
+          <SeveritySummary findings={lint.data.findings} />
           <FindingGroup
             id="deterministic-findings"
             title="Deterministic findings"
@@ -100,6 +124,33 @@ export function LintPage() {
       ) : null}
     </section>
   );
+}
+
+function SeveritySummary({
+  findings,
+}: {
+  readonly findings: readonly WebLintFinding[];
+}) {
+  if (findings.length === 0) return null;
+  return (
+    <p className="lint-summary">
+      {SEVERITY_GROUPS.map(({ severity }) => {
+        const count = findings.filter(
+          (finding) => finding.severity === severity,
+        ).length;
+        return count > 0 ? (
+          <span className="badge" data-severity={severity} key={severity}>
+            {severityCount(severity, count)}
+          </span>
+        ) : null;
+      })}
+    </p>
+  );
+}
+
+function severityCount(severity: Severity, count: number): string {
+  if (severity === "info") return `${count} info`;
+  return `${count} ${severity}${count === 1 ? "" : "s"}`;
 }
 
 function findingsByOrigin(
@@ -140,7 +191,7 @@ function FindingGroup({
   });
 
   return (
-    <section aria-labelledby={id}>
+    <section className="finding-group" aria-labelledby={id}>
       <h2 id={id}>{title}</h2>
       {findings.length === 0 ? (
         <p>No findings.</p>
@@ -185,12 +236,16 @@ function FindingGroup({
 
 function Finding({ finding }: { readonly finding: WebLintFinding }) {
   return (
-    <li>
+    <li data-severity={finding.severity}>
       <strong>{finding.code}</strong>
-      <span>Severity: {finding.severity}</span>
+      <span className="badge" data-severity={finding.severity}>
+        Severity: {finding.severity}
+      </span>
       <p>{finding.message}</p>
       {finding.remediation ? (
-        <p>Suggested action: {finding.remediation}</p>
+        <p className="finding-remediation">
+          Suggested action: {finding.remediation}
+        </p>
       ) : null}
     </li>
   );

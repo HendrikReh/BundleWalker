@@ -36,40 +36,65 @@ export function AskPage() {
         : "";
 
   return (
-    <section className="knowledge-workbench">
-      <h1>Ask</h1>
-      <p>Ask one read-only question and receive a cited answer.</p>
-      <form onSubmit={submit}>
-        <label htmlFor="ask-question">Question</label>
-        <textarea
-          id="ask-question"
-          value={question}
-          required
-          maxLength={MAX_QUESTION_CHARACTERS}
-          onChange={(event) => {
-            setQuestion(event.currentTarget.value);
-          }}
-        />
-        <label htmlFor="ask-model">Model (optional)</label>
-        <input
-          id="ask-model"
-          value={model}
-          maxLength={MAX_MODEL_CHARACTERS}
-          onChange={(event) => {
-            setModel(event.currentTarget.value);
-          }}
-        />
-        <button type="submit" disabled={ask.isPending}>
-          Ask
-        </button>
-        <SynthesisAction question={question} model={model} />
+    <section className="page page--narrow knowledge-workbench">
+      <div className="page-header">
+        <h1>Ask</h1>
+        <p className="page-lead">
+          Ask one read-only question and receive a cited answer.
+        </p>
+      </div>
+      <form className="form card" onSubmit={submit}>
+        <div className="field">
+          <label htmlFor="ask-question">Question</label>
+          <textarea
+            id="ask-question"
+            value={question}
+            required
+            maxLength={MAX_QUESTION_CHARACTERS}
+            onChange={(event) => {
+              setQuestion(event.currentTarget.value);
+            }}
+          />
+        </div>
+        <div className="field field--compact">
+          <label htmlFor="ask-model">Model (optional)</label>
+          <input
+            id="ask-model"
+            value={model}
+            maxLength={MAX_MODEL_CHARACTERS}
+            aria-describedby="ask-model-help"
+            onChange={(event) => {
+              setModel(event.currentTarget.value);
+            }}
+          />
+          <span className="field-hint" id="ask-model-help">
+            Leave empty to use <code>BUNDLEWALKER_MODEL</code>.
+          </span>
+        </div>
+        <p className="field-hint">
+          Asking only reads. Preparing a synthesis also drafts a Synthesis page
+          from the answer and opens it for review.
+        </p>
+        <div className="form-actions">
+          <button
+            className="button--primary"
+            type="submit"
+            disabled={ask.isPending}
+          >
+            Ask
+          </button>
+          <SynthesisAction question={question} model={model} />
+        </div>
       </form>
       {status ? <OperationProgress message={status} /> : null}
       {ask.error ? <RequestError error={ask.error} /> : null}
       {ask.data ? (
-        <article aria-labelledby="ask-answer-title">
+        <article className="answer" aria-labelledby="ask-answer-title">
           <h2 id="ask-answer-title">{ask.data.title}</h2>
-          <MarkdownContent markdown={ask.data.markdown} />
+          <MarkdownContent
+            markdown={ask.data.markdown}
+            repeatedTitle={ask.data.title}
+          />
         </article>
       ) : null}
     </section>

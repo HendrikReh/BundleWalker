@@ -168,15 +168,17 @@ export function IngestionPage() {
       : "";
 
   return (
-    <section className="knowledge-workbench ingestion-workbench">
-      <h1>New ingestion</h1>
-      <p>
-        Paste text or choose one UTF-8 <code>.md</code> or <code>.txt</code>{" "}
-        file. Content is limited to 1,000,000 characters and 4,000,000 UTF-8
-        bytes.
-      </p>
-      <form onSubmit={(event) => void submit(event)}>
-        <fieldset>
+    <section className="page page--narrow knowledge-workbench ingestion-workbench">
+      <div className="page-header">
+        <h1>New ingestion</h1>
+        <p className="page-lead">
+          Paste text or choose one UTF-8 <code>.md</code> or <code>.txt</code>{" "}
+          file. Content is limited to 1,000,000 characters and 4,000,000 UTF-8
+          bytes.
+        </p>
+      </div>
+      <form className="form card" onSubmit={(event) => void submit(event)}>
+        <fieldset className="segmented">
           <legend>Source input</legend>
           <label>
             <input
@@ -204,30 +206,34 @@ export function IngestionPage() {
 
         {mode === "paste" ? (
           <>
-            <label htmlFor="ingestion-source-name">Source filename</label>
-            <input
-              id="ingestion-source-name"
-              value={sourceName}
-              required
-              maxLength={MAX_SOURCE_NAME_CHARACTERS}
-              aria-describedby="ingestion-name-help"
-              onChange={(event) => {
-                setSourceName(event.currentTarget.value);
-              }}
-            />
-            <span id="ingestion-name-help">
-              Use one simple filename ending in .md or .txt.
-            </span>
-            <label htmlFor="ingestion-content">Content</label>
-            <textarea
-              id="ingestion-content"
-              value={content}
-              required
-              maxLength={MAX_SOURCE_CHARACTERS}
-              onChange={(event) => {
-                setContent(event.currentTarget.value);
-              }}
-            />
+            <div className="field field--compact">
+              <label htmlFor="ingestion-source-name">Source filename</label>
+              <input
+                id="ingestion-source-name"
+                value={sourceName}
+                required
+                maxLength={MAX_SOURCE_NAME_CHARACTERS}
+                aria-describedby="ingestion-name-help"
+                onChange={(event) => {
+                  setSourceName(event.currentTarget.value);
+                }}
+              />
+              <span className="field-hint" id="ingestion-name-help">
+                Use one simple filename ending in .md or .txt.
+              </span>
+            </div>
+            <div className="field">
+              <label htmlFor="ingestion-content">Content</label>
+              <textarea
+                id="ingestion-content"
+                value={content}
+                required
+                maxLength={MAX_SOURCE_CHARACTERS}
+                onChange={(event) => {
+                  setContent(event.currentTarget.value);
+                }}
+              />
+            </div>
           </>
         ) : (
           <div
@@ -255,25 +261,39 @@ export function IngestionPage() {
           </div>
         )}
 
-        <label htmlFor="ingestion-model">Model (optional)</label>
-        <input
-          id="ingestion-model"
-          value={model}
-          maxLength={MAX_MODEL_CHARACTERS}
-          onChange={(event) => {
-            setModel(event.currentTarget.value);
-          }}
-        />
-        <button
-          type="submit"
-          disabled={prepare.isPending || prepared?.status === "pending"}
-        >
-          Prepare ingestion
-        </button>
+        <div className="field field--compact">
+          <label htmlFor="ingestion-model">Model (optional)</label>
+          <input
+            id="ingestion-model"
+            value={model}
+            maxLength={MAX_MODEL_CHARACTERS}
+            aria-describedby="ingestion-model-help"
+            onChange={(event) => {
+              setModel(event.currentTarget.value);
+            }}
+          />
+          <span className="field-hint" id="ingestion-model-help">
+            Leave empty to use <code>BUNDLEWALKER_MODEL</code>.
+          </span>
+        </div>
+        <p className="field-hint">
+          Nothing is written yet: the source is turned into a proposal that you
+          review before it changes the knowledge bundle.
+        </p>
+        <div className="form-actions">
+          <button
+            className="button--primary"
+            type="submit"
+            disabled={prepare.isPending || prepared?.status === "pending"}
+          >
+            Prepare ingestion
+          </button>
+        </div>
       </form>
 
       {reconciliationWarning ? (
         <p
+          className="notice notice--warning"
           aria-label="Ingestion reconciliation warning"
           aria-live="polite"
           role="status"
@@ -284,19 +304,29 @@ export function IngestionPage() {
         <OperationProgress message={status} />
       )}
       {validationError ? (
-        <p ref={validationErrorRef} role="alert" tabIndex={-1}>
+        <p
+          className="notice notice--danger"
+          ref={validationErrorRef}
+          role="alert"
+          tabIndex={-1}
+        >
           {validationError}
         </p>
       ) : null}
       {prepare.error ? <RequestError error={prepare.error} /> : null}
       {prepare.data?.status === "duplicate" ? (
-        <p>This source is already in the knowledge base.</p>
+        <p className="notice notice--info">
+          This source is already in the knowledge base.
+        </p>
       ) : null}
       {prepared?.status === "pending" && reconciliation === "failed" ? (
         <>
           <p>{prepared.review.summary}</p>
           <p>
-            <Link to={`/review/${prepared.review.review_id}`}>
+            <Link
+              className="button button--primary"
+              to={`/review/${prepared.review.review_id}`}
+            >
               Review the ingestion proposal
             </Link>
           </p>
