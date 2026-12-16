@@ -256,8 +256,10 @@ reviewed product inputs and outputs:
 - never hand-edit compiled Vite output; change frontend source, run `npm run build`, and commit the
   new manifest, HTML shell, and content-hashed assets together; a Dependabot pull request for the
   frontend changes only the versions, so add the rebuilt assets and the notices to its branch;
-- keep production source maps, remote scripts, fonts, analytics, credentials, bootstrap values,
-  and developer-only absolute paths out of packaged assets;
+- keep production source maps, remote scripts, remote fonts, analytics, credentials, bootstrap
+  values, and developer-only absolute paths out of packaged assets; the only bundled fonts are
+  IBM's unchanged Plex files that [License Scope](LICENSE-SCOPE.md) lists, and a new font file
+  needs the same license record;
 - preserve keyboard operation, visible focus, status announcements, non-color labels, reduced
   motion, narrow-screen behavior, and the serious/critical axe baseline; and
 - use the Playwright smoke for cross-boundary journeys instead of replacing lower-level Python or

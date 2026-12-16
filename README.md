@@ -7,7 +7,7 @@
 
 [![CI](https://github.com/HendrikReh/BundleWalker/actions/workflows/ci.yml/badge.svg?branch=master)](https://github.com/HendrikReh/BundleWalker/actions/workflows/ci.yml)
 [![PyPI](https://img.shields.io/pypi/v/bundlewalker?label=PyPI)](https://pypi.org/project/bundlewalker/)
-[![License](https://img.shields.io/badge/license-GPL--3.0--or--later%20%2B%20CC0--1.0-blue)](LICENSE-SCOPE.md)
+[![License](https://img.shields.io/badge/license-GPL--3.0--or--later%20%2B%20CC0--1.0%20%2B%20OFL--1.1-blue)](LICENSE-SCOPE.md)
 
 BundleWalker is a local-first tool that turns a source bundle into a navigable knowledge workspace for people and AI agents.
 It proposes review-first writes to cited, interlinked
@@ -240,7 +240,7 @@ Each active document has one canonical job:
   route.
 - The [Support Policy](SUPPORT.md) defines supported platforms, issue-reporting evidence, and the
   best-effort maintenance boundary.
-- [License Scope](LICENSE-SCOPE.md) maps GPL and CC0 paths and explains how user content and generated
+- [License Scope](LICENSE-SCOPE.md) maps GPL, CC0, and font paths and explains how user content and generated
   workspaces are treated.
 - The [Changelog](CHANGELOG.md) preserves immutable tagged history and the concise Unreleased record.
 
@@ -262,7 +262,8 @@ cost. See [Contributing](CONTRIBUTING.md) for architecture, setup, test layers, 
 
 BundleWalker's application code, tests, documentation, and internal agent prompts are available
 under the [GNU General Public License version 3 or later](LICENSE). The five packaged convention
-presets are dedicated under [CC0 1.0 Universal](LICENSES/CC0-1.0.txt). User-provided sources and
+presets are dedicated under [CC0 1.0 Universal](LICENSES/CC0-1.0.txt). The web UI ships IBM's Plex
+fonts unchanged under the [SIL Open Font License 1.1](LICENSES/OFL-1.1.txt). User-provided sources and
 generated knowledge remain subject to the rights in that content; processing does not make them
 BundleWalker-owned. See [License Scope](LICENSE-SCOPE.md) for the exact path mapping.
 

@@ -123,6 +123,21 @@ does not ship React Router DOM.
 | `vfile-message` | `4.0.3` | MIT |
 | `zwitch` | `2.0.4` | MIT |
 
+## Fonts
+
+The web UI also ships these fonts. They are not npm dependencies of the build: the files in
+`frontend/src/assets/fonts/ibm-plex/` are copied unchanged from IBM's packages, and only their
+Latin1 subsets of the weights that the UI uses are included.
+
+| Package | Version | License |
+| --- | --- | --- |
+| `@ibm/plex-mono` | `2.5.0` | OFL-1.1 |
+| `@ibm/plex-sans` | `2.0.0` | OFL-1.1 |
+| `@ibm/plex-serif` | `2.0.0` | OFL-1.1 |
+
+Copyright © 2017 IBM Corp. with Reserved Font Name "Plex". The fonts are licensed under the SIL
+Open Font License, Version 1.1; see [the complete license](LICENSES/OFL-1.1.txt).
+
 ## Copyright notices
 
 The production dependency archives contain these copyright notices:

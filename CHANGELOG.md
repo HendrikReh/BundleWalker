@@ -27,6 +27,10 @@ All notable BundleWalker releases are recorded here.
   and follows the system's light or dark mode. The navigation stands at the top, marks the open
   page, and says on every page when a proposal waits for a decision. Lint counts its findings by
   severity. The routes and the API are unchanged.
+- The web cockpit uses IBM Plex Sans, Serif, and Mono, so it looks the same on every system. The
+  fonts ship with the package, unchanged and under the SIL Open Font License 1.1; the cockpit loads
+  nothing from another host. The package license expression is now
+  `GPL-3.0-or-later AND CC0-1.0 AND OFL-1.1`.
 - Browse is now a reader: the list of concepts stays beside the open concept, and so does a
   search. The list groups concepts by type. A concept shows its type and last update, and its
   citations, links, tags, and metadata stand in a margin beside its text. A marker such as `[1]`
