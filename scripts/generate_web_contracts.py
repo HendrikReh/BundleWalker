@@ -178,6 +178,8 @@ def _translate(schema: Schema) -> tuple[str, str]:
             return f"readonly ({type_})[]", f"arrayOf({check})"
         case {"type": "object", "properties": _}:
             fields = {name: _translate(field) for name, field in schema["properties"].items()}
+            if not fields:
+                return "Readonly<Record<string, never>>", "objectOf({})"
             required = schema.get("required", [])
             types = (
                 f"  readonly {name}{'' if name in required else '?'}: {type_};\n"
@@ -210,6 +212,8 @@ def _examples() -> dict[str, object]:
         remediation="Add a description.",
     )
     responses = {
+        "pick_directory": contracts.WebPickDirectoryResponse(path="/workspaces/Field notes"),
+        "pick_directory_cancel": contracts.WebPickDirectoryResponse(path=None),
         "open_bookmark": contracts.WebOpenBookmarkResponse(key="2" * 32),
         "bookmarks": contracts.WebBookmarksResponse(
             csrf_token="fixture-manager-csrf",

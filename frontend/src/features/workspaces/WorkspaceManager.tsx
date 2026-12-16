@@ -2,9 +2,10 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 import { useEffect, useRef, useState } from "react";
+import { useMutation } from "@tanstack/react-query";
 import type { WebBookmark } from "../../api/contracts";
 import { apiClient } from "../../api/queries";
-import { BrandMark } from "../../components/Icon";
+import { BrandMark, Icon } from "../../components/Icon";
 import { RequestError } from "../../components/RequestError";
 import {
   useBookmarks,
@@ -110,7 +111,7 @@ export default function WorkspaceManager() {
             <section className="manager-empty">
               <h2>Open your first workspace</h2>
               <p>
-                Choose <strong>Add workspace</strong> and enter the directory
+                Choose <strong>Add workspace</strong> and browse to the folder
                 containing <code>bundlewalker.toml</code>.
               </p>
               <p>
@@ -216,6 +217,17 @@ function BookmarkEditor({
   const [path, setPath] = useState(item?.path ?? "");
   const [name, setName] = useState(item?.name ?? "");
   const [favorite, setFavorite] = useState(item?.favorite ?? false);
+  const directory = useRef<HTMLInputElement>(null);
+  const picker = useMutation({
+    mutationFn: () => apiClient.pickDirectory(),
+    retry: false,
+    gcTime: 0,
+    onSuccess: ({ path }) => {
+      if (path !== null) setPath(path);
+    },
+    onSettled: () => directory.current?.focus(),
+  });
+  const busy = change.isPending || picker.isPending;
 
   useEffect(() => {
     const element = dialog.current;
@@ -224,6 +236,8 @@ function BookmarkEditor({
   }, []);
 
   function save() {
+    if (busy) return;
+    picker.reset();
     const label = name.trim();
     change.mutate(
       () =>
@@ -261,21 +275,45 @@ function BookmarkEditor({
         {item ? (
           <p>{item.path}</p>
         ) : (
-          <label>
-            Workspace directory
-            <input
-              required
-              maxLength={4096}
-              placeholder="/path/to/workspace"
-              pattern="/.*"
-              title="Enter an absolute directory path"
-              value={path}
-              onChange={(event) => setPath(event.target.value)}
-            />
-            <small>
-              Enter the full path to the folder containing bundlewalker.toml.
+          <div className="workspace-directory">
+            <label htmlFor="workspace-directory">Workspace directory</label>
+            <div className="directory-controls">
+              <input
+                ref={directory}
+                id="workspace-directory"
+                aria-describedby="directory-hint"
+                required
+                maxLength={4096}
+                placeholder="/path/to/workspace"
+                pattern="/.*"
+                title="Enter an absolute directory path"
+                readOnly={busy}
+                value={path}
+                onChange={(event) => {
+                  setPath(event.target.value);
+                  if (picker.error) picker.reset();
+                  if (change.error) change.reset();
+                }}
+              />
+              <button
+                type="button"
+                disabled={busy}
+                onClick={() => {
+                  change.reset();
+                  picker.mutate();
+                }}
+              >
+                <Icon name="folder" />
+                Browse…
+              </button>
+            </div>
+            <small id="directory-hint" role="status">
+              {picker.isPending
+                ? "Choose a folder in the desktop dialog or cancel to return."
+                : "Choose the folder containing bundlewalker.toml or enter its full path."}
             </small>
-          </label>
+            {picker.error && <RequestError error={picker.error} />}
+          </div>
         )}
         <label>
           Display name
@@ -304,11 +342,7 @@ function BookmarkEditor({
           >
             Cancel
           </button>
-          <button
-            type="submit"
-            className="button--primary"
-            disabled={change.isPending}
-          >
+          <button type="submit" className="button--primary" disabled={busy}>
             Save workspace
           </button>
         </div>
