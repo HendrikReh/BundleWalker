@@ -24,7 +24,7 @@ does not renew the VS Code/Copilot certification below.
 | Component | Observed value |
 | --- | --- |
 | Operating system | macOS 27.0.1, arm64 |
-| BundleWalker | BundleWalker 0.6.0, installed from a wheel built from commit `321df022ef74421b86bb6b98fec256eba64fdd85` |
+| BundleWalker | BundleWalker 0.6.0, installed from a wheel built from commit `42a1582bb5d71492396f8a08154f3897cd248de7` |
 | Other packages | The versions of `uv.lock`, among them PydanticAI 2.79.0 |
 | Python | CPython 3.13.5 |
 | MCP implementation | MCP Python SDK 1.30.0, as client and as server |

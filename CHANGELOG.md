@@ -4,7 +4,7 @@ All notable BundleWalker releases are recorded here.
 
 ## [Unreleased]
 
-## [v0.6.0] - 2026-12-15
+## [v0.6.0] - 2026-12-16
 
 Workspace format `1` stays, and nothing has to be migrated. Before the upgrade, read under
 **Changed** what happens to a pending review when other programs keep files in `wiki/`. Before

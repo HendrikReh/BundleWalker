@@ -1004,7 +1004,7 @@ def test_public_beta_documents_preserve_release_candidate_history() -> None:
         assert "release candidate" not in active_guide.casefold()
     assert "BundleWalker `0.6.0` installed as a tool" in vscode_setup
     assert "## [Unreleased]" in changelog
-    assert "## [v0.6.0] - 2026-12-15" in changelog
+    assert "## [v0.6.0] - 2026-12-16" in changelog
     assert "## [v0.5.0] - 2026-07-30" in changelog
     assert "## [v0.4.0] - 2026-07-25" in changelog
     assert "## [v0.4.0rc3] - 2026-07-24" in changelog
