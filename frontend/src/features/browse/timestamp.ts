@@ -1,5 +1,5 @@
 // Copyright (C) 2026 Hendrik Reh
-// SPDX-License-Identifier: GPL-3.0-or-later
+// SPDX-License-Identifier: LicenseRef-BundleWalker-NC-1.0
 
 /** Read the `timestamp` scalar of a page's metadata as a date, when it is one. */
 export function metadataTimestamp(metadata: string | null): Date | null {

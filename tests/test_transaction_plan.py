@@ -1,5 +1,5 @@
 # Copyright (C) 2026 Hendrik Reh
-# SPDX-License-Identifier: GPL-3.0-or-later
+# SPDX-License-Identifier: LicenseRef-BundleWalker-NC-1.0
 
 """Every state that an interrupted commit can be found in, and what recovery does about it.
 

@@ -1,5 +1,5 @@
 // Copyright (C) 2026 Hendrik Reh
-// SPDX-License-Identifier: GPL-3.0-or-later
+// SPDX-License-Identifier: LicenseRef-BundleWalker-NC-1.0
 
 interface PageParts {
   /** The YAML as it is in the file, or `null` for a page without any. */

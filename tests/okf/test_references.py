@@ -1,5 +1,5 @@
 # Copyright (C) 2026 Hendrik Reh
-# SPDX-License-Identifier: GPL-3.0-or-later
+# SPDX-License-Identifier: LicenseRef-BundleWalker-NC-1.0
 
 from bundlewalker.okf.bundle import BundleInfo
 from bundlewalker.okf.references import Inventory, resolve_reference

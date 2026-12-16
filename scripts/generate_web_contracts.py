@@ -1,5 +1,5 @@
 # Copyright (C) 2026 Hendrik Reh
-# SPDX-License-Identifier: GPL-3.0-or-later
+# SPDX-License-Identifier: LicenseRef-BundleWalker-NC-1.0
 
 """Write what the frontend knows about the web contracts, from the contracts themselves.
 
@@ -109,7 +109,7 @@ def _typescript() -> str:
     helpers = [helper for helper in _HELPERS if re.search(rf"\b{helper}\b", body)]
     return f"""\
 // Copyright (C) 2026 Hendrik Reh
-// SPDX-License-Identifier: GPL-3.0-or-later
+// SPDX-License-Identifier: LicenseRef-BundleWalker-NC-1.0
 
 // Written by scripts/generate_web_contracts.py from
 // src/bundlewalker/interfaces/web/contracts.py. Do not edit it here.

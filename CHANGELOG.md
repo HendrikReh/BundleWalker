@@ -4,6 +4,12 @@ All notable BundleWalker releases are recorded here.
 
 ## [Unreleased]
 
+### Changed
+
+- The [BundleWalker Noncommercial License](LICENSE) applies to project-owned
+  software and documentation going forward. Earlier GPL releases, the CC0
+  presets and IBM Plex font licenses retain their terms.
+
 ### Added
 
 - Added a local [workspace manager](docs/user-guide.md#manage-workspace-bookmarks).

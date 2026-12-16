@@ -311,11 +311,11 @@ By intentionally submitting a contribution to BundleWalker, you agree that its i
 match the license assigned to the target path in [License Scope](LICENSE-SCOPE.md):
 
 - contributions to the five Markdown files under `src/bundlewalker/convention_presets/` are made
-  under the CC0 1.0 Universal dedication, waiver, and fallback license; and
-- contributions to all other project-owned paths are licensed under GPL-3.0-or-later unless that
-  path is explicitly documented otherwise.
+  under the CC0 1.0 Universal dedication, waiver, and fallback license.
+- contributions to all other project-owned paths use the
+  [BundleWalker Noncommercial License](LICENSE) unless the path has separate terms.
 
-GPL contributors retain copyright in their contributions. BundleWalker does not require a
+Contributors retain copyright in their contributions. BundleWalker does not require a
 copyright assignment, contributor license agreement, or Developer Certificate of Origin.
 
 ## Before opening a pull request

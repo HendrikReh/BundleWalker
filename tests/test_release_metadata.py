@@ -1,5 +1,5 @@
 # Copyright (C) 2026 Hendrik Reh
-# SPDX-License-Identifier: GPL-3.0-or-later
+# SPDX-License-Identifier: LicenseRef-BundleWalker-NC-1.0
 
 import hashlib
 import importlib.metadata
@@ -48,7 +48,7 @@ REVIEWED_EVIDENCE_SHA256 = {
     ),
 }
 
-LICENSE_EXPRESSION = "GPL-3.0-or-later AND CC0-1.0 AND OFL-1.1"
+LICENSE_EXPRESSION = "LicenseRef-BundleWalker-NC-1.0 AND CC0-1.0 AND OFL-1.1"
 LICENSE_FILES = [
     "LICENSE",
     "LICENSES/CC0-1.0.txt",
@@ -56,8 +56,8 @@ LICENSE_FILES = [
     "LICENSE-SCOPE.md",
     "THIRD_PARTY_NOTICES.md",
 ]
-OFFICIAL_LICENSE_SHA256 = {
-    "LICENSE": "3972dc9744f6499f0f9b2dbf76696f2ae7ad8af9b23dde66d6af86c9dfb36986",
+LICENSE_SHA256 = {
+    "LICENSE": "fac9dd016a2df2b99a501d9fb23599aff72a38ff1687cadd559f15be75ba2555",
     "LICENSES/CC0-1.0.txt": "a2010f343487d3f7618affe54f789f5487602331c0a8d03f49e9a7c547cf0499",
     # The license text that IBM ships in @ibm/plex-sans 2.0.0, @ibm/plex-serif 2.0.0, and
     # @ibm/plex-mono 2.5.0, with IBM's copyright line and the Reserved Font Name "Plex".
@@ -108,7 +108,9 @@ CC0_PRESET_PATHS = {
     "src/bundlewalker/convention_presets/research-agent.md",
     "src/bundlewalker/convention_presets/software-agent.md",
 }
-PYTHON_HEADER = "# Copyright (C) 2026 Hendrik Reh\n# SPDX-License-Identifier: GPL-3.0-or-later\n"
+PYTHON_HEADER = (
+    "# Copyright (C) 2026 Hendrik Reh\n# SPDX-License-Identifier: LicenseRef-BundleWalker-NC-1.0\n"
+)
 ACTIVE_DOCUMENTATION = (
     Path("README.md"),
     Path("CHANGELOG.md"),
@@ -665,8 +667,8 @@ def test_browser_dependency_notices_cover_locked_production_packages() -> None:
     assert "## ISC License" in notices
 
 
-def test_official_license_texts_are_unmodified() -> None:
-    for relative, expected_digest in OFFICIAL_LICENSE_SHA256.items():
+def test_license_texts_match_declared_versions() -> None:
+    for relative, expected_digest in LICENSE_SHA256.items():
         content = (PROJECT_ROOT / relative).read_bytes()
         assert hashlib.sha256(content).hexdigest() == expected_digest
 
@@ -740,11 +742,13 @@ def test_cc0_scope_matches_the_packaged_convention_presets() -> None:
 
     assert actual_presets == CC0_PRESET_PATHS
     assert all(f"`{relative}`" in scope for relative in CC0_PRESET_PATHS)
-    assert "All other project-owned files are licensed under GPL-3.0-or-later." in scope
+    assert (
+        "All other project-owned files are licensed under LicenseRef-BundleWalker-NC-1.0." in scope
+    )
     assert "generated `conventions.md`" in scope
 
 
-def test_all_python_files_have_gpl_spdx_headers() -> None:
+def test_all_python_files_have_noncommercial_spdx_headers() -> None:
     python_files = sorted((PROJECT_ROOT / "src").rglob("*.py"))
     python_files.extend(sorted((PROJECT_ROOT / "tests").rglob("*.py")))
     python_files.extend(sorted((PROJECT_ROOT / "benchmarks").rglob("*.py")))
@@ -756,7 +760,7 @@ def test_all_python_files_have_gpl_spdx_headers() -> None:
     ]
 
     assert python_files
-    assert not missing, "missing GPL SPDX header:\n" + "\n".join(missing)
+    assert not missing, "missing noncommercial SPDX header:\n" + "\n".join(missing)
 
 
 def test_operational_python_scripts_are_strictly_type_checked() -> None:
@@ -804,7 +808,13 @@ def test_benchmark_harness_is_not_packaged(tmp_path: Path) -> None:
     wheel_assets = [path.name for path in (static / "assets").iterdir()]
     assert wheel_assets
     assert_packaged_assets(wheel_assets)
-    assert any(unpacked.rglob("THIRD_PARTY_NOTICES.md"))
+    dist_info = next(unpacked.glob("*.dist-info"))
+    metadata = (dist_info / "METADATA").read_text(encoding="utf-8")
+    assert f"License-Expression: {LICENSE_EXPRESSION}" in metadata.splitlines()
+    for relative in LICENSE_FILES:
+        assert (dist_info / "licenses" / relative).read_bytes() == (
+            PROJECT_ROOT / relative
+        ).read_bytes()
     sdist = next(tmp_path.glob("*.tar.gz"))
     with tarfile.open(sdist, "r:gz") as archive:
         names = archive.getnames()
