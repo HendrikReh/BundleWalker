@@ -9,10 +9,14 @@
 [![PyPI](https://img.shields.io/pypi/v/bundlewalker?label=PyPI)](https://pypi.org/project/bundlewalker/)
 [![License](https://img.shields.io/badge/license-GPL--3.0--or--later%20%2B%20CC0--1.0%20%2B%20OFL--1.1-blue)](LICENSE-SCOPE.md)
 
-BundleWalker is a local-first tool that turns a source bundle into a navigable knowledge workspace for people and AI agents.
-It proposes review-first writes to cited, interlinked
-[Open Knowledge Format (OKF)](https://github.com/open-knowledge-format/open-knowledge-format) Markdown while
-preserving the exact bytes of every accepted source as immutable evidence.
+BundleWalker turns Markdown and plain-text files into a local wiki.
+You can search the wiki, ask questions and trace answers back to the source.
+
+Give BundleWalker one UTF-8 `.md` or `.txt` file at a time. A model proposes
+linked pages and citations. BundleWalker checks the proposal and shows you
+the diff. If you accept it, `raw/` keeps the exact input bytes and
+`wiki/` holds the editable [Open Knowledge Format (OKF)](https://github.com/open-knowledge-format/open-knowledge-format)
+pages.
 
 [Tutorial](docs/tutorial.md) · [User Guide](docs/user-guide.md) ·
 [Changelog](CHANGELOG.md) · [Contributing](CONTRIBUTING.md) ·
@@ -20,16 +24,15 @@ preserving the exact bytes of every accepted source as immutable evidence.
 
 ## Why BundleWalker
 
-- **Keep knowledge local.** Sources, indexing, exploration, and compiled knowledge remain ordinary
-  files inside a workspace you control.
-- **Review every proposed write.** Model output is validated and shown as a complete diff before
-  you decide whether it becomes durable knowledge.
-- **Trace answers to evidence.** Cited answers link back to the OKF Markdown concepts they read,
-  while accepted source bytes stay unchanged.
-- **Stay in an open format.** `wiki/` uses OKF v0.3 Markdown. Cited pages can use native footnotes. Every page
-  BundleWalker writes records how it was generated and which cited pages it draws on, and pages
-  written by earlier releases stay valid. See
-  [OKF version, bundle metadata, and page provenance](docs/user-guide.md#okf-version-bundle-metadata-and-page-provenance).
+- **Keep the workspace local.** Browse and lint ordinary files on disk.
+  Model-backed operations can send source text, questions and selected pages to
+  your configured provider. Choose a provider appropriate for that material.
+- **Review every proposed write.** Inspect the complete diff before accepting
+  or discarding a change. The original source stays unchanged.
+- **Trace answers to evidence.** Follow citations from an answer to the pages
+  it used, then check those pages against the accepted source.
+- **Read the wiki in any Markdown editor.** Follow links between Source, Topic,
+  Entity and Synthesis pages. Generated indexes and a change log live with the pages.
 - **Use the same workspace from different interfaces.** Work directly through the command-line
   interface, connect an AI agent through the local MCP server, or inspect and resolve work in the
   local browser cockpit.
@@ -38,17 +41,21 @@ preserving the exact bytes of every accepted source as immutable evidence.
 
 ## Project status
 
-BundleWalker is a public beta for technical solo users; it is not a claim of production stability
-or a service-level commitment. The current public beta is `0.6.0`. See the
-[Changelog](CHANGELOG.md) for the immutable release history.
-
+BundleWalker is designed for technical solo users. The current public beta is `0.6.0`.
 BundleWalker runs on macOS and Linux. Windows is not supported.
+
+BundleWalker records [OKF v0.3 provenance](docs/user-guide.md#okf-version-bundle-metadata-and-page-provenance)
+on the pages it writes. The [development checkout](CONTRIBUTING.md#development-setup)
+also supports native footnotes in 0.3 bundles. Older pages with numbered citations
+remain readable. Workspace format stays at `1`. See the [changelog](CHANGELOG.md#unreleased)
+and [compatibility notes](docs/workspace-compatibility.md#okf-version-of-the-bundle)
+before switching versions.
 
 ## Install BundleWalker
 
-BundleWalker requires Python 3.13 or 3.14 and [`uv`](https://docs.astral.sh/uv/).
-
-Install the exact public beta as an isolated command-line tool:
+BundleWalker requires Python 3.13 or 3.14. The [`uv`](https://docs.astral.sh/uv/)
+command below installs the CLI, MCP server and web cockpit together in an
+isolated environment.
 
 ```bash
 uv tool install "bundlewalker==0.6.0"
@@ -57,93 +64,96 @@ bundlewalker-mcp --help
 bundlewalker-web --help
 ```
 
-Keep the exact version in the install command for reproducible setup. If you want to contribute or
-run from a source checkout, use the separate
-[development setup](CONTRIBUTING.md#development-setup).
-
-The local web cockpit is included in the standard Python package; there is no separate web
-install. The equivalent conventional installation is:
+If you already have a virtual environment, activate it and install with pip instead.
 
 ```bash
 pip install bundlewalker==0.6.0
-bundlewalker-web --help
 ```
 
-From a current source checkout, `uv sync --locked` installs the same web runtime for development
-and testing.
+The Python package includes the web UI. Running it requires no Node.js setup.
 
 ## Create your first workspace
 
-Create one portable Markdown source, initialize a personal workbook, and run the offline health
-check:
+### Try the offline commands
+
+Start in an empty directory. These commands create a personal workbook, check its
+health and inspect the new wiki. They need no model or provider credentials.
 
 ```bash
-printf '%s\n' \
-  '# Review-first knowledge' \
-  '' \
-  'A review gate separates a model proposal from durable knowledge.' \
-  'Accepted source bytes remain immutable evidence.' \
-  > example-notes.md
-
 bundlewalker init ./my-knowledge --conventions-style personal-workbook
 bundlewalker doctor ./my-knowledge
 cd ./my-knowledge
+bundlewalker workspace status
+bundlewalker lint
 ```
 
-`doctor` is deterministic, offline, and read-only. Before the first model-backed command, export
-`BUNDLEWALKER_MODEL` and the provider credential required by that model. The
-[provider setup guide](docs/user-guide.md#model-and-provider-setup) explains model strings,
-provider-specific variables, and safe credential handling without making a provider or model
-availability claim.
+Open `wiki/index.md` in a text editor. It links to the four page directories.
+The `conventions.md` file at the workspace root tells the model how to organize
+future pages.
+
+### Ingest a note and ask a question
+
+Stay in `my-knowledge`. Follow the [provider setup guide](docs/user-guide.md#model-and-provider-setup)
+to set `BUNDLEWALKER_MODEL` and any required provider credentials in your
+environment. The next steps call the configured model and may incur charges.
 
 ```bash
-export BUNDLEWALKER_MODEL='<pydantic-ai-model-string>'
+printf '%s\n' \
+  '# Photo archive' \
+  'Keep two copies of every photo before formatting a memory card.' \
+  > ../example-notes.md
 bundlewalker ingest ../example-notes.md
-bundlewalker ask 'Why does this workspace use a review gate?'
 ```
 
-`ingest` validates and displays a complete prospective diff: answer `y` to accept it or `n` to
-leave live knowledge unchanged. Plain `ask` is read-only and returns a cited answer without saving
-a Synthesis. Continue with the [Tutorial](docs/tutorial.md) for the complete first journey, or see
-the [User Guide](docs/user-guide.md#ingest-and-review-a-source) for source rules and review outcomes.
+Read the diff. At `Apply these changes?`, enter `y` to accept the proposal or
+`n` to discard it. After accepting, look for the original note in `raw/` and
+the linked pages in `wiki/`. Try asking when it is safe to format the card.
+
+```bash
+bundlewalker ask 'When can I format a memory card?'
+```
+
+Follow the citations back to the pages the answer used. Plain `ask` leaves the
+wiki unchanged. Use [`ask --save`](docs/user-guide.md#save-a-synthesis) to
+propose a Synthesis for review. The [tutorial](docs/tutorial.md) continues
+through refresh, backup and restore.
 
 ## Choose how to use BundleWalker
 
 ### Command-line interface
 
-The installed `bundlewalker` command is the primary interface for creating, checking, ingesting,
-querying, reviewing, and protecting a workspace. Start with `bundlewalker --help`; use the
-[complete CLI reference](docs/user-guide.md#complete-cli-reference) when you need options, exit
-codes, limits, or recovery procedures.
+Start with `bundlewalker --help` or run `bundlewalker ingest --help` for one
+command. The [CLI reference](docs/user-guide.md#complete-cli-reference)
+covers options, exit codes, limits and recovery.
 
 ### MCP server
 
-The existing local MCP `stdio` server fixes one workspace at startup and exposes strict resources
-and tools for read-only exploration, model-backed preparation, and explicit review decisions:
+Configure your MCP host to launch a local `stdio` process with an absolute
+workspace path. The process stays bound to that workspace. It exposes resources
+and tools for reading, preparing proposals and deciding on pending reviews.
 
 ```text
 bundlewalker-mcp --workspace /absolute/path/to/workspace
 ```
 
-It is local `stdio`, not a hosted, remote, HTTP, or web-server transport. See the
-[host-neutral MCP guide](docs/user-guide.md#use-bundlewalker-through-a-local-mcp-host) for its
-resource and tool contract. Hermes Agent users can follow the dedicated
-[Hermes MCP setup guide](docs/hermes-mcp-setup.md). Visual Studio Code users can follow the
-[VS Code/Copilot MCP setup guide](docs/vscode-copilot-mcp-setup.md); the
-[MCP compatibility record](docs/mcp-compatibility.md) distinguishes observed host evidence from
-documented but untested combinations.
+See the [MCP guide](docs/user-guide.md#use-bundlewalker-through-a-local-mcp-host)
+for the tool contract, or follow the setup instructions for
+[Hermes Agent](docs/hermes-mcp-setup.md) or
+[VS Code/Copilot](docs/vscode-copilot-mcp-setup.md). The
+[MCP compatibility record](docs/mcp-compatibility.md) lists the hosts and
+capabilities tested.
 
 ### Local web UI
 
-The explicitly launched local web UI is a review cockpit for one workspace. It can Browse and
-search concepts, Ask cited questions, run deterministic or semantic lint, prepare pasted text or
-one `.md`/`.txt` file, prepare Syntheses and refreshes, inspect a proposal page by page or as the
-complete exact diff, and Apply or Discard the whole proposal.
+The local web UI lets you browse one workspace, follow citations, ask questions,
+run lint and review proposed changes. Paste text or choose a single `.md` or
+`.txt` file to prepare an ingestion. You can also prepare a Synthesis or refresh
+one. Inspect the complete diff before choosing **Apply** or **Discard**.
 
-From a workspace or with an explicit workspace path, run:
+Run `bundlewalker-web` inside a workspace. From another directory, use
+`--workspace` to select the workspace to open.
 
 ```bash
-bundlewalker-web
 bundlewalker-web --workspace /absolute/path/to/workspace
 ```
 
@@ -152,42 +162,38 @@ authenticated URL in the default browser, and stays attached to the terminal. If
 not open, copy the complete URL printed in the terminal without sharing it. Press Ctrl-C to stop
 the server and invalidate its in-memory browser sessions.
 
-One process serves one workspace, with the same zero-or-one pending-review state used by the CLI
-and MCP server. A proposal prepared through MCP therefore appears in the browser and can be
-resolved there by its exact opaque review ID. Host, session, Origin, and CSRF checks protect the
-loopback browser boundary; the UI loads only packaged same-origin assets.
+`bundlewalker-web --no-browser` prints the
+single-use URL without launching a browser. Keep that URL private. The
+[page-by-page review](docs/user-guide.md#inspect-and-resolve-the-exact-proposal)
+lets you compare rendered changes with the exact diff.
 
-The first web release intentionally excludes remote access, multiple workspaces, accounts,
-background service operation, workspace initialization, migration, backup, restore, and
-configuration editing. See the
-[local web cockpit guide](docs/user-guide.md#use-the-local-web-review-cockpit) for the complete
-workflow, security boundary, and troubleshooting.
+The cockpit serves one workspace on the local machine and loads its assets
+from the same process. Use the CLI to initialize, back up, restore or upgrade a
+workspace. See the [local web cockpit guide](docs/user-guide.md#use-the-local-web-review-cockpit)
+for the browser security model and troubleshooting.
 
 ## Understand reviewed writes
 
-Every reviewed write follows the same boundary:
+The CLI, MCP server and web cockpit share at most one pending review per workspace.
+If you prepare a proposal in an MCP host, run the following command in that
+workspace to inspect it from the CLI.
 
-```text
-prepare -> deterministic validation -> complete diff -> explicit decision -> atomic commit
+```bash
+bundlewalker review show
 ```
 
-- Deterministic operations such as `init` can create known scaffolding without a model or review;
-  `doctor`, `workspace status`, and plain `lint` inspect state without changing knowledge.
-- Read-only operations such as plain `ask` and semantic lint may use a model, but do not prepare or
-  persist knowledge writes.
-- Prepare-only MCP operations validate a proposal and store at most one private pending review;
-  they do not change live `raw/` or `wiki/` content.
-- Applying operations revalidate the exact accepted proposal before committing it. The CLI applies
-  only after your affirmative decision; MCP applies only the matching review ID. Declining or
-  discarding a review leaves live knowledge unchanged.
+Check the review ID, status and diff. To resolve the proposal from the CLI,
+choose **one** of `bundlewalker review apply REVIEW_ID` or
+`bundlewalker review discard REVIEW_ID`, substituting the ID you inspected.
+Applying revalidates the proposal. Discarding leaves the live source files
+and wiki unchanged. Ingesting a file whose bytes were already accepted skips
+the model call and makes no changes.
 
-Accepted source bytes are copied unchanged into `raw/` under content-derived names and never
-rewritten. The compiled OKF Markdown in `wiki/` can evolve through later reviewed writes. Interrupted
-accepted writes can complete or roll back safely, while a prepared review remains pending until it
-is explicitly applied or discarded. Transaction state that recovery cannot authenticate is never
-guessed at: `bundlewalker workspace repair` moves it aside without deleting it. The
+A pending review blocks another proposal. Read-only questions and browsing
+remain available. If an accepted write is interrupted, BundleWalker can finish
+or roll back the transaction on the next run. See the
 [review and recovery guide](docs/user-guide.md#maintain-and-recover-the-bundle)
-documents duplicate no-ops, stale reviews, crash recovery, repair, and the full decision contract.
+for duplicate sources, stale reviews and recovery.
 
 ## Operate and protect a workspace
 
@@ -199,10 +205,14 @@ bundlewalker workspace status [PATH]
 bundlewalker workspace backup OUTPUT [--workspace PATH]
 bundlewalker workspace restore ARCHIVE TARGET
 bundlewalker workspace upgrade [PATH] [--backup-dir DIRECTORY]
-bundlewalker workspace repair [PATH]
 ```
 
-Backups can contain exact raw source bytes. Read the authoritative
+If recovery refuses to proceed, read the
+[repair procedure](docs/user-guide.md#repair-transaction-state-that-recovery-refuses)
+before running `bundlewalker workspace repair [PATH]`. It moves the affected
+transaction state into quarantine.
+
+Backups are unencrypted and can contain exact raw source bytes. Read the authoritative
 [workspace compatibility and portable-backup policy](docs/workspace-compatibility.md) before a
 backup, restore, upgrade, or rollback. The [reviewed performance and capacity evidence](docs/performance-and-capacity.md)
 defines the measured support envelope and its exclusions.
@@ -246,9 +256,11 @@ Each active document has one canonical job:
 
 ## Development
 
-The default suite is offline and requires no model credentials:
+From the repository root, install the locked dependencies and run the offline
+checks. These tests require no model credentials.
 
 ```bash
+uv sync --locked
 uv run pytest -m 'not eval' -q
 uv run ruff format --check .
 uv run ruff check .
@@ -256,7 +268,9 @@ uv run pyright
 ```
 
 Live model-quality evaluation is explicit, opt-in, may use the network, and may incur provider
-cost. See [Contributing](CONTRIBUTING.md) for architecture, setup, test layers, and change workflow.
+cost. See [Contributing](CONTRIBUTING.md) for architecture, setup and test
+layers. [AGENTS.md](AGENTS.md) covers coding-agent workflows, including
+[optional use of Stack Overflow for Agents](AGENTS.md#stack-overflow-for-agents-sofa).
 
 ## License
 
