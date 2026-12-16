@@ -50,7 +50,7 @@ def create_web_app(
         session = sessions.exchange(request.query_params.get("token", ""))
         if session is None:
             return PlainTextResponse("Forbidden", status_code=403)
-        response = RedirectResponse("/browse", status_code=303)
+        response = RedirectResponse("/", status_code=303)
         response.set_cookie(
             SESSION_COOKIE_NAME,
             session.session_id,

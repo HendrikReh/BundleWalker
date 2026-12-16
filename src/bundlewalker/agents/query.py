@@ -23,6 +23,7 @@ from bundlewalker.domain import (
 from bundlewalker.errors import AgentFailure, AgentRunError, UsageError
 from bundlewalker.okf.citations import MarkerProblem, read_citations
 from bundlewalker.okf.repository import OkfRepository
+from bundlewalker.okf.signals import lifecycle
 
 if TYPE_CHECKING:
     # At run time the model library is reached through bundlewalker.agents.runtime, which
@@ -147,6 +148,7 @@ def validate_cited_answer(
     read_ids: frozenset[str],
     *,
     refreshed: str | None = None,
+    current_only: bool = False,
 ) -> None:
     """Reject an answer whose citations are malformed, lead nowhere or were not read.
 
@@ -155,7 +157,7 @@ def validate_cited_answer(
     try:
         _require_supported_size(answer)
         _require_matching_markers(answer)
-        _require_read_targets(answer, repository, read_ids, refreshed)
+        _require_read_targets(answer, repository, read_ids, refreshed, current_only)
     except AgentRunError as exc:
         error = AgentRunError(str(exc), reason=AgentFailure.OUTPUT_REJECTED)
     except (AttributeError, TypeError):
@@ -200,6 +202,7 @@ def _require_read_targets(
     repository: OkfRepository,
     read_ids: frozenset[str],
     refreshed: str | None,
+    current_only: bool,
 ) -> None:
     documents = repository.scan()
     for citation in answer.citations:
@@ -207,6 +210,12 @@ def _require_read_targets(
             raise AgentRunError(f"refreshed synthesis cannot cite itself: {refreshed}")
         if citation.concept_id not in documents:
             raise AgentRunError(f"query citation target does not exist: {citation.concept_id}")
+        if (
+            current_only
+            and lifecycle((documents[citation.concept_id].metadata.model_extra or {}).get("status"))
+            != "stable"
+        ):
+            raise AgentRunError("query citation is not current")
         if citation.concept_id not in read_ids:
             raise AgentRunError(f"query citation target was not read: {citation.concept_id}")
 

@@ -471,3 +471,29 @@ def test_read_tools_register_exactly_the_three_read_only_functions() -> None:
     assert all(
         forbidden not in name for forbidden in ("write", "delete", "rename") for name in names
     )
+
+
+def test_current_search_uses_terminal_type(dependencies: AgentDependencies) -> None:
+    root = dependencies.repository.root
+    (root / "start.md").write_text(
+        "---\ntype: Topic\nstatus: deprecated\nsuperseded_by: /next.md\n---\nfindthis"
+    )
+    (root / "next.md").write_text("---\ntype: Metric\n---\nReplacement")
+    results = dependencies.retriever.search("findthis", "Metric", 1, current_only=True)
+    assert [item.concept_id for item in results] == ["next"]
+
+
+def test_occupied_successor_blocks_legacy_fallback(dependencies: AgentDependencies) -> None:
+    root = dependencies.repository.root
+    (root / "retired").mkdir()
+    (root / "retired/old.md").write_text(
+        "---\ntype: Topic\nstatus: deprecated\nsuperseded_by: next.md\n---\nfindthis"
+    )
+    (root / "retired/next.md").write_text("Notes")
+    (root / "next.md").write_text("---\ntype: Topic\n---\nWrong replacement")
+    dependencies.current_only = True
+    ctx = _context(dependencies)
+    assert search_concepts(ctx, "findthis") == []
+    assert list_concepts(ctx, "retired") == []
+    assert "error" in read_concept(ctx, "retired/old")
+    assert not dependencies.read_ids

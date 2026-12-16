@@ -8,7 +8,7 @@ from collections.abc import Awaitable, Callable, Mapping
 from dataclasses import dataclass
 from datetime import UTC, datetime
 from functools import partial
-from pathlib import Path, PurePosixPath
+from pathlib import Path
 from typing import Literal
 
 from bundlewalker.agents.common import AgentDependencies, AgentModel, resolve_model
@@ -24,7 +24,7 @@ from bundlewalker.transactions import (
     prepare_transaction,
     recover_transactions,
 )
-from bundlewalker.workflows.context import read_context, validate_repository_path
+from bundlewalker.workflows.context import read_context, root_context, validate_repository_path
 from bundlewalker.workspace import RawSource, Workspace, load_raw_source
 
 type IngestionRunner = Callable[
@@ -131,11 +131,7 @@ def _model_run(
         workspace.config.conventions_file,
         "workspace conventions",
     )
-    root_index = read_context(
-        workspace,
-        (PurePosixPath(workspace.config.wiki_dir) / "index.md").as_posix(),
-        "root index",
-    )
+    root_index = root_context(workspace)
     model = resolve_model(explicit_model, environment if environment is not None else os.environ)
     dependencies = AgentDependencies(
         repository=repository,

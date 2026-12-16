@@ -867,3 +867,69 @@ def test_report_publication_stays_anchored_when_parent_is_replaced(
     assert result == 0
     assert (original_parent / "report.md").read_text(encoding="utf-8") == "anchored report\n"
     assert not output.exists()
+
+
+def _run_smoke(tmp_path: Path) -> int:
+    return benchmark_cli.main(
+        [
+            "run",
+            "--profiles",
+            "smoke",
+            "--correctness-only",
+            "--run-id",
+            "failing-run",
+            "--output",
+            str(tmp_path / "evidence.json"),
+            "--work-root",
+            str(tmp_path / "work"),
+        ]
+    )
+
+
+def test_a_failed_run_names_the_step_and_the_failure_of_its_worker(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    run_worker = runner_module._run_bounded_worker
+
+    def fail_at_lint(command: list[str], **options: Any) -> runner_module._WorkerResult:
+        if "lint" in command:
+            return runner_module._WorkerResult(1, b"", b"Benchmark worker failed: AssertionError\n")
+        return run_worker(command, **options)
+
+    monkeypatch.setattr(runner_module, "_run_bounded_worker", fail_at_lint)
+
+    assert _run_smoke(tmp_path) == 1
+    assert capsys.readouterr().err == (
+        "Benchmark run failed: smoke / lint: "
+        "benchmark worker reported a bounded failure (AssertionError)\n"
+    )
+
+
+def test_a_failed_run_never_prints_what_a_worker_wrote(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    def fail(_command: list[str], **_options: Any) -> runner_module._WorkerResult:
+        return runner_module._WorkerResult(1, b"", b"Traceback: /private/folder/page.md\n")
+
+    monkeypatch.setattr(runner_module, "_run_bounded_worker", fail)
+
+    assert _run_smoke(tmp_path) == 1
+    assert capsys.readouterr().err == (
+        "Benchmark run failed: environment / initialize: "
+        "benchmark worker reported a bounded failure\n"
+    )
+
+
+def test_an_unknown_commit_ends_a_run_before_anything_is_measured(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    def fail() -> str:
+        raise BenchmarkRunError("Git commit identity could not be resolved")
+
+    monkeypatch.setattr(runner_module, "_git_commit", fail)
+
+    assert _run_smoke(tmp_path) == 1
+    assert capsys.readouterr().err == (
+        "Benchmark run failed: Git commit identity could not be resolved\n"
+    )
+    assert not (tmp_path / "work").exists()

@@ -15,7 +15,8 @@ import stat
 import subprocess
 import sys
 import time
-from collections.abc import Callable, Sequence
+from collections.abc import Callable, Generator, Sequence
+from contextlib import contextmanager
 from dataclasses import dataclass
 from datetime import UTC, datetime
 from pathlib import Path
@@ -42,6 +43,7 @@ _MINIMUM_TIMEOUT_SECONDS = 30
 _MAX_OBSERVATION_BYTES = 64 * 1024
 _MAX_WORKER_OUTPUT_BYTES = 16 * 1024
 _PROCESS_WAIT_SECONDS = 2
+_WORKER_FAILURE = re.compile(rb"Benchmark worker failed: ([A-Za-z_]{1,64})\n")
 _CAPTURE_POLL_SECONDS = 0.05
 _PROFILE_ORDER = tuple(PROFILES)
 
@@ -197,6 +199,7 @@ def run_benchmarks(config: RunConfig) -> EvidenceRecord:
     publication: AnchoredPublication | None = None
     try:
         _validate_run_paths(config)
+        git_commit = _git_commit()
         publication = AnchoredPublication.open(config.output)
         workspace = _RunWorkspace.create(config.work_root)
         fixtures = _generate_fixtures(workspace.root, config.profiles)
@@ -208,24 +211,26 @@ def run_benchmarks(config: RunConfig) -> EvidenceRecord:
             for fixture in fixtures
         )
         scenarios: list[ScenarioEvidence] = []
-        initialization = _measure_scenario(
-            workspace=workspace,
-            scenario=ScenarioName.INITIALIZE,
-            fixture=None,
-            correctness_only=config.correctness_only,
-        )
+        with _named_step(ScenarioName.INITIALIZE, None):
+            initialization = _measure_scenario(
+                workspace=workspace,
+                scenario=ScenarioName.INITIALIZE,
+                fixture=None,
+                correctness_only=config.correctness_only,
+            )
         scenarios.append(initialization)
 
         capacity_stop: CapacityStop | None = None
         for fixture in fixtures:
             for scenario in SCENARIOS:
                 try:
-                    evidence = _measure_scenario(
-                        workspace=workspace,
-                        scenario=scenario,
-                        fixture=fixture,
-                        correctness_only=config.correctness_only,
-                    )
+                    with _named_step(scenario, fixture.profile.name):
+                        evidence = _measure_scenario(
+                            workspace=workspace,
+                            scenario=scenario,
+                            fixture=fixture,
+                            correctness_only=config.correctness_only,
+                        )
                 except _WorkerTimedOut:
                     if fixture.profile.name == "large":
                         stopped_profile: Literal["large", "probe"] = "large"
@@ -233,6 +238,7 @@ def run_benchmarks(config: RunConfig) -> EvidenceRecord:
                         stopped_profile = "probe"
                     else:
                         raise BenchmarkRunError(
+                            f"{fixture.profile.name} / {scenario.value}: "
                             "benchmark worker exceeded a hard deadline"
                         ) from None
                     capacity_stop = CapacityStop(
@@ -246,7 +252,6 @@ def run_benchmarks(config: RunConfig) -> EvidenceRecord:
                 break
 
         disposition = _overall_disposition(scenarios, capacity_stop)
-        git_commit = _git_commit()
         bundlewalker_version = importlib.metadata.version("bundlewalker")
         environment = collect_environment(workspace.root)
         completed_at = datetime.now(UTC)
@@ -360,6 +365,16 @@ def _generate_fixtures(
     return tuple(generate_fixture(fixture_root / profile.name, profile) for profile in profiles)
 
 
+@contextmanager
+def _named_step(scenario: ScenarioName, profile: str | None) -> Generator[None]:
+    """Put the step that was measured in front of the reason why the run ends there."""
+    try:
+        yield
+    except BenchmarkRunError as error:
+        step = f"{profile or 'environment'} / {scenario.value}"
+        raise BenchmarkRunError(f"{step}: {error}") from error
+
+
 def _measure_scenario(
     *,
     workspace: _RunWorkspace,
@@ -463,7 +478,11 @@ def _run_worker_sample(
     )
 
     if result.returncode != 0:
-        raise BenchmarkRunError("benchmark worker reported a bounded failure")
+        failure = _WORKER_FAILURE.fullmatch(result.stderr)
+        raise BenchmarkRunError(
+            "benchmark worker reported a bounded failure"
+            + (f" ({failure[1].decode('ascii')})" if failure else "")
+        )
     if result.stdout or result.stderr:
         raise BenchmarkRunError("benchmark worker violated the stdio protocol")
     observation = _load_exclusive_observation(observation_directory, observation_path)
@@ -1034,7 +1053,9 @@ def _git_commit() -> str:
             capture_output=True,
             text=True,
             stdin=subprocess.DEVNULL,
-            timeout=5,
+            # On macOS, Apple's starter of git may have to search Xcode for it first, which took
+            # 3 to 4 seconds on a fast machine.
+            timeout=60,
             cwd=_PROJECT_ROOT,
             env={},
         )

@@ -42,6 +42,15 @@ jobs:
         run: uv lock --check
       - name: Run offline tests
         run: uv run pytest -m 'not eval' -q
+      - name: Check out the reviewed OKF objects
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          repository: open-knowledge-format/open-knowledge-format
+          ref: dfef2d1572aba0f9a1b7d305f6cf02836b62cce1
+          path: .superpowers/okf-upstream
+          persist-credentials: false
+      - name: Compare OKF discovery, evidence and output
+        run: uv run python scripts/check_okf_interop.py --upstream .superpowers/okf-upstream --milestone 4
       - name: Run benchmark correctness smoke
         run: >-
           uv run python -m benchmarks run --profiles smoke --correctness-only

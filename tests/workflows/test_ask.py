@@ -50,7 +50,7 @@ NOW = datetime(2026, 7, 15, 12, tzinfo=UTC)
 REFRESHED_AT = datetime(2026, 7, 16, 14, 30, tzinfo=UTC)
 REFRESHED_PROVENANCE = {
     "generated": {"by": f"bundlewalker/{__version__}", "at": "2026-07-16T14:30:00Z"},
-    "sources": [{"id": "1", "resource": "/topics/agents.md", "title": "Agents"}],
+    "sources": [{"id": "bw-816d57a1c386e484", "resource": "/topics/agents.md", "title": "Agents"}],
 }
 
 
@@ -384,8 +384,8 @@ def test_prepare_synthesis_builds_one_validated_create_without_model_call(
     rendered = (transaction.prospective_wiki / "syntheses" / "resume-of-agent-design.md").read_text(
         encoding="utf-8"
     )
-    assert "Agents can use tools [1]." in rendered
-    assert "[1] [Agents](/topics/agents.md)" in rendered
+    assert "Agents can use tools [^bw-816d57a1c386e484]." in rendered
+    assert "[^bw-816d57a1c386e484]: [Agents](/topics/agents.md)" in rendered
     discard_pending_review(transaction.workspace, transaction.transaction_id)
 
 
@@ -1073,8 +1073,8 @@ async def test_prepare_refresh_builds_one_digest_protected_replace_without_secon
     ).read_text(encoding="utf-8")
     assert "title: Updated Agent Framework" in rendered
     assert "owner: hendrik" in rendered
-    assert "Current evidence supports tool use [1]." in rendered
-    assert "[1] [Agents](/topics/agents.md)" in rendered
+    assert "Current evidence supports tool use [^bw-816d57a1c386e484]." in rendered
+    assert "[^bw-816d57a1c386e484]: [Agents](/topics/agents.md)" in rendered
     refreshed = OkfRepository(transaction.prospective_wiki).get(target.concept_id)
     assert refreshed.metadata.timestamp == REFRESHED_AT
     assert refreshed.metadata.model_extra == {**REFRESHED_PROVENANCE, "owner": "hendrik"}
@@ -1319,3 +1319,48 @@ def test_prepare_no_op_rechecks_live_target_after_canonical_render(
         prepare_synthesis_refresh(workspace, answered, occurred_at=NOW)
 
     assert not (workspace.root / ".bundlewalker").exists()
+
+
+@pytest.mark.parametrize("refresh", [False, True])
+async def test_staging_rechecks_current_citations(tmp_path: Path, refresh: bool) -> None:
+    workspace = _workspace(tmp_path)
+    target = _write_refresh_target(workspace)
+
+    async def runner(
+        _model: AgentModel,
+        dependencies: AgentDependencies,
+        _question: str,
+        _target: OkfDocument | None = None,
+    ) -> tuple[CitedAnswer, frozenset[str]]:
+        assert dependencies.current_only
+        dependencies.read_ids.add("topics/agents")
+        return _refreshed_answer(), frozenset({"topics/agents"})
+
+    def retire() -> None:
+        page = workspace.wiki_dir / "topics/agents.md"
+        page.write_text(page.read_text().replace("---\n", "---\nstatus: deprecated\n", 1))
+
+    if refresh:
+        revised = await answer_synthesis_refresh(
+            workspace,
+            "Update?",
+            target.concept_id,
+            explicit_model="test:model",
+            current_only=True,
+            runner=runner,
+        )
+        retire()
+        with pytest.raises(AgentRunError, match="not current"):
+            prepare_synthesis_refresh(workspace, revised)
+    else:
+        result = await answer_question(
+            workspace,
+            "Update?",
+            explicit_model="test:model",
+            current_only=True,
+            runner=runner,
+        )
+        retire()
+        with pytest.raises(AgentRunError, match="not current"):
+            prepare_synthesis(workspace, result)
+    assert get_pending_review(workspace) is None

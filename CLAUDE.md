@@ -63,16 +63,17 @@ deterministic lint. `domain.py` holds the bounded Pydantic models.
   <https://github.com/open-knowledge-format/open-knowledge-format>. The older copies under
   `GoogleCloudPlatform/` are frozen; do not link to them from active documentation.
 - Every rendered concept carries `generated` (`by: bundlewalker/<version>`, `at`) and, when it has
-  citations, a `sources` list derived from them. The legacy `timestamp` key and the body
-  `# Citations` list are still written, and the list stays the authority for citation lint.
+  citations, a `sources` list derived from them. Keep `timestamp`. Bind native footnotes to
+  source IDs on new or materially edited 0.3 pages. Read legacy `# Citations` per page and
+  keep the numbered writer for older bundles. Never re-render an existing pending proposal.
 - `wiki/index.md` may carry bundle metadata frontmatter (`okf_version`, `title`, `description`,
   `license`). Index regeneration must keep that block byte for byte. New workspaces declare
   `okf_version: "0.3"`; existing workspaces are never rewritten to add it.
 - A change to the produced OKF shape must keep workspace format `1`, leave every existing page
   valid, and keep an equivalent Synthesis refresh a no-op for pages written by any release.
-- Constants and helpers live in `src/bundlewalker/okf/provenance.py`. The decisions, the downgrade
-  effects, and the deviations that remain are recorded in
-  [docs/superpowers/specs/2026-12-14-okf-v0.3-adoption-design.md](docs/superpowers/specs/2026-12-14-okf-v0.3-adoption-design.md).
+- Keep OKF interpretation in `src/bundlewalker/okf/`. See the
+  [interoperability design](docs/superpowers/specs/2026-12-16-okf-v0.3-interoperability-design.md)
+  and [downgrade instructions](docs/workspace-compatibility.md).
 
 ## Working rules
 

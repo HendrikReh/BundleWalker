@@ -58,13 +58,14 @@ def test_session_store_exchanges_bootstrap_once_and_clears_sessions() -> None:
     assert sessions.get(first.session_id) is None
 
 
-def test_bootstrap_is_single_use_and_redirects_to_clean_browse_url(
+def test_bootstrap_is_single_use_and_redirects_to_the_clean_start_page(
     client: TestClient,
 ) -> None:
     response = client.get("/bootstrap?token=correct-secret", follow_redirects=False)
 
     assert response.status_code == 303
-    assert response.headers["location"] == "/browse"
+    # The start page opens a pending review, or Browse when there is none.
+    assert response.headers["location"] == "/"
     assert "bundlewalker_session=" in response.headers["set-cookie"]
     assert "HttpOnly" in response.headers["set-cookie"]
     assert "SameSite=strict" in response.headers["set-cookie"]

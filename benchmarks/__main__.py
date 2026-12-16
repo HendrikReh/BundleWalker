@@ -90,7 +90,11 @@ def _run_command(parser: argparse.ArgumentParser, arguments: argparse.Namespace)
                 correctness_only=arguments.correctness_only,
             )
         )
-    except (BenchmarkRunError, OSError, ValueError) as error:
+    except BenchmarkRunError as error:
+        # The runner words these messages itself. Of a worker they name only the type of its error.
+        print(f"Benchmark run failed: {error}", file=sys.stderr)
+        return 1
+    except (OSError, ValueError) as error:
         _bounded_error("Benchmark run failed", error)
         return 1
     print(os.path.relpath(output, Path.cwd()))

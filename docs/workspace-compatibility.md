@@ -63,8 +63,24 @@ file:
   and `sources` frontmatter one at a time, each at its next accepted write.
 - Only a newly initialized workspace declares `okf_version` in `wiki/index.md`. BundleWalker never
   adds that block to an existing workspace; add it by hand if you want it.
-- The `timestamp` key and the numbered `# Citations` list are still written, so an OKF v0.1 reader
-  keeps working.
+- The legacy `timestamp` field remains available. Unversioned and 0.1 or 0.2 bundles keep
+  numbered citations by default. In a declared 0.3 bundle an accepted change can introduce
+  native footnotes. Existing numbered pages, review manifests and stored proposals are read
+  without an automatic conversion. Applying a pending proposal installs its exact staged bytes.
+- The YAML reader uses 1.2 core scalar rules. Quote ambiguous producer strings for older tools.
+  Duplicate keys, cycles and dangerous tags are rejected. Anchors may prevent safe editing.
+  A case-insensitive filesystem cannot represent two paths that differ only by case. Managed
+  writes reject colliding paths on every platform. Keep a separate copy on suitable storage
+  when exchanging such a bundle.
+
+### Rehearse a downgrade before the first write
+
+Resolve the pending review with its current binary. Stop writers and use `bundlewalker workspace backup`
+to create a verified pre-change archive. Keep the older executable and this archive together.
+Restore into a separate empty location with `bundlewalker workspace restore`. Compare the portable tree,
+including raw file hashes and empty directories, then run the old reader there. Never transfer
+a pending review to an older executable. Earlier releases can misinterpret native footnotes,
+YAML scalars and optional navigation. Return to the verified pre-change copy for rollback.
 
 Going back to `0.5.0` or earlier with a workspace that a newer release has written is possible
 but has these effects:

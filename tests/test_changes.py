@@ -1285,3 +1285,23 @@ def test_build_prospective_wiki_rejects_destination_inside_configured_raw_dir(
         )
 
     assert not destination.exists()
+
+
+def test_unchanged_topic_keeps_verification_on_ingest(tmp_path: Path) -> None:
+    ws, source, ctx = _ingest_context(tmp_path)
+    (ws.root / source.stored_relative_path).write_bytes(source.content)
+    name = "topics/agents"
+    page = ws.wiki_dir / f"{name}.md"
+    page.write_text(
+        "---\ntype: Topic\ntitle: Agents\ndescription: A concise description.\n"
+        "tags: [agents]\ngenerated: {by: 'bundlewalker/0.5.0', at: 2026-07-12T12:00:00Z}\n"
+        "verified: {by: 'human:editor', at: 2026-07-13T12:00:00Z}\n---\n# Agents\n"
+    )
+    existing = ctx.repository.get(name)
+    draft = _draft(operation=ChangeOperation.REPLACE, base_digest=existing.digest)
+    build_prospective_wiki(ws, _valid_ingest(source, draft), ctx, tmp_path / "proposed", NOW)
+    assert (tmp_path / "proposed/topics/agents.md").read_bytes() == page.read_bytes()
+    draft.body = "Changed."
+    build_prospective_wiki(ws, _valid_ingest(source, draft), ctx, tmp_path / "changed", NOW)
+    updated = (tmp_path / "changed/topics/agents.md").read_text()
+    assert "Changed." in updated and "human:editor" in updated and "2026-07-15" in updated

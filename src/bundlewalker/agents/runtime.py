@@ -16,7 +16,7 @@ import re
 from collections.abc import Callable
 from typing import cast
 
-from pydantic_ai import Agent, ModelRetry
+from pydantic_ai import Agent, ModelRetry, ToolOutput
 from pydantic_ai.exceptions import (
     ModelAPIError,
     ModelConnectionError,
@@ -26,7 +26,6 @@ from pydantic_ai.exceptions import (
     UnexpectedModelBehavior,
     UserError,
 )
-from pydantic_ai.output import OutputSpec
 
 from bundlewalker.agents.common import AgentDependencies, AgentModel
 from bundlewalker.agents.tools import read_tools
@@ -45,16 +44,21 @@ _MAX_MODEL_LABEL_CHARACTERS = 80
 
 def create_agent[OutputT](
     model: AgentModel,
-    output_type: OutputSpec[OutputT],
+    output_type: type[OutputT],
     instructions: str,
 ) -> Agent[AgentDependencies, OutputT]:
-    """Create an agent that reads the wiki through the read-only tools and returns one output."""
+    """Create an agent that reads the wiki through the read-only tools and returns one output.
+
+    Every model hands in the output by calling a tool. The model library would ask some models
+    for JSON text instead, and a text that comes together with the call of a reading tool does
+    not end a run: the model would be asked again and again, up to the library's limit.
+    """
     return build_agent(
         model,
         lambda: Agent[AgentDependencies, OutputT](
             model,
             deps_type=AgentDependencies,
-            output_type=output_type,
+            output_type=ToolOutput(output_type),
             tools=read_tools,
             retries=2,
             instructions=instructions,

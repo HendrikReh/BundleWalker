@@ -83,3 +83,15 @@ function isHttpUrl(href: string): boolean {
     return false;
   }
 }
+
+export function resolvedHref(
+  href: string | undefined,
+  targets?: ReadonlyMap<string, string>,
+) {
+  if (!href || href.startsWith("#")) return href;
+  const target = targets?.get(href);
+  if (target) return target;
+  if (classifyLink(href).kind === "external") return href;
+  if (targets) return "";
+  return href;
+}

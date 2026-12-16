@@ -16,8 +16,8 @@ Support is community-based and has no guaranteed response time or service-level 
 - Web sessions are local and single-user. Remote binding, accounts, multi-workspace operation,
   daemon use, and browser-based workspace lifecycle administration are unsupported.
 - Current ingestion accepts one regular UTF-8 Markdown or text file at a time.
-- The reviewed local-workspace envelope is 1,000 knowledge documents, approximately 10 MiB of
-  wiki content, and a 50,000-character ingestion source on four named macOS/Linux reference
+- The reviewed local-workspace envelope is 5,000 knowledge documents, approximately 50 MiB of
+  wiki content, and a 100,000-character ingestion source on four named macOS/Linux reference
   environments. It excludes remote-model latency and is not a promise for every machine or
   filesystem; see the [reviewed performance and capacity evidence](docs/performance-and-capacity.md).
 

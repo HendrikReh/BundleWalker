@@ -7,10 +7,11 @@ import difflib
 import re
 from datetime import datetime
 from pathlib import Path, PurePosixPath
-from urllib.parse import quote
+from urllib.parse import quote, unquote
 
 from bundlewalker.domain import OkfDocument
 from bundlewalker.files import path_exists, path_is_dir, path_is_file, path_is_symlink
+from bundlewalker.okf.bundle import split_bundle_metadata as split_bundle_metadata
 from bundlewalker.okf.provenance import OKF_VERSION
 from bundlewalker.okf.repository import OkfRepository
 from bundlewalker.okf.tree import bundle_entries
@@ -22,17 +23,6 @@ _LOG_TITLE = "# Knowledge Update Log"
 _LOG_HEADING = re.compile(r"^## (\d{4}-\d{2}-\d{2})[ \t]*$", re.MULTILINE)
 
 
-def split_bundle_metadata(text: str) -> tuple[str, str]:
-    """Split a bundle-root index into its verbatim frontmatter block and the remaining text."""
-    lines = text.splitlines(keepends=True)
-    if not lines or lines[0].rstrip("\r\n") != "---":
-        return "", text
-    for index, line in enumerate(lines[1:], start=1):
-        if line.rstrip("\r\n") == "---":
-            return "".join(lines[: index + 1]), "".join(lines[index + 1 :])
-    return "", text
-
-
 def with_bundle_metadata(bundle_metadata: str, listing: str) -> str:
     """Place a generated root listing below an existing bundle metadata block."""
     if not bundle_metadata:
@@ -41,10 +31,17 @@ def with_bundle_metadata(bundle_metadata: str, listing: str) -> str:
     return f"{bundle_metadata}{terminator}\n{listing}"
 
 
-def regenerate_indexes(root: Path) -> None:
+def regenerate_indexes(root: Path, *, preserve_custom: bool = False) -> None:
     """Rewrite every generated index, keeping the bundle metadata of the root index."""
     root.mkdir(parents=True, exist_ok=True)
     documents = OkfRepository(root).scan()
+    managed_tree = True
+    if preserve_custom:
+        main = root / "index.md"
+        managed_tree = (
+            path_is_file(main)
+            and index_kind(main.read_text(encoding="utf-8"), "# Knowledge Index") == "managed"
+        )
     directories = {root}
     directories.update(
         path for path in bundle_entries(root) if path_is_dir(path) and not path_is_symlink(path)
@@ -73,6 +70,15 @@ def regenerate_indexes(root: Path) -> None:
             child_directories,
             child_documents,
         )
+        if preserve_custom:
+            if not path_is_file(index_path):
+                if not managed_tree:
+                    continue
+            elif (
+                index_kind(index_path.read_text(encoding="utf-8"), listing.splitlines()[0])
+                != "managed"
+            ):
+                continue
         if directory == root:
             listing = with_bundle_metadata(_existing_bundle_metadata(index_path), listing)
         index_path.write_text(listing, encoding="utf-8")
@@ -171,13 +177,7 @@ def render_index(
     )
     sections = [f"# {title}"]
     if child_directories:
-        directory_lines = [
-            (
-                f"* {_markdown_link(_directory_title(path.name), f'{path.name}/index.md')} - "
-                f"Browse {_directory_title(path.name)} concepts."
-            )
-            for path in child_directories
-        ]
+        directory_lines = [_directory_line(path.name) for path in child_directories]
         sections.append("## Directories\n\n" + "\n".join(directory_lines))
     if child_documents:
         concept_lines: list[str] = []
@@ -188,6 +188,53 @@ def render_index(
             concept_lines.append(f"* {_markdown_link(title, target)} - {description}")
         sections.append("## Concepts\n\n" + "\n".join(concept_lines))
     return "\n\n".join(sections) + "\n"
+
+
+def _directory_line(name: str) -> str:
+    title = _directory_title(name)
+    return f"* {_markdown_link(title, f'{name}/index.md')} - Browse {title} concepts."
+
+
+_ENTRY = re.compile(r"\* \[(?:[^\[\]\\]|\\[\\\[\]])*\]\(([^ )]+)\) - .*")
+
+
+def index_kind(content: str | None, heading: str) -> str:
+    """Recognize even stale generated sections, preserving ambiguous custom listings."""
+    if content is None:
+        return "absent"
+    listing = split_bundle_metadata(content)[1].strip("\n")
+    title, *parts = listing.split("\n\n")
+    if title != heading:
+        return "custom"
+    for section in ("## Directories", "## Concepts"):
+        if not parts or parts[0] != section:
+            continue
+        if len(parts) < 2:
+            return "custom"
+        previous = ""
+        for line in parts[1].splitlines():
+            match = _ENTRY.fullmatch(line)
+            if not match:
+                return "custom"
+            target = match[1]
+            name = unquote(
+                target.removesuffix("/index.md") if section == "## Directories" else target
+            )
+            if name.startswith(".") or "/" in name or "\\" in name:
+                return "custom"
+            if section == "## Directories":
+                if line != _directory_line(name):
+                    return "custom"
+                key = name
+            else:
+                if not name.lower().endswith(".md") or quote(name) != target:
+                    return "custom"
+                key = name[:-3]
+            if key <= previous:
+                return "custom"
+            previous = key
+        parts = parts[2:]
+    return "custom" if parts else "managed"
 
 
 def _directory_title(name: str) -> str:

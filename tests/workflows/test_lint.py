@@ -295,7 +295,7 @@ async def test_semantic_lint_skips_agent_when_deterministic_parsing_is_unusable(
 ) -> None:
     workspace = initialize_workspace(tmp_path / "knowledge", occurred_at=NOW)
     (workspace.wiki_dir / "topics" / "broken.md").write_text(
-        "---\ntitle: Missing type\n---\n# Broken\n",
+        "---\ntype: [\n---\n# Broken\n",
         encoding="utf-8",
     )
     calls = 0

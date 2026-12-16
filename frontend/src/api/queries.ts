@@ -44,12 +44,19 @@ export function useConceptPages() {
   });
 }
 
-export function useConceptSearch(query: string, conceptType?: string) {
+export function useConceptSearch(
+  query: string,
+  conceptType?: string,
+  currentOnly = false,
+) {
   return useQuery({
-    queryKey: queryKeys.search(query, conceptType),
+    queryKey: currentOnly
+      ? [...queryKeys.search(query, conceptType), "current"]
+      : queryKeys.search(query, conceptType),
     queryFn: () =>
       apiClient.searchConcepts({
         query,
+        currentOnly,
         ...(conceptType === undefined ? {} : { conceptType }),
       }),
     enabled: query.length > 0,
@@ -78,6 +85,7 @@ export function useAsk() {
   return useMutation({
     mutationFn: (options: {
       readonly question: string;
+      readonly current_only?: boolean;
       readonly model?: string | null;
     }) => apiClient.ask(options),
   });
@@ -109,6 +117,7 @@ export function usePrepareSynthesis() {
     mutationKey: queryKeys.synthesis,
     mutationFn: (options: {
       readonly question: string;
+      readonly current_only?: boolean;
       readonly model?: string | null;
     }) => apiClient.prepareSynthesis(options),
   });
@@ -119,6 +128,7 @@ export function usePrepareRefresh(conceptId: string) {
     mutationKey: queryKeys.refresh(conceptId),
     mutationFn: (options: {
       readonly instruction: string;
+      readonly current_only?: boolean;
       readonly concept_id: string;
       readonly model?: string | null;
     }) => apiClient.prepareRefresh(options),

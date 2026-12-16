@@ -41,14 +41,14 @@ pages.
 
 ## Project status
 
-BundleWalker is designed for technical solo users. The current public beta is `0.5.0`.
+BundleWalker is designed for technical solo users. The current public beta is `0.6.0`.
 BundleWalker runs on macOS and Linux. Windows is not supported.
 
-The install commands below pin the published beta. The [development checkout](CONTRIBUTING.md#development-setup)
-also writes [OKF v0.3 provenance](docs/user-guide.md#okf-version-bundle-metadata-and-page-provenance),
-adds `workspace repair` and supports `bundlewalker-web --no-browser`. Workspace
-format stays at `1`. See the [changelog](CHANGELOG.md#unreleased) and
-[compatibility notes](docs/workspace-compatibility.md#okf-version-of-the-bundle)
+BundleWalker records [OKF v0.3 provenance](docs/user-guide.md#okf-version-bundle-metadata-and-page-provenance)
+on the pages it writes. The [development checkout](CONTRIBUTING.md#development-setup)
+also supports native footnotes in 0.3 bundles. Older pages with numbered citations
+remain readable. Workspace format stays at `1`. See the [changelog](CHANGELOG.md#unreleased)
+and [compatibility notes](docs/workspace-compatibility.md#okf-version-of-the-bundle)
 before switching versions.
 
 ## Install BundleWalker
@@ -58,7 +58,7 @@ command below installs the CLI, MCP server and web cockpit together in an
 isolated environment.
 
 ```bash
-uv tool install "bundlewalker==0.5.0"
+uv tool install "bundlewalker==0.6.0"
 bundlewalker --help
 bundlewalker-mcp --help
 bundlewalker-web --help
@@ -67,7 +67,7 @@ bundlewalker-web --help
 If you already have a virtual environment, activate it and install with pip instead.
 
 ```bash
-pip install bundlewalker==0.5.0
+pip install bundlewalker==0.6.0
 ```
 
 The Python package includes the web UI. Running it requires no Node.js setup.
@@ -162,7 +162,7 @@ authenticated URL in the default browser, and stays attached to the terminal. If
 not open, copy the complete URL printed in the terminal without sharing it. Press Ctrl-C to stop
 the server and invalidate its in-memory browser sessions.
 
-In the development checkout, `bundlewalker-web --no-browser` prints the
+`bundlewalker-web --no-browser` prints the
 single-use URL without launching a browser. Keep that URL private. The
 [page-by-page review](docs/user-guide.md#inspect-and-resolve-the-exact-proposal)
 lets you compare rendered changes with the exact diff.
@@ -207,7 +207,7 @@ bundlewalker workspace restore ARCHIVE TARGET
 bundlewalker workspace upgrade [PATH] [--backup-dir DIRECTORY]
 ```
 
-In a development checkout, if recovery refuses to proceed, read the
+If recovery refuses to proceed, read the
 [repair procedure](docs/user-guide.md#repair-transaction-state-that-recovery-refuses)
 before running `bundlewalker workspace repair [PATH]`. It moves the affected
 transaction state into quarantine.

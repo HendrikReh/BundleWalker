@@ -53,7 +53,7 @@ async def test_ingestion_agent_has_the_strict_read_only_contract(tmp_path: Path)
     details = cast(Any, agent)
 
     assert agent.deps_type is AgentDependencies
-    assert agent.output_type is ChangeSet
+    assert details.output_type.output is ChangeSet
     assert details._max_output_retries == 2
     assert details._max_tool_retries == 2
     assert tuple(details._function_toolset.tools) == tuple(tool.__name__ for tool in read_tools)
