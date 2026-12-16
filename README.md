@@ -26,7 +26,7 @@ preserving the exact bytes of every accepted source as immutable evidence.
   you decide whether it becomes durable knowledge.
 - **Trace answers to evidence.** Cited answers link back to the OKF Markdown concepts they read,
   while accepted source bytes stay unchanged.
-- **Stay in an open format.** `wiki/` is a portable OKF v0.3 bundle of plain Markdown. Every page
+- **Stay in an open format.** `wiki/` uses OKF v0.3 Markdown. Cited pages can use native footnotes. Every page
   BundleWalker writes records how it was generated and which cited pages it draws on, and pages
   written by earlier releases stay valid. See
   [OKF version, bundle metadata, and page provenance](docs/user-guide.md#okf-version-bundle-metadata-and-page-provenance).

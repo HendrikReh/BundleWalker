@@ -30,9 +30,11 @@ from bundlewalker.files import path_exists, path_is_dir, path_is_file, path_is_s
 from bundlewalker.okf.attribution import read_attribution
 from bundlewalker.okf.bundle import BundleInfo, index_kind, read_bundle_info
 from bundlewalker.okf.citations import parse_references, read_citations
+from bundlewalker.okf.computations import computation_state
 from bundlewalker.okf.derived import render_index, split_bundle_metadata, with_bundle_metadata
 from bundlewalker.okf.discovery import NonConcept
 from bundlewalker.okf.documents import RESERVED_NAMES, parse_document
+from bundlewalker.okf.fields import items, normalize_fields, parse_okf_instant
 from bundlewalker.okf.frontmatter import load_frontmatter
 from bundlewalker.okf.graph import references_for
 from bundlewalker.okf.provenance import recorded_generator
@@ -108,7 +110,7 @@ def lint_bundle(
         ]
 
     findings = _lint_path_structure(wiki_root)
-    documents, parse_findings = _parse_documents(wiki_root)
+    documents, parse_findings = _parse_documents(wiki_root, exact=profile == "okf")
     findings.extend(parse_findings)
     findings.extend(_lint_indexes(wiki_root, documents, workspace_checks=profile == "workspace"))
     if profile == "okf":
@@ -126,7 +128,7 @@ def lint_bundle(
                         "index.md",
                     )
                 )
-    findings.extend(_lint_logs(wiki_root))
+    findings.extend(_lint_logs(wiki_root, exact=profile == "okf"))
     try:
         inventory = Inventory.scan(wiki_root, (d.concept_id + ".md" for d in documents))
     except OSError:
@@ -136,6 +138,8 @@ def lint_bundle(
     findings.extend(link_findings)
     findings.extend(_lint_orphans(wiki_root, documents, inbound_counts))
 
+    if profile == "okf":
+        findings.extend(_optional_fields(documents, inventory, wiki_root))
     if workspace is None or profile == "okf":
         for document in documents:
             findings.extend(
@@ -172,6 +176,28 @@ def lint_bundle(
 
 def has_errors(findings: Iterable[LintFinding]) -> bool:
     return any(finding.severity is Severity.ERROR for finding in findings)
+
+
+def _optional_fields(
+    documents: list[OkfDocument], inventory: Inventory, root: Path
+) -> Iterator[LintFinding]:
+    try:
+        bundle = read_bundle_info(root)
+    except OkfError:
+        bundle = BundleInfo()
+    for doc in documents:
+        extra = doc.metadata.model_extra or {}
+        fields = normalize_fields(extra)
+        issues = list(fields.issues)
+        if any(parse_okf_instant(e.get("at")) is None for e in fields.verified):
+            issues.append("invalid verification instant")
+        if fields.generated and parse_okf_instant(fields.generated.get("at")) is None:
+            issues.append("unknown generation time")
+        if items(extra.get("stale_after")) and parse_okf_instant(extra["stale_after"]) is None:
+            issues.append("invalid stale_after")
+        issues.extend(computation_state(doc, bundle=bundle, inventory=inventory).issues)
+        for issue in issues[:16]:
+            yield _finding(Severity.WARNING, "FIELD001", issue, doc.concept_id + ".md")
 
 
 def _lint_path_structure(root: Path) -> list[LintFinding]:
@@ -230,7 +256,9 @@ def _lint_path_structure(root: Path) -> list[LintFinding]:
     return findings
 
 
-def _parse_documents(root: Path) -> tuple[list[OkfDocument], list[LintFinding]]:
+def _parse_documents(
+    root: Path, *, exact: bool = False
+) -> tuple[list[OkfDocument], list[LintFinding]]:
     documents: list[OkfDocument] = []
     findings: list[LintFinding] = []
     folded_ids: dict[str, OkfDocument] = {}
@@ -240,8 +268,8 @@ def _parse_documents(root: Path) -> tuple[list[OkfDocument], list[LintFinding]]:
             (
                 path
                 for path in bundle_entries(root)
-                if path.suffix.casefold() == ".md"
-                and path.name.casefold() not in RESERVED_NAMES
+                if (path.suffix if exact else path.suffix.casefold()) == ".md"
+                and (path.name if exact else path.name.casefold()) not in RESERVED_NAMES
                 and not path_is_symlink(path)
                 and path_is_file(path)
             ),
@@ -253,7 +281,11 @@ def _parse_documents(root: Path) -> tuple[list[OkfDocument], list[LintFinding]]:
     for path in paths:
         relative_path = path.relative_to(root).as_posix()
         try:
-            document = parse_document(path, root)
+            document = (
+                parse_document(path, root, exact_names=True)
+                if exact
+                else parse_document(path, root)
+            )
         except NonConcept:
             findings.append(
                 _finding(
@@ -266,7 +298,7 @@ def _parse_documents(root: Path) -> tuple[list[OkfDocument], list[LintFinding]]:
             findings.append(_finding(Severity.ERROR, "OKF001", message, relative_path))
             continue
 
-        if previous := folded_ids.get(document.concept_id.casefold()):
+        if not exact and (previous := folded_ids.get(document.concept_id.casefold())):
             findings.append(
                 _finding(
                     Severity.ERROR,
@@ -358,6 +390,8 @@ def _index_problems(
 ) -> Iterator[str]:
     """Compare an index with its listing, which may follow bundle metadata in the root."""
     try:
+        if not workspace_checks and not any(p.name == "index.md" for p in path.parent.iterdir()):
+            return
         if not path_is_file(path) or path_is_symlink(path):
             if workspace_checks and managed:
                 yield "missing generated index"
@@ -391,14 +425,14 @@ def _is_yaml_mapping(frontmatter_block: str) -> bool:
     return isinstance(parsed, dict)
 
 
-def _lint_logs(root: Path) -> list[LintFinding]:
+def _lint_logs(root: Path, *, exact: bool = False) -> list[LintFinding]:
     findings: list[LintFinding] = []
     try:
         log_paths = sorted(
             (
                 path
                 for path in bundle_entries(root)
-                if path.name.casefold() == "log.md"
+                if (path.name if exact else path.name.casefold()) == "log.md"
                 and not path_is_symlink(path)
                 and path_is_file(path)
             ),

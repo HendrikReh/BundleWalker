@@ -72,9 +72,9 @@ def clear_parse_cache() -> None:
     forget_readings()
 
 
-def parse_document(path: Path, root: Path) -> OkfDocument:
+def parse_document(path: Path, root: Path, *, exact_names: bool = False) -> OkfDocument:
     relative = _relative_document_path(path, root)
-    if relative.name.casefold() in RESERVED_NAMES:
+    if (relative.name if exact_names else relative.name.casefold()) in RESERVED_NAMES:
         raise OkfError(f"reserved concept path: {relative.as_posix()}")
 
     try:

@@ -160,7 +160,9 @@ path before trusting it.
 2. Inspect `.vscode/mcp.json` and confirm that only the intended BundleWalker executable and
    workspace are named.
 3. Run `MCP: List Servers`, select `bundlewalker`, and start it.
-4. Confirm that VS Code reports the server as running and discovers ten tools.
+4. Confirm that VS Code reports the server as running and discovers ten tools on
+   0.6.0. The development version exposes eleven, including `concept_evidence`. This change
+   has yet to be verified in Copilot.
 
 VS Code can also start a server from the inline action above its `mcp.json` entry. The official
 [MCP server management guide](https://code.visualstudio.com/docs/agent-customization/mcp-servers)
@@ -172,6 +174,7 @@ In Copilot Chat, select `Configure Tools` and expand the `bundlewalker` server. 
 
 - `workspace_status`
 - `search_concepts`
+- `concept_evidence` when available, for local provenance inspection
 - `lint`
 - `get_pending_review`
 

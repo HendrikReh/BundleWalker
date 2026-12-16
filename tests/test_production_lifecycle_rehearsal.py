@@ -461,6 +461,10 @@ def test_harness_orchestration_passes_in_development_environment(
     run_root = tmp_path / "run"
     evidence_dir = run_root / "evidence"
 
+    # The production harness explicitly targets 0.4.0 release candidates. Keep
+    # their contract intact and exercise this checkout with its exact inventory.
+    development_tools = EXPECTED_TOOLS | {"concept_evidence"}
+    monkeypatch.setattr(HARNESS, "EXPECTED_TOOLS", frozenset(development_tools))
     monkeypatch.setattr(HARNESS, "distribution_version", _rehearsal_distribution_version)
     exit_code = HARNESS.main(
         [
@@ -481,7 +485,7 @@ def test_harness_orchestration_passes_in_development_environment(
     evidence = json.loads((evidence_dir / "evidence.json").read_text(encoding="utf-8"))
     assert evidence["result"] == "passed"
     assert [phase["status"] for phase in evidence["phases"]] == ["passed"] * 9
-    assert set(evidence["mcp_tools"]) == EXPECTED_TOOLS
+    assert set(evidence["mcp_tools"]) == development_tools
     assert evidence["digests"]["original"] == evidence["digests"]["restored"]
     assert evidence["digests"]["original"] == evidence["digests"]["rollback"]
     raw_doctor_dirs = list(run_root.glob("raw-doctor-*"))
@@ -513,6 +517,10 @@ def test_failed_command_is_retained_in_finalized_phase_evidence(
     run_root = tmp_path / "run"
     evidence_dir = run_root / "evidence"
 
+    # The production harness explicitly targets 0.4.0 release candidates. Keep
+    # their contract intact and exercise this checkout with its exact inventory.
+    development_tools = EXPECTED_TOOLS | {"concept_evidence"}
+    monkeypatch.setattr(HARNESS, "EXPECTED_TOOLS", frozenset(development_tools))
     monkeypatch.setattr(HARNESS, "distribution_version", _rehearsal_distribution_version)
     exit_code = HARNESS.main(
         [
@@ -551,6 +559,10 @@ def test_existing_lifecycle_target_records_failure_and_skips_all_work(
     (run_root / "original").mkdir()
     evidence_dir = run_root / "evidence"
 
+    # The production harness explicitly targets 0.4.0 release candidates. Keep
+    # their contract intact and exercise this checkout with its exact inventory.
+    development_tools = EXPECTED_TOOLS | {"concept_evidence"}
+    monkeypatch.setattr(HARNESS, "EXPECTED_TOOLS", frozenset(development_tools))
     monkeypatch.setattr(HARNESS, "distribution_version", _rehearsal_distribution_version)
     exit_code = HARNESS.main(
         [

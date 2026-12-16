@@ -49,3 +49,20 @@ def test_preserve_foreign_listing(tmp_path: Path) -> None:
     dest = tmp_path / "proposed"
     build_prospective_wiki(ws, _valid_ingest(source), ctx, dest, NOW)
     assert (dest / "index.md").read_bytes() == index.read_bytes()
+
+
+def test_portable_validation_uses_exact_filenames(tmp_path: Path) -> None:
+    (tmp_path / "Opaque.MD").write_bytes(b"\xff")
+    (tmp_path / "Index.md").write_text("---\ntype: Topic\n---\n")
+    (tmp_path / "A.md").write_text("---\ntype: Topic\n---\n")
+    (tmp_path / "a.md").write_text("---\ntype: Topic\n---\n")
+    assert not has_errors(lint_bundle(tmp_path, profile="okf"))
+
+
+def test_optional_issues_are_advisory(tmp_path: Path) -> None:
+    (tmp_path / "example.md").write_text(
+        "---\ntype: Metric\nverified: {by: 'human:t'}\nstale_after: nonsense\n---\n"
+    )
+    findings = lint_bundle(tmp_path, profile="okf")
+    assert not has_errors(findings)
+    assert any(item.code == "FIELD001" for item in findings)

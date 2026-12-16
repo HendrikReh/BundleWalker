@@ -57,6 +57,9 @@ provider or about the quality of a model.
 The version in the server's answer to `initialize`, `1.30.0`, is that of the MCP SDK.
 `bundlewalker-mcp --version` prints the version of BundleWalker.
 
+The development branch adds the read-only `concept_evidence` tool. The ten-tool scripted check
+above predates this addition. Host discovery and approval of the new tool remain unverified.
+
 ## Production-installed MCP evidence
 
 The generic production-installed lifecycle rehearsal for `0.4.0rc3` confirmed that the installed

@@ -68,3 +68,51 @@ def test_real_review(tmp_path: Path, release: str, action: str) -> None:
     discard_pending_review(ws, pending.review_id)
     assert snapshot(ws.wiki_dir) == before
     assert snapshot(ws.raw_dir) == {}
+
+
+@pytest.mark.parametrize("release", ["0.4.0", "0.5.0", "0.6.0"])
+def test_refresh_on_released_tree(tmp_path: Path, release: str) -> None:
+    from datetime import UTC, datetime
+
+    from bundlewalker.domain import Citation, CitedAnswer
+    from bundlewalker.transactions import PreparedTransaction
+    from bundlewalker.upgrades import upgrade_workspace
+    from bundlewalker.workflows.ask import (
+        AnsweredQuestion,
+        AnsweredSynthesisRefresh,
+        SynthesisAlreadyCurrent,
+        prepare_synthesis,
+        prepare_synthesis_refresh,
+    )
+
+    data = json.loads((Path(__file__).parent / "fixtures" / "okf" / f"{release}.json").read_bytes())
+    root = tmp_path / "released"
+    root.mkdir()
+    for name, value in data["pending"].items():
+        if value is None:
+            (root / name).mkdir()
+        else:
+            (root / name).write_bytes(value.encode())
+    ws = discover_workspace(root)
+    pending = get_pending_review(ws)
+    assert pending
+    apply_pending_review(ws, pending.review_id)
+    now = datetime(2026, 12, 16, tzinfo=UTC)
+    reads = frozenset({"topics/agents"})
+    answer = CitedAnswer(
+        title="Query", body="Claim [1].", citations=[Citation(concept_id="topics/agents", number=1)]
+    )
+    tx = prepare_synthesis(ws, AnsweredQuestion(answer, reads), occurred_at=now)
+    apply_pending_review(ws, tx.transaction_id)
+    doc = OkfRepository(ws.wiki_dir).get("syntheses/query")
+    assert ("[^bw-" in doc.body) == (release == "0.6.0")
+    before = snapshot(ws.wiki_dir)
+    refresh = AnsweredSynthesisRefresh(answer, reads, doc)
+    assert isinstance(prepare_synthesis_refresh(ws, refresh), SynthesisAlreadyCurrent)
+    upgrade_workspace(ws, backup_dir=tmp_path / "backups")
+    answer.body = "Updated claim [1]."
+    revised = prepare_synthesis_refresh(ws, refresh)
+    assert isinstance(revised, PreparedTransaction)
+    assert snapshot(ws.wiki_dir) == before
+    apply_pending_review(ws, revised.transaction_id)
+    assert "Updated claim" in doc.path.read_text()

@@ -123,6 +123,10 @@ The listing should contain the accepted raw copy, a Source page, generated suppo
 other concepts you approved. Lint should report no deterministic errors. These commands are local
 and do not call the model.
 
+To inspect the OKF structure separately, run `uv run --project "$PROJECT_ROOT" bundlewalker lint --okf`.
+In a new 0.3 workspace, compare a claim's `[^bw-…]` label with its definition and the matching
+`id` in `sources`. Older pages with numbered citations can coexist with these pages.
+
 ## 6. Ask and save a Synthesis
 
 First ask a cited question without proposing a write:

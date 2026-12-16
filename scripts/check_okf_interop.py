@@ -113,6 +113,48 @@ def check_signals(acme: Path) -> None:
             raise ValueError("computation state")
 
 
+def check_attribution(acme: Path) -> None:
+    from bundlewalker.okf.attribution import read_attribution
+    from bundlewalker.okf.bundle import read_bundle_info
+    from bundlewalker.okf.graph import edges_for
+    from bundlewalker.okf.references import Inventory
+
+    docs = OkfRepository(acme).scan()
+    info = read_bundle_info(acme)
+    inventory = Inventory.scan(acme, (d + ".md" for d in docs))
+    targets = {
+        edge.target
+        for doc in docs.values()
+        for edge in edges_for(doc, bundle=info, inventory=inventory)
+        if edge.field != "body"
+    }
+    if (
+        not {"policies/revenue-recognition", "policies/margin-standard", "skills/run-on-bq"}
+        <= targets
+    ):
+        raise ValueError("missing Acme relationships")
+    if any(
+        f.code == "ORPHAN001" and f.path in {target + ".md" for target in targets}
+        for f in lint_bundle(acme, profile="okf")
+    ):
+        raise ValueError("false orphan")
+    doc = docs["metrics/gross-margin"]
+    expected = ["/policies/revenue-recognition.md", "/policies/margin-standard.md"]
+    actual = read_attribution(doc)
+    if [b.resource for b in actual.bindings][:2] != expected or actual.issues:
+        raise ValueError("incorrect Acme attribution")
+    body = (
+        doc.body.replace("[^revenue-policy]", "[^swap]")
+        .replace("[^margin-standard]", "[^revenue-policy]")
+        .replace("[^swap]", "[^margin-standard]")
+    )
+    swapped = read_attribution(doc.model_copy(update={"body": body}))
+    if [b.resource for b in swapped.bindings][:2] == expected or set(actual.labels) != set(
+        swapped.labels
+    ):
+        raise ValueError("attribution swap went undetected")
+
+
 def controls(acme: Path, tmp: Path, script: Path, milestone: int) -> None:
     compare(script, acme)
     for problem in ("path", "nested", "duplicate"):
@@ -151,6 +193,8 @@ def exercise(tmp: Path, script: Path, milestone: int) -> None:
     check_sample(acme)
     if milestone >= 3:
         check_signals(acme)
+    if milestone >= 4:
+        check_attribution(acme)
     controls(acme, tmp, script, milestone)
     for sample in (False, True):
         folder = tmp / str(sample)
