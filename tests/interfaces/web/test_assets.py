@@ -58,7 +58,10 @@ def test_web_distribution_contains_vite_entrypoint_and_manifest() -> None:
     assert '<script type="module"' in html
     assert "http://" not in html
     assert "https://" not in html
-    assert {name.rpartition(".")[2] for name in assets.files} == {"css", "js", "woff2"}
+    assert '<link rel="icon"' in html
+    (favicon,) = (name for name in assets.files if name.endswith(".svg"))
+    assert f'href="/assets/{favicon}"' in html
+    assert {name.rpartition(".")[2] for name in assets.files} == {"css", "js", "svg", "woff2"}
     # The only fonts are IBM's Plex files, which License Scope lists.
     assert all(name.startswith("IBMPlex") for name in assets.files if name.endswith(".woff2"))
 

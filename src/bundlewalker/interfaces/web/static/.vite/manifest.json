@@ -21,8 +21,13 @@
       "assets/IBMPlexSerif-BoldItalic-Latin1-BupzYtVO.woff2",
       "assets/IBMPlexMono-Regular-Latin1-DYPusg7z.woff2",
       "assets/IBMPlexMono-Medium-Latin1-CfBEoGIJ.woff2",
-      "assets/IBMPlexMono-SemiBold-Latin1-ChfWfxA6.woff2"
+      "assets/IBMPlexMono-SemiBold-Latin1-ChfWfxA6.woff2",
+      "assets/favicon-BDPD45x9.svg"
     ]
+  },
+  "src/assets/favicon.svg": {
+    "file": "assets/favicon-BDPD45x9.svg",
+    "src": "src/assets/favicon.svg"
   },
   "src/assets/fonts/ibm-plex/IBMPlexMono-Medium-Latin1.woff2": {
     "file": "assets/IBMPlexMono-Medium-Latin1-CfBEoGIJ.woff2",

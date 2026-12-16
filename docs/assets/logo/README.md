@@ -5,12 +5,15 @@ walked step by step.
 
 | File | Use |
 | --- | --- |
+| [`bundlewalker-current.svg`](bundlewalker-current.svg) | Transparent mark and wordmark. Uses the light palette by default and switches with `prefers-color-scheme`. |
+| [`social-preview.png`](social-preview.png) | GitHub social preview (1280 × 640). Upload it in the repository settings under **Social preview**. |
 | `bundlewalker-banner.svg`, `bundlewalker-banner-dark.svg` | README banner for light and dark themes |
 | `bundlewalker-logo.svg`, `bundlewalker-logo-dark.svg` | Horizontal lockup (mark and wordmark) |
 | `bundlewalker-logo-stacked.svg`, `bundlewalker-logo-stacked-dark.svg` | Stacked lockup |
 | `bundlewalker-mark.svg`, `bundlewalker-mark-dark.svg` | Mark alone, for light and dark backgrounds |
 | `bundlewalker-app-icon.svg`, `apple-touch-icon-180.png` | App icon on a dark tile |
-| `favicon.ico`, `favicon-512.png` | Browser favicon (16, 32 and 48 px in the `.ico`) |
+| [`favicon.svg`](../../../frontend/src/assets/favicon.svg) | Web app favicon with a thicker trail for small browser tabs |
+| `favicon.ico`, `favicon-512.png` | Raster favicons (16, 32 and 48 px in the `.ico`) |
 | `bundlewalker-banner@2x.png`, `bundlewalker-banner-dark@2x.png` | Raster banners for places that do not render SVG |
 
 ## Colours
