@@ -129,6 +129,10 @@ jobs:
               assert assets
               assert all(
                   re.fullmatch(r".+-[A-Za-z0-9_-]{8,}\.(?:css|js)", asset)
+                  or re.fullmatch(
+                      r"IBMPlex(?:Sans|Serif|Mono)-[A-Za-z]+-Latin1-[A-Za-z0-9_-]{8,}\.woff2",
+                      asset,
+                  )
                   for asset in assets
               )
 
