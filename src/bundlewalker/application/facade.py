@@ -46,6 +46,7 @@ from bundlewalker.application.errors import (
 from bundlewalker.coordination import off_event_loop
 from bundlewalker.domain import CitedAnswer, OkfDocument, is_concept_id
 from bundlewalker.errors import BundleWalkerError, TransactionError
+from bundlewalker.okf.bundle import read_bundle_info
 from bundlewalker.okf.repository import ConceptSummary, OkfRepository, SkippedDocument
 from bundlewalker.retrieval import search_documents
 from bundlewalker.transactions import (
@@ -185,6 +186,7 @@ class WorkspaceApplication:
         *,
         concept_type: str | None = None,
         limit: int = 10,
+        current_only: bool = False,
     ) -> ConceptSearchResult:
         if not query.strip() or len(query) > MAX_SEARCH_CHARACTERS:
             raise ApplicationError(
@@ -195,7 +197,14 @@ class WorkspaceApplication:
         def search() -> ConceptSearchResult:
             recover_transactions(self.workspace)
             bundle = OkfRepository(self.workspace.wiki_dir).scan_readable()
-            matches = search_documents(bundle.documents.values(), query, concept_type, limit)
+            matches = search_documents(
+                bundle.documents.values(),
+                query,
+                concept_type,
+                limit,
+                current_only=current_only,
+                bundle=read_bundle_info(self.workspace.wiki_dir) if current_only else None,
+            )
             return ConceptSearchResult(
                 items=tuple(_concept_summary_result(item) for item in matches)
             )
@@ -205,17 +214,22 @@ class WorkspaceApplication:
         except BundleWalkerError as exc:
             raise translate_error(exc) from exc
 
-    async def ask(self, question: str, *, explicit_model: str | None) -> AnswerResult:
+    async def ask(
+        self, question: str, *, explicit_model: str | None, current_only: bool = False
+    ) -> AnswerResult:
         if len(question) > MAX_QUESTION_CHARACTERS:
             raise ApplicationError(
                 ApplicationErrorCode.INVALID_INPUT,
                 "question exceeds the supported limit",
             )
         try:
+            occurred_at = self.dependencies.clock()
             answered = await ask_workflow.answer_question(
                 self.workspace,
                 question,
                 explicit_model=explicit_model,
+                current_only=current_only,
+                as_of=occurred_at,
                 environment=self.dependencies.environment,
                 runner=self.dependencies.query_runner,
             )
@@ -314,8 +328,10 @@ class WorkspaceApplication:
         question: str,
         *,
         explicit_model: str | None,
+        current_only: bool = False,
     ) -> SynthesisResult:
         try:
+            occurred_at = self.dependencies.clock()
             await off_event_loop(
                 self.workspace,
                 partial(ensure_no_pending_review, self.workspace),
@@ -324,10 +340,11 @@ class WorkspaceApplication:
                 self.workspace,
                 question,
                 explicit_model=explicit_model,
+                current_only=current_only,
+                as_of=occurred_at,
                 environment=self.dependencies.environment,
                 runner=self.dependencies.query_runner,
             )
-            occurred_at = self.dependencies.clock()
 
             def prepare() -> SynthesisResult:
                 ask_workflow.prepare_synthesis(self.workspace, answered, occurred_at=occurred_at)
@@ -347,6 +364,7 @@ class WorkspaceApplication:
         concept_id: str,
         *,
         explicit_model: str | None,
+        current_only: bool = False,
     ) -> RefreshResult:
         if not instruction.strip():
             raise ApplicationError(
@@ -359,15 +377,17 @@ class WorkspaceApplication:
                 "refresh instruction exceeds the supported limit",
             )
         try:
+            occurred_at = self.dependencies.clock()
             refreshed = await ask_workflow.answer_synthesis_refresh(
                 self.workspace,
                 instruction,
                 concept_id,
                 explicit_model=explicit_model,
+                current_only=current_only,
+                as_of=occurred_at,
                 environment=self.dependencies.environment,
                 runner=self.dependencies.refresh_runner,
             )
-            occurred_at = self.dependencies.clock()
 
             def prepare() -> RefreshResult:
                 answer = _answer_result(self.workspace, refreshed.answer)

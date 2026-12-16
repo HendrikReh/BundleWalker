@@ -16,6 +16,7 @@ import sys
 from base64 import urlsafe_b64encode
 from collections.abc import Mapping
 from dataclasses import dataclass, field
+from datetime import UTC, datetime
 from importlib import import_module
 from typing import TYPE_CHECKING, Any, cast
 
@@ -43,6 +44,8 @@ class AgentDependencies:
     conventions: str
     root_index: str
     read_ids: set[str] = field(default_factory=set[str])
+    current_only: bool = False
+    as_of: datetime = field(default_factory=lambda: datetime.now(UTC))
 
 
 def resolve_model(explicit_model: str | None, environment: Mapping[str, str]) -> str:

@@ -106,6 +106,8 @@ async def answer_question(
     *,
     explicit_model: str | None,
     environment: Mapping[str, str] | None = None,
+    current_only: bool = False,
+    as_of: datetime | None = None,
     runner: QueryRunner | None = None,
 ) -> AnsweredQuestion:
     """Recover interrupted persistence, then run and validate one cited query.
@@ -124,6 +126,9 @@ async def answer_question(
         # An answer cites the wiki, so every document must be valid before a model is asked.
         repository.scan()
         dependencies = _query_dependencies(workspace, repository)
+        dependencies.current_only = current_only
+        if as_of is not None:
+            dependencies.as_of = as_of
         model = resolve_model(
             explicit_model,
             environment if environment is not None else os.environ,
@@ -138,7 +143,7 @@ async def answer_question(
         actual_reads = frozenset(prepared.dependencies.read_ids)
         if reported_reads != actual_reads:
             raise AgentRunError("query runner read history does not match the actual read ledger")
-        validate_cited_answer(answer, prepared.repository, actual_reads)
+        validate_cited_answer(answer, prepared.repository, actual_reads, current_only=current_only)
         return AnsweredQuestion(answer=answer, read_ids=actual_reads)
 
     return await off_event_loop(workspace, answered)
@@ -151,6 +156,8 @@ async def answer_synthesis_refresh(
     *,
     explicit_model: str | None,
     environment: Mapping[str, str] | None = None,
+    current_only: bool = False,
+    as_of: datetime | None = None,
     runner: RefreshQueryRunner | None = None,
 ) -> AnsweredSynthesisRefresh:
     """Recover, validate one refresh target, then run one cited revision query.
@@ -169,6 +176,9 @@ async def answer_synthesis_refresh(
         target = _load_refresh_target(repository, concept_id)
         ensure_no_pending_review(workspace)
         dependencies = _query_dependencies(workspace, repository)
+        dependencies.current_only = current_only
+        if as_of is not None:
+            dependencies.as_of = as_of
         model = resolve_model(
             explicit_model,
             environment if environment is not None else os.environ,
@@ -193,6 +203,7 @@ async def answer_synthesis_refresh(
             prepared.repository,
             actual_reads,
             refreshed=target.concept_id,
+            current_only=current_only,
         )
         return AnsweredSynthesisRefresh(
             answer=answer,
