@@ -133,6 +133,27 @@ pending trusted publisher while signed in as `hereh`:
 | Workflow | `publish-pypi.yml` |
 | Environment | `pypi` |
 
+### Production propagation and recovery
+
+The version JSON endpoint and the package index can expose a new release at different times.
+The read-only verification job gives each check up to six attempts. After a retryable failure,
+it waits 5, 10, 20, 40 and 80 seconds in turn, for at most 155 seconds of sleep per check.
+
+1. Fetch the exact version's JSON from PyPI. Each request has a 30-second timeout. Only
+   HTTP 404 triggers another attempt. Other HTTP errors and transport failures stop the job.
+2. Check the first HTTP 200 response against the retained build. Invalid JSON, the wrong
+   version, missing or unexpected files, and SHA-256 mismatches fail immediately. Inspect a
+   partial or mismatched publication before taking any recovery action.
+3. After the local wheel checks, install the exact version from the production index.
+   This installation has its own retry budget. Installed metadata, CLI and browser asset
+   checks run once and fail immediately on error.
+
+If either propagation window expires, download the original run's
+`python-package-distributions` artifact. Confirm the production version JSON now lists
+exactly the same two filenames and SHA-256 digests. Only then rerun the original verification
+job with `gh run rerun "$RUN_ID" --job "$VERIFY_JOB_ID"`. Its dependent GitHub release job
+uses the retained files. Never restart the build, repeat the upload or move the tag.
+
 ### Prepared 0.6.0 release
 
 Production `0.6.0` is the prepared public-beta release identity. The [changelog](../../CHANGELOG.md)
