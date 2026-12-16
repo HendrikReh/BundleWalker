@@ -3,8 +3,10 @@
 
 """Read flexible OKF field shapes without changing the source mapping."""
 
+import re
 from collections.abc import Mapping
 from dataclasses import dataclass
+from datetime import UTC, date, datetime
 from typing import cast
 
 
@@ -67,3 +69,28 @@ def normalize_fields(raw: Mapping[str, object]) -> FieldView:
         generation,
         tuple(issues),
     )
+
+
+_DATE = re.compile(r"[0-9]{4}-[0-9]{2}-[0-9]{2}")
+_INSTANT = re.compile(
+    r"[0-9]{4}-[0-9]{2}-[0-9]{2}[Tt][0-9]{2}:[0-5][0-9]:[0-5][0-9](?:\.[0-9]+)?(?:[Zz]|[+-](?:[01][0-9]|2[0-3]):[0-5][0-9])"
+)
+
+
+def parse_okf_instant(value: object) -> datetime | None:
+    """Compare dates at midnight UTC. A date-time always needs an offset."""
+    try:
+        if isinstance(value, str):
+            if _DATE.fullmatch(value):
+                value = date.fromisoformat(value)
+            elif _INSTANT.fullmatch(value):
+                value = datetime.fromisoformat(value.upper())
+            else:
+                return None
+        if isinstance(value, datetime):
+            return value.astimezone(UTC) if value.utcoffset() is not None else None
+        if isinstance(value, date):
+            return datetime(value.year, value.month, value.day, tzinfo=UTC)
+    except (ValueError, OverflowError):
+        return None
+    return None

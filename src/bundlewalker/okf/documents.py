@@ -15,7 +15,7 @@ from bundlewalker.errors import InvalidDocumentError, OkfError
 from bundlewalker.okf.cache import BoundedCache
 from bundlewalker.okf.discovery import NonConcept
 from bundlewalker.okf.fields import items
-from bundlewalker.okf.frontmatter import load_frontmatter
+from bundlewalker.okf.frontmatter import CoreDumper, load_frontmatter
 from bundlewalker.okf.markdown import forget_readings, read_markdown
 from bundlewalker.paths import can_name_a_file
 
@@ -106,8 +106,6 @@ def _parse_metadata(frontmatter: str, path: Path) -> OkfMetadata:
     except RecursionError as exc:
         raise InvalidDocumentError("frontmatter is nested too deeply", path) from exc
     except (yaml.YAMLError, ValueError, OverflowError) as exc:
-        # PyYAML reports a value that it cannot build, such as the date 2026-02-30 or an
-        # integer with more digits than Python converts, with an error that is not its own.
         raise InvalidDocumentError("invalid frontmatter", path) from exc
     if not isinstance(raw_metadata, dict):
         raise InvalidDocumentError("frontmatter must be a mapping", path)
@@ -143,8 +141,9 @@ def _independent_copy(metadata: OkfMetadata) -> OkfMetadata | None:
 
 
 def render_document(metadata: OkfMetadata, body: str) -> str:
-    frontmatter = yaml.safe_dump(
+    frontmatter = yaml.dump(
         metadata.model_dump(mode="python", exclude_unset=True),
+        Dumper=CoreDumper,
         sort_keys=False,
         allow_unicode=True,
     )

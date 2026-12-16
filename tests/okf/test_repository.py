@@ -214,7 +214,7 @@ def test_scan_readable_skips_and_names_each_invalid_document(wiki_root: Path) ->
     )
     (wiki_root / "binary.md").write_bytes(b"---\ntype: Topic\n---\n\xff")
     (wiki_root / "topics" / "impossible-date.md").write_text(
-        "---\ntype: Topic\ncreated: 2026-02-30\n---\n",
+        "---\ntype: Topic\ncreated: !!timestamp 2026-02-30\n---\n",
         encoding="utf-8",
     )
     repository = OkfRepository(wiki_root)

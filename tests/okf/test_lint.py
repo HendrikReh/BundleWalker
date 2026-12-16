@@ -65,7 +65,7 @@ def test_valid_bundle_has_no_findings(tmp_path: Path) -> None:
     [
         ("---\ntype: Topic\n", "missing frontmatter"),
         ("---\ntype: [\n---\n", "invalid frontmatter"),
-        ("---\ntype: Topic\ncreated: 2026-02-30\n---\n", "invalid frontmatter"),
+        ("---\ntype: Topic\ncreated: !!timestamp 2026-02-30\n---\n", "invalid frontmatter"),
         (
             "---\ntype: Topic\nextra: " + "[" * 5_000 + "]" * 5_000 + "\n---\n",
             "frontmatter is nested too deeply",
@@ -177,7 +177,7 @@ def test_stale_listing_below_bundle_metadata_is_an_error(tmp_path: Path) -> None
         "---\ntitle: [unclosed\n---\n",
         "---\n---\n",
         # PyYAML fails on these with errors that are not its own.
-        pytest.param("---\nreviewed: 2026-02-30\n---\n", id="impossible-date"),
+        pytest.param("---\nreviewed: !!timestamp 2026-02-30\n---\n", id="impossible-date"),
         pytest.param(f"---\nsize: {'9' * 5_000}\n---\n", id="integer-too-long"),
         pytest.param(f"---\nnested: {'[' * 5_000}\n---\n", id="nested-too-deeply"),
     ],
