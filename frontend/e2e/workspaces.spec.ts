@@ -17,10 +17,25 @@ test("manages local workspaces and keeps open tabs bound to their own knowledge"
     manager.getByRole("heading", { name: "Recently opened" }),
   ).toBeVisible();
   await manager.getByRole("button", { name: "Add workspace" }).click();
-  await manager
-    .getByLabel("Workspace directory")
-    .fill(join(smokeState.workspace, "..", "research"));
+  const directory = manager.getByLabel("Workspace directory");
+  await directory.fill("/previous");
   await manager.getByLabel("Display name").fill("Field notes");
+  const browse = manager.getByRole("button", { name: "Browse…" });
+  const selected = join(smokeState.workspace, "..", "research");
+  const paths = [null, selected];
+  await manager.route("**/api/v1/bookmarks/pick-directory", async (route) => {
+    const request = route.request();
+    expect(request.method()).toBe("POST");
+    expect(request.headers()["x-bundlewalker-csrf"]).toBeTruthy();
+    expect(request.postDataJSON()).toEqual({});
+    await route.fulfill({ json: { path: paths.shift() } });
+  });
+  await browse.click();
+  await expect(directory).toBeFocused();
+  await expect(directory).toHaveValue("/previous");
+  await browse.click();
+  await expect(directory).toHaveValue(selected);
+  await expect(manager.getByLabel("Display name")).toHaveValue("Field notes");
   await manager.getByLabel("Add to favorites").check();
   await manager.getByRole("button", { name: "Save workspace" }).click();
   await expect(
@@ -82,6 +97,7 @@ test("manages local workspaces and keeps open tabs bound to their own knowledge"
   await page.keyboard.press("Escape");
   await expect(original).toBeFocused();
   await manager.getByRole("button", { name: "Edit Field notes" }).click();
+  await expect(manager.getByRole("button", { name: "Browse…" })).toHaveCount(0);
   await manager.getByLabel("Display name").fill("Updated notes");
   await manager.getByRole("button", { name: "Save workspace" }).click();
   await manager.getByRole("button", { name: "Edit Updated notes" }).click();
@@ -98,4 +114,46 @@ test("manages local workspaces and keeps open tabs bound to their own knowledge"
   ).toBeVisible();
   await cockpit.close();
   await manager.close();
+});
+
+test("supports manual entry when the desktop folder picker is unavailable", async ({
+  page,
+}) => {
+  await page.setViewportSize({ width: 360, height: 720 });
+  await page.goto("/workspaces");
+  await page.getByRole("button", { name: "Add workspace" }).click();
+  const dialog = page.getByRole("dialog");
+  const directory = dialog.getByLabel("Workspace directory");
+  await directory.fill("/previous");
+  await page.route("**/api/v1/bookmarks/pick-directory", (route) =>
+    route.fulfill({
+      status: 400,
+      json: {
+        error: {
+          code: "configuration_error",
+          message:
+            "Cannot open the folder picker. Enter the full workspace path instead.",
+          retryable: false,
+          review_id: null,
+          diagnostic_id: null,
+        },
+      },
+    }),
+  );
+  await dialog.getByRole("button", { name: "Browse…" }).click();
+  await expect(dialog.getByRole("alert")).toContainText(
+    "Enter the full workspace path",
+  );
+  await expect(directory).toHaveValue("/previous");
+  await expect(directory).toBeFocused();
+  expect(await dialog.evaluate((el) => el.scrollWidth <= el.clientWidth)).toBe(
+    true,
+  );
+  await directory.fill(join(smokeState.workspace, "..", "research"));
+  await expect(dialog.getByRole("alert")).toHaveCount(0);
+  await dialog.getByLabel("Display name").fill("Manual entry");
+  await dialog.getByRole("button", { name: "Save workspace" }).click();
+  await page.getByRole("button", { name: "Edit Manual entry" }).click();
+  await page.getByRole("button", { name: "Remove from list" }).click();
+  await expect(dialog).toHaveCount(0);
 });

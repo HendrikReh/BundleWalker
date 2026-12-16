@@ -54,6 +54,8 @@ export interface WebLintRequest {
   readonly model?: string | null;
 }
 
+export type WebPickDirectoryRequest = Readonly<Record<string, never>>;
+
 export interface WebRefreshRequest {
   readonly current_only?: boolean;
   readonly instruction: string;
@@ -404,6 +406,13 @@ export const isWebPendingReviewSummary: Check<WebPendingReviewSummary> =
     status: isReviewStatus,
     summary: isString,
   });
+
+export interface WebPickDirectoryResponse {
+  readonly path: string | null;
+}
+
+export const isWebPickDirectoryResponse: Check<WebPickDirectoryResponse> =
+  objectOf({ path: anyOf(isString, isNull) });
 
 export type WebRefreshResponse =
   WebCurrentRefreshResponse | WebPendingRefreshResponse;

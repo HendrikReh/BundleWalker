@@ -8,6 +8,7 @@ All notable BundleWalker releases are recorded here.
 
 - Added a local [workspace manager](docs/user-guide.md#manage-workspace-bookmarks).
   Run `bundlewalker-web` outside a workspace or select the workspace name in the cockpit.
+  Use **Browse…** to select a workspace folder or enter its full path.
   Search, rename, favorite and open existing workspaces in separate tabs. The CLI shares
   the list through `workspace add`, `workspace list`, `workspace open` and `workspace remove`.
 
