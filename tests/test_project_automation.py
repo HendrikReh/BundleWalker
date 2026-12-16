@@ -3,9 +3,12 @@
 
 from __future__ import annotations
 
+import hashlib
+import json
 import re
 import shlex
 import subprocess
+import sys
 import tomllib
 from fnmatch import fnmatchcase
 from pathlib import Path
@@ -716,7 +719,6 @@ def test_pypi_workflow_is_tag_gated_oidc_only_and_reuses_exact_artifacts() -> No
     assert verify["permissions"] == {"contents": "read"}
     verify_commands = _run_commands(workflow, "verify")
     assert "retry_delays=(5 10 20 40 80)" in verify_commands
-    assert "for attempt in 1 2 3 4 5 6; do" in verify_commands
     assert "--default-index https://pypi.org/simple" in verify_commands
     assert "https://pypi.org/pypi/bundlewalker/${version}/json" in verify_commands
     assert 'item["digests"]["sha256"]' in verify_commands
@@ -791,9 +793,7 @@ def test_pypi_workflow_requires_exact_artifacts_in_every_downstream_job() -> Non
     assert 'assert len(payload["urls"]) == 2' in verify_script
     assert "assert len(local) == 2" in verify_script
     assert 'assert local == remote, {"local": local, "remote": remote}' in verify_script
-    assert verify_script.index("payload = json.loads(Path(sys.argv[1])") < verify_script.index(
-        "retry_delays=(5 10 20 40 80)"
-    )
+    assert verify_script.index("assert local == remote") < verify_script.index("uv venv")
 
     for job_name in ("publish", "verify", "github-release"):
         downloads = [
@@ -881,25 +881,145 @@ def test_pypi_workflow_validates_current_remote_annotated_tag_twice() -> None:
         assert 'test "$peeled_oid" = "$GITHUB_SHA"' in script
 
 
-def test_pypi_verification_retries_only_exact_index_installation() -> None:
-    path = PROJECT_ROOT / ".github/workflows/publish-pypi.yml"
-    workflow_text = path.read_text(encoding="utf-8")
+def _run_pypi_verification(
+    tmp_path: Path, responses: str, *, defect: str | None = None
+) -> tuple[subprocess.CompletedProcess[str], list[str]]:
+    """Run the actual verification shell and checksum code without the network or real delays."""
+    workflow = _yaml(".github/workflows/publish-pypi.yml")
+    script = _step(workflow, "verify", "Install and smoke-test published release")["run"]
+    version = "0.6.0"
+    dist = tmp_path / "dist"
+    dist.mkdir()
+    urls: list[dict[str, object]] = []
+    for suffix in ("-py3-none-any.whl", ".tar.gz"):
+        name = f"bundlewalker-{version}{suffix}"
+        data = name.encode()
+        (dist / name).write_bytes(b"changed" if defect == "digest" else data)
+        urls.append({"filename": name, "digests": {"sha256": hashlib.sha256(data).hexdigest()}})
+    if defect == "partial":
+        urls.pop()
+    if defect == "filename":
+        urls[0]["filename"] = "unexpected.whl"
+    remote_version = "0.5.0" if defect == "version" else version
+    metadata = json.dumps({"info": {"version": remote_version}, "urls": urls})
+
+    # Keep PATH empty of real network clients. Only the inline verifier runs real Python.
+    bin_dir = tmp_path / ".pypi-venv" / "bin"
+    bin_dir.mkdir(parents=True)
+    for name in ("python", "bundlewalker", "bundlewalker-mcp", "bundlewalker-web"):
+        command = bin_dir / name
+        command.write_text(f"#!/bin/sh\necho {version}\n", encoding="utf-8")
+        command.chmod(0o755)
+    stubs = r"""
+    sleep() { echo "sleep $1" >>events; }
+    curl() {
+        local status output
+        read -r status || exit 1
+        echo "json $status" >>events
+        [[ "$*" == *"https://pypi.org/pypi/bundlewalker/${version}/json"* ]] || exit 1
+        [[ "$status" != timeout ]] || return 28
+        if [[ "$*" == *"--fail"* && "$status" != 200 ]]; then return 22; fi
+        [[ "$*" == *"--write-out %{http_code}"* ]] || exit 1
+        while [[ "$1" != --output ]]; do shift || exit 1; done
+        output=$2
+        if [[ "$status" == 200 ]]; then echo "$METADATA"; else echo "Not Found"; fi >"$output"
+        printf '%s' "$status"
+    }
+    uv() {
+        if [[ "$1" == run ]]; then
+            echo verify >>events
+            shift 3
+            "$PYTHON" "$@"
+        elif [[ "$*" == *"https://pypi.org/simple"* ]]; then
+            local result
+            read -r result || exit 1
+            echo "install $result" >>events
+            [[ "$result" == ok ]]
+        fi
+    }
+    """
+    script = script.replace("${{ needs.build.outputs.version }}", version)
+    completed = subprocess.run(
+        ["/bin/bash", "-eo", "pipefail", "-c", stubs + script],
+        cwd=tmp_path,
+        env={
+            "PATH": str(tmp_path),
+            "PYTHON": sys.executable,
+            "RUNNER_TEMP": str(tmp_path),
+            "METADATA": "not JSON" if defect == "malformed" else metadata,
+        },
+        input="\n".join(responses.split()) + "\n",
+        capture_output=True,
+        text=True,
+        timeout=10,
+    )
+    return completed, (tmp_path / "events").read_text(encoding="utf-8").splitlines()
+
+
+def test_pypi_does_not_wait_when_the_release_is_available(tmp_path: Path) -> None:
+    result, events = _run_pypi_verification(tmp_path, "200 ok")
+    assert result.returncode == 0, result.stdout + result.stderr
+    assert events == ["json 200", "verify", "install ok"]
+
+
+def test_pypi_retries_metadata_then_starts_a_fresh_install_budget(tmp_path: Path) -> None:
+    result, events = _run_pypi_verification(tmp_path, "404 404 200 missing ok")
+    assert result.returncode == 0, result.stdout + result.stderr
+    assert events == [
+        "json 404",
+        "sleep 5",
+        "json 404",
+        "sleep 10",
+        "json 200",
+        "verify",
+        "install missing",
+        "sleep 5",
+        "install ok",
+    ]
+
+
+@pytest.mark.parametrize("stage", ["json", "install"])
+def test_pypi_propagation_stops_after_six_attempts(tmp_path: Path, stage: str) -> None:
+    responses = "404 " * 6 if stage == "json" else "200 " + "missing " * 6
+    result, events = _run_pypi_verification(tmp_path, responses)
+    assert result.returncode != 0
+    assert "::error::" in result.stdout and "6 attempts" in result.stdout
+    prefix = [] if stage == "json" else ["json 200", "verify"]
+    failure = "json 404" if stage == "json" else "install missing"
+    expected = [item for delay in (5, 10, 20, 40, 80) for item in (failure, f"sleep {delay}")]
+    assert events == [*prefix, *expected, failure]
+
+
+@pytest.mark.parametrize("response", ["403", "500", "timeout"])
+def test_pypi_fails_immediately_on_non_propagation_errors(tmp_path: Path, response: str) -> None:
+    result, events = _run_pypi_verification(tmp_path, response)
+    if response == "timeout":
+        assert result.returncode == 28
+    else:
+        assert result.returncode != 0
+        assert f"HTTP {response}" in result.stdout
+    assert events == [f"json {response}"]
+
+
+@pytest.mark.parametrize("defect", ["malformed", "version", "partial", "filename", "digest"])
+def test_pypi_rejects_bad_metadata_without_retrying(tmp_path: Path, defect: str) -> None:
+    result, events = _run_pypi_verification(tmp_path, "404 200", defect=defect)
+    assert result.returncode != 0
+    assert events == ["json 404", "sleep 5", "json 200", "verify"]
+
+
+def test_pypi_retries_stay_in_read_only_verification() -> None:
     workflow = _yaml(".github/workflows/publish-pypi.yml")
     verify_script = _step(workflow, "verify", "Install and smoke-test published release")["run"]
 
-    assert workflow_text.count("retry_delays=(5 10 20 40 80)") == 1
-    assert workflow_text.count("for attempt in 1 2 3 4 5 6; do") == 1
+    for job in ("build", "publish", "github-release"):
+        assert "wait_for_pypi" not in _run_commands(workflow, job)
     assert (
         "if uv pip install --python .pypi-venv/bin/python --no-deps "
         '--default-index https://pypi.org/simple "bundlewalker==${version}"; then' in verify_script
     )
-    json_command = next(
-        line.strip()
-        for line in verify_script.splitlines()
-        if "https://pypi.org/pypi/bundlewalker/${version}/json" in line
-    )
-    assert "--retry" not in json_command
-    assert "--retry-all-errors" not in json_command
+    assert "--max-time 30" in verify_script
+    assert "--retry" not in verify_script
 
 
 def test_pypi_release_runs_after_authoritative_recovery() -> None:
