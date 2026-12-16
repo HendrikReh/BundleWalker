@@ -52,6 +52,7 @@ from bundlewalker.transactions import (
 from bundlewalker.workflows.context import (
     open_workspace_directory,
     read_context,
+    root_context,
     safe_configured_parts,
     validate_repository_path,
 )
@@ -360,11 +361,7 @@ def _query_dependencies(
         workspace.config.conventions_file,
         "workspace conventions",
     )
-    root_index = read_context(
-        workspace,
-        (PurePosixPath(workspace.config.wiki_dir) / "index.md").as_posix(),
-        "root index",
-    )
+    root_index = root_context(workspace)
     return AgentDependencies(
         repository=repository,
         retriever=LexicalRetriever(repository),

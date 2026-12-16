@@ -13,6 +13,7 @@ from bundlewalker.domain import OkfDocument, OkfMetadata
 from bundlewalker.errors import InvalidDocumentError, OkfError
 from bundlewalker.okf.cache import BoundedCache
 from bundlewalker.okf.discovery import NonConcept
+from bundlewalker.okf.fields import items
 from bundlewalker.okf.frontmatter import load_frontmatter
 from bundlewalker.okf.markdown import forget_readings, read_markdown
 from bundlewalker.paths import can_name_a_file
@@ -113,7 +114,13 @@ def _parse_metadata(frontmatter: str, path: Path) -> OkfMetadata:
     if not isinstance(kind, str) or not kind.strip():
         raise NonConcept("invalid frontmatter", path)
     try:
-        metadata = OkfMetadata.model_validate(raw_metadata)
+        values = dict(raw_metadata)
+        if "tags" in values:
+            values["tags"] = [tag for tag in items(values["tags"]) if isinstance(tag, str) and tag]
+        for field in ("title", "description", "resource"):
+            if field in values and not isinstance(values[field], str):
+                values[field] = None
+        metadata = OkfMetadata.model_validate(values)
     except ValidationError as exc:
         raise InvalidDocumentError("invalid frontmatter", path) from exc
 

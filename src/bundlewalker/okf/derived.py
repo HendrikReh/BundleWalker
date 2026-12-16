@@ -11,6 +11,7 @@ from urllib.parse import quote
 
 from bundlewalker.domain import OkfDocument
 from bundlewalker.files import path_exists, path_is_dir, path_is_file, path_is_symlink
+from bundlewalker.okf.bundle import split_bundle_metadata as split_bundle_metadata
 from bundlewalker.okf.provenance import OKF_VERSION
 from bundlewalker.okf.repository import OkfRepository
 from bundlewalker.okf.tree import bundle_entries
@@ -20,17 +21,6 @@ BUNDLE_METADATA_SEED = f'---\nokf_version: "{OKF_VERSION}"\n---\n'
 
 _LOG_TITLE = "# Knowledge Update Log"
 _LOG_HEADING = re.compile(r"^## (\d{4}-\d{2}-\d{2})[ \t]*$", re.MULTILINE)
-
-
-def split_bundle_metadata(text: str) -> tuple[str, str]:
-    """Split a bundle-root index into its verbatim frontmatter block and the remaining text."""
-    lines = text.splitlines(keepends=True)
-    if not lines or lines[0].rstrip("\r\n") != "---":
-        return "", text
-    for index, line in enumerate(lines[1:], start=1):
-        if line.rstrip("\r\n") == "---":
-            return "".join(lines[: index + 1]), "".join(lines[index + 1 :])
-    return "", text
 
 
 def with_bundle_metadata(bundle_metadata: str, listing: str) -> str:
