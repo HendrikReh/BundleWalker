@@ -275,3 +275,21 @@ async function blockingViolations(container: Element) {
       violation.impact === "serious" || violation.impact === "critical",
   );
 }
+
+test("finds favorites by path from the workspace manager using the keyboard", async () => {
+  const fixtures = await import("./fixtures/contracts.json");
+  vi.mocked(fetch).mockResolvedValueOnce(jsonResponse(fixtures.bookmarks));
+  const user = userEvent.setup();
+  const { container } = renderRoutes("/workspaces");
+  await screen.findByRole("heading", { name: "Workspaces" });
+  const search = screen.getByRole("searchbox", { name: "Search workspaces" });
+  await user.type(search, "missing");
+  expect(await screen.findByText("No matching workspaces.")).toBeTruthy();
+  await user.clear(search);
+  await user.type(search, "research");
+  expect(
+    await screen.findByRole("button", { name: "Open Field notes" }),
+  ).toBeTruthy();
+  expect(screen.getByRole("heading", { name: "Favorites" })).toBeTruthy();
+  expect(await blockingViolations(container)).toEqual([]);
+});

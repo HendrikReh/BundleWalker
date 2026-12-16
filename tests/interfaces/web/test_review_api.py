@@ -91,7 +91,7 @@ def _web_client(application: WorkspaceApplication) -> Generator[_ReviewWebClient
             follow_redirects=False,
         )
         assert response.status_code == 303
-        session = sessions.get(response.cookies["bundlewalker_session"])
+        session = sessions.get(response.cookies["bundlewalker_session_43123"])
         assert session is not None
         yield _ReviewWebClient(test_client, session.csrf_token)
 

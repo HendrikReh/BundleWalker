@@ -3,26 +3,30 @@
 
 """Secured Starlette shell for the local BundleWalker web interface."""
 
+import asyncio
 import mimetypes
 import secrets
+from contextlib import suppress
 from importlib.resources.abc import Traversable
 from typing import Final
 
 from starlette.applications import Starlette
 from starlette.datastructures import Headers, MutableHeaders
 from starlette.requests import ClientDisconnect, Request
-from starlette.responses import PlainTextResponse, RedirectResponse, Response
-from starlette.routing import Route
+from starlette.responses import JSONResponse, PlainTextResponse, RedirectResponse, Response
+from starlette.routing import Route, Router
 from starlette.types import ASGIApp, Message, Receive, Scope, Send
 
-from bundlewalker.application import WorkspaceApplication
-from bundlewalker.interfaces.web.api import create_api_routes
+from bundlewalker.application import ApplicationError, WorkspaceApplication
+from bundlewalker.application.bookmarks import WorkspaceManager
+from bundlewalker.interfaces.web.api import create_api_routes, create_manager_routes
 from bundlewalker.interfaces.web.assets import ValidatedWebAssets, validate_web_assets
-from bundlewalker.interfaces.web.contracts import MAX_WEB_REQUEST_BYTES
+from bundlewalker.interfaces.web.contracts import MAX_WEB_REQUEST_BYTES, WebOpenBookmarkResponse
 from bundlewalker.interfaces.web.errors import unexpected_exception_handler
-from bundlewalker.interfaces.web.security import BrowserSessionStore
+from bundlewalker.interfaces.web.security import BrowserSession, BrowserSessionStore
+from bundlewalker.workspace import Workspace
 
-SESSION_COOKIE_NAME: Final = "bundlewalker_session"
+COCKPIT_COOKIE_NAME: Final = "bundlewalker_cockpit"
 _MUTATING_METHODS = frozenset({"POST", "PUT", "PATCH", "DELETE"})
 _CONTENT_SECURITY_POLICY = (
     "default-src 'self'; "
@@ -33,8 +37,13 @@ _CONTENT_SECURITY_POLICY = (
 )
 
 
+def _session_cookie(expected_host: str) -> str:
+    # Cookies on 127.0.0.1 are shared across ports. Keep independent launches usable.
+    return "bundlewalker_session_" + expected_host.rpartition(":")[2]
+
+
 def create_web_app(
-    application: WorkspaceApplication,
+    application: WorkspaceApplication | None,
     *,
     expected_host: str,
     sessions: BrowserSessionStore,
@@ -46,13 +55,20 @@ def create_web_app(
         raise ValueError("static_dir and web_assets are mutually exclusive")
     packaged_assets = web_assets if web_assets is not None else validate_web_assets(static_dir)
 
+    manager = WorkspaceManager()
+    cockpits: dict[Workspace, BrowserSession] = {}
+
     async def bootstrap(request: Request) -> Response:
         session = sessions.exchange(request.query_params.get("token", ""))
         if session is None:
             return PlainTextResponse("Forbidden", status_code=403)
-        response = RedirectResponse("/browse", status_code=303)
+        if application is not None:
+            # A damaged or read-only list must not prevent a direct launch.
+            with suppress(ApplicationError):
+                await asyncio.to_thread(manager.remember, application.workspace.root)
+        response = RedirectResponse("/browse" if application else "/workspaces", status_code=303)
         response.set_cookie(
-            SESSION_COOKIE_NAME,
+            _session_cookie(expected_host),
             session.session_id,
             httponly=True,
             samesite="strict",
@@ -82,10 +98,7 @@ def create_web_app(
         _apply_security_headers(response.headers)
         return response
 
-    routes = [
-        Route("/bootstrap", bootstrap, methods=["GET"]),
-        *create_api_routes(application),
-        Route("/assets/{asset_path:path}", asset, methods=["GET"]),
+    cockpit_pages = [
         Route("/", spa_shell, methods=["GET"]),
         Route("/browse", spa_shell, methods=["GET"]),
         Route("/browse/{concept_id:path}", spa_shell, methods=["GET"]),
@@ -95,8 +108,38 @@ def create_web_app(
         Route("/review/{review_id}", spa_shell, methods=["GET"]),
         Route("/refresh/{concept_id:path}", spa_shell, methods=["GET"]),
     ]
+
+    def launch(workspace: Workspace) -> Response:
+        session = cockpits.get(workspace)
+        if session is None:
+            key = secrets.token_hex(16)
+            session = sessions.cockpit(f"/w/{key}")
+            cockpit = WorkspaceApplication(workspace)
+            app.mount(
+                session.prefix,
+                Router(routes=[*create_api_routes(cockpit, manager), *cockpit_pages]),
+            )
+            cockpits[workspace] = session
+        payload = WebOpenBookmarkResponse(key=session.prefix.removeprefix("/w/"))
+        response = JSONResponse(payload.model_dump())
+        response.set_cookie(
+            COCKPIT_COOKIE_NAME,
+            session.session_id,
+            httponly=True,
+            samesite="strict",
+            path=session.prefix,
+        )
+        return response
+
     app = Starlette(
-        routes=routes,
+        routes=[
+            Route("/bootstrap", bootstrap, methods=["GET"]),
+            Route("/assets/{asset_path:path}", asset, methods=["GET"]),
+            Route("/workspaces", spa_shell, methods=["GET"]),
+            *create_manager_routes(manager, launch),
+            *(create_api_routes(application, manager) if application else ()),
+            *(cockpit_pages if application else ()),
+        ],
         exception_handlers={Exception: internal_error},
     )
     app.state.application = application
@@ -138,11 +181,18 @@ class WebSecurityMiddleware:
         session = None
         if scope["path"] != "/bootstrap":
             request = Request(scope)
-            session_id = request.cookies.get(SESSION_COOKIE_NAME, "")
-            session = self._sessions.get(session_id)
-            if session is None:
+            scoped = scope["path"].startswith("/w/")
+            cookie = COCKPIT_COOKIE_NAME if scoped else _session_cookie(self._expected_host)
+            session = self._sessions.get(request.cookies.get(cookie, ""))
+            if (
+                session is None
+                or bool(session.prefix) != scoped
+                or not scope["path"].startswith(session.prefix + "/")
+            ):
                 await _error_response(403, scope, receive, send_hardened)
                 return
+
+            request.state.browser_session = session
 
         replay_receive = receive
         if scope["path"] != "/bootstrap" and scope["method"].upper() in _MUTATING_METHODS:

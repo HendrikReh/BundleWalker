@@ -3,6 +3,11 @@
 
 import { anyOf, isNull, type Check } from "./check";
 import {
+  isWebBookmarksResponse,
+  isWebOpenBookmarkResponse,
+  type WebAddBookmarkRequest,
+  type WebBookmarkRequest,
+  type WebEditBookmarkRequest,
   isWebAnswerResponse,
   isWebConceptPageResponse,
   isWebConceptResponse,
@@ -34,6 +39,10 @@ import {
 } from "./contracts";
 import { encodeConceptRoute } from "../routing/conceptRoute";
 
+// The page and all of its workspace requests stay on the same immutable mount.
+export const cockpitPrefix =
+  /^\/w\/[0-9a-f]{32}(?=\/)/.exec(window.location.pathname)?.[0] ?? "";
+
 const MAX_ERROR_BYTES = 65_536;
 const MAX_ERROR_MESSAGE_CHARACTERS = 2_000;
 
@@ -55,6 +64,35 @@ export class ApiError extends Error {
 
 export class ApiClient {
   #csrfToken: string | null = null;
+  #managerToken: string | null = null;
+
+  async bookmarks() {
+    const list = await this.#get("/api/v1/bookmarks", isWebBookmarksResponse);
+    this.#managerToken = list.csrf_token;
+    return list;
+  }
+
+  addBookmark(item: WebAddBookmarkRequest) {
+    return this.#post("/api/v1/bookmarks", item, isWebBookmarksResponse);
+  }
+
+  editBookmark(item: WebEditBookmarkRequest) {
+    return this.#post("/api/v1/bookmarks/edit", item, isWebBookmarksResponse);
+  }
+
+  removeBookmark(item: WebBookmarkRequest) {
+    return this.#post("/api/v1/bookmarks/remove", item, isWebBookmarksResponse);
+  }
+
+  async openBookmark(item: WebBookmarkRequest) {
+    const { key } = await this.#post(
+      "/api/v1/bookmarks/open",
+      item,
+      isWebOpenBookmarkResponse,
+    );
+    if (!/^[0-9a-f]{32}$/.test(key)) throw new Error("Invalid cockpit key");
+    return `/w/${key}/`;
+  }
 
   async workspace(): Promise<WebWorkspaceResponse> {
     const workspace = await this.#get(
@@ -166,17 +204,20 @@ export class ApiClient {
     }
     const headers = new Headers({ Accept: "application/json" });
     const init: RequestInit = { credentials: "same-origin", headers };
+    const manager =
+      path === "/api/v1/bookmarks" || path.startsWith("/api/v1/bookmarks/");
     if (stateChanging) {
-      if (this.#csrfToken === null) {
+      const token = manager ? this.#managerToken : this.#csrfToken;
+      if (token === null) {
         throw new Error("Workspace bootstrap is required before mutations");
       }
       headers.set("Content-Type", "application/json");
-      headers.set("X-BundleWalker-CSRF", this.#csrfToken);
+      headers.set("X-BundleWalker-CSRF", token);
       init.method = "POST";
       init.body = JSON.stringify(body);
     }
 
-    const response = await fetch(path, init);
+    const response = await fetch(manager ? path : cockpitPrefix + path, init);
     if (!response.ok) {
       const detail = await readBoundedError(response);
       throw new ApiError(

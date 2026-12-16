@@ -210,6 +210,21 @@ def _examples() -> dict[str, object]:
         remediation="Add a description.",
     )
     responses = {
+        "open_bookmark": contracts.WebOpenBookmarkResponse(key="2" * 32),
+        "bookmarks": contracts.WebBookmarksResponse(
+            csrf_token="fixture-manager-csrf",
+            items=(
+                contracts.WebBookmark(
+                    id="1" * 32,
+                    name="Field notes",
+                    path="/example/research",
+                    saved=True,
+                    favorite=True,
+                    available=True,
+                    last_opened=None,
+                ),
+            ),
+        ),
         "workspace": to_web_workspace(
             WorkspaceStatus(
                 display_name="knowledge",

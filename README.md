@@ -46,8 +46,9 @@ BundleWalker runs on macOS and Linux. Windows is not supported.
 
 The install commands below pin the published beta. The [development checkout](CONTRIBUTING.md#development-setup)
 also writes [OKF v0.3 provenance](docs/user-guide.md#okf-version-bundle-metadata-and-page-provenance),
-adds `workspace repair` and supports `bundlewalker-web --no-browser`. Workspace
-format stays at `1`. See the [changelog](CHANGELOG.md#unreleased) and
+adds `workspace repair`, a [workspace manager](docs/user-guide.md#manage-workspace-bookmarks)
+and `bundlewalker-web --no-browser`. Workspace format stays at `1`.
+See the [changelog](CHANGELOG.md#unreleased) and
 [compatibility notes](docs/workspace-compatibility.md#okf-version-of-the-bundle)
 before switching versions.
 
@@ -167,7 +168,12 @@ single-use URL without launching a browser. Keep that URL private. The
 [page-by-page review](docs/user-guide.md#inspect-and-resolve-the-exact-proposal)
 lets you compare rendered changes with the exact diff.
 
-The cockpit serves one workspace on the local machine and loads its assets
+In the development checkout, run `bundlewalker-web` outside a workspace to open
+the **Workspaces** page. Bookmark existing folders, star favorites and search by
+name or path. Inside a cockpit, select the workspace name to open another in a
+new tab. The [workspace commands](docs/user-guide.md#workspace) share this list.
+
+Each cockpit serves one workspace on the local machine and loads its assets
 from the same process. Use the CLI to initialize, back up, restore or upgrade a
 workspace. See the [local web cockpit guide](docs/user-guide.md#use-the-local-web-review-cockpit)
 for the browser security model and troubleshooting.

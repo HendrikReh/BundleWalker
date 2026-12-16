@@ -39,7 +39,7 @@ class AuthenticatedWebClient:
             follow_redirects=False,
         )
         assert response.status_code == 303
-        session_id = response.cookies["bundlewalker_session"]
+        session_id = response.cookies["bundlewalker_session_43123"]
         session = sessions.get(session_id)
         assert session is not None
         self._client = client
@@ -68,6 +68,11 @@ class AuthenticatedWebClient:
                 "X-BundleWalker-CSRF": self.csrf_token,
             },
         )
+
+
+@pytest.fixture(autouse=True)
+def isolated_bookmarks(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setenv("XDG_CONFIG_HOME", str(tmp_path / "settings"))
 
 
 @pytest.fixture

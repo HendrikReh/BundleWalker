@@ -35,8 +35,8 @@ workflow, including review, recovery, lifecycle management, and troubleshooting.
   an explicit decision, and recoverable persistence.
 - The **MCP server** is the existing local `stdio` interface that binds one workspace at startup;
   it is not a hosted or remote service.
-- The **local web UI** is an explicitly launched, loopback-only review cockpit for one workspace;
-  it shares the same application and pending-review state as the CLI and MCP server.
+- The **local web UI** has a workspace manager and a review cockpit for each open workspace.
+  It runs on loopback and shares pending reviews with the CLI and MCP server.
 
 A BundleWalker workspace separates original evidence from maintained knowledge:
 
@@ -182,7 +182,7 @@ workspace path:
 Initialized BundleWalker workspace at /resolved/path/to/my-knowledge
 ```
 
-Every other command discovers the workspace by searching from the current directory upward for
+Commands that use the current workspace search from the current directory upward for
 `bundlewalker.toml`. You can run it from the workspace root or any descendant, including under
 `wiki/`.
 
@@ -599,6 +599,10 @@ For a pending review, use `bundlewalker review show`, then `bundlewalker review 
 ### `workspace`
 
 ```text
+bundlewalker workspace add PATH [--name NAME] [--favorite]
+bundlewalker workspace list
+bundlewalker workspace open NAME [--no-browser]
+bundlewalker workspace remove NAME
 bundlewalker workspace status [PATH]
 bundlewalker workspace backup OUTPUT [--workspace PATH]
 bundlewalker workspace restore ARCHIVE TARGET
@@ -608,11 +612,18 @@ bundlewalker workspace repair [PATH]
 
 | Command | Arguments and options | Meaning |
 | --- | --- | --- |
+| `add` | required `PATH`, optional `--name NAME` and `--favorite` | Bookmark an existing workspace root. Repeating the path updates the same entry. |
+| `list` | none | Show names, local paths, favorites, unsaved recent entries and unavailable locations. |
+| `open` | required `NAME`, optional `--no-browser` | Launch a listed workspace through the foreground web server. |
+| `remove` | required `NAME` | Forget the entry and its recent history. Files and open tabs stay intact. |
 | `status` | optional `PATH` | Inspect format compatibility without mutation; defaults to discovery. |
 | `backup` | required `OUTPUT`; optional `--workspace PATH` | Create and verify one absent archive outside a current workspace. |
 | `restore` | required `ARCHIVE TARGET` | Verify and restore to a new or empty target without current-workspace discovery. |
 | `upgrade` | optional `PATH`; optional `--backup-dir DIRECTORY` | Request an explicit registered migration; current format `1` is a no-op. |
 | `repair` | optional `PATH` | Move transaction state that recovery refuses to `.bundlewalker/quarantine/` without deleting it; a healthy workspace is left unchanged. |
+
+The first four commands share the [workspace manager](#manage-workspace-bookmarks) list in the
+development checkout. Use a unique display name. Lookups ignore case.
 
 Run `uv run bundlewalker workspace COMMAND --help` for the live signature. See
 [Back up, restore, upgrade, and roll back](#back-up-restore-upgrade-and-roll-back) for procedures
@@ -834,9 +845,9 @@ listed above (and to explicit opt-in evaluations), not to deterministic tests or
 
 ## Use the local web review cockpit
 
-The web UI is an explicitly launched local adapter for one existing workspace. It does not create,
-migrate, repair, back up, restore, or configure workspaces. Create and maintain lifecycle state
-with the CLI, then start the cockpit from the workspace or name it explicitly:
+The local web UI opens existing workspaces. Use the CLI to create, migrate, repair,
+back up, restore or configure a workspace. Start the cockpit from the workspace or
+name it explicitly.
 
 ```bash
 cd /path/to/workspace
@@ -845,10 +856,12 @@ bundlewalker-web
 bundlewalker-web --workspace /path/to/workspace
 ```
 
-Without `--workspace`, BundleWalker discovers the nearest workspace from the current directory.
-Startup validates that one workspace before opening a browser. The process binds only an
-ephemeral port on `127.0.0.1`; there is no host or remote-bind option. It stays in the foreground,
-and Ctrl-C stops the server and invalidates every in-memory browser session.
+Without `--workspace`, BundleWalker opens the nearest workspace above or at the current
+directory. In the development checkout, it opens the [workspace manager](#manage-workspace-bookmarks)
+if it finds none. An invalid configuration or a failed explicit lookup still reports an error.
+
+The foreground process binds an ephemeral port on `127.0.0.1`. There is no host or
+remote-bind option. Ctrl-C stops the server and invalidates all its browser sessions.
 
 If the default browser cannot be opened, or if you start the cockpit with `--no-browser`, the
 terminal prints `Open this URL in your browser: ...`. Copy that complete URL into a browser on the
@@ -860,6 +873,45 @@ non-persistent browser session and redirects to a clean URL.
 Use `--no-browser` on a machine where other people have accounts. Depending on the system, a
 browser is started with the URL on its command line, and every account of the machine can read
 command lines. Until the page has opened, whoever reads the URL there can use it first.
+
+### Manage workspace bookmarks
+
+In the development checkout, run `bundlewalker-web` outside a workspace or click the
+workspace name in the cockpit header and choose **Manage workspaces**. The dropdown also
+offers favorites and recently opened workspaces for quick access.
+
+1. Choose **Add workspace**. Enter the full path to an existing folder containing
+   `bundlewalker.toml`. A display name is optional. If two folders share a name, BundleWalker
+   numbers the second entry.
+2. Select the star to pin a favorite. Search matches names and paths. **Save** keeps a
+   recent entry, and **Edit** lets you rename it. These choices affect only the local list.
+3. Choose **Open** to launch the workspace in a new tab. If the browser blocks new tabs,
+   the current tab opens it instead. Each cockpit stays bound to its own workspace.
+4. To forget a workspace, choose **Edit** or **Save**, then **Remove from list**.
+   The folder, its pending review and existing sessions stay intact.
+
+The same list is available from the terminal. For example, with an existing
+`./research` workspace, run the following commands. Stop the foreground server with
+Ctrl-C before running the last command.
+
+```bash
+bundlewalker workspace add ./research --name "Field notes" --favorite
+bundlewalker workspace list
+bundlewalker workspace open "Field notes"
+bundlewalker workspace remove "Field notes"
+```
+
+BundleWalker stores names, absolute paths, identifiers, favorites and opening times
+in `~/.config/bundlewalker/workspaces.json`. An absolute `XDG_CONFIG_HOME` replaces
+`~/.config`. The file is local to your user account and separate from workspace backups.
+Web launches remember the last 20 unsaved locations. Saved entries and favorites remain
+until removed. Ordinary CLI operations and MCP sessions do not add history.
+
+**Unavailable** means BundleWalker cannot open the exact saved root. Reconnect a drive
+and reload the page, or remove a moved entry and add the new directory. BundleWalker
+never searches a parent folder for a replacement. If the list itself is unreadable,
+keep a copy and check the file and permissions. You can still open a workspace directly
+with `bundlewalker-web --workspace PATH`.
 
 ### Browse, ask, lint, and prepare work
 
@@ -940,9 +992,12 @@ cached; content-hashed assets may be cached immutably. Workspace Markdown is tre
 raw HTML is not executed, executable links are rejected, and external links receive safe
 navigation attributes.
 
-This boundary is for one local user on one machine. The first release deliberately has no remote
-access, accounts, teams, multi-workspace switcher, daemon, background jobs, or web lifecycle
-administration.
+The browser session belongs to one local user. Anyone with the launch link can claim that
+session before you do, see saved paths and open existing workspaces. Each cockpit opened
+from the manager has its own path, session cookie and CSRF token. Opening another workspace
+does not transfer unsaved forms or change the destination of a review decision. Ctrl-C ends
+all sessions served by that process. Remote access, accounts, teams, background jobs and
+web lifecycle administration remain outside the scope of the local UI.
 
 ## Workspace and process reference
 

@@ -17,9 +17,25 @@ import {
   type Check,
 } from "./check";
 
+export interface WebAddBookmarkRequest {
+  readonly path: string;
+  readonly name?: string | null;
+  readonly favorite?: boolean;
+}
+
 export interface WebAskRequest {
   readonly question: string;
   readonly model?: string | null;
+}
+
+export interface WebBookmarkRequest {
+  readonly id: string;
+}
+
+export interface WebEditBookmarkRequest {
+  readonly id: string;
+  readonly name: string;
+  readonly favorite: boolean;
 }
 
 export interface WebIngestionRequest {
@@ -87,6 +103,36 @@ export const isWebAnswerResponse: Check<WebAnswerResponse> = objectOf({
   title: isString,
   markdown: isString,
   citations: arrayOf(isWebCitation),
+});
+
+export interface WebBookmark {
+  readonly id: string;
+  readonly name: string;
+  readonly path: string;
+  readonly favorite: boolean;
+  readonly saved: boolean;
+  readonly last_opened: string | null;
+  readonly available: boolean;
+}
+
+export const isWebBookmark: Check<WebBookmark> = objectOf({
+  id: isString,
+  name: isString,
+  path: isString,
+  favorite: isBoolean,
+  saved: isBoolean,
+  last_opened: anyOf(isString, isNull),
+  available: isBoolean,
+});
+
+export interface WebBookmarksResponse {
+  readonly items: readonly WebBookmark[];
+  readonly csrf_token: string;
+}
+
+export const isWebBookmarksResponse: Check<WebBookmarksResponse> = objectOf({
+  items: arrayOf(isWebBookmark),
+  csrf_token: isString,
 });
 
 export interface WebConceptSummary {
@@ -256,6 +302,13 @@ export const isWebMutationResponse: Check<WebMutationResponse> = objectOf({
   review_id: isString,
   status: oneOf("applied", "discarded"),
 });
+
+export interface WebOpenBookmarkResponse {
+  readonly key: string;
+}
+
+export const isWebOpenBookmarkResponse: Check<WebOpenBookmarkResponse> =
+  objectOf({ key: isString });
 
 export interface WebPendingRefreshResponse {
   readonly status: "pending";

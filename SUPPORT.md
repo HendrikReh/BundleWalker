@@ -10,11 +10,13 @@ Support is community-based and has no guaranteed response time or service-level 
 - Python 3.13 and 3.14 are supported when their required CI jobs pass.
 - The supported product surface is the local CLI, workspace-bound MCP `stdio` server, and
   explicitly launched local web review cockpit.
-- One web process serves one workspace on an ephemeral `127.0.0.1` port. Browse, Ask, lint,
+- Each cockpit serves one workspace. The development checkout adds a
+  [workspace manager](docs/user-guide.md#manage-workspace-bookmarks) that opens independent
+  cockpits on the same ephemeral `127.0.0.1` port. Browse, Ask, lint,
   paste/single-file ingestion preparation, synthesis, refresh, exact review, Apply, and Discard
   are in scope.
-- Web sessions are local and single-user. Remote binding, accounts, multi-workspace operation,
-  daemon use, and browser-based workspace lifecycle administration are unsupported.
+- Web sessions are local and single-user. Remote binding, accounts, daemon use and
+  browser-based workspace lifecycle administration are unsupported.
 - Current ingestion accepts one regular UTF-8 Markdown or text file at a time.
 - The reviewed local-workspace envelope is 1,000 knowledge documents, approximately 10 MiB of
   wiki content, and a 50,000-character ingestion source on four named macOS/Linux reference

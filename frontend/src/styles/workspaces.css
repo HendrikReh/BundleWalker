@@ -1,0 +1,207 @@
+/*
+ * Copyright (C) 2026 Hendrik Reh
+ * SPDX-License-Identifier: GPL-3.0-or-later
+ */
+
+.workspace-name {
+  max-width: min(100%, 16rem);
+  min-width: 0;
+}
+.switch-trigger {
+  max-width: 100%;
+  color: var(--text-muted);
+  font-weight: 500;
+  border-color: transparent;
+  padding-inline: 0.5rem;
+}
+.switch-trigger svg {
+  flex: none;
+}
+.switch-trigger span:not(.visually-hidden) {
+  white-space: nowrap;
+  text-overflow: ellipsis;
+  overflow: hidden;
+}
+.workspace-popover,
+.bookmark-editor {
+  color: var(--text);
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: 0.625rem;
+  box-shadow: 0 0.5rem 2rem rgb(0 0 0 / 14%);
+}
+.workspace-popover {
+  position: absolute;
+  z-index: 4;
+  inset-inline-end: 0;
+  top: calc(100% + 0.25rem);
+  width: min(19rem, calc(100vw - 2rem));
+  max-height: 65vh;
+  overflow: auto;
+  padding: 0.5rem;
+}
+.workspace-popover h2 {
+  margin: 0.5rem 0.75rem 0.25rem;
+  color: var(--text-muted);
+  font-size: 0.875rem;
+}
+.workspace-popover a,
+.workspace-popover button {
+  display: flex;
+  align-items: center;
+  justify-content: flex-start;
+  text-align: left;
+  border: 0;
+  border-radius: var(--radius);
+  width: 100%;
+  padding: 0.5rem 0.75rem;
+  min-height: 2.5rem;
+  font-weight: 500;
+}
+.workspace-popover a:hover {
+  background: var(--surface-sunken);
+}
+.workspace-popover section {
+  border-block-start: 1px solid var(--border);
+  margin-top: 0.25rem;
+}
+
+.manager {
+  max-width: 57rem;
+  gap: 1.75rem;
+}
+.manager-heading,
+.workspace-actions,
+.favorite-option,
+.forget-workspace {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.625rem;
+}
+.manager-heading {
+  justify-content: space-between;
+}
+.manager-search {
+  position: relative;
+}
+.manager-search svg {
+  position: absolute;
+  top: 50%;
+  left: 0.9rem;
+  transform: translateY(-50%);
+  color: var(--text-muted);
+  width: 1.25rem;
+  pointer-events: none;
+}
+.manager-search input[type="search"] {
+  padding-inline-start: 2.75rem;
+  min-height: 3rem;
+}
+.manager-empty {
+  display: grid;
+  gap: 0.75rem;
+  padding: 2rem clamp(1rem, 3vw, 2rem);
+  background: var(--surface-sunken);
+  border-radius: var(--radius);
+}
+.workspace-group ul {
+  padding: 0;
+  margin: 0.75rem 0 0;
+  list-style: none;
+}
+.workspace-group li {
+  border-block-start: 1px solid var(--border);
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr) auto;
+  gap: 0.25rem 0.75rem;
+  align-items: center;
+  padding-block: 1rem;
+}
+.workspace-location {
+  display: grid;
+  overflow-wrap: anywhere;
+  gap: 0.125rem;
+}
+.workspace-location strong {
+  font-size: 1.0625rem;
+  font-weight: 600;
+}
+.workspace-location span,
+.workspace-group time,
+.bookmark-editor small,
+.bookmark-editor p {
+  color: var(--text-muted);
+  font-size: 0.875rem;
+}
+.workspace-location span:first-of-type,
+.bookmark-editor p {
+  font: 0.8125rem/1.5 var(--font-mono);
+}
+.workspace-location .unavailable {
+  color: var(--danger);
+}
+.workspace-group time {
+  grid-column: 2;
+}
+.workspace-actions {
+  justify-content: flex-end;
+}
+.workspace-group .workspace-actions {
+  grid-area: 1 / 3 / span 2;
+}
+.workspace-group button {
+  padding: 0.375rem 0.75rem;
+  font-size: 0.9375rem;
+}
+.workspace-group .favorite {
+  width: 2.5rem;
+  padding: 0;
+  color: var(--text-muted);
+  border-color: transparent;
+}
+.favorite svg {
+  width: 1.35rem;
+  height: 1.35rem;
+}
+.favorite[aria-pressed="true"] {
+  color: var(--accent);
+}
+.bookmark-editor {
+  width: min(28rem, calc(100% - 2rem));
+  padding: clamp(1rem, 4vw, 1.75rem);
+  overflow-wrap: anywhere;
+}
+.bookmark-editor::backdrop {
+  background: rgb(20 16 10 / 45%);
+}
+.bookmark-editor form {
+  display: grid;
+  gap: 1.25rem;
+}
+.bookmark-editor label:not(.favorite-option) {
+  display: grid;
+  gap: 0.375rem;
+}
+.forget-workspace {
+  border-block-start: 1px solid var(--border);
+  padding-block-start: 1rem;
+}
+.forget-workspace button {
+  color: var(--danger);
+}
+@media (max-width: 40rem) {
+  .workspace-group li {
+    grid-template-columns: auto minmax(0, 1fr);
+    column-gap: 0.375rem;
+  }
+  .workspace-group .workspace-actions {
+    grid-area: auto / 2;
+    justify-content: flex-start;
+    margin-top: 0.5rem;
+  }
+  .workspace-name {
+    max-width: calc(100vw - 14rem);
+    min-width: 5rem;
+  }
+}

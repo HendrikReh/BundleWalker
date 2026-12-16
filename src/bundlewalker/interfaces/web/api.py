@@ -3,9 +3,11 @@
 
 """Capability-shaped JSON routes for the local web interface."""
 
+import asyncio
 from collections.abc import Awaitable, Callable
 from functools import wraps
 from json import JSONDecodeError
+from pathlib import Path
 from typing import Final
 
 from pydantic import BaseModel, ValidationError
@@ -20,9 +22,15 @@ from bundlewalker.application import (
     InlineSource,
     WorkspaceApplication,
 )
+from bundlewalker.application.bookmarks import WorkspaceManager
 from bundlewalker.domain import is_concept_id
 from bundlewalker.interfaces.web.contracts import (
+    WebAddBookmarkRequest,
     WebAskRequest,
+    WebBookmark,
+    WebBookmarkRequest,
+    WebBookmarksResponse,
+    WebEditBookmarkRequest,
     WebIngestionRequest,
     WebLintRequest,
     WebRefreshRequest,
@@ -40,8 +48,8 @@ from bundlewalker.interfaces.web.contracts import (
     to_web_workspace,
 )
 from bundlewalker.interfaces.web.errors import map_application_error
+from bundlewalker.workspace import Workspace
 
-_SESSION_COOKIE_NAME: Final = "bundlewalker_session"
 _DEFAULT_SEARCH_LIMIT: Final = 10
 _MAX_SEARCH_LIMIT: Final = 10
 
@@ -77,20 +85,17 @@ async def _read_json[ModelT: BaseModel](request: Request, model: type[ModelT]) -
         ) from None
 
 
-def create_api_routes(application: WorkspaceApplication) -> tuple[Route, ...]:
+def create_api_routes(
+    application: WorkspaceApplication, manager: WorkspaceManager
+) -> tuple[Route, ...]:
     """Create authenticated JSON routes bound to one workspace facade."""
 
     @_bounded
     async def workspace(request: Request) -> Response:
-        session_id = request.cookies.get(_SESSION_COOKIE_NAME, "")
-        session = request.app.state.sessions.get(session_id)
-        if session is None:
-            raise ApplicationError(
-                ApplicationErrorCode.INVALID_INPUT,
-                "browser session is unavailable",
-            )
+        session = request.state.browser_session
         status = await application.status()
-        return _json_response(to_web_workspace(status, session.csrf_token))
+        name = await asyncio.to_thread(manager.display_name, application.workspace.root)
+        return _json_response(to_web_workspace(status, session.csrf_token, display_name=name))
 
     @_bounded
     async def concepts(request: Request) -> Response:
@@ -259,3 +264,56 @@ def _json_response(model: BaseModel | None) -> JSONResponse:
 def _application_error(error: ApplicationError) -> JSONResponse:
     status, response = map_application_error(error)
     return JSONResponse(response.model_dump(mode="json"), status_code=status)
+
+
+def create_manager_routes(
+    manager: WorkspaceManager, launch: Callable[[Workspace], Response]
+) -> tuple[Route, ...]:
+    """Only these routes accept bookmarks. Only add takes a local directory."""
+
+    def snapshot(csrf: str) -> WebBookmarksResponse:
+        return WebBookmarksResponse(
+            csrf_token=csrf,
+            items=tuple(
+                WebBookmark(**item.model_dump(), available=item.available)
+                for item in manager.entries()
+            ),
+        )
+
+    @_bounded
+    async def listing(request: Request) -> Response:
+        return _json_response(
+            await asyncio.to_thread(snapshot, request.state.browser_session.csrf_token)
+        )
+
+    @_bounded
+    async def add(request: Request) -> Response:
+        payload = await _read_json(request, WebAddBookmarkRequest)
+        await asyncio.to_thread(manager.add, Path(payload.path), payload.name, payload.favorite)
+        return await listing(request)
+
+    @_bounded
+    async def edit(request: Request) -> Response:
+        payload = await _read_json(request, WebEditBookmarkRequest)
+        await asyncio.to_thread(manager.update, payload.id, payload.name, payload.favorite)
+        return await listing(request)
+
+    @_bounded
+    async def remove(request: Request) -> Response:
+        payload = await _read_json(request, WebBookmarkRequest)
+        await asyncio.to_thread(manager.remove, payload.id)
+        return await listing(request)
+
+    @_bounded
+    async def open_bookmark(request: Request) -> Response:
+        payload = await _read_json(request, WebBookmarkRequest)
+        workspace = await asyncio.to_thread(manager.open, payload.id)
+        return launch(workspace)
+
+    return (
+        Route("/api/v1/bookmarks", listing, methods=["GET"]),
+        Route("/api/v1/bookmarks", add, methods=["POST"]),
+        Route("/api/v1/bookmarks/edit", edit, methods=["POST"]),
+        Route("/api/v1/bookmarks/remove", remove, methods=["POST"]),
+        Route("/api/v1/bookmarks/open", open_bookmark, methods=["POST"]),
+    )

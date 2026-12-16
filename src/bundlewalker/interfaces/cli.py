@@ -22,6 +22,7 @@ from bundlewalker.application import (
     ReviewResult,
     WorkspaceApplication,
 )
+from bundlewalker.application.bookmarks import WorkspaceManager
 from bundlewalker.conventions import ConventionsStyle
 from bundlewalker.coordination import blocking_work_on_this_thread
 from bundlewalker.errors import BundleWalkerError, UsageError
@@ -160,6 +161,67 @@ def doctor_command(
         typer.echo("Support report written.")
     if result.counts.failures > 0:
         raise typer.Exit(code=1)
+
+
+@workspace_app.command("add")
+def workspace_add(
+    path: Path,
+    name: str | None = typer.Option(
+        None, "--name", help="Display name, defaulting to the folder name."
+    ),
+    favorite: bool = typer.Option(False, "--favorite", help="Pin this workspace in Favorites."),
+) -> None:
+    """Bookmark an existing workspace directory."""
+    try:
+        item = WorkspaceManager().add(path, name, favorite)
+    except ApplicationError as error:
+        _exit_for_application_error(error)
+    typer.echo(f"Saved {item.name} at {item.path}")
+
+
+@workspace_app.command("list")
+def workspace_list() -> None:
+    """List local workspace bookmarks and their availability."""
+    try:
+        entries = WorkspaceManager().entries()
+    except ApplicationError as error:
+        _exit_for_application_error(error)
+    if not entries:
+        typer.echo("No workspaces yet. Use bundlewalker workspace add PATH.")
+    for item in entries:
+        favorite = " [favorite]" if item.favorite else ""
+        missing = "" if item.available else " [unavailable]"
+        recent = "" if item.saved else " [recent]"
+        typer.echo(f"{item.name}{favorite}{recent}{missing}\t{item.path}")
+
+
+@workspace_app.command("remove")
+def workspace_remove(name: str) -> None:
+    """Forget a workspace without deleting files."""
+    manager = WorkspaceManager()
+    try:
+        entry = manager.named(name)
+        manager.remove(entry.id)
+    except ApplicationError as error:
+        _exit_for_application_error(error)
+    typer.echo(f"Removed {entry.name} from the workspace list.")
+
+
+@workspace_app.command("open")
+def workspace_open(
+    name: str,
+    no_browser: bool = typer.Option(
+        False, "--no-browser", help="Print the private launch URL without opening a browser."
+    ),
+) -> None:
+    """Launch a bookmarked workspace in the local web cockpit."""
+    from bundlewalker.interfaces.web.server import run_web
+
+    try:
+        workspace = WorkspaceManager().named(name).workspace()
+    except ApplicationError as error:
+        _exit_for_application_error(error)
+    run_web(workspace, no_browser=no_browser)
 
 
 @workspace_app.command("status")

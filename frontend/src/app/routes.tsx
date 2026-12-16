@@ -11,12 +11,14 @@ import { RefreshPage } from "../features/browse/RefreshPage";
 import { LintPage } from "../features/lint/LintPage";
 import { IngestionPage } from "../features/ingestion/IngestionPage";
 import { ReviewPage } from "../features/review/ReviewPage";
+import { WorkspaceManager } from "../features/workspaces/WorkspaceManager";
 import { useWorkspace } from "../api/queries";
 import { App } from "./App";
 
 export function AppRoutes() {
   return (
     <Routes>
+      <Route path="workspaces" element={<WorkspaceManager />} />
       <Route element={<App />}>
         <Route index element={<DefaultRoute />} />
         <Route path="browse" element={<BrowsePage />}>

@@ -6,6 +6,10 @@ All notable BundleWalker releases are recorded here.
 
 ### Added
 
+- Added a local [workspace manager](docs/user-guide.md#manage-workspace-bookmarks).
+  Run `bundlewalker-web` outside a workspace or select the workspace name in the cockpit.
+  Search, rename, favorite and open existing workspaces in separate tabs. The CLI shares
+  the list through `workspace add`, `workspace list`, `workspace open` and `workspace remove`.
 - Added `bundlewalker workspace repair [PATH]`. It moves transaction state that recovery refuses
   to `.bundlewalker/quarantine/`, deletes nothing, and puts back a wiki directory that an
   interrupted apply had moved aside. `doctor` and the errors of the command line name it.
@@ -26,7 +30,7 @@ All notable BundleWalker releases are recorded here.
 - The web cockpit has a new look. It takes its colours from the BundleWalker logo, shows the mark,
   and follows the system's light or dark mode. The navigation stands at the top, marks the open
   page, and says on every page when a proposal waits for a decision. Lint counts its findings by
-  severity. The routes and the API are unchanged.
+  severity.
 - The web cockpit uses IBM Plex Sans, Serif, and Mono, so it looks the same on every system. The
   fonts ship with the package, unchanged and under the SIL Open Font License 1.1; the cockpit loads
   nothing from another host. The package license expression is now
