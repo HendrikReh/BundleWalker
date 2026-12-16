@@ -1,0 +1,9 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="12 12 96 96" role="img" aria-label="BundleWalker">
+  <path fill="#F59E0B" d="M60 16 98 38V82L60 104 22 82V38Z"/>
+  <path fill="#FDE68A" d="M60 16 98 38 60 60 22 38Z"/>
+  <path fill="#D97706" d="M60 60 98 38V82L60 104Z"/>
+  <path d="M34 70 48 78V54L74 39 86 46" fill="none" stroke="#292524"
+        stroke-width="7" stroke-linecap="round" stroke-linejoin="round"/>
+  <circle cx="34" cy="70" r="6" fill="#292524"/>
+  <circle cx="86" cy="46" r="7" fill="#292524"/>
+</svg>

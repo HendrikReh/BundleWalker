@@ -771,11 +771,12 @@ def test_operational_python_scripts_are_strictly_type_checked() -> None:
 
 
 def assert_packaged_assets(assets: list[str]) -> None:
-    """Allow hashed CSS and JS, and the bundled IBM Plex files, each exactly once."""
+    """Allow hashed CSS and JS, the SVG favicon and the bundled IBM Plex files."""
     assert assets
     fonts = [asset for asset in assets if asset.endswith(".woff2")]
     assert all(
         re.fullmatch(r".+-[A-Za-z0-9_-]{8,}\.(?:css|js)", asset)
+        or re.fullmatch(r"favicon-[A-Za-z0-9_-]{8,}\.svg", asset)
         for asset in assets
         if asset not in fonts
     )
