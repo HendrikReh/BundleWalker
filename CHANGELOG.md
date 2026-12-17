@@ -6,6 +6,12 @@ All notable BundleWalker releases are recorded here.
 
 ### Added
 
+- Open standalone OKF folders offline, follow links and citations, filter health findings
+  and create a separate workspace from a checked file preview.
+- Edit, verify and manage the lifecycle of supported pages through Review. Compare
+  source versions, inspect affected pages and check original evidence by digest.
+- Search selected workspaces, export the visible wiki as a portable ZIP and preview
+  PDF, saved HTML or public HTTPS text before ingestion.
 - Choose **New workspace** in the local workspace manager to create and bookmark a wiki.
   Pick a parent folder and one of the five conventions templates, preview the destination,
   and choose whether to favorite or open the workspace. Creation works offline.

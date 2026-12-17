@@ -977,6 +977,8 @@ when a proposal is pending; otherwise it opens Browse. While a proposal is pendi
   concept ID; a marker such as `[1]` leads to its citation there. **Metadata** opens all of the
   frontmatter as it is in the file. A `# Citations` section with anything but citations in it
   stays in the text. A narrow screen shows either the list or the concept.
+- **Explore** in the [development version](#explore-an-okf-bundle) opens the reader,
+  graph, evidence and health views.
 - **Ask:** request a cited, read-only answer without creating a review.
 - **Lint:** run deterministic checks or an explicit model-backed semantic advisory pass.
 - **New ingestion:** paste text or select one bounded UTF-8 `.md` or `.txt` file. The browser sends
@@ -1000,7 +1002,106 @@ meanwhile through the CLI or an MCP host shows up then, and reloading the page s
 A request that fails is reported immediately. Only a busy workspace is asked for once more before
 `workspace is busy; try again` appears. The cockpit talks only to the BundleWalker process on the
 same machine, so browsing, deterministic lint, and review need no network connection;
-model-backed operations still have to reach their provider.
+model-backed operations still have to reach their provider. The optional web preview in the
+development version contacts the site you specify.
+
+### Explore an OKF bundle
+
+These browser features are in the **unreleased development version**. With 0.7.0,
+use `bundlewalker lint --okf` to check a configured workspace's wiki.
+
+In **Workspaces**, choose **Open OKF bundle**, select the directory containing
+`index.md` and choose **Explore folder**. In a workspace, choose **Explore** to
+inspect its current wiki. Both views work offline without model credentials.
+
+- **Reader** shows readable concepts, including unfamiliar types and nested folders.
+  Search titles, paths, metadata and body text. Narrow the results by type, trust,
+  freshness or lifecycle status. Select **Metadata** for the frontmatter.
+  Links to other concepts stay inside the bundle. Computations are never run.
+- **Graph** puts the selected concept between its backlinks and outgoing links.
+  Select a neighbor to center it, then **Read concept** to return to its text.
+  The connection labels distinguish body links, citations and other relationships.
+- **Evidence** displays current and past verification counts, recorded reviewers,
+  deadlines and source chains. Expand a chain to trace a Synthesis through a Topic to
+  its sources. Select a bound citation in Reader to see its evidence beside the text.
+  Use **Trace evidence** from the evidence list of an answer to open the corresponding
+  concept. **Show original** checks the managed Source revision and SHA-256 of its
+  original before returning numbered lines. A cited range includes nearby context.
+  A standalone folder cannot authorize access to private workspace originals.
+- **Health** lists clickable counts, maintenance priorities and validation findings.
+  Inspect errors first, then check pages citing stale or deprecated knowledge.
+  Select a path to inspect the concept. Fix malformed files outside BundleWalker and
+  choose **Reload**. The stricter workspace checks are available under **Lint**.
+
+The reader takes a snapshot. It skips hidden entries and refuses symbolic links,
+special files, workspace roots and trees deeper than 64 directories or larger than
+20,000 visible entries. The size limit is 64 MiB of Markdown for browsing or 64 MiB
+including assets for copying and export. Use **Reload** after external edits.
+
+#### Make a workspace copy or export a bundle
+
+To keep working with a standalone folder, choose **Preview workspace copy**. Check
+the file list, including any code or other assets. Choose a parent outside the source
+and a new or empty destination, then **Create workspace copy**. The file list and
+contents are checked again. The copy gets its own configuration, conventions, raw
+directory and initialization log. BundleWalker maintains generated indexes and
+preserves custom indexes. **Open copy** opens the new bookmark. The original folder
+stays unchanged. Resolve validation errors first. A bundle that requires missing
+private originals may fail workspace validation.
+
+In a managed Explorer, **Download ZIP** exports the current visible wiki files with
+their relative paths, including assets, logs and source summaries. Extract the ZIP
+and open the resulting folder with **Open OKF bundle**. Inspect the content before
+sharing it. Use the CLI backup command to preserve private originals, configuration
+and other workspace data.
+
+#### Maintain a concept
+
+Choose a Source, Topic, Entity or Synthesis in a managed Reader. Each action below
+prepares a single proposal. Inspect the diff, then apply or discard it in Review.
+The CLI and MCP host see the same pending proposal. A changed base page requires a reload.
+
+- **Edit page** changes the title and Markdown body. Provide an author ID. Keep
+  numbered citations and native footnote bindings intact. A new revision moves
+  earlier verification into history.
+- **Verify concept** records an explicit human check of this revision with your
+  reviewer ID and the current time. Use an identifier such as `alex`. It appears
+  in the wiki as `human:alex`. This is a self-declared attribution. Applying an
+  ingestion proposal alone never verifies it.
+- **Lifecycle** sets draft, stable or deprecated status and a review deadline.
+  A deprecated page may point to a different stable replacement.
+- **Update source** compares a new text or Markdown file with the checked original.
+  Inspect direct citations, indirect dependencies and Syntheses for claims that need
+  review. The relationships identify candidates. You decide whether the evidence
+  conflicts. Applying creates a new Source and original, deprecates the previous
+  Source and points it at its successor. Existing citations keep their old targets.
+  Follow up with a separate edit or **Prepare refresh** for an eligible Synthesis.
+
+#### Search across workspaces
+
+In **Workspaces**, expand **Search across workspaces**. Select up to 16 bookmarks
+and enter a word or phrase. **Search knowledge** searches title, concept ID, type
+and body text locally. Results are grouped by workspace with up to 50 hits in each.
+Unavailable entries are reported. Select a hit to open that concept in its own cockpit.
+
+### Preview a PDF or web page
+
+In the **unreleased development version**, go to **New ingestion** and expand
+**Import PDF or web page**. Select one unlocked PDF with selectable text (up to
+200 pages), a saved UTF-8 HTML file or **Public web page**. Input is limited to
+3 MB and the extracted result to 1,000,000 characters. OCR is unavailable.
+
+Choose **Preview text**. A public URL makes one explicit HTTPS request from the local
+process to the named site. Use a direct UTF-8 HTML or text address on port 443.
+Redirects, private addresses and sign-in flows are unsupported. Avoid secret URLs.
+The address appears in the preview. Extraction does not execute page scripts or
+download linked resources. Use a saved HTML file for offline capture.
+
+Review the result for missing sections, formatting errors, unwanted instructions
+and sensitive information. Choose **Use in ingestion**, edit the filename and text
+if needed, then prepare the ingestion. Only that text goes through normal duplicate,
+workspace size and model checks. The accepted text becomes the original for future
+citations. Keep the PDF or web archive separately if needed.
 
 ### Import several files in the browser
 
@@ -1452,8 +1553,9 @@ workspace merely to bypass the check. See [Create a workspace](#create-a-workspa
 
 ### A source is rejected
 
-Check that it is one regular UTF-8 `.md` or `.txt` file and fits `max_source_characters`. URL,
-PDF, image, audio, video, OCR, unattended batch and watched-directory ingestion are outside v3. See
+Check that it is one regular UTF-8 `.md` or `.txt` file and fits `max_source_characters`.
+The development browser can [extract text from PDFs and web pages](#preview-a-pdf-or-web-page).
+Image, audio, video, OCR, unattended batch and watched-directory ingestion remain unsupported. See
 [Ingest and review a source](#ingest-and-review-a-source).
 
 ### A proposal is rejected

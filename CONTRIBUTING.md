@@ -19,6 +19,9 @@ facade and each cockpit has a separate session. The manager also supports
 through the CLI's deterministic initializer. The browser's
 [import queue](docs/superpowers/specs/2026-12-17-browser-import-queue-design.md)
 submits one file per request and leaves each review decision to the user.
+The [Explorer and maintenance decision](docs/superpowers/specs/2026-12-17-okf-explorer-and-maintenance.md)
+covers read-only snapshots, explicit workspace copies, reviewed human changes,
+portable exports, cross-workspace search and capture previews.
 Keep backup, restore, repair and upgrade in the CLI.
 
 Before proposing an expansion of that scope, read the original
