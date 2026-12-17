@@ -9,6 +9,7 @@ import { apiClient } from "../../api/queries";
 import { MarkdownContent } from "../../components/MarkdownContent";
 import { RequestError } from "../../components/RequestError";
 import { Connections, Original } from "./Connections";
+import { Maintenance } from "./Maintenance";
 import "./explorer.css";
 
 export default function Explorer({ onClose }: { onClose?: () => void }) {
@@ -334,6 +335,13 @@ function View({
                     ),
                   )}
                 </div>
+                {managed && mode === "Reader" && (
+                  <Maintenance
+                    page={current}
+                    pages={data.pages}
+                    follow={follow}
+                  />
+                )}
                 {mode === "Reader" && (
                   <>
                     <MarkdownContent

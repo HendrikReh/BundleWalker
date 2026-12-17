@@ -25,6 +25,8 @@ import {
   isWebReviewResponse,
   isWebSearchResponse,
   isWebSynthesisResponse,
+  type WebEditRequest,
+  isWebComparisonResponse,
   isWebBundleResponse,
   isWebPassageResponse,
   isWebWorkspaceResponse,
@@ -75,6 +77,18 @@ export class ApiError extends Error {
 export class ApiClient {
   #csrfToken: string | null = null;
   #managerToken: string | null = null;
+
+  prepareEdit(request: WebEditRequest) {
+    return this.#post("/api/v1/explorer/edits", request, isWebReviewResponse);
+  }
+
+  compareSource(request: WebEditRequest) {
+    return this.#post(
+      "/api/v1/explorer/compare",
+      request,
+      isWebComparisonResponse,
+    );
+  }
 
   explore(path?: string) {
     return path === undefined

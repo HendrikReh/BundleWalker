@@ -47,6 +47,7 @@ from bundlewalker.okf.provenance import (
 )
 from bundlewalker.okf.references import Inventory
 from bundlewalker.okf.repository import OkfRepository
+from bundlewalker.okf.revision import Revision, revise
 from bundlewalker.okf.tree import bundle_entries
 from bundlewalker.okf.writer import render_attribution
 from bundlewalker.paths import names_of_other_programs
@@ -66,10 +67,11 @@ _CANONICAL_DRAFT_PATH = re.compile(
 
 @dataclass(frozen=True, slots=True)
 class ChangeValidationContext:
-    mode: Literal["ingest", "synthesis"]
+    mode: Literal["ingest", "synthesis", "maintenance"]
     repository: OkfRepository
     readable_concepts: frozenset[str]
     source: RawSource | None = None
+    revision: Revision | None = None
 
 
 def validate_change_set(
@@ -111,7 +113,10 @@ def validate_change_set(
         if draft.operation is ChangeOperation.CREATE and path_key(f"{concept_id}.md") in occupied:
             raise ChangeSetError(f"create target is occupied: {concept_id}")
 
-    _validate_mode(change_set, context, normalized_drafts, live_documents)
+    if context.mode == "maintenance":
+        _validate_revision(context, normalized_drafts, live_documents)
+    else:
+        _validate_mode(change_set, context, normalized_drafts, live_documents)
     _validate_citations(context, normalized_drafts, live_documents)
     return live_documents
 
@@ -270,6 +275,13 @@ def build_prospective_wiki(
             key = _normalized_draft_path(draft.path)
             if key in live_documents:
                 live_documents[key] = live_documents[key].model_copy(update={"path": target})
+            revision = context.revision
+            if context.mode == "maintenance" and revision and key == revision.key:
+                target.write_text(
+                    revise(live_documents[key], revision, draft.title, draft.body, occurred_at),
+                    encoding="utf-8",
+                )
+                continue
             target.write_text(
                 render_draft(
                     draft,
@@ -336,6 +348,43 @@ def _validate_operation(
         raise ChangeSetError("cannot edit an Attested Computation")
     if draft.base_digest != existing.digest:
         raise ChangeSetError(f"replace target has a stale base digest: {concept_id}")
+
+
+def _validate_revision(
+    context: ChangeValidationContext,
+    drafts: dict[str, DraftConcept],
+    documents: dict[str, OkfDocument],
+) -> None:
+    revision = context.revision
+    if not revision or revision.key not in drafts or revision.key not in documents:
+        raise ChangeSetError("A revision needs an existing page.")
+    draft = drafts[revision.key]
+    doc = documents[revision.key]
+    if draft.operation != ChangeOperation.REPLACE or draft.type.value != doc.metadata.type:
+        raise ChangeSetError("A revision cannot change page identity.")
+    if revision.action == "version":
+        source = context.source
+        if (
+            draft.type != ConceptType.SOURCE
+            or source is None
+            or revision.successor != source.concept_id
+            or set(drafts) != {revision.key, source.concept_id}
+            or drafts[source.concept_id].operation != ChangeOperation.CREATE
+            or drafts[source.concept_id].type != ConceptType.SOURCE
+        ):
+            raise ChangeSetError("A source update requires a new Source.")
+    elif len(drafts) != 1 or context.source is not None:
+        raise ChangeSetError("Only one existing page can be revised.")
+    elif revision.successor:
+        target = documents.get(revision.successor)
+        if (
+            revision.action != "lifecycle"
+            or revision.status != "deprecated"
+            or not target
+            or target == doc
+            or (target.metadata.model_extra or {}).get("status", "stable") != "stable"
+        ):
+            raise ChangeSetError("Select a different stable replacement.")
 
 
 def _validate_mode(

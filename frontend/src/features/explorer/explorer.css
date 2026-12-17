@@ -263,3 +263,20 @@
     flex-direction: column;
   }
 }
+
+.x-maintenance {
+  margin-block: 1.2rem;
+}
+.x-maintenance pre {
+  max-height: 23rem;
+  overflow: auto;
+}
+.x-maintenance .field {
+  min-width: 0;
+}
+.x-maintenance input[type="file"] {
+  max-width: 100%;
+}
+.x-maintenance textarea {
+  font-family: var(--font-mono);
+}

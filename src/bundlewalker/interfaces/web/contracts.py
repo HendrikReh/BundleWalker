@@ -82,6 +82,24 @@ class _WebModel(BaseModel):
     )
 
 
+class WebEditRequest(_WebModel):
+    id: ConceptId
+    digest: str = Field(pattern=r"^[a-f0-9]{64}$")
+    action: Literal["verify", "lifecycle", "edit", "version"]
+    actor: str = Field(default="", max_length=128)
+    title: str = Field(default="", max_length=300)
+    body: str = Field(default="", max_length=128000)
+    status: str = Field(default="", max_length=16)
+    deadline: str | None = Field(default=None, max_length=64)
+    successor: str = Field(default="", max_length=MAX_CONCEPT_ID_CHARACTERS)
+    source_name: str = Field(default="", max_length=MAX_SOURCE_NAME_CHARACTERS)
+    content: str = Field(default="", max_length=MAX_INLINE_SOURCE_CHARACTERS)
+
+
+class WebComparisonResponse(_WebModel):
+    diff: str
+
+
 class WebFolderRequest(_WebModel):
     path: str = Field(min_length=1, max_length=4096, pattern=r"^/")
 

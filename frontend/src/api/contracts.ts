@@ -53,6 +53,20 @@ export interface WebEditBookmarkRequest {
   readonly favorite: boolean;
 }
 
+export interface WebEditRequest {
+  readonly id: string;
+  readonly digest: string;
+  readonly action: "verify" | "lifecycle" | "edit" | "version";
+  readonly actor?: string;
+  readonly title?: string;
+  readonly body?: string;
+  readonly status?: string;
+  readonly deadline?: string | null;
+  readonly successor?: string;
+  readonly source_name?: string;
+  readonly content?: string;
+}
+
 export interface WebEvidenceRequest {
   readonly concept_ids: readonly string[];
 }
@@ -303,6 +317,14 @@ export const isWebBundleResponse: Check<WebBundleResponse> = objectOf({
   license: anyOf(isString, isNull),
   pages: arrayOf(isBundlePage),
   issues: arrayOf(isBundleIssue),
+});
+
+export interface WebComparisonResponse {
+  readonly diff: string;
+}
+
+export const isWebComparisonResponse: Check<WebComparisonResponse> = objectOf({
+  diff: isString,
 });
 
 export interface WebConceptSummary {

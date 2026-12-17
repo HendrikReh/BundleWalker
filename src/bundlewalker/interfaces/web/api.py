@@ -21,6 +21,7 @@ from bundlewalker.application import (
     ApplicationErrorCode,
     InlineSource,
     WorkspaceApplication,
+    maintenance,
 )
 from bundlewalker.application import explorer as ex
 from bundlewalker.application.bookmarks import WorkspaceManager
@@ -136,7 +137,42 @@ def _explorer_routes(application: WorkspaceApplication) -> tuple[Route, ...]:
             )
         )
 
+    async def edit_request(request: Request) -> maintenance.Maintenance:
+        p = await _read_json(request, dto.WebEditRequest)
+        if p.action == "version":
+            try:
+                dto.WebIngestionRequest(source_name=p.source_name, content=p.content)
+            except ValidationError as error:
+                raise ex.invalid("Check the source name and content.") from error
+        return maintenance.make_request(
+            p.id,
+            p.action,
+            p.actor,
+            p.status,
+            p.deadline,
+            p.successor,
+            p.digest,
+            p.title,
+            p.body,
+            p.source_name,
+            p.content,
+        )
+
+    @_bounded
+    async def edits(request: Request) -> Response:
+        return _json_response(
+            to_web_review(await application.prepare_revision(await edit_request(request)))
+        )
+
+    @_bounded
+    async def compare(request: Request) -> Response:
+        change = await edit_request(request)
+        diff = await asyncio.to_thread(maintenance.compare, application.workspace, change)
+        return _json_response(dto.WebComparisonResponse(diff=diff))
+
     return (
+        Route("/api/v1/explorer/edits", edits, methods=["POST"]),
+        Route("/api/v1/explorer/compare", compare, methods=["POST"]),
         Route("/api/v1/explorer", explore, methods=["GET"]),
         Route("/api/v1/explorer/passage", passage, methods=["POST"]),
     )

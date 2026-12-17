@@ -64,3 +64,19 @@ test("explores an external bundle without initialization and follows backlinks",
     "margin.md",
   ]);
 });
+
+test("verifying a workspace concept asks for a decision on the exact proposal", async ({
+  page,
+}) => {
+  await page.goto("/explore?concept=topics%2Fagents");
+  await page.getByRole("button", { name: "Verify concept" }).click();
+  await page.getByLabel("Reviewer ID").fill("reader");
+  await page.getByRole("button", { name: "Prepare review" }).click();
+  await expect(
+    page.getByRole("button", { name: "Apply proposal" }),
+  ).toBeVisible();
+  await page.getByRole("button", { name: "Discard proposal" }).click();
+  await expect(
+    page.getByRole("heading", { name: "Browse concepts" }),
+  ).toBeVisible();
+});
