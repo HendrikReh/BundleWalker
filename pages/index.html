@@ -1,0 +1,138 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>BundleWalker · Turn your notes into a local wiki</title>
+  <meta name="description" content="Turn Markdown and plain text into a local wiki. Review proposed edits, ask questions and trace answers back to your source files with BundleWalker.">
+  <meta name="theme-color" content="#fffcf5">
+  <link rel="canonical" href="https://hendrikreh.github.io/BundleWalker/">
+  <meta property="og:type" content="website">
+  <meta property="og:title" content="BundleWalker · A local wiki for your notes">
+  <meta property="og:description" content="Link Markdown and text files, review every change and follow citations to the source.">
+  <meta property="og:url" content="https://hendrikreh.github.io/BundleWalker/">
+  <meta property="og:image" content="https://hendrikreh.github.io/BundleWalker/assets/social-preview.png">
+  <meta name="twitter:card" content="summary_large_image">
+  <link rel="icon" href="assets/favicon.svg" type="image/svg+xml">
+  <link rel="stylesheet" href="style.css">
+  <script defer src="site.js"></script>
+</head>
+<body id="top">
+  <a class="skip" href="#main">Skip to content</a>
+  <svg class="symbols" aria-hidden="true" xmlns="http://www.w3.org/2000/svg">
+    <symbol id="external" viewBox="0 0 24 24"><path d="M5 19 19 5M6 5h13v13"/></symbol>
+    <symbol id="arrow" viewBox="0 0 24 24"><path d="M3 12h18m-8-8 8 8-8 8"/></symbol>
+    <symbol id="copy" viewBox="0 0 24 24"><rect x="8" y="8" width="13" height="13" rx="2"/><path d="M15 5a2 2 0 0 0-2-2H5a2 2 0 0 0-2 2v8a2 2 0 0 0 2 2"/></symbol>
+    <symbol id="book" viewBox="0 0 24 24"><path d="M12 6C9 4 6 4 2 5v14c4-1 7-1 10 1 3-2 6-2 10-1V5c-4-1-7-1-10 1Zm0 0v14"/></symbol>
+  </svg>
+
+  <header>
+    <div class="wrap bar">
+      <a href="#top" class="brand"><img src="assets/bundlewalker-logo.svg" alt="BundleWalker" width="195" height="43"></a>
+      <nav aria-label="Main">
+        <a href="#how-it-works">How it works</a>
+        <a href="#quickstart">Quickstart</a>
+        <a href="#docs">Documentation</a>
+      </nav>
+      <a class="github" href="https://github.com/HendrikReh/BundleWalker">
+        <svg viewBox="0 0 24 24" fill="currentColor" width="20" height="20" aria-hidden="true"><path d="M12 .7a11.6 11.6 0 0 0-3.67 22.61c.58.1.79-.25.79-.56v-2.16c-3.22.7-3.9-1.37-3.9-1.37-.52-1.34-1.28-1.69-1.28-1.69-1.05-.72.08-.71.08-.71 1.16.08 1.77 1.19 1.77 1.19 1.03 1.77 2.71 1.26 3.37.97.1-.75.4-1.26.74-1.55-2.57-.29-5.28-1.29-5.28-5.73 0-1.26.45-2.3 1.19-3.11-.12-.29-.52-1.47.11-3.07 0 0 .98-.31 3.19 1.19a11 11 0 0 1 5.8 0c2.21-1.5 3.18-1.19 3.18-1.19.64 1.6.24 2.78.12 3.07.74.81 1.19 1.85 1.19 3.11 0 4.45-2.71 5.43-5.3 5.72.42.36.79 1.06.79 2.14v3.18c0 .31.21.67.8.56A11.6 11.6 0 0 0 12 .7Z"/></svg>
+        GitHub <svg class="icon" aria-hidden="true"><use href="#external"/></svg>
+      </a>
+    </div>
+  </header>
+
+  <main id="main">
+    <section class="hero wrap" aria-labelledby="headline">
+      <div>
+        <a class="release" href="https://github.com/HendrikReh/BundleWalker/releases/tag/v0.6.0">
+          v0.6.0 <span>Public beta</span>
+        </a>
+        <h1 id="headline">Turn your notes<br> into a <span>local wiki<svg viewBox="0 0 330 20" preserveAspectRatio="none" aria-hidden="true">
+          <path fill="#fcb72c" d="M1 14C44 5 179-4 281 3c19 1 41 4 47 7l-6 2 5 2C237 5 101 9 10 19L2 17l6-2Z"/>
+          <path fill="none" stroke="#fcb72c" stroke-width="2" d="M29 19Q155 3 286 12"/>
+        </svg></span>.</h1>
+        <p>BundleWalker turns Markdown and text files into linked pages on your machine. Review every change and trace answers back to the source.</p>
+        <div class="actions">
+          <a class="button primary" href="#quickstart">Get started <svg class="icon" aria-hidden="true"><use href="#arrow"/></svg></a>
+          <a class="button" href="https://github.com/HendrikReh/BundleWalker/blob/v0.6.0/docs/user-guide.md"><svg class="icon" aria-hidden="true"><use href="#book"/></svg>Read the docs</a>
+        </div>
+        <div class="install">
+          <code>uv tool install "bundlewalker==0.6.0"</code>
+          <button type="button" hidden aria-label="Copy install command" class="copy"><svg class="icon" aria-hidden="true"><use href="#copy"/></svg></button>
+        </div>
+      </div>
+      <div class="illustration">
+        <img src="assets/card-catalog.webp" alt="" width="1536" height="1024" fetchpriority="high">
+      </div>
+    </section>
+    <section class="steps" id="how-it-works" aria-labelledby="flow-heading">
+      <div class="wrap">
+        <h2 id="flow-heading">How it works</h2>
+        <ol>
+          <li>
+            <img src="assets/import.svg" alt="" width="100" height="84">
+            <h3>Add a note</h3>
+            <p>Start with one <code>.md</code> or <code>.txt</code> file. Your model proposes wiki pages and links to the notes you’ve already added.</p>
+          </li>
+          <li>
+            <img src="assets/review.svg" alt="" width="100" height="84">
+            <h3>Review the diff</h3>
+            <p>Check each edit. Apply the changes to save a copy of the source and update the wiki, or discard the proposal.</p>
+          </li>
+          <li>
+            <img src="assets/ask.svg" alt="" width="100" height="84">
+            <h3>Ask a question</h3>
+            <p>Follow citations from an answer to the pages it used. Open any page in your favorite Markdown editor.</p>
+          </li>
+        </ol>
+      </div>
+    </section>
+
+    <section class="wrap quick" id="quickstart" aria-labelledby="quick-heading">
+      <div>
+        <h2 id="quick-heading">Quickstart</h2>
+        <p>Use Python 3.13 or 3.14 on macOS or Linux. Install with <a href="https://docs.astral.sh/uv/">uv</a> or use pip in an active virtual environment.</p>
+        <p>Create a workspace in a new directory, run an offline check, then open the local web app. Press <kbd>Ctrl</kbd> + <kbd>C</kbd> in the terminal to stop it.</p>
+      </div>
+      <div class="terminal">
+        <div class="choices" hidden>
+          <div role="group" aria-label="Installation method">
+            <button type="button" data-method="uv" aria-pressed="true">uv</button>
+            <button type="button" data-method="pip" aria-pressed="false">pip</button>
+          </div>
+          <button type="button" hidden class="copy" aria-label="Copy quickstart commands"><svg class="icon" aria-hidden="true"><use href="#copy"/></svg>Copy</button>
+        </div>
+        <pre><code><span data-method="uv">uv tool install "bundlewalker==0.6.0"</span><span data-method="pip" hidden>pip install bundlewalker==0.6.0</span>
+bundlewalker init my-wiki
+cd my-wiki
+bundlewalker lint
+bundlewalker-web</code></pre>
+      </div>
+      <p class="next"><strong>Ready to add a note?</strong> <a href="https://github.com/HendrikReh/BundleWalker/blob/v0.6.0/docs/user-guide.md#model-and-provider-setup">Set up a model</a> first. Ingesting files and asking questions can send text to your provider and incur charges.</p>
+    </section>
+
+    <section id="docs" class="wrap docs" aria-labelledby="docs-heading">
+      <h2 id="docs-heading">Documentation</h2>
+      <div class="links">
+        <a href="https://github.com/HendrikReh/BundleWalker/blob/v0.6.0/docs/tutorial.md">Personal workbook tutorial</a>
+        <a href="https://github.com/HendrikReh/BundleWalker/blob/v0.6.0/docs/user-guide.md">User guide</a>
+        <a href="https://github.com/HendrikReh/BundleWalker/blob/v0.6.0/docs/user-guide.md#complete-cli-reference">CLI reference</a>
+        <a href="https://github.com/HendrikReh/BundleWalker/blob/v0.6.0/docs/user-guide.md#use-the-local-web-review-cockpit">Local web app</a>
+        <a href="https://github.com/HendrikReh/BundleWalker/blob/v0.6.0/docs/user-guide.md#use-bundlewalker-through-a-local-mcp-host">MCP server setup</a>
+        <a href="https://github.com/HendrikReh/BundleWalker/blob/v0.6.0/docs/workspace-compatibility.md">Backups and compatibility</a>
+      </div>
+    </section>
+  </main>
+  <footer>
+    <div class="wrap">
+      <a href="#top" class="brand"><img src="assets/bundlewalker-logo.svg" alt="BundleWalker home" width="162" height="36"></a>
+      <span>© 2026 Hendrik Reh</span>
+      <a href="https://pypi.org/project/bundlewalker/">PyPI</a>
+      <a href="https://github.com/HendrikReh/BundleWalker/releases">Releases</a>
+      <a href="https://github.com/HendrikReh/BundleWalker/blob/master/SUPPORT.md">Support</a>
+      <a href="https://github.com/HendrikReh/BundleWalker/blob/master/LICENSE-SCOPE.md">Licenses</a>
+    </div>
+  </footer>
+  <div role="status" class="status"></div>
+</body>
+</html>
