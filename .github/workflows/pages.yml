@@ -3,7 +3,11 @@ name: Deploy GitHub Pages
 on:
   push:
     branches: [master]
-    paths: ["pages/**"]
+    paths: ["pages/**", "scripts/build_pages.py", ".github/workflows/pages.yml"]
+  # The publisher creates releases with GITHUB_TOKEN, which suppresses release events.
+  workflow_run:
+    workflows: ["Publish to PyPI"]
+    types: [completed]
   workflow_dispatch:
 
 permissions:
@@ -17,23 +21,31 @@ jobs:
   build:
     if: github.ref == 'refs/heads/master'
     runs-on: ubuntu-24.04
+    outputs:
+      tag: ${{ steps.site.outputs.tag }}
     steps:
       - name: Check out repository
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - name: Check static site
+      - name: Build site for the latest release
+        id: site
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
         run: |
-          test -s pages/index.html
-          # The upload action follows symlinks, which could include files outside pages/.
-          test -z "$(find pages -type l -print -quit)"
+          tag=$(gh api "repos/$GITHUB_REPOSITORY/releases/latest" | python3 scripts/build_pages.py _site)
+          echo "tag=$tag" >> "$GITHUB_OUTPUT"
       - name: Upload site
         uses: actions/upload-pages-artifact@184611a949513b20f61dfa428290541c8711cfdf # v5.0.1
         with:
-          path: pages
+          path: _site
 
   deploy:
     needs: [build]
+    # A recovered PyPI upload can leave the run red even after a verified release.
+    # Tag pushes report their tag name in workflow_run.head_branch.
+    if: github.event_name != 'workflow_run' || github.event.workflow_run.head_branch == needs.build.outputs.tag
     runs-on: ubuntu-24.04
     permissions:
       pages: write

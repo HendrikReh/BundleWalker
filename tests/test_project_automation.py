@@ -7,6 +7,7 @@ import hashlib
 import json
 import re
 import shlex
+import shutil
 import subprocess
 import sys
 import tomllib
@@ -188,8 +189,16 @@ def test_frontend_publish_policy_rejects_missing_contract_diff() -> None:
 
 def test_pages_publishes_only_the_site_from_master() -> None:
     workflow = _yaml(".github/workflows/pages.yml")
-    assert set(workflow["on"]) == {"push", "workflow_dispatch"}
-    assert workflow["on"]["push"] == {"branches": ["master"], "paths": ["pages/**"]}
+    publish = _yaml(".github/workflows/publish-pypi.yml")
+    assert set(workflow["on"]) == {"push", "workflow_dispatch", "workflow_run"}
+    assert workflow["on"]["workflow_run"] == {
+        "workflows": [publish["name"]],
+        "types": ["completed"],
+    }
+    assert workflow["on"]["push"] == {
+        "branches": ["master"],
+        "paths": ["pages/**", "scripts/build_pages.py", ".github/workflows/pages.yml"],
+    }
     assert workflow["permissions"] == {"contents": "read"}
     assert workflow["concurrency"]["cancel-in-progress"] == "false"
     _assert_actions_are_sha_pinned(workflow)
@@ -197,16 +206,88 @@ def test_pages_publishes_only_the_site_from_master() -> None:
     build = workflow["jobs"]["build"]
     assert build["if"] == "github.ref == 'refs/heads/master'"
     checkout = _step(workflow, "build", "Check out repository")
-    assert checkout["with"]["persist-credentials"] == "false"
+    assert checkout["with"] == {"persist-credentials": "false"}
+    site = _step(workflow, "build", "Build site for the latest release")
+    assert build["outputs"]["tag"] == "${{ steps." + site["id"] + ".outputs.tag }}"
     upload = _step(workflow, "build", "Upload site")
     assert upload["uses"].startswith("actions/upload-pages-artifact@")
-    assert upload["with"] == {"path": "pages"}
+    assert upload["with"] == {"path": "_site"}
 
     deploy = workflow["jobs"]["deploy"]
     assert deploy["needs"] == ["build"]
+    assert deploy["if"] == (
+        "github.event_name != 'workflow_run' || "
+        "github.event.workflow_run.head_branch == needs.build.outputs.tag"
+    )
     assert deploy["permissions"] == {"pages": "write", "id-token": "write"}
     assert deploy["environment"]["name"] == "github-pages"
     assert _step(workflow, "deploy", "Deploy site")["uses"].startswith("actions/deploy-pages@")
+
+
+def _build_pages(
+    tmp_path: Path, tag: str, *, defect: str | None = None
+) -> subprocess.CompletedProcess[str]:
+    """Run the actual Pages build with an offline response from GitHub."""
+    workflow = _yaml(".github/workflows/pages.yml")
+    shutil.copytree(PROJECT_ROOT / "pages", tmp_path / "pages")
+    (tmp_path / "scripts").symlink_to(PROJECT_ROOT / "scripts", target_is_directory=True)
+    version = tag.removeprefix("v")
+    assets = [{"name": f"bundlewalker-{version}.tar.gz", "state": "uploaded"}]
+    if defect != "partial":
+        state = "starter" if defect == "unfinished" else "uploaded"
+        assets.append({"name": f"bundlewalker-{version}-py3-none-any.whl", "state": state})
+    release = {
+        "tag_name": tag,
+        "prerelease": defect == "prerelease",
+        "draft": defect == "draft",
+        "assets": assets,
+    }
+    stub = """
+    gh() {
+        test "$*" = "api repos/example/BundleWalker/releases/latest" || exit 1
+        cat
+    }
+    """
+    return subprocess.run(
+        ["bash", "-eo", "pipefail", "-c", stub + _run_commands(workflow, "build")],
+        cwd=tmp_path,
+        env={
+            "PATH": f"{Path(sys.executable).parent}:/usr/bin:/bin",
+            "GITHUB_REPOSITORY": "example/BundleWalker",
+            "GITHUB_OUTPUT": str(tmp_path / "output"),
+        },
+        input=json.dumps(release),
+        capture_output=True,
+        text=True,
+    )
+
+
+def test_pages_uses_the_latest_release_for_every_pin_and_tagged_link(tmp_path: Path) -> None:
+    result = _build_pages(tmp_path, "v2.10.3")
+    assert result.returncode == 0, result.stderr
+    upload = _step(_yaml(".github/workflows/pages.yml"), "build", "Upload site")
+    site = tmp_path / upload["with"]["path"]
+    html = (site / "index.html").read_text(encoding="utf-8")
+    assert "{{VERSION}}" not in html
+    assert "/releases/tag/v2.10.3" in html
+    assert "v2.10.3 <span>Public beta</span>" in html
+    assert html.count('uv tool install "bundlewalker==2.10.3"') == 2
+    assert "pip install bundlewalker==2.10.3" in html
+    assert set(re.findall(r"/blob/(v[^/]+)/", html)) == {"v2.10.3"}
+    assert "/blob/v2.10.3/docs/user-guide.md#manage-workspace-bookmarks" in html
+    assert "/blob/v2.10.3/LICENSE-SCOPE.md" in html
+    assert (site / "assets/card-catalog.webp").is_file()
+    assert (tmp_path / "output").read_text().strip() == "tag=v2.10.3"
+
+
+@pytest.mark.parametrize("tag", ["v1", "v2.0.0rc1", "2.0.0", "v2.0.0\nother=value"])
+def test_pages_refuses_invalid_or_nonfinal_tags(tmp_path: Path, tag: str) -> None:
+    assert _build_pages(tmp_path, tag).returncode != 0
+
+
+@pytest.mark.parametrize("defect", ["draft", "prerelease", "partial", "unfinished"])
+def test_pages_refuses_unpublished_or_incomplete_releases(tmp_path: Path, defect: str) -> None:
+    assert _build_pages(tmp_path, "v2.10.3", defect=defect).returncode != 0
 
 
 def test_benchmark_workflow_is_scheduled_manual_and_nonblocking() -> None:

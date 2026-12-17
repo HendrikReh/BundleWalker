@@ -45,8 +45,8 @@
   <main id="main">
     <section class="hero wrap" aria-labelledby="headline">
       <div>
-        <a class="release" href="https://github.com/HendrikReh/BundleWalker/releases/tag/v0.7.0">
-          v0.7.0 <span>Public beta</span>
+        <a class="release" href="https://github.com/HendrikReh/BundleWalker/releases/tag/v{{VERSION}}">
+          v{{VERSION}} <span>Public beta</span>
         </a>
         <h1 id="headline">Turn your notes<br> into a <span>local wiki<svg viewBox="0 0 330 20" preserveAspectRatio="none" aria-hidden="true">
           <path fill="#d97706" d="M1 14C44 5 179-4 281 3c19 1 41 4 47 7l-6 2 5 2C237 5 101 9 10 19L2 17l6-2Z"/>
@@ -55,10 +55,10 @@
         <p>BundleWalker turns Markdown and text files into linked pages on your machine. Review every change and trace answers back to the source.</p>
         <div class="actions">
           <a class="button primary" href="#quickstart">Get started <svg class="icon" aria-hidden="true"><use href="#arrow"/></svg></a>
-          <a class="button" href="https://github.com/HendrikReh/BundleWalker/blob/v0.7.0/docs/user-guide.md"><svg class="icon" aria-hidden="true"><use href="#book"/></svg>Read the docs</a>
+          <a class="button" href="https://github.com/HendrikReh/BundleWalker/blob/v{{VERSION}}/docs/user-guide.md"><svg class="icon" aria-hidden="true"><use href="#book"/></svg>Read the docs</a>
         </div>
         <div class="install">
-          <code>uv tool install "bundlewalker==0.7.0"</code>
+          <code>uv tool install "bundlewalker=={{VERSION}}"</code>
           <button type="button" hidden aria-label="Copy install command" class="copy"><svg class="icon" aria-hidden="true"><use href="#copy"/></svg></button>
         </div>
       </div>
@@ -92,9 +92,9 @@
     <section class="wrap quick" id="quickstart" aria-labelledby="quick-heading">
       <div>
         <h2 id="quick-heading">Quickstart</h2>
-        <p>Use Python 3.13 or 3.14 on macOS or Linux. Install with <a href="https://docs.astral.sh/uv/">uv</a> or use pip in an active virtual environment. <a href="https://github.com/HendrikReh/BundleWalker/blob/v0.7.0/LICENSE-SCOPE.md">Commercial use requires separate permission.</a></p>
+        <p>Use Python 3.13 or 3.14 on macOS or Linux. Install with <a href="https://docs.astral.sh/uv/">uv</a> or use pip in an active virtual environment. <a href="https://github.com/HendrikReh/BundleWalker/blob/v{{VERSION}}/LICENSE-SCOPE.md">Commercial use requires separate permission.</a></p>
         <p>Create a workspace in a new directory, run an offline check, then open the local web app. Press <kbd>Ctrl</kbd> + <kbd>C</kbd> in the terminal to stop it.</p>
-        <p>Already have a workspace? Run <code>bundlewalker-web</code> outside any workspace to open the <a href="https://github.com/HendrikReh/BundleWalker/blob/v0.7.0/docs/user-guide.md#manage-workspace-bookmarks">workspace manager</a>. Choose <strong>Add workspace</strong> and then <strong>Browse…</strong> to select its folder.</p>
+        <p>Already have a workspace? Run <code>bundlewalker-web</code> outside any workspace to open the <a href="https://github.com/HendrikReh/BundleWalker/blob/v{{VERSION}}/docs/user-guide.md#manage-workspace-bookmarks">workspace manager</a>. Choose <strong>Add workspace</strong> and then <strong>Browse…</strong> to select its folder.</p>
       </div>
       <div class="terminal">
         <div class="choices" hidden>
@@ -104,24 +104,24 @@
           </div>
           <button type="button" hidden class="copy" aria-label="Copy quickstart commands"><svg class="icon" aria-hidden="true"><use href="#copy"/></svg>Copy</button>
         </div>
-        <pre><code><span data-method="uv">uv tool install "bundlewalker==0.7.0"</span><span data-method="pip" hidden>pip install bundlewalker==0.7.0</span>
+        <pre><code><span data-method="uv">uv tool install "bundlewalker=={{VERSION}}"</span><span data-method="pip" hidden>pip install bundlewalker=={{VERSION}}</span>
 bundlewalker init my-wiki
 cd my-wiki
 bundlewalker lint
 bundlewalker-web</code></pre>
       </div>
-      <p class="next"><strong>Ready to add a note?</strong> <a href="https://github.com/HendrikReh/BundleWalker/blob/v0.7.0/docs/user-guide.md#model-and-provider-setup">Set up a model</a> first. Ingesting files and asking questions can send text to your provider and incur charges.</p>
+      <p class="next"><strong>Ready to add a note?</strong> <a href="https://github.com/HendrikReh/BundleWalker/blob/v{{VERSION}}/docs/user-guide.md#model-and-provider-setup">Set up a model</a> first. Ingesting files and asking questions can send text to your provider and incur charges.</p>
     </section>
 
     <section id="docs" class="wrap docs" aria-labelledby="docs-heading">
       <h2 id="docs-heading">Documentation</h2>
       <div class="links">
-        <a href="https://github.com/HendrikReh/BundleWalker/blob/v0.7.0/docs/tutorial.md">Personal workbook tutorial</a>
-        <a href="https://github.com/HendrikReh/BundleWalker/blob/v0.7.0/docs/user-guide.md">User guide</a>
-        <a href="https://github.com/HendrikReh/BundleWalker/blob/v0.7.0/docs/user-guide.md#complete-cli-reference">CLI reference</a>
-        <a href="https://github.com/HendrikReh/BundleWalker/blob/v0.7.0/docs/user-guide.md#use-the-local-web-review-cockpit">Local web app</a>
-        <a href="https://github.com/HendrikReh/BundleWalker/blob/v0.7.0/docs/user-guide.md#use-bundlewalker-through-a-local-mcp-host">MCP server setup</a>
-        <a href="https://github.com/HendrikReh/BundleWalker/blob/v0.7.0/docs/workspace-compatibility.md">Backups and compatibility</a>
+        <a href="https://github.com/HendrikReh/BundleWalker/blob/v{{VERSION}}/docs/tutorial.md">Personal workbook tutorial</a>
+        <a href="https://github.com/HendrikReh/BundleWalker/blob/v{{VERSION}}/docs/user-guide.md">User guide</a>
+        <a href="https://github.com/HendrikReh/BundleWalker/blob/v{{VERSION}}/docs/user-guide.md#complete-cli-reference">CLI reference</a>
+        <a href="https://github.com/HendrikReh/BundleWalker/blob/v{{VERSION}}/docs/user-guide.md#use-the-local-web-review-cockpit">Local web app</a>
+        <a href="https://github.com/HendrikReh/BundleWalker/blob/v{{VERSION}}/docs/user-guide.md#use-bundlewalker-through-a-local-mcp-host">MCP server setup</a>
+        <a href="https://github.com/HendrikReh/BundleWalker/blob/v{{VERSION}}/docs/workspace-compatibility.md">Backups and compatibility</a>
       </div>
     </section>
   </main>
