@@ -34,6 +34,7 @@ from bundlewalker.application import (
     ReviewResult,
     SynthesisResult,
     WorkspaceStatus,
+    exchange,
 )
 from bundlewalker.application import explorer as ex
 from bundlewalker.conventions import ConventionsStyle
@@ -117,6 +118,23 @@ class WebPassageRequest(_WebModel):
 
 class WebPassageResponse(ex.Passage):
     """Integrity-checked original lines."""
+
+
+class WebExportRequest(_WebModel):
+    pass
+
+
+class WebExportResponse(_WebModel):
+    archive: str
+
+
+class WebCrossSearchRequest(_WebModel):
+    ids: list[Annotated[str, Field(pattern=r"^[0-9a-f]{32}$")]] = Field(min_length=1, max_length=16)
+    query: str = Field(min_length=1, max_length=256)
+
+
+class WebCrossSearchResponse(exchange.Results):
+    pass
 
 
 class WebPendingReviewSummary(_WebModel):

@@ -3,6 +3,9 @@
 
 import { anyOf, isNull, type Check } from "./check";
 import {
+  isWebExportResponse,
+  isWebCrossSearchResponse,
+  type WebCrossSearchRequest,
   isWebBookmarksResponse,
   isWebCreateWorkspaceResponse,
   type WebCreateWorkspaceRequest,
@@ -87,6 +90,18 @@ export class ApiClient {
       "/api/v1/explorer/compare",
       request,
       isWebComparisonResponse,
+    );
+  }
+
+  exportBundle() {
+    return this.#post("/api/v1/explorer/export", {}, isWebExportResponse);
+  }
+
+  searchWorkspaces(request: WebCrossSearchRequest) {
+    return this.#post(
+      "/api/v1/bookmarks/search",
+      request,
+      isWebCrossSearchResponse,
     );
   }
 

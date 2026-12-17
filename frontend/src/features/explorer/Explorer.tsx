@@ -9,6 +9,7 @@ import { apiClient } from "../../api/queries";
 import { MarkdownContent } from "../../components/MarkdownContent";
 import { RequestError } from "../../components/RequestError";
 import { Connections, Original } from "./Connections";
+import { Export } from "./Export";
 import { Maintenance } from "./Maintenance";
 import "./explorer.css";
 
@@ -195,6 +196,7 @@ function View({
           {data.description && <p>{data.description}</p>}
         </div>
         <div className="x-actions">
+          {managed && <Export />}
           <button onClick={reload}>Reload</button>
         </div>
       </header>

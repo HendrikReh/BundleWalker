@@ -6,6 +6,7 @@ import type { WebBookmark } from "../../api/contracts";
 import { apiClient } from "../../api/queries";
 import { BrandMark, Icon } from "../../components/Icon";
 import { RequestError } from "../../components/RequestError";
+import { WorkspaceSearch } from "./WorkspaceSearch";
 import { WorkspaceEditor, type WorkspaceEditorTarget } from "./WorkspaceEditor";
 import {
   useBookmarks,
@@ -107,6 +108,7 @@ export default function WorkspaceManager() {
               </button>
             </div>
           </div>
+          {items.length > 0 && <WorkspaceSearch items={items} />}
           <div className="manager-search">
             <svg
               aria-hidden="true"

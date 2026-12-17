@@ -80,3 +80,24 @@ test("verifying a workspace concept asks for a decision on the exact proposal", 
     page.getByRole("heading", { name: "Browse concepts" }),
   ).toBeVisible();
 });
+
+test("opens a search hit in its workspace and exports the wiki", async ({
+  page,
+}) => {
+  await page.goto("/workspaces");
+  await page.getByText("Search across workspaces").click();
+  await page.getByRole("checkbox", { name: "knowledge", exact: true }).check();
+  await page.getByLabel("Search concept text").fill("topics/agents");
+  await page.getByRole("button", { name: "Search knowledge" }).click();
+  const popup = page.waitForEvent("popup");
+  await page
+    .locator(".workspace-lookup")
+    .getByRole("button", { name: "Agents", exact: true })
+    .click();
+  const reader = await popup;
+  await expect(reader).toHaveURL(/explore[?]concept=topics%2Fagents/);
+  reader.once("dialog", (dialog) => dialog.accept());
+  const download = reader.waitForEvent("download");
+  await reader.getByRole("button", { name: "Download ZIP" }).click();
+  expect((await download).suggestedFilename()).toBe("okf-bundle.zip");
+});

@@ -47,6 +47,11 @@ export interface WebCreateWorkspaceRequest {
   readonly favorite?: boolean;
 }
 
+export interface WebCrossSearchRequest {
+  readonly ids: readonly string[];
+  readonly query: string;
+}
+
 export interface WebEditBookmarkRequest {
   readonly id: string;
   readonly name: string;
@@ -70,6 +75,8 @@ export interface WebEditRequest {
 export interface WebEvidenceRequest {
   readonly concept_ids: readonly string[];
 }
+
+export type WebExportRequest = Readonly<Record<string, never>>;
 
 export interface WebFolderRequest {
   readonly path: string;
@@ -210,6 +217,22 @@ export const isFindingOrigin: Check<FindingOrigin> = oneOf(
   "deterministic",
   "semantic",
 );
+
+export interface Hit {
+  readonly bookmark: string;
+  readonly id: string;
+  readonly title: string;
+  readonly type: string;
+  readonly excerpt: string;
+}
+
+export const isHit: Check<Hit> = objectOf({
+  bookmark: isString,
+  id: isString,
+  title: isString,
+  type: isString,
+  excerpt: isString,
+});
 
 export interface Relationship {
   readonly target: string;
@@ -379,6 +402,20 @@ export interface WebCreateWorkspaceResponse {
 export const isWebCreateWorkspaceResponse: Check<WebCreateWorkspaceResponse> =
   objectOf({ id: isString });
 
+export interface WebCrossSearchResponse {
+  readonly hits: readonly Hit[];
+  readonly unavailable: readonly string[];
+  readonly truncated: boolean;
+}
+
+export const isWebCrossSearchResponse: Check<WebCrossSearchResponse> = objectOf(
+  {
+    hits: arrayOf(isHit),
+    unavailable: arrayOf(isString),
+    truncated: isBoolean,
+  },
+);
+
 export interface WebCurrentRefreshResponse {
   readonly status: "current";
   readonly concept_id: string;
@@ -432,6 +469,14 @@ export interface WebEvidenceResponse {
 
 export const isWebEvidenceResponse: Check<WebEvidenceResponse> = objectOf({
   items: arrayOf(isEvidenceItem),
+});
+
+export interface WebExportResponse {
+  readonly archive: string;
+}
+
+export const isWebExportResponse: Check<WebExportResponse> = objectOf({
+  archive: isString,
 });
 
 export interface WebReviewResponse {

@@ -50,12 +50,18 @@ export function useOpenWorkspace() {
     },
   });
 
-  async function open(item: WebBookmarkRequest | Promise<WebBookmarkRequest>) {
+  async function open(
+    item: WebBookmarkRequest | Promise<WebBookmarkRequest>,
+    concept?: string,
+  ) {
     // Reserve a tab during the click, before creation or the access check can finish.
     const tab = window.open("about:blank", "_blank");
     if (tab) tab.opener = null;
     try {
-      const path = await launch.mutateAsync(await item);
+      const base = await launch.mutateAsync(await item);
+      const path = concept
+        ? base + "explore?concept=" + encodeURIComponent(concept)
+        : base;
       if (tab) tab.location.replace(path);
       else window.location.assign(path);
     } catch {

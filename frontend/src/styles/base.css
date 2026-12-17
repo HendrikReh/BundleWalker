@@ -1927,3 +1927,31 @@ html:has(.reader) {
     animation-duration: 0.01ms !important;
   }
 }
+
+.workspace-lookup {
+  margin-block: 1rem;
+  overflow-wrap: anywhere;
+}
+.workspace-lookup summary {
+  cursor: pointer;
+  font-weight: 600;
+}
+.workspace-lookup fieldset {
+  border: 0;
+  padding: 1rem 0;
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.75rem;
+}
+.workspace-lookup label {
+  display: flex;
+  align-items: center;
+  gap: 0.4rem;
+}
+.workspace-lookup input[type="checkbox"] {
+  width: auto;
+}
+.workspace-lookup input[type="search"] {
+  min-width: 0;
+  flex: 1;
+}

@@ -220,21 +220,23 @@ def _page(doc: OkfDocument, info: BundleInfo, inventory: Inventory, now: datetim
     )
 
 
+def documents(folder: Path) -> Generator[OkfDocument]:
+    for path in sorted(folder.rglob("*.md")):
+        if not path.is_file() or path.name in RESERVED_NAMES:
+            continue
+        try:
+            yield parse_document(path, folder, exact_names=True)
+        except OkfError:
+            continue  # Lint reports malformed entries alongside readable pages.
+
+
 def explore(root: Path) -> BundleView:
     with snapshot(root) as folder:
         try:
             info = read_bundle_info(folder)
         except OkfError:
             info = BundleInfo()
-        docs: dict[str, OkfDocument] = {}
-        for path in sorted(folder.rglob("*.md")):
-            if not path.is_file() or path.name in RESERVED_NAMES:
-                continue
-            try:
-                doc = parse_document(path, folder, exact_names=True)
-            except OkfError:
-                continue  # The validator describes malformed entries alongside readable pages.
-            docs[doc.concept_id] = doc
+        docs = {doc.concept_id: doc for doc in documents(folder)}
         inventory = Inventory.for_concepts(folder, docs)
         now = datetime.now(UTC)
         issues = lint_bundle(folder, profile="okf")

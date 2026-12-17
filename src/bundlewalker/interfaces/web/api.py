@@ -21,6 +21,7 @@ from bundlewalker.application import (
     ApplicationErrorCode,
     InlineSource,
     WorkspaceApplication,
+    exchange,
     maintenance,
 )
 from bundlewalker.application import explorer as ex
@@ -120,6 +121,12 @@ def _evidence_handler(application: WorkspaceApplication) -> _Handler:
 
 def _explorer_routes(application: WorkspaceApplication) -> tuple[Route, ...]:
     @_bounded
+    async def export_bundle(request: Request) -> Response:
+        await _read_json(request, dto.WebExportRequest)
+        archive = await asyncio.to_thread(exchange.export, application.workspace.wiki_dir)
+        return _json_response(dto.WebExportResponse(archive=archive))
+
+    @_bounded
     async def explore(_: Request) -> Response:
         return _json_response(await asyncio.to_thread(ex.explore, application.workspace.wiki_dir))
 
@@ -171,6 +178,7 @@ def _explorer_routes(application: WorkspaceApplication) -> tuple[Route, ...]:
         return _json_response(dto.WebComparisonResponse(diff=diff))
 
     return (
+        Route("/api/v1/explorer/export", export_bundle, methods=["POST"]),
         Route("/api/v1/explorer/edits", edits, methods=["POST"]),
         Route("/api/v1/explorer/compare", compare, methods=["POST"]),
         Route("/api/v1/explorer", explore, methods=["GET"]),
@@ -386,6 +394,13 @@ def create_manager_routes(
     picker = asyncio.Lock()
 
     @_bounded
+    async def search_workspaces(request: Request) -> Response:
+        payload = await _read_json(request, dto.WebCrossSearchRequest)
+        return _json_response(
+            await asyncio.to_thread(exchange.search, manager, payload.ids, payload.query)
+        )
+
+    @_bounded
     async def explore_folder(request: Request) -> Response:
         payload = await _read_json(request, dto.WebFolderRequest)
         return _json_response(await asyncio.to_thread(ex.explore, Path(payload.path)))
@@ -454,6 +469,7 @@ def create_manager_routes(
         return launch(workspace)
 
     return (
+        Route("/api/v1/bookmarks/search", search_workspaces, methods=["POST"]),
         Route("/api/v1/bookmarks/explore", explore_folder, methods=["POST"]),
         Route("/api/v1/bookmarks", listing, methods=["GET"]),
         Route("/api/v1/bookmarks", add, methods=["POST"]),
