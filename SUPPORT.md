@@ -13,13 +13,15 @@ Support is community-based and has no guaranteed response time or service-level 
 - Each cockpit serves one workspace. The
   [workspace manager](docs/user-guide.md#manage-workspace-bookmarks) opens independent
   cockpits on the same ephemeral `127.0.0.1` port. Browse, Ask, lint,
-  paste/single-file ingestion preparation, synthesis, refresh, exact review, Apply, and Discard
+  ingestion from pasted text or local files, synthesis, refresh, exact review, Apply, and Discard
   are in scope.
 - Web sessions are local and single-user. Remote binding, accounts, daemon use and
   browser-based backup, restore, repair and upgrade are unsupported. The development
   version also supports [creating workspaces](docs/user-guide.md#create-a-workspace-in-the-manager)
   in the local manager.
-- Current ingestion accepts one regular UTF-8 Markdown or text file at a time.
+- Ingestion accepts one regular UTF-8 Markdown or text file at a time. The development
+  version lets you [queue files in the browser](docs/user-guide.md#import-several-files-in-the-browser)
+  for individual review.
 - The reviewed local-workspace envelope is 5,000 knowledge documents, approximately 50 MiB of
   wiki content, and a 100,000-character ingestion source on four named macOS/Linux reference
   environments. It excludes remote-model latency and is not a promise for every machine or

@@ -5,6 +5,7 @@ import { useEffect, useRef } from "react";
 import { Link, Outlet, useLocation } from "react-router";
 
 import { useWorkspace } from "../api/queries";
+import { useImportQueueController } from "../features/ingestion/useImportQueue";
 import { WorkspaceSwitcher } from "../features/workspaces/WorkspaceSwitcher";
 import { BrandMark } from "../components/Icon";
 import { PageRequestError, RequestError } from "../components/RequestError";
@@ -62,9 +63,21 @@ export function App() {
   const pendingReview = workspace.data?.pending_review;
   const location = useLocation();
   const mainRef = useRef<HTMLElement>(null);
-  const preparesChange = ["/ask", "/ingest", "/refresh"].some((section) =>
-    isSection(location.pathname, section),
+  const onImportPage = isSection(location.pathname, "/ingest");
+  const imports = useImportQueueController(
+    onImportPage,
+    !!pendingReview || !workspace.data,
   );
+  const hasQueue = imports.items.length > 0;
+  const queueShowsReview =
+    onImportPage &&
+    imports.current?.status === "Awaiting review" &&
+    imports.current.verified &&
+    imports.current.id === pendingReview?.review_id;
+  const preparesChange =
+    onImportPage ||
+    isSection(location.pathname, "/ask") ||
+    isSection(location.pathname, "/refresh");
 
   useEffect(() => {
     const main = mainRef.current;
@@ -85,7 +98,7 @@ export function App() {
     });
     observer.observe(main, { childList: true, subtree: true });
     return () => observer.disconnect();
-  }, [location.pathname]);
+  }, [location.pathname, hasQueue]);
 
   return (
     <>
@@ -151,7 +164,7 @@ export function App() {
           ) : null}
         </header>
         <main id="main-content" ref={mainRef} tabIndex={-1}>
-          {pendingReview && preparesChange ? (
+          {pendingReview && preparesChange && !queueShowsReview ? (
             <div className="review-banner">
               <p>
                 A proposal is waiting for a decision. Apply or discard it before
@@ -166,7 +179,7 @@ export function App() {
             </div>
           ) : null}
           {workspace.data ? (
-            <Outlet />
+            <Outlet context={imports} />
           ) : workspace.error ? (
             <PageRequestError
               title="Workspace unavailable"

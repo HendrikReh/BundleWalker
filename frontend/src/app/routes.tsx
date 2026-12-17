@@ -10,11 +10,11 @@ import { BrowsePage, NoOpenConcept } from "../features/browse/BrowsePage";
 import { ConceptPage } from "../features/browse/ConceptPage";
 import { RefreshPage } from "../features/browse/RefreshPage";
 import { LintPage } from "../features/lint/LintPage";
-import { IngestionPage } from "../features/ingestion/IngestionPage";
 import { ReviewPage } from "../features/review/ReviewPage";
 import { useWorkspace } from "../api/queries";
 import { App } from "./App";
 
+const IngestionPage = lazy(() => import("../features/ingestion/IngestionPage"));
 const WorkspaceManager = lazy(
   () => import("../features/workspaces/WorkspaceManager"),
 );
@@ -45,7 +45,20 @@ export function AppRoutes() {
         <Route path="refresh/*" element={<RefreshPage />} />
         <Route path="ask" element={<AskPage />} />
         <Route path="lint" element={<LintPage />} />
-        <Route path="ingest" element={<IngestionPage />} />
+        <Route
+          path="ingest"
+          element={
+            <Suspense
+              fallback={
+                <p className="loading-state" role="status">
+                  Loading ingestion…
+                </p>
+              }
+            >
+              <IngestionPage />
+            </Suspense>
+          }
+        />
         <Route path="review/:reviewId" element={<ReviewPage />} />
       </Route>
     </Routes>

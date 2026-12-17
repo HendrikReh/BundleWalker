@@ -9,6 +9,7 @@ import { AppRoutes } from "./app/routes";
 import "./styles/fonts.css";
 import "./styles/base.css";
 import "./styles/workspaces.css";
+import "./styles/import.css";
 
 const queryClient = createQueryClient();
 
