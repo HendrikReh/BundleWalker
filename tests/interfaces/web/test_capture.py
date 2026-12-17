@@ -1,6 +1,7 @@
 # Copyright (C) 2026 Hendrik Reh
 # SPDX-License-Identifier: LicenseRef-BundleWalker-NC-1.0
 
+import ssl
 from base64 import b64encode
 from pathlib import Path
 from unittest.mock import patch
@@ -92,6 +93,7 @@ def test_public_preview_pins_resolution_and_does_not_follow_redirects() -> None:
         response.getheader.return_value = "identity"
         response.read.return_value = b"<p>Local example</p>"
         assert worker.fetch(url) == f"Source: {url}\n\nLocal example"
+        assert tls.return_value.minimum_version == ssl.TLSVersion.TLSv1_2
         dial.assert_called_once_with(("93.184.216.34", 443), timeout=6)
         tls.return_value.wrap_socket.assert_called_once_with(
             dial.return_value.__enter__.return_value, server_hostname="example.org"
@@ -105,3 +107,21 @@ def test_public_preview_pins_resolution_and_does_not_follow_redirects() -> None:
         with pytest.raises(ValueError):
             worker.fetch(url)
         assert dial.call_count == 2
+
+
+def test_preview_keeps_hostname_and_certificate_verification() -> None:
+    with (
+        patch.object(
+            worker.socket, "getaddrinfo", return_value=[(2, 1, 6, "", ("93.184.216.34", 443))]
+        ),
+        patch.object(worker.socket, "create_connection"),
+        patch.object(ssl.SSLContext, "wrap_socket", side_effect=ssl.SSLError),
+        patch.object(worker, "HTTPSConnection") as https,
+        pytest.raises(ssl.SSLError),
+    ):
+        worker.fetch("https://example.org")
+    context = https.call_args.kwargs["context"]
+    assert context.minimum_version >= ssl.TLSVersion.TLSv1_2
+    assert context.check_hostname
+    assert context.verify_mode == ssl.CERT_REQUIRED
+    https.return_value.request.assert_not_called()

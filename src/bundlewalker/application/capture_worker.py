@@ -110,6 +110,7 @@ def fetch(url: str) -> str:
         raise ValueError
     address = _public_address(host)
     context = ssl.create_default_context()
+    context.minimum_version = ssl.TLSVersion.TLSv1_2
     # Dial exactly the checked address. Keep the requested host for SNI, TLS and Host.
     with (
         closing(HTTPSConnection(host, timeout=6, context=context)) as client,
