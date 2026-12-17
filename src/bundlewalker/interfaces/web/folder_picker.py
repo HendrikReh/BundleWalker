@@ -13,7 +13,7 @@ from pathlib import Path
 from bundlewalker.application import ApplicationError, ApplicationErrorCode
 
 _MAC_PICKER = """try
-    return POSIX path of (choose folder with prompt "Choose a BundleWalker workspace folder")
+    return POSIX path of (choose folder with prompt "Choose a folder for BundleWalker")
 on error number -128
     return ""
 end try"""
@@ -30,7 +30,7 @@ def _dialog_command() -> tuple[str, ...]:
     if sys.platform == "darwin":
         return ("/usr/bin/osascript", "-e", _MAC_PICKER)
     if sys.platform == "linux" and (os.getenv("DISPLAY") or os.getenv("WAYLAND_DISPLAY")):
-        title = "Choose a BundleWalker workspace folder"
+        title = "Choose a folder for BundleWalker"
         if zenity := shutil.which("zenity", path=os.defpath):
             return (zenity, "--file-selection", "--directory", "--title", title)
         if kdialog := shutil.which("kdialog", path=os.defpath):

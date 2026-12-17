@@ -13,8 +13,10 @@ project does not perform automatic Git operations and does not run a background,
 service. Its MCP adapter is a foreground local `stdio` process bound to one workspace at startup.
 Its separately launched web adapter binds an ephemeral `127.0.0.1` port until Ctrl-C.
 The [local workspace manager](docs/superpowers/specs/2026-12-16-local-workspace-manager-design.md)
-opens existing workspaces in independently bound cockpits. Each workspace route keeps its own
-facade and each cockpit has a separate session. Keep lifecycle administration in the CLI.
+opens workspaces in independently bound cockpits. Each workspace route keeps its own
+facade and each cockpit has a separate session. The manager also supports
+[workspace creation](docs/superpowers/specs/2026-12-17-workspace-creation-design.md)
+through the CLI's deterministic initializer. Keep backup, restore, repair and upgrade in the CLI.
 
 Before proposing an expansion of that scope, read the original
 [v1 design](docs/superpowers/specs/2026-07-15-bundlewalker-v1-design.md), the accepted

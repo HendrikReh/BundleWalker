@@ -106,8 +106,7 @@ def initialize_workspace(
     occurred_at: datetime | None = None,
 ) -> Workspace:
     root = path.expanduser().resolve(strict=False)
-    created_root = not path_exists(root)
-    created_parents = _missing_parents(root.parent) if created_root else []
+    missing = [root, *_missing_parents(root.parent)] if not path_exists(root) else []
 
     # A link that leads to itself is all that is still a link after it was resolved.
     if path_is_symlink(root) or (path_exists(root) and not path_is_dir(root)):
@@ -119,15 +118,32 @@ def initialize_workspace(
         except OSError as exc:
             raise WorkspaceError(f"could not inspect workspace target: {root}") from exc
 
+    # A CLI and the manager can both observe an empty target. Record ownership only
+    # after exclusive creation, so a failed attempt cannot undo the other one's work.
+    directories: list[Path] = []
+    files: list[Path] = []
+    wiki_dir = root / "wiki"
+    created_wiki = False
     try:
-        root.mkdir(parents=True, exist_ok=not created_root)
+        for directory in reversed(missing):
+            directory.mkdir()
+            directories.append(directory)
         conventions_text = load_conventions(conventions_style)
-        (root / CONFIG_FILENAME).write_text(DEFAULT_CONFIG_TEXT, encoding="utf-8")
-        (root / "conventions.md").write_text(conventions_text, encoding="utf-8")
-        (root / "raw").mkdir()
-        wiki_dir = root / "wiki"
+        for filename, text in (
+            (CONFIG_FILENAME, DEFAULT_CONFIG_TEXT),
+            ("conventions.md", conventions_text),
+        ):
+            path = root / filename
+            with path.open("x", encoding="utf-8") as file:
+                files.append(path)
+                file.write(text)
+        raw_dir = root / "raw"
+        raw_dir.mkdir()
+        directories.append(raw_dir)
+        wiki_dir.mkdir()
+        created_wiki = True
         for category in _SOURCE_CATEGORIES:
-            (wiki_dir / category).mkdir(parents=True)
+            (wiki_dir / category).mkdir()
 
         # Index regeneration keeps the root bundle metadata, so seeding it here is enough.
         (wiki_dir / "index.md").write_text(BUNDLE_METADATA_SEED, encoding="utf-8")
@@ -145,7 +161,14 @@ def initialize_workspace(
             raise WorkspaceError(f"initialized workspace failed deterministic lint: {codes}")
         return workspace
     except BaseException as exc:
-        _rollback_initialization(root, created_root, created_parents)
+        if created_wiki:
+            shutil.rmtree(wiki_dir, ignore_errors=True)
+        for file_path in files:
+            with suppress(OSError):
+                file_path.unlink()
+        for directory in reversed(directories):
+            with suppress(OSError):
+                directory.rmdir()
         if isinstance(exc, BundleWalkerError):
             raise
         if isinstance(exc, Exception):
@@ -392,22 +415,3 @@ def _missing_parents(path: Path) -> list[Path]:
         missing.append(current)
         current = current.parent
     return missing
-
-
-def _rollback_initialization(
-    root: Path,
-    created_root: bool,
-    created_parents: list[Path],
-) -> None:
-    if created_root:
-        shutil.rmtree(root, ignore_errors=True)
-    elif path_is_dir(root):
-        for name in (CONFIG_FILENAME, "conventions.md", "raw", "wiki"):
-            created_path = root / name
-            if path_is_dir(created_path) and not path_is_symlink(created_path):
-                shutil.rmtree(created_path, ignore_errors=True)
-            else:
-                created_path.unlink(missing_ok=True)
-    for directory in created_parents:
-        with suppress(OSError):
-            directory.rmdir()

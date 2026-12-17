@@ -4,6 +4,18 @@ All notable BundleWalker releases are recorded here.
 
 ## [Unreleased]
 
+### Added
+
+- Choose **New workspace** in the local workspace manager to create and bookmark a wiki.
+  Pick a parent folder and one of the five conventions templates, preview the destination,
+  and choose whether to favorite or open the workspace. Creation works offline.
+
+### Fixed
+
+- When two processes try to initialize the same workspace, a failed attempt could overwrite
+  or delete files created by the other. The initializer now creates each top-level entry
+  exclusively and tracks which entries it owns during cleanup.
+
 ## [v0.7.0] - 2026-12-17
 
 Run `bundlewalker-web` outside a workspace to open the workspace manager. Existing

@@ -3,16 +3,102 @@
 
 from pathlib import Path
 
+import pytest
 from starlette.testclient import TestClient
 
 from bundlewalker.application import WorkspaceApplication
 from bundlewalker.application.bookmarks import WorkspaceManager
+from bundlewalker.conventions import ConventionsStyle, load_conventions
 from bundlewalker.interfaces.web.app import create_web_app
 from bundlewalker.interfaces.web.security import BrowserSessionStore
-from bundlewalker.workspace import initialize_workspace
+from bundlewalker.workspace import discover_workspace, initialize_workspace
+from tests.interfaces.web.conftest import AuthenticatedWebClient
 
 ORIGIN = "http://127.0.0.1:41414"
 BOOKMARKS = "/api/v1/bookmarks"
+CREATE = BOOKMARKS + "/create"
+
+
+@pytest.mark.parametrize("style", list(ConventionsStyle))
+def test_create_saves_an_openable_workspace_with_the_selected_preset(
+    authenticated_client: AuthenticatedWebClient, tmp_path: Path, style: ConventionsStyle
+) -> None:
+    client = authenticated_client
+    data = {
+        "parent": str(tmp_path),
+        "name": "Field notes",
+        "conventions_style": style.value,
+        "favorite": True,
+    }
+    assert client.post(CREATE, content=b"{}").status_code == 403
+    assert client.get(CREATE).status_code == 405
+    result = client.post_json(CREATE, data)
+    assert result.status_code == 200
+    root = tmp_path / "Field notes"
+    assert discover_workspace(root).root == root.resolve()
+    assert (root / "conventions.md").read_text(encoding="utf-8") == load_conventions(style)
+    bookmark = WorkspaceManager().named("Field notes")
+    assert bookmark.saved and bookmark.favorite and bookmark.last_opened is None
+    assert result.json() == {"id": bookmark.id}
+    opened = client.post_json(BOOKMARKS + "/open", result.json())
+    prefix = "/w/" + opened.json()["key"]
+    status = client.get(prefix + "/api/v1/workspace").json()
+    assert status["display_name"] == "Field notes"
+    assert status["pending_review"] is None
+    assert client.post_json(CREATE, data).status_code == 422
+
+
+def test_create_rejects_unsafe_targets_before_writing(
+    authenticated_client: AuthenticatedWebClient, tmp_path: Path
+) -> None:
+    client = authenticated_client
+    original = client.get(BOOKMARKS).json()
+    occupied = tmp_path / "occupied"
+    occupied.mkdir()
+    (occupied / "keep").write_bytes(b"untouched")
+    empty = tmp_path / "empty"
+    empty.mkdir()
+    (tmp_path / "alias").symlink_to(empty, target_is_directory=True)
+    data = {"parent": str(tmp_path), "name": "new"}
+    for change in (
+        {"parent": "relative"},
+        {"parent": str(tmp_path / "missing")},
+        {"parent": str(tmp_path / "knowledge" / "wiki")},
+        {"name": "   "},
+        {"name": "."},
+        {"name": ".."},
+        {"name": "../escape"},
+        {"name": "nested/path"},
+        {"name": str(empty)},
+        {"name": "invalid\nname"},
+        {"name": "alias"},
+        {"name": "occupied"},
+        {"name": "KNOWLEDGE"},
+        {"conventions_style": "custom"},
+        {"favorite": "true"},
+        {"extra": "unexpected"},
+    ):
+        result = client.post_json(CREATE, {**data, **change})
+        assert result.status_code == 422, change
+        assert str(tmp_path) not in result.text
+    assert client.get(BOOKMARKS).json() == original
+    assert list(occupied.iterdir()) == [occupied / "keep"]
+    assert (occupied / "keep").read_bytes() == b"untouched"
+    assert not list(empty.iterdir())
+    assert not (tmp_path / "new").exists()
+    assert not (tmp_path / "missing").exists()
+    assert not (tmp_path / "knowledge" / "wiki" / "new").exists()
+
+
+def test_create_in_an_empty_folder_defaults_to_unstarred_and_default_preset(
+    authenticated_client: AuthenticatedWebClient, tmp_path: Path
+) -> None:
+    root = tmp_path / "empty"
+    root.mkdir()
+    response = authenticated_client.post_json(CREATE, {"parent": str(tmp_path), "name": "empty"})
+    assert response.status_code == 200
+    assert (root / "conventions.md").read_text().startswith("# BundleWalker Conventions")
+    assert not WorkspaceManager().named("empty").favorite
 
 
 def test_launcher_creates_independent_bound_cockpits(tmp_path: Path) -> None:

@@ -868,9 +868,10 @@ listed above (and to explicit opt-in evaluations), not to deterministic tests or
 
 ## Use the local web review cockpit
 
-The local web UI opens existing workspaces. Use the CLI to create, migrate, repair,
-back up, restore or configure a workspace. Start the cockpit from the workspace or
-name it explicitly.
+The local web UI opens existing workspaces. The development version also lets you
+[create a workspace in the manager](#create-a-workspace-in-the-manager).
+Use the CLI to migrate, repair, back up, restore or configure a workspace. Start the
+cockpit from the workspace or name it explicitly.
 
 ```bash
 cd /path/to/workspace
@@ -896,6 +897,28 @@ non-persistent browser session and redirects to a clean URL.
 Use `--no-browser` on a machine where other people have accounts. Depending on the system, a
 browser is started with the URL on its command line, and every account of the machine can read
 command lines. Until the page has opened, whoever reads the URL there can use it first.
+
+### Create a workspace in the manager
+
+This feature is unreleased. In 0.7.0, [create the workspace from the CLI](#create-a-workspace)
+and then choose **Add workspace**.
+
+1. Run `bundlewalker-web` outside a workspace, or open **Manage workspaces** from a cockpit.
+   Choose **New workspace**.
+2. Enter a unique **Workspace name**. The manager uses it for the folder and bookmark.
+   Choose **Browse…** beside **Parent folder** or type an existing absolute directory
+   outside other workspaces. For example, the name `Field notes` under `/home/me/Documents`
+   gives you `/home/me/Documents/Field notes`.
+3. Pick a [template](#choosing-a-preset) for `conventions.md`. **General purpose (default)**
+   matches the CLI default. Check the **Workspace folder** preview. The destination must be
+   new or empty and cannot be a symbolic link.
+4. **Add to favorites** and **Open after creation** start checked. Clear either option
+   independently. Choose **Create workspace** to initialize and save the bookmark.
+
+Browsing or cancelling makes no changes. Creation runs offline without a model.
+If saving the bookmark fails after creation, the workspace stays on disk. Fix the list
+and use **Add workspace** with the folder shown in the preview. If opening a tab fails,
+use **Open** on the saved entry.
 
 ### Manage workspace bookmarks
 
@@ -1022,11 +1045,12 @@ raw HTML is not executed, executable links are rejected, and external links rece
 navigation attributes.
 
 The browser session belongs to one local user. Anyone with the launch link can claim that
-session before you do, see saved paths and open existing workspaces. Each cockpit opened
+session before you do, see saved paths, open existing workspaces and, in the development
+version, create new ones. Each cockpit opened
 from the manager has its own path, session cookie and CSRF token. Opening another workspace
 does not transfer unsaved forms or change the destination of a review decision. Ctrl-C ends
-all sessions served by that process. Remote access, accounts, teams, background jobs and
-web lifecycle administration remain outside the scope of the local UI.
+all sessions served by that process. Remote access, accounts, teams, background jobs,
+backup, restore, repair and upgrades remain outside the scope of the local UI.
 
 ## Workspace and process reference
 

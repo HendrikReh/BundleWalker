@@ -16,7 +16,9 @@ Support is community-based and has no guaranteed response time or service-level 
   paste/single-file ingestion preparation, synthesis, refresh, exact review, Apply, and Discard
   are in scope.
 - Web sessions are local and single-user. Remote binding, accounts, daemon use and
-  browser-based workspace lifecycle administration are unsupported.
+  browser-based backup, restore, repair and upgrade are unsupported. The development
+  version also supports [creating workspaces](docs/user-guide.md#create-a-workspace-in-the-manager)
+  in the local manager.
 - Current ingestion accepts one regular UTF-8 Markdown or text file at a time.
 - The reviewed local-workspace envelope is 5,000 knowledge documents, approximately 50 MiB of
   wiki content, and a 100,000-character ingestion source on four named macOS/Linux reference

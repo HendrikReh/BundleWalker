@@ -137,6 +137,44 @@ def test_discovery_rejects_paths_outside_a_workspace(tmp_path: Path) -> None:
         discover_workspace(tmp_path)
 
 
+def test_initialize_preserves_a_folder_created_by_another_process(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    target = tmp_path.resolve() / "new"
+    mkdir = Path.mkdir
+
+    def competing_mkdir(
+        path: Path, mode: int = 0o777, parents: bool = False, exist_ok: bool = False
+    ) -> None:
+        if path == target:
+            mkdir(path)
+            (path / "keep").write_bytes(b"other process")
+        mkdir(path, mode, parents, exist_ok)
+
+    monkeypatch.setattr(Path, "mkdir", competing_mkdir)
+    with pytest.raises(WorkspaceError):
+        initialize_workspace(target)
+    assert (target / "keep").read_bytes() == b"other process"
+
+
+@pytest.mark.parametrize("occupied", ["bundlewalker.toml", "conventions.md", "raw", "wiki"])
+def test_initialize_does_not_replace_a_concurrent_write_in_an_empty_folder(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, occupied: str
+) -> None:
+    target = tmp_path / "empty"
+    target.mkdir()
+
+    def concurrent_write(style: ConventionsStyle) -> str:
+        (target / occupied).write_bytes(b"keep")
+        return load_conventions(style)
+
+    monkeypatch.setattr(workspace_module, "load_conventions", concurrent_write)
+    with pytest.raises(WorkspaceError):
+        initialize_workspace(target)
+    assert list(target.iterdir()) == [target / occupied]
+    assert (target / occupied).read_bytes() == b"keep"
+
+
 def test_initialize_refuses_a_link_that_leads_to_itself(tmp_path: Path) -> None:
     target = tmp_path / "knowledge"
     target.symlink_to(target)
