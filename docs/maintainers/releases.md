@@ -186,11 +186,19 @@ Never move, delete, reuse, or rebuild from a pushed `v0.7.0` tag. Apply the exac
 matrix below to the original workflow run. If a package defect is discovered after the tag is
 consumed, yank an unsafe publication when necessary and prepare a reviewed `0.7.1` patch release.
 
-After verifying the PyPI installation and the GitHub release, update `pages/index.html`
-in a follow-up PR. Change the release badge, uv and pip pins, and tagged guide links
-from `0.6.0` to `0.7.0` together. Merging changes under `pages/` deploys them immediately.
-Verify the [public quickstart](https://hendrikreh.github.io/BundleWalker/#quickstart)
-and its links after deployment.
+### Verify the project website
+
+After **Publish to PyPI** finishes, [Deploy GitHub Pages](../../.github/workflows/pages.yml)
+builds the site from `master`. It deploys when the triggering tag matches GitHub's latest
+published full release and both the wheel and source archive are uploaded. This also covers
+a recovered PyPI upload. Release candidates and reruns for older tags cannot replace the
+current release.
+
+Check that the [public quickstart](https://hendrikreh.github.io/BundleWalker/#quickstart)
+shows the new version in the release badge, uv and pip commands, and tagged links. These
+update automatically. Review feature descriptions separately. If only the site failed,
+fix the [website build](../../CONTRIBUTING.md#project-website) or rerun **Deploy GitHub Pages**
+on `master`. Leave the package publication and tag untouched.
 
 ### Historical 0.6.0 release
 

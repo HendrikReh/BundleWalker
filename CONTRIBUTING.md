@@ -245,12 +245,22 @@ tutorial, user guide, specialist guides, and policy files against the live produ
 
 ### Project website
 
-Edit the [static website](pages/index.html) in `pages/`. The
-[Pages workflow](.github/workflows/pages.yml) publishes that directory to
-[GitHub Pages](https://hendrikreh.github.io/BundleWalker/) when a push to `master`
-changes files under `pages/`. To redeploy without a file change, run **Deploy GitHub Pages**
-from **Actions** on `master`. Keep the Pages source set to **GitHub Actions** and allow
-`master` in the `github-pages` environment.
+Edit the [homepage template](pages/index.html) and assets in `pages/`. Use `{{VERSION}}`
+for the package version and `v{{VERSION}}` for the release tag. The
+[site builder](scripts/build_pages.py) fills them from GitHub's latest published full release.
+To preview the result from the repository root with GitHub CLI installed, run
+
+```bash
+preview=$(mktemp -d)
+gh api repos/HendrikReh/BundleWalker/releases/latest | uv run python scripts/build_pages.py "$preview/site"
+uv run python -m http.server --bind 127.0.0.1 --directory "$preview/site"
+```
+
+The [Pages workflow](.github/workflows/pages.yml) deploys to
+[GitHub Pages](https://hendrikreh.github.io/BundleWalker/) after a new final release and
+when a push to `master` changes the site, builder or workflow. To redeploy, run
+**Deploy GitHub Pages** from **Actions** on `master`. Keep the Pages source set to
+**GitHub Actions** and allow `master` in the `github-pages` environment.
 
 ### Web source, contracts, and packaged assets
 
