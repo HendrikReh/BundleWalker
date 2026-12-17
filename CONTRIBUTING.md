@@ -243,6 +243,15 @@ Historical plans and specifications are immutable project records.
 Do not synchronize them with later edits to active documentation. Validate the current README,
 tutorial, user guide, specialist guides, and policy files against the live product instead.
 
+### Project website
+
+Edit the [static website](pages/index.html) in `pages/`. The
+[Pages workflow](.github/workflows/pages.yml) publishes that directory to
+[GitHub Pages](https://hendrikreh.github.io/BundleWalker/) when a push to `master`
+changes files under `pages/`. To redeploy without a file change, run **Deploy GitHub Pages**
+from **Actions** on `master`. Keep the Pages source set to **GitHub Actions** and allow
+`master` in the `github-pages` environment.
+
 ### Web source, contracts, and packaged assets
 
 Treat `frontend/package-lock.json`, `frontend/src/api/contracts.ts`,

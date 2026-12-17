@@ -22,17 +22,17 @@
   font-display: swap;
 }
 :root {
-  --ink: #241e16;
-  --body: #534e46;
-  --paper: #fffcf5;
-  --line: #dfd9cb;
-  --gold: #ffbe35;
+  --ink: #3b2a0a;
+  --body: #59482a;
+  --paper: #fffbeb;
+  --line: #e6d6ad;
+  --gold: #fcd34d;
   --mono: "Plex Mono", monospace;
 }
 * { box-sizing: border-box; }
 body {
   margin: 0;
-  background: var(--paper);
+  background: radial-gradient(ellipse 42% 28rem at 76% 21rem, #ffe9a8a6, transparent), var(--paper);
   color: var(--ink);
   font: 17px/1.58 Plex, sans-serif;
 }
@@ -40,7 +40,7 @@ body {
 a { color: inherit; text-underline-offset: .2em; }
 a:hover { color: #935000; }
 button { padding: 0; background: none; font: inherit; color: inherit; border: 0; cursor: pointer; }
-:focus-visible { outline: 3px solid #b25a00; outline-offset: 4px; }
+:focus-visible { outline: 3px solid #b45309; outline-offset: 4px; }
 .skip { position: absolute; top: -100px; left: 16px; background: white; padding: 8px; z-index: 1; }
 .skip:focus { top: 10px; }
 .symbols { position: absolute; width: 0; height: 0; }
@@ -51,7 +51,7 @@ h1, h2, h3 { margin: 0; line-height: 1.1; }
 h1, h2 { font-family: "Plex Serif", Georgia, serif; }
 h2 { font-size: clamp(2rem, 3.2vw, 2.65rem); letter-spacing: -.035em; }
 h3 { font-weight: 600; font-size: 1.4rem; letter-spacing: -.03em; }
-header { border-bottom: 1px solid var(--line); }
+header { background: var(--paper); border-bottom: 1px solid var(--line); }
 .bar, nav, .github, .button, .actions, .install, .choices:not([hidden]), footer .wrap {
   display: flex;
   align-items: center;
@@ -83,12 +83,12 @@ nav { margin-left: auto; gap: clamp(1.6rem, 3vw, 3rem); }
   padding: 6px 12px;
   font: 500 .8rem/1.25 var(--mono);
   color: #704300;
-  background: #fff3d4;
+  background: #fff0b8;
   border: 1px solid #eed39b;
   border-radius: 100px;
   text-decoration: none;
 }
-.release::before { content: ""; width: 7px; height: 7px; background: #d58302; border-radius: 50%; }
+.release::before { content: ""; width: 7px; height: 7px; background: #d97706; border-radius: 50%; }
 .release span { padding-left: .65rem; border-left: 1px solid #d6bd89; }
 .release:hover { border-color: #b77414; }
 h1 {
@@ -110,8 +110,8 @@ h1 svg { position: absolute; bottom: -.115em; left: -1%; width: 103%; height: .2
   background: #fffefa;
   line-height: 1.4;
 }
-.primary { background: var(--gold); border-color: #de980d; box-shadow: 0 2px 0 #c88609; }
-.primary:hover { background: #ffca50; border-color: #c88609; }
+.primary { background: var(--gold); border-color: #d97706; box-shadow: 0 2px 0 #b45309; }
+.primary:hover { background: #fde68a; border-color: #c88609; }
 .button:active { transform: translateY(1px); box-shadow: none; }
 .install { gap: .6rem; color: #625e55; }
 .install code { font-size: clamp(.74rem, 1.1vw, .89rem); overflow-wrap: anywhere; }
@@ -132,7 +132,7 @@ h1 svg { position: absolute; bottom: -.115em; left: -1%; width: 103%; height: .2
 .steps {
   padding: 56px 0 68px;
   border-block: 1px solid var(--line);
-  background: #f9f5ea;
+  background: #fff2ce;
   text-align: center;
 }
 .steps h2 { display: flex; justify-content: center; gap: 20px; align-items: center; }
@@ -140,7 +140,7 @@ h1 svg { position: absolute; bottom: -.115em; left: -1%; width: 103%; height: .2
   content: "";
   width: 54px;
   height: 10px;
-  border-bottom: 3px solid #efaa23;
+  border-bottom: 3px solid #d97706;
   border-radius: 60%;
   transform: translateY(-4px) rotate(5deg);
 }
@@ -167,9 +167,9 @@ li p { margin-top: 12px; font-size: 1.02rem; }
   padding-left: 16px;
   font-size: 1rem;
 }
-.quick a { color: #864708; }
+.quick a { color: #78350f; }
 .quick a:hover { text-decoration-thickness: 2px; }
-.terminal { min-width: 0; align-self: center; color: #fff5dc; background: #292620; border-radius: 14px; }
+.terminal { min-width: 0; align-self: center; color: #fff5dc; background: #292524; border-radius: 14px; }
 .choices { justify-content: space-between; padding-inline: 16px 22px; border-bottom: 1px solid #514d45; }
 .choices button { font: 500 .9rem var(--mono); color: #dad3c8; }
 .choices [data-method] { padding: 15px 16px; border-bottom: 2px solid transparent; }
@@ -177,14 +177,18 @@ li p { margin-top: 12px; font-size: 1.02rem; }
 .choices :focus-visible { outline-color: var(--gold); outline-offset: -2px; }
 pre { margin: 0; padding: 24px 30px; white-space: pre-wrap; overflow-wrap: anywhere; }
 pre code { font-size: clamp(.8rem, 1.3vw, 1rem); line-height: 2; }
-pre span { color: #ffce63; }
+pre span { color: #fde68a; }
 .status:not(:empty) { position: fixed; bottom: 24px; left: 50%; transform: translateX(-50%); padding: 10px 18px; color: white; background: var(--ink); border-radius: 8px; text-align: center; width: max-content; max-width: 90%; }
 .docs { border-top: 1px solid var(--line); }
 .links { display: grid; grid-template-columns: 1fr 1fr; gap: 0 8%; }
 .links a { display: flex; align-items: center; justify-content: space-between; gap: 8px; border-bottom: 1px solid var(--line); font-weight: 600; padding-block: 14px; text-decoration: none; }
 .links a::after { content: "↗"; color: #995707; }
-footer { border-top: 1px solid var(--line); }
-footer .wrap { flex-wrap: wrap; gap: 18px 28px; padding-block: 32px; color: var(--body); font-size: .91rem; }
+footer { background: #292524; }
+footer a:hover { color: var(--gold); }
+footer :focus-visible { outline-color: var(--gold); }
+footer .brand { width: min(39%, 412px); }
+footer .brand img { width: 100%; }
+footer .wrap { flex-wrap: wrap; gap: 18px 28px; padding-block: 22px; color: #fffbeb; font-size: .91rem; }
 footer span { margin-right: auto; }
 footer a { text-decoration: none; }
 
@@ -199,6 +203,8 @@ footer a { text-decoration: none; }
   li { padding-inline: 5%; }
   .docs { grid-template-columns: 1fr; }
   footer .wrap { gap: 12px 20px; }
+  footer .brand { width: 100%; }
+  footer .brand img { max-width: 412px; margin-inline: auto; }
 }
 @media (max-width: 760px) {
   .wrap { width: min(89%, 550px); }
@@ -225,6 +231,6 @@ footer a { text-decoration: none; }
   pre { padding: 16px; }
   pre code { font-size: min(3.36vw, .96rem); }
   .links { grid-template-columns: 1fr; }
-  footer .brand { display: none; }
+  footer .brand { width: min(100%, 412px); margin-inline: auto; }
   footer span { width: 100%; }
 }
