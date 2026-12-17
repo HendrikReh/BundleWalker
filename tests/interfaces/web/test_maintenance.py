@@ -119,4 +119,6 @@ def test_update_preserves_original_and_redirects_after_apply(
     assert raw.read_bytes() == content
     assert "status: deprecated" in old.read_text()
     assert "superseded_by: /sources/" in old.read_text()
+    second = request(old, "version", source_name="again.txt", content="third")
+    assert client.post_json(EDIT, second).status_code == 422
     assert {p.read_bytes() for p in raw.parent.iterdir()} == {content, b"updated\n"}

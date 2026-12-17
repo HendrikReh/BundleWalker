@@ -48,7 +48,7 @@ from bundlewalker.application.errors import (
     ApplicationErrorCode,
     translate_error,
 )
-from bundlewalker.coordination import off_event_loop
+from bundlewalker.coordination import off_event_loop, workspace_lock
 from bundlewalker.domain import CitedAnswer, OkfDocument, is_concept_id
 from bundlewalker.errors import BundleWalkerError, TransactionError
 from bundlewalker.okf.attribution import read_attribution
@@ -388,6 +388,19 @@ class WorkspaceApplication:
                 findings=result.findings,
                 deterministic_has_errors=result.deterministic_has_errors,
             )
+        except BundleWalkerError as exc:
+            raise translate_error(exc) from exc
+
+    async def inspect_bundle[T](self, read: Callable[[Workspace], T]) -> T:
+        """Read a consistent managed bundle, including any associated originals."""
+
+        def inspect() -> T:
+            recover_transactions(self.workspace)
+            with workspace_lock(self.workspace):
+                return read(self.workspace)
+
+        try:
+            return await off_event_loop(self.workspace, inspect)
         except BundleWalkerError as exc:
             raise translate_error(exc) from exc
 

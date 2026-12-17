@@ -13,6 +13,7 @@ from pydantic import BaseModel
 from bundlewalker.application.bookmarks import WorkspaceManager
 from bundlewalker.application.errors import ApplicationError
 from bundlewalker.application.explorer import documents, invalid, snapshot
+from bundlewalker.files import path_is_file
 
 
 class Hit(BaseModel):
@@ -36,7 +37,7 @@ def export(root: Path) -> str:
         ZipFile(output, "w", compression=ZIP_DEFLATED) as archive,
     ):
         for path in sorted(folder.rglob("*")):
-            if path.is_file():
+            if path_is_file(path):
                 relative = path.relative_to(folder)
                 if any(":" in p or p.endswith((" ", ".")) for p in relative.parts):
                     raise invalid("Rename non-portable file names before export.")

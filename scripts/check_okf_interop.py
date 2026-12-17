@@ -13,6 +13,7 @@ from pathlib import Path
 from shutil import copytree
 from tempfile import TemporaryDirectory
 
+from bundlewalker.application.explorer import explore
 from bundlewalker.domain import ConceptType, ReviewKind
 from bundlewalker.okf.lint import has_errors, lint_bundle
 from bundlewalker.okf.repository import OkfRepository
@@ -43,6 +44,21 @@ def check_sample(root: Path) -> None:
         or "policies/margin-standard" not in bundle.documents
     ):
         raise ValueError("incomplete Acme bundle")
+    view = explore(root)
+    pages = {page.id: page for page in view.pages}
+    if (
+        view.version != "0.3"
+        or pages.keys() != bundle.documents.keys()
+        or not any(
+            link.field == "superseded_by" and link.target == "metrics/gross-margin"
+            for link in pages["metrics/gross-margin-legacy"].links
+        )
+        or not any(
+            link.field == "citation" and link.label == "margin-standard"
+            for link in pages["metrics/gross-margin"].links
+        )
+    ):
+        raise ValueError("incomplete explorer view")
     findings = lint_bundle(root, profile="okf")
     if has_errors(findings):
         raise ValueError(findings)

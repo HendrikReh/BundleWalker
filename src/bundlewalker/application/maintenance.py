@@ -95,6 +95,8 @@ def prepare(workspace: Workspace, request: Maintenance, now: datetime) -> str:
         )
         drafts = [draft]
         if revision.action == "version":
+            if (page.metadata.model_extra or {}).get("status") == "deprecated":
+                raise invalid("Update the current version of this source instead.")
             compare(workspace, request)
             source = load_inline_source(request.source_name, request.content, workspace)
             if any(

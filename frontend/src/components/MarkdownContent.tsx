@@ -68,10 +68,12 @@ export function MarkdownContent({
   repeatedTitle,
   cited,
   onFollow,
+  onCitation,
   targets,
 }: {
   readonly markdown: string;
   readonly onFollow?: (target: string) => void;
+  readonly onCitation?: (label: string) => void;
   readonly targets?: ReadonlyMap<string, string>;
   /** The title already rendered above this content, if any. */
   readonly repeatedTitle?: string;
@@ -93,6 +95,19 @@ export function MarkdownContent({
         components={{
           a: ({ href, ...props }) => {
             if (onFollow) {
+              const label = href?.match(
+                /^#(?:citation-|(?:user-content-)?fn-)(.+)$/u,
+              )?.[1];
+              if (label && onCitation)
+                return (
+                  <button
+                    className="link-button"
+                    aria-label={"Trace citation " + label}
+                    onClick={() => onCitation(label)}
+                  >
+                    {props.children}
+                  </button>
+                );
               const target = targets?.get(href ?? "");
               return target ? (
                 <button

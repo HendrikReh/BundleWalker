@@ -21,6 +21,7 @@ from bundlewalker.application import (
     ApplicationErrorCode,
     InlineSource,
     WorkspaceApplication,
+    bundle_copy,
     capture,
     exchange,
     maintenance,
@@ -124,7 +125,7 @@ def _explorer_routes(application: WorkspaceApplication) -> tuple[Route, ...]:
     @_bounded
     async def export_bundle(request: Request) -> Response:
         await _read_json(request, dto.WebExportRequest)
-        archive = await asyncio.to_thread(exchange.export, application.workspace.wiki_dir)
+        archive = await application.inspect_bundle(lambda ws: exchange.export(ws.wiki_dir))
         return _json_response(dto.WebExportResponse(archive=archive))
 
     @_bounded
@@ -135,19 +136,14 @@ def _explorer_routes(application: WorkspaceApplication) -> tuple[Route, ...]:
 
     @_bounded
     async def explore(_: Request) -> Response:
-        return _json_response(await asyncio.to_thread(ex.explore, application.workspace.wiki_dir))
+        return _json_response(await application.inspect_bundle(lambda ws: ex.explore(ws.wiki_dir)))
 
     @_bounded
     async def passage(request: Request) -> Response:
         payload = await _read_json(request, dto.WebPassageRequest)
         return _json_response(
-            await asyncio.to_thread(
-                ex.passage,
-                application.workspace,
-                payload.id,
-                payload.digest,
-                payload.start,
-                payload.end,
+            await application.inspect_bundle(
+                lambda ws: ex.passage(ws, payload.id, payload.digest, payload.start, payload.end)
             )
         )
 
@@ -159,17 +155,17 @@ def _explorer_routes(application: WorkspaceApplication) -> tuple[Route, ...]:
             except ValidationError as error:
                 raise ex.invalid("Check the source name and content.") from error
         return maintenance.make_request(
-            p.id,
-            p.action,
-            p.actor,
-            p.status,
-            p.deadline,
-            p.successor,
-            p.digest,
-            p.title,
-            p.body,
-            p.source_name,
-            p.content,
+            key=p.id,
+            action=p.action,
+            actor=p.actor,
+            status=p.status,
+            deadline=p.deadline,
+            successor=p.successor,
+            digest=p.digest,
+            title=p.title,
+            body=p.body,
+            source_name=p.source_name,
+            content=p.content,
         )
 
     @_bounded
@@ -181,7 +177,7 @@ def _explorer_routes(application: WorkspaceApplication) -> tuple[Route, ...]:
     @_bounded
     async def compare(request: Request) -> Response:
         change = await edit_request(request)
-        diff = await asyncio.to_thread(maintenance.compare, application.workspace, change)
+        diff = await application.inspect_bundle(lambda ws: maintenance.compare(ws, change))
         return _json_response(dto.WebComparisonResponse(diff=diff))
 
     return (
@@ -402,6 +398,19 @@ def create_manager_routes(
     picker = asyncio.Lock()
 
     @_bounded
+    async def preview_copy(request: Request) -> Response:
+        p = await _read_json(request, dto.WebFolderRequest)
+        return _json_response(await asyncio.to_thread(bundle_copy.preview, Path(p.path)))
+
+    @_bounded
+    async def create_copy(request: Request) -> Response:
+        p = await _read_json(request, dto.WebCopyRequest)
+        item = await asyncio.to_thread(
+            bundle_copy.create, manager, Path(p.path), p.digest, Path(p.parent), p.name
+        )
+        return _json_response(WebCreateWorkspaceResponse(id=item.id))
+
+    @_bounded
     async def search_workspaces(request: Request) -> Response:
         payload = await _read_json(request, dto.WebCrossSearchRequest)
         return _json_response(
@@ -477,6 +486,8 @@ def create_manager_routes(
         return launch(workspace)
 
     return (
+        Route("/api/v1/bookmarks/copy-preview", preview_copy, methods=["POST"]),
+        Route("/api/v1/bookmarks/copy", create_copy, methods=["POST"]),
         Route("/api/v1/bookmarks/search", search_workspaces, methods=["POST"]),
         Route("/api/v1/bookmarks/explore", explore_folder, methods=["POST"]),
         Route("/api/v1/bookmarks", listing, methods=["GET"]),

@@ -100,6 +100,8 @@ def test_original_is_bound_to_source_and_digest(
     assert (
         authenticated_client.post_json(endpoint, {**payload, "id": "../private"}).status_code == 422
     )
+    complete = authenticated_client.post_json(endpoint, {**payload, "start": 1, "end": None})
+    assert complete.json()["lines"] == ["one", "important", "three"]
     raw.write_text("changed")
     result = authenticated_client.post_json(endpoint, payload)
     assert result.status_code == 422 and "changed" not in result.text

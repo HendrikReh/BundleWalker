@@ -31,3 +31,11 @@ across workspaces requires an explicit selection of bookmarks. Keep their result
 and review decisions separate. PDF and web capture produce an inspectable text
 source before ingestion. Preserve the accepted text as the evidence, never run
 document scripts, and keep the default suite offline.
+
+## Copying a standalone bundle
+
+A separate creation action lists visible files including assets, pins their paths
+and bytes by digest and checks the snapshot again before initialization. Reject
+destinations within the source. Keep custom documents and indexes, add workspace
+scaffolding and validate the resulting wiki. Use the same exclusive initialization
+and cleanup as a new empty workspace. Never initialize the original in place.

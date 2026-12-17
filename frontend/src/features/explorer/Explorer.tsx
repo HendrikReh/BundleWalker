@@ -9,6 +9,7 @@ import { apiClient } from "../../api/queries";
 import { MarkdownContent } from "../../components/MarkdownContent";
 import { RequestError } from "../../components/RequestError";
 import { Connections, Original } from "./Connections";
+import { CopyBundle } from "./CopyBundle";
 import { Export } from "./Export";
 import { Maintenance } from "./Maintenance";
 import "./explorer.css";
@@ -38,6 +39,7 @@ export default function Explorer({ onClose }: { onClose?: () => void }) {
           <button className="link-button" onClick={onClose}>
             ← Workspaces
           </button>
+          {path && query.data && <CopyBundle key={path} path={path} />}
           {path && (
             <button onClick={() => setPath(undefined)}>Change folder</button>
           )}
@@ -113,6 +115,28 @@ function metrics({ pages, issues }: WebBundleResponse): Metric[] {
   count("Stale", (p) => p.freshness === "stale");
   count("Unverified", (p) => p.trust === "unverified");
   count("Deprecated", (p) => p.status === "deprecated");
+  count("Drafts", (p) => p.status === "draft");
+  count(
+    "No sources",
+    (p) =>
+      !p.sources.length &&
+      !p.links.some((l) => l.field === "citation") &&
+      p.type !== "Source",
+  );
+  count("Past verification only", (p) => p.historical > 0 && !p.current);
+  const old = new Set(
+    pages
+      .filter((p) => p.freshness === "stale" || p.status === "deprecated")
+      .map((p) => p.id),
+  );
+  count("Cites stale or deprecated", (p) =>
+    p.links.some(
+      (l) =>
+        (l.field === "citation" || l.field === "sources.resource") &&
+        l.target !== p.id &&
+        old.has(l.target),
+    ),
+  );
   for (const [label, code] of [
     ["Broken links", "LINK001"],
     ["Orphans", "ORPHAN001"],
@@ -129,6 +153,80 @@ function metrics({ pages, issues }: WebBundleResponse): Metric[] {
   return rows;
 }
 
+function Priorities({
+  data,
+  follow,
+}: {
+  data: WebBundleResponse;
+  follow: (id: string) => void;
+}) {
+  const [limit, setLimit] = useState(10);
+  const broken = new Set(
+    data.issues
+      .filter(
+        (i) =>
+          i.severity === "error" || ["LINK001", "ATTR001"].includes(i.code),
+      )
+      .map((i) => i.path.replace(/\.md$/u, "")),
+  );
+  const old = new Set(
+    data.pages
+      .filter((p) => p.freshness === "stale" || p.status === "deprecated")
+      .map((p) => p.id),
+  );
+  const groups = [
+    "Inspect validation findings",
+    "Check outdated evidence",
+    "Review freshness",
+    "Check draft",
+    "Verify claims",
+  ];
+  function priority(p: BundlePage) {
+    if (broken.has(p.id)) return 0;
+    if (p.status === "deprecated") return -1;
+    if (
+      p.links.some(
+        (l) =>
+          l.target !== p.id &&
+          (l.field === "sources.resource" || l.field === "citation") &&
+          old.has(l.target),
+      )
+    )
+      return 1;
+    if (p.freshness === "stale") return 2;
+    if (p.status === "draft") return 3;
+    return p.trust === "unverified" ? 4 : -1;
+  }
+  const list = data.pages
+    .map((page) => ({ page, rank: priority(page) }))
+    .filter((item) => item.rank >= 0)
+    .sort((a, b) => a.rank - b.rank);
+  return (
+    <>
+      <h2>Maintenance priorities</h2>
+      {!list.length && <p>No open priorities for readable concepts.</p>}
+      <ol>
+        {list.slice(0, limit).map(({ page, rank }) => (
+          <li key={page.id}>
+            {groups[rank]} ·{" "}
+            <button className="link-button" onClick={() => follow(page.id)}>
+              {page.title}
+            </button>
+            {page.type === "Synthesis" &&
+              rank === 1 &&
+              " · consider refreshing this Synthesis"}
+          </li>
+        ))}
+      </ol>
+      {list.length > limit && (
+        <button onClick={() => setLimit(limit + 25)}>
+          Show more priorities
+        </button>
+      )}
+    </>
+  );
+}
+
 function View({
   data,
   managed,
@@ -139,8 +237,11 @@ function View({
   reload: () => void;
 }) {
   const [params] = useSearchParams();
-  const [mode, setMode] = useState<Mode>("Reader");
+  const [mode, setMode] = useState<Mode>(
+    params.get("mode") === "evidence" ? "Evidence" : "Reader",
+  );
   const [query, setQuery] = useState("");
+  const [citation, trace] = useState<{ id: string; label: string }>();
   const [filters, setFilters] = useState<Partial<Record<Filter, string>>>({});
   const [selected, select] = useState(params.get("concept") ?? "");
   const [metric, setMetric] = useState("");
@@ -169,6 +270,7 @@ function View({
     setFilters({});
     setLimit(100);
     setMetric("");
+    trace(undefined);
   }
   function follow(id: string) {
     reset();
@@ -207,8 +309,10 @@ function View({
           </button>
         ))}
         <span className="x-meta">
-          {data.pages.length} concepts · {errors} errors ·{" "}
-          {data.issues.length - errors} advisories
+          {data.pages.length} {data.pages.length === 1 ? "concept" : "concepts"}{" "}
+          · {errors} {errors === 1 ? "error" : "errors"} ·{" "}
+          {data.issues.length - errors}{" "}
+          {data.issues.length - errors === 1 ? "advisory" : "advisories"}
         </span>
       </div>
       {mode === "Health" ? (
@@ -227,10 +331,18 @@ function View({
                 }}
               >
                 {row.label}
-                <strong>{row.ids.size}</strong>
+                <strong>
+                  {row.ids.size}
+                  {row.label === "Human-reviewed" &&
+                    data.pages.length > 0 &&
+                    " · " +
+                      Math.round((row.ids.size * 100) / data.pages.length) +
+                      "%"}
+                </strong>
               </button>
             ))}
           </div>
+          <Priorities data={data} follow={follow} />
           <h2>OKF validation</h2>
           {data.issues.length === 0 && <p>No findings.</p>}
           <ol className="x-issues">
@@ -274,7 +386,7 @@ function View({
             {(["type", "trust", "freshness", "status"] as const).map(
               (field) => (
                 <label key={field}>
-                  {field}
+                  {field[0]?.toUpperCase() + field.slice(1)}
                   <select
                     value={filters[field] ?? ""}
                     onChange={(e) =>
@@ -337,6 +449,19 @@ function View({
                     ),
                   )}
                 </div>
+                {current.links
+                  .filter((l) => l.field === "superseded_by")
+                  .map((l) => (
+                    <p key={l.target}>
+                      Replaced by{" "}
+                      <button
+                        className="link-button"
+                        onClick={() => follow(l.target)}
+                      >
+                        {pages.get(l.target)?.title ?? l.target}
+                      </button>
+                    </p>
+                  ))}
                 {managed && mode === "Reader" && (
                   <Maintenance
                     page={current}
@@ -346,14 +471,49 @@ function View({
                 )}
                 {mode === "Reader" && (
                   <>
-                    <MarkdownContent
-                      markdown={current.body}
-                      repeatedTitle={current.title}
-                      onFollow={follow}
-                      targets={
-                        new Map(current.links.map((e) => [e.href, e.target]))
-                      }
-                    />
+                    <div
+                      className={citation?.id === current.id ? "x-trace" : ""}
+                    >
+                      <MarkdownContent
+                        markdown={current.body}
+                        cited={current.links
+                          .filter((l) => l.field === "citation" && l.label)
+                          .map((l) => Number(l.label))}
+                        onCitation={(label) => trace({ id: current.id, label })}
+                        repeatedTitle={current.title}
+                        onFollow={follow}
+                        targets={
+                          new Map(current.links.map((e) => [e.href, e.target]))
+                        }
+                      />
+                      {citation?.id === current.id && (
+                        <aside key={citation.label} className="card">
+                          <button
+                            className="link-button"
+                            onClick={() => trace(undefined)}
+                          >
+                            Close evidence
+                          </button>
+                          <h3>Citation {citation.label}</h3>
+                          <Connections
+                            mode="Evidence"
+                            page={{
+                              ...current,
+                              links: current.links.filter(
+                                (l) =>
+                                  l.label?.toLowerCase() ===
+                                  citation.label.toLowerCase(),
+                              ),
+                            }}
+                            pages={pages}
+                            managed={managed}
+                            follow={follow}
+                            focus={follow}
+                            accepts={accepts}
+                          />
+                        </aside>
+                      )}
+                    </div>
                     <details>
                       <summary>Metadata</summary>
                       <pre>{current.metadata}</pre>
@@ -390,7 +550,7 @@ function View({
                       </details>
                     )}
                     {managed && current.type === "Source" && (
-                      <Original page={current} start={1} end={1} />
+                      <Original page={current} start={1} />
                     )}
                   </>
                 )}

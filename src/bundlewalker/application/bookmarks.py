@@ -160,6 +160,7 @@ class WorkspaceManager:
         *,
         conventions_style: ConventionsStyle = ConventionsStyle.DEFAULT,
         favorite: bool = False,
+        seed: Path | None = None,
     ) -> Bookmark:
         """Check the catalog before touching the target and save only after a successful init."""
         name = name.strip()
@@ -173,7 +174,10 @@ class WorkspaceManager:
                 entries.append(entry)
                 saved = _update(entries, entry, name, favorite)
                 try:
-                    initialize_workspace(root, conventions_style=conventions_style)
+                    if seed is None:
+                        initialize_workspace(root, conventions_style=conventions_style)
+                    else:
+                        initialize_workspace(root, conventions_style=conventions_style, seed=seed)
                 except UsageError as error:
                     raise _invalid("Choose a new or empty folder for the workspace.") from error
                 except (OSError, ValueError, BundleWalkerError) as error:

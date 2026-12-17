@@ -17,6 +17,7 @@ from pydantic import BaseModel
 from bundlewalker.application.errors import ApplicationError, ApplicationErrorCode
 from bundlewalker.domain import OkfDocument, is_concept_id
 from bundlewalker.errors import OkfError
+from bundlewalker.files import path_is_dir, path_is_file, path_is_symlink
 from bundlewalker.okf.attribution import Binding, read_attribution
 from bundlewalker.okf.bundle import BundleInfo, read_bundle_info, split_bundle_metadata
 from bundlewalker.okf.citations import parse_references, read_citations
@@ -112,7 +113,7 @@ def snapshot(root: Path, *, assets: bool = False) -> Generator[Path]:
     if not root.is_absolute() or ".." in root.parts or not root.name or not str(root).isprintable():
         raise invalid("Choose an absolute bundle directory.")
     try:
-        if root.is_symlink() or not root.is_dir():
+        if path_is_symlink(root) or not path_is_dir(root):
             raise invalid("Choose an existing folder that is not a link.")
         root = root.resolve(strict=True)
         with TemporaryDirectory(prefix="bundlewalker-read-") as directory:
@@ -222,7 +223,7 @@ def _page(doc: OkfDocument, info: BundleInfo, inventory: Inventory, now: datetim
 
 def documents(folder: Path) -> Generator[OkfDocument]:
     for path in sorted(folder.rglob("*.md")):
-        if not path.is_file() or path.name in RESERVED_NAMES:
+        if not path_is_file(path) or path.name in RESERVED_NAMES:
             continue
         try:
             yield parse_document(path, folder, exact_names=True)
@@ -291,9 +292,11 @@ def original(workspace: Workspace, key: str, digest: str) -> tuple[str, str]:
         raise error from exc
 
 
-def passage(workspace: Workspace, key: str, digest: str, start: int, end: int) -> Passage:
+def passage(workspace: Workspace, key: str, digest: str, start: int, end: int | None) -> Passage:
     content, checksum = original(workspace, key, digest)
     lines = content.splitlines()
+    if end is None:
+        end = min(start + 199, len(lines))
     if not 1 <= start <= end <= len(lines) or end - start >= 200:
         raise invalid("Choose up to 200 lines in the accepted source.")
     first = max(1, start - 2)

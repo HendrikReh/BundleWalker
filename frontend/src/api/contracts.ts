@@ -45,6 +45,13 @@ export interface WebCaptureRequest {
   readonly data: string;
 }
 
+export interface WebCopyRequest {
+  readonly path: string;
+  readonly digest: string;
+  readonly parent: string;
+  readonly name: string;
+}
+
 export interface WebCreateWorkspaceRequest {
   readonly parent: string;
   readonly name: string;
@@ -102,7 +109,7 @@ export interface WebPassageRequest {
   readonly id: string;
   readonly digest: string;
   readonly start: number;
-  readonly end: number;
+  readonly end: number | null;
 }
 
 export type WebPickDirectoryRequest = Readonly<Record<string, never>>;
@@ -406,6 +413,18 @@ export const isWebConceptResponse: Check<WebConceptResponse> = objectOf({
   tags: arrayOf(isString),
   markdown: isString,
   digest: isString,
+});
+
+export interface WebCopyResponse {
+  readonly files: readonly string[];
+  readonly digest: string;
+  readonly size: number;
+}
+
+export const isWebCopyResponse: Check<WebCopyResponse> = objectOf({
+  files: arrayOf(isString),
+  digest: isString,
+  size: isNumber,
 });
 
 export interface WebCreateWorkspaceResponse {

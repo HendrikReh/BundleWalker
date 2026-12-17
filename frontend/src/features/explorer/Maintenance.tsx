@@ -117,7 +117,8 @@ function Editor({
       if (!request) return;
       const review = await apiClient.prepareEdit(request);
       const actual = await refreshReview(client);
-      if (actual === review.review_id) navigate("/review/" + actual);
+      if (actual !== review.review_id) throw new Error("Review changed");
+      navigate("/review/" + actual);
     },
   });
   const error = prepare.error ?? compare.error;
@@ -300,7 +301,18 @@ function Impact({ page, pages, follow }: Props) {
                 {p.title}
               </button>{" "}
               · {p.type} · {direct.length ? "direct" : "indirect"}{" "}
-              {direct.map((e) => e.label && "[" + e.label + "] ")}{" "}
+              {direct.map(
+                (e, i) =>
+                  e.label && (
+                    <span key={i}>
+                      [{e.label}]
+                      {e.start && e.end
+                        ? " lines " + e.start + "–" + e.end
+                        : ""}{" "}
+                    </span>
+                  ),
+              )}{" "}
+              {p.type === "Synthesis" && " · consider a refresh"}
             </li>
           );
         })}

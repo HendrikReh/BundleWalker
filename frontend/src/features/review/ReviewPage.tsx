@@ -111,6 +111,13 @@ export function ReviewPage() {
           { queryKey: queryKeys.concepts },
           { throwOnError: true },
         ),
+        ...[
+          "concept",
+          "concept-search",
+          "concept-evidence",
+          "relationships",
+          "explorer",
+        ].map((key) => queryClient.invalidateQueries({ queryKey: [key] })),
         queryClient.invalidateQueries(
           { queryKey: queryKeys.lint },
           { throwOnError: true },

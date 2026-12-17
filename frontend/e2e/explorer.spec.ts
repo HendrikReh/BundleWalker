@@ -37,10 +37,14 @@ test("explores an external bundle without initialization and follows backlinks",
     .click();
   await expect(page.getByText("Unusual ledger text")).toBeVisible();
   await page.getByRole("button", { name: "Graph", exact: true }).click();
+  await expect(page.locator(".x-graph svg path").first()).toBeVisible();
   await expect(
     page.getByRole("button", { name: "Margin", exact: true }).first(),
   ).toBeVisible();
   await page.getByRole("button", { name: "Health", exact: true }).click();
+  await expect(
+    page.getByRole("heading", { name: "Maintenance priorities" }),
+  ).toBeVisible();
   await page.getByRole("button", { name: /Stale.*1/ }).click();
   await expect(
     page.getByRole("heading", { name: "Margin", exact: true }),
@@ -100,6 +104,7 @@ test("opens a search hit in its workspace and exports the wiki", async ({
   const download = reader.waitForEvent("download");
   await reader.getByRole("button", { name: "Download ZIP" }).click();
   expect((await download).suggestedFilename()).toBe("okf-bundle.zip");
+  await reader.close();
 });
 
 test("previews a saved web page as inert editable text before ingestion", async ({
@@ -107,15 +112,13 @@ test("previews a saved web page as inert editable text before ingestion", async 
 }) => {
   await page.goto("/ingest");
   await page.getByText("Import PDF or web page").click();
-  await page
-    .getByLabel("PDF or HTML file")
-    .setInputFiles({
-      name: "article.html",
-      mimeType: "text/html",
-      buffer: Buffer.from(
-        "<h1>Title</h1><p>Hello</p><script>window.close()</script>",
-      ),
-    });
+  await page.getByLabel("PDF or HTML file").setInputFiles({
+    name: "article.html",
+    mimeType: "text/html",
+    buffer: Buffer.from(
+      "<h1>Title</h1><p>Hello</p><script>window.close()</script>",
+    ),
+  });
   await page.getByRole("button", { name: "Preview text" }).click();
   await expect(page.getByLabel("Extracted text")).toHaveValue("Title\nHello");
   await expect(page.getByLabel("Content", { exact: true })).toHaveValue("");
@@ -124,4 +127,31 @@ test("previews a saved web page as inert editable text before ingestion", async 
   await expect(page.getByLabel("Content", { exact: true })).toHaveValue(
     "Title\nHello",
   );
+});
+
+test("confirms the visible files before creating a separate workspace", async ({
+  page,
+}) => {
+  const parent = dirname(smokeState.workspace);
+  const root = join(parent, "Original");
+  mkdirSync(root);
+  writeFileSync(
+    join(root, "index.md"),
+    "---\nokf_version: '0.3'\n---\n# Original\n\n- [Rate](rate.md)\n",
+  );
+  writeFileSync(
+    join(root, "rate.md"),
+    "---\ntype: Metric\ntitle: Rate\n---\n# Rate\n",
+  );
+  await page.goto("/workspaces");
+  await page.getByRole("button", { name: "Open OKF bundle" }).click();
+  await page.getByLabel("Bundle folder").fill(root);
+  await page.getByRole("button", { name: "Explore folder" }).click();
+  await page.getByRole("button", { name: "Preview workspace copy" }).click();
+  await expect(page.locator(".x-copy")).toContainText("rate.md");
+  await page.getByLabel("Parent folder").fill(parent);
+  await page.getByLabel("Workspace name").fill("Managed prices");
+  await page.getByRole("button", { name: "Create workspace copy" }).click();
+  await expect(page.getByRole("button", { name: "Open copy" })).toBeVisible();
+  expect(readdirSync(root).sort()).toEqual(["index.md", "rate.md"]);
 });

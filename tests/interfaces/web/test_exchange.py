@@ -59,3 +59,45 @@ def test_cross_search_only_uses_selected_bookmarks(
         ]
         == []
     )
+
+
+def test_create_checked_copy_is_separate_and_rejects_drift(
+    authenticated_client: AuthenticatedWebClient, tmp_path: Path
+) -> None:
+    root = tmp_path / "Atlas"
+    root.mkdir()
+    (root / "index.md").write_text(
+        "---\nokf_version: '0.3'\ntitle: Atlas\n---\n# Atlas\n\n- [Rate](rate.md)\n"
+    )
+    (root / "rate.md").write_text("---\ntype: Metric\ntitle: Rate\n---\n# Rate\n")
+    asset = root / "chart.svg"
+    asset.write_bytes(b"<svg/>")
+    (root / ".secret").write_bytes(b"private")
+    preview = "/api/v1/bookmarks/copy-preview"
+    copy = "/api/v1/bookmarks/copy"
+    client = authenticated_client
+    view = client.post_json(preview, {"path": str(root)})
+    assert view.status_code == 200
+    assert view.json()["files"] == ["chart.svg", "index.md", "rate.md"]
+    payload = {
+        "path": str(root),
+        "digest": view.json()["digest"],
+        "parent": str(tmp_path),
+        "name": "Atlas copy",
+    }
+    assert client.post_json(copy, {**payload, "parent": str(root)}).status_code == 422
+    asset.write_bytes(b"<svg>changed</svg>")
+    assert client.post_json(copy, payload).status_code == 422
+    assert not (tmp_path / "Atlas copy").exists()
+    asset.write_bytes(b"<svg/>")
+    before = {p.name: p.read_bytes() for p in root.iterdir()}
+    response = client.post_json(copy, payload)
+    assert response.status_code == 200
+    assert {p.name: p.read_bytes() for p in root.iterdir()} == before
+    workspace = WorkspaceManager().open(response.json()["id"])
+    wiki = workspace.wiki_dir
+    assert workspace.root == tmp_path / "Atlas copy"
+    assert not (wiki / ".secret").exists()
+    for name in view.json()["files"]:
+        assert (wiki / name).read_bytes() == before[name]
+    assert client.post_json(copy, payload).status_code == 422

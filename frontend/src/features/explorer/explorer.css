@@ -162,10 +162,18 @@
 .x-related button {
   display: block;
 }
+.x-graph svg {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  color: var(--accent);
+  opacity: 0.7;
+}
 .x-graph {
+  position: relative;
   display: grid;
-  grid-template-columns: repeat(3, minmax(0, 1fr));
-  gap: 0.5rem;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 0.82fr) minmax(0, 1fr);
+  gap: clamp(0.85rem, 2.2vw, 2.2rem);
   background: var(--surface-sunken);
   border: 1px solid var(--border);
   border-radius: var(--radius);
@@ -256,7 +264,10 @@
     padding-inline: 0.4rem;
     font-size: 0.9rem;
   }
-  .x-node span {
+  .x-graph svg {
+    display: none;
+  }
+  .x-node > span {
     transform: rotate(90deg);
   }
   .x-node {
@@ -279,4 +290,39 @@
 }
 .x-maintenance textarea {
   font-family: var(--font-mono);
+}
+
+.x-trace {
+  display: grid;
+  grid-template-columns: minmax(0, 3fr) minmax(0, 2fr);
+  gap: 1rem;
+  align-items: start;
+}
+.x-trace aside {
+  max-height: 65vh;
+  overflow: auto;
+  position: sticky;
+  top: 1rem;
+}
+.x-orphan {
+  display: block;
+  font-size: 0.8rem;
+}
+@media (max-width: 70rem) {
+  .x-trace {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .x-trace aside {
+    grid-row: 1;
+    position: static;
+  }
+}
+
+.x-copy {
+  width: 100%;
+  margin-block: 1rem;
+}
+.x-copy ul {
+  max-height: 12rem;
+  overflow: auto;
 }

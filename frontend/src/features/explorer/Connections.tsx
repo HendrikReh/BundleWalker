@@ -1,7 +1,7 @@
 // Copyright (C) 2026 Hendrik Reh
 // SPDX-License-Identifier: LicenseRef-BundleWalker-NC-1.0
 
-import { useState } from "react";
+import { useState, useLayoutEffect, useRef, type ReactNode } from "react";
 import { useMutation } from "@tanstack/react-query";
 import type { BundlePage } from "../../api/contracts";
 import { apiClient } from "../../api/queries";
@@ -14,7 +14,7 @@ export function Original({
 }: {
   page: BundlePage;
   start: number;
-  end: number;
+  end?: number;
 }) {
   const [offset, setOffset] = useState(start);
   const [open, setOpen] = useState(false);
@@ -24,7 +24,7 @@ export function Original({
         id: page.id,
         digest: page.digest,
         start: line,
-        end: Math.min(line + 199, end),
+        end: end === undefined ? null : Math.min(line + 199, end),
       }),
     gcTime: 0,
   });
@@ -40,17 +40,23 @@ export function Original({
         disabled={request.isPending}
         onClick={() => (open ? setOpen(false) : show(start))}
       >
-        {open ? "Hide original" : "Show original"} · lines {start}–{end}
+        {open ? "Hide original" : "Show original"}
+        {end !== undefined && " · lines " + start + "–" + end}
       </button>
       {open && request.error && <RequestError error={request.error} />}
       {open && data && (
         <>
-          <small>Verified SHA-256 · {data.sha256}</small>
+          <small>
+            {data.total} lines · Verified SHA-256 · {data.sha256}
+          </small>
           <pre>
             {data.lines.map((s, i) => {
               const n = data.first + i;
               return (
-                <span key={n} data-cited={n >= start && n <= end}>
+                <span
+                  key={n}
+                  data-cited={end !== undefined && n >= start && n <= end}
+                >
                   {n} {s}
                   {"\n"}
                 </span>
@@ -60,7 +66,7 @@ export function Original({
           {offset > start && (
             <button onClick={() => show(offset - 200)}>Previous lines</button>
           )}
-          {offset + 200 <= end && (
+          {offset + 200 <= (end ?? data.total) && (
             <button onClick={() => show(offset + 200)}>Next lines</button>
           )}
         </>
@@ -115,15 +121,20 @@ export function Connections({
       right = outgoing.filter(accepts);
     return (
       <>
-        <div className="x-graph">
-          <Column label="Incoming" nodes={left} focus={focus} />
+        <Neighborhood>
+          <Column label="Incoming" nodes={left} focus={focus} center={page} />
           <div className="x-node">
             <span aria-hidden="true">→</span>
-            <strong>{page.title}</strong>
+            <strong>
+              {page.title}
+              {incoming.length === 0 && (
+                <span className="x-orphan"> · no backlinks</span>
+              )}
+            </strong>
             <span aria-hidden="true">→</span>
           </div>
-          <Column label="Outgoing" nodes={right} focus={focus} />
-        </div>
+          <Column label="Outgoing" nodes={right} focus={focus} center={page} />
+        </Neighborhood>
         <p className="field-hint">
           Select a neighbor to center the graph. Use the filters above to narrow
           the connections.
@@ -158,33 +169,116 @@ export function Connections({
   );
 }
 
+/** Draw only the visible links. The buttons carry the accessible graph. */
+function Neighborhood({ children }: { children: ReactNode }) {
+  const ref = useRef<HTMLDivElement>(null);
+  const [edges, draw] = useState<string[]>([]);
+  useLayoutEffect(() => {
+    const root = ref.current;
+    const node = root?.querySelector(".x-node");
+    if (!root || !node) return;
+    function measure() {
+      if (!root || !node) return;
+      const frame = root.getBoundingClientRect();
+      const center = node.getBoundingClientRect();
+      const y = center.top + center.height / 2 - frame.top;
+      const paths: string[] = [];
+      for (const column of root.querySelectorAll("section")) {
+        const box = column.getBoundingClientRect();
+        const left = box.right <= center.left;
+        if (!left && box.left < center.right) continue;
+        const x = (left ? center.left : center.right) - frame.left;
+        for (const button of column.querySelectorAll("button[aria-label]")) {
+          const r = button.getBoundingClientRect();
+          const neighborY = r.top + r.height / 2;
+          if (neighborY < box.top || neighborY > box.bottom) continue;
+          const ex = (left ? r.right : r.left) - frame.left;
+          const ey = neighborY - frame.top;
+          const middle = (ex + x) / 2;
+          paths.push(["M", ex, ey, "C", middle, ey, middle, y, x, y].join(" "));
+        }
+      }
+      draw(paths);
+    }
+    measure();
+    const observer = new ResizeObserver(measure);
+    observer.observe(root);
+    root
+      .querySelectorAll("section,button,.x-node")
+      .forEach((el) => observer.observe(el));
+    root.addEventListener("scroll", measure, true);
+    return () => {
+      observer.disconnect();
+      root.removeEventListener("scroll", measure, true);
+    };
+  }, [children]);
+  return (
+    <div className="x-graph" ref={ref}>
+      <svg aria-hidden="true" width="100%" height="100%">
+        {edges.map((d, i) => (
+          <path
+            key={i}
+            d={d}
+            fill="none"
+            stroke="currentColor"
+            strokeWidth="1.5"
+          />
+        ))}
+      </svg>
+      {children}
+    </div>
+  );
+}
+
 function Column({
   label,
   nodes,
   focus,
+  center,
 }: {
+  center: BundlePage;
   label: string;
   nodes: BundlePage[];
   focus: (id: string) => void;
 }) {
+  const [limit, setLimit] = useState(25);
+  function connections(node: BundlePage) {
+    const from = label === "Incoming" ? node : center;
+    const to = from === node ? center : node;
+    return [
+      ...new Set(
+        from.links
+          .filter((l) => l.target === to.id)
+          .map((l) => l.field.replaceAll("_", " ").replace(".resource", "")),
+      ),
+    ].join(" · ");
+  }
   return (
     <section>
       <h3>
         {label} · {nodes.length}
       </h3>
-      {nodes.map((node) => (
+      {!nodes.length && <small>None</small>}
+      {nodes.slice(0, limit).map((node) => (
         <button
           key={node.id}
           aria-label={node.title}
           onClick={() => focus(node.id)}
         >
-          <small>{node.type}</small>
+          <small>
+            {node.type} · {connections(node)}
+          </small>
           {node.title}
           <small data-tone={node.freshness === "stale" ? "stale" : node.status}>
             {node.status} · {node.freshness}
           </small>
         </button>
       ))}
+      {nodes.length > limit && (
+        <button onClick={() => setLimit(limit + 25)}>
+          Show more connections
+        </button>
+      )}
     </section>
   );
 }
@@ -227,11 +321,16 @@ function Chain({
                 >
                   {target.title}
                 </button>{" "}
-                · {target.trust} · {target.freshness}
+                · {target.trust} · {target.freshness} · {target.status}
+                {e.start && e.end && (
+                  <small>
+                    Lines {e.start}–{e.end}
+                  </small>
+                )}
                 {managed && target.type === "Source" && e.start && e.end && (
                   <Original page={target} start={e.start} end={e.end} />
                 )}
-                {target !== page && (
+                {target.id !== page.id && (
                   <Chain
                     page={target}
                     pages={pages}

@@ -8,6 +8,8 @@ import {
   type WebCrossSearchRequest,
   isWebCaptureResponse,
   type WebCaptureRequest,
+  isWebCopyResponse,
+  type WebCopyRequest,
   isWebBookmarksResponse,
   isWebCreateWorkspaceResponse,
   type WebCreateWorkspaceRequest,
@@ -109,6 +111,22 @@ export class ApiClient {
 
   capture(request: WebCaptureRequest) {
     return this.#post("/api/v1/capture", request, isWebCaptureResponse);
+  }
+
+  previewCopy(path: string) {
+    return this.#post(
+      "/api/v1/bookmarks/copy-preview",
+      { path },
+      isWebCopyResponse,
+    );
+  }
+
+  copyBundle(request: WebCopyRequest) {
+    return this.#post(
+      "/api/v1/bookmarks/copy",
+      request,
+      isWebCreateWorkspaceResponse,
+    );
   }
 
   explore(path?: string) {
