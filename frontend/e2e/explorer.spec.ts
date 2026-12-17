@@ -101,3 +101,27 @@ test("opens a search hit in its workspace and exports the wiki", async ({
   await reader.getByRole("button", { name: "Download ZIP" }).click();
   expect((await download).suggestedFilename()).toBe("okf-bundle.zip");
 });
+
+test("previews a saved web page as inert editable text before ingestion", async ({
+  page,
+}) => {
+  await page.goto("/ingest");
+  await page.getByText("Import PDF or web page").click();
+  await page
+    .getByLabel("PDF or HTML file")
+    .setInputFiles({
+      name: "article.html",
+      mimeType: "text/html",
+      buffer: Buffer.from(
+        "<h1>Title</h1><p>Hello</p><script>window.close()</script>",
+      ),
+    });
+  await page.getByRole("button", { name: "Preview text" }).click();
+  await expect(page.getByLabel("Extracted text")).toHaveValue("Title\nHello");
+  await expect(page.getByLabel("Content", { exact: true })).toHaveValue("");
+  await page.getByRole("button", { name: "Use in ingestion" }).click();
+  await expect(page.getByLabel("Source filename")).toHaveValue("article.txt");
+  await expect(page.getByLabel("Content", { exact: true })).toHaveValue(
+    "Title\nHello",
+  );
+});

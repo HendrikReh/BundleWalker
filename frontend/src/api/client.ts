@@ -6,6 +6,8 @@ import {
   isWebExportResponse,
   isWebCrossSearchResponse,
   type WebCrossSearchRequest,
+  isWebCaptureResponse,
+  type WebCaptureRequest,
   isWebBookmarksResponse,
   isWebCreateWorkspaceResponse,
   type WebCreateWorkspaceRequest,
@@ -103,6 +105,10 @@ export class ApiClient {
       request,
       isWebCrossSearchResponse,
     );
+  }
+
+  capture(request: WebCaptureRequest) {
+    return this.#post("/api/v1/capture", request, isWebCaptureResponse);
   }
 
   explore(path?: string) {

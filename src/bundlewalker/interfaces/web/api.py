@@ -21,6 +21,7 @@ from bundlewalker.application import (
     ApplicationErrorCode,
     InlineSource,
     WorkspaceApplication,
+    capture,
     exchange,
     maintenance,
 )
@@ -127,6 +128,12 @@ def _explorer_routes(application: WorkspaceApplication) -> tuple[Route, ...]:
         return _json_response(dto.WebExportResponse(archive=archive))
 
     @_bounded
+    async def preview(request: Request) -> Response:
+        payload = await _read_json(request, dto.WebCaptureRequest)
+        content = await asyncio.to_thread(capture.preview, payload.kind, payload.data)
+        return _json_response(dto.WebCaptureResponse(content=content))
+
+    @_bounded
     async def explore(_: Request) -> Response:
         return _json_response(await asyncio.to_thread(ex.explore, application.workspace.wiki_dir))
 
@@ -179,6 +186,7 @@ def _explorer_routes(application: WorkspaceApplication) -> tuple[Route, ...]:
 
     return (
         Route("/api/v1/explorer/export", export_bundle, methods=["POST"]),
+        Route("/api/v1/capture", preview, methods=["POST"]),
         Route("/api/v1/explorer/edits", edits, methods=["POST"]),
         Route("/api/v1/explorer/compare", compare, methods=["POST"]),
         Route("/api/v1/explorer", explore, methods=["GET"]),

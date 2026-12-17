@@ -137,6 +137,15 @@ class WebCrossSearchResponse(exchange.Results):
     pass
 
 
+class WebCaptureRequest(_WebModel):
+    kind: Literal["url", "pdf", "html"]
+    data: str = Field(min_length=1, max_length=4_000_000)
+
+
+class WebCaptureResponse(_WebModel):
+    content: str
+
+
 class WebPendingReviewSummary(_WebModel):
     review_id: str = Field(pattern=_REVIEW_ID_PATTERN)
     kind: ReviewKind

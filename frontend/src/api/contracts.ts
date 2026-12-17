@@ -40,6 +40,11 @@ export interface WebBookmarkRequest {
   readonly id: string;
 }
 
+export interface WebCaptureRequest {
+  readonly kind: "url" | "pdf" | "html";
+  readonly data: string;
+}
+
 export interface WebCreateWorkspaceRequest {
   readonly parent: string;
   readonly name: string;
@@ -340,6 +345,14 @@ export const isWebBundleResponse: Check<WebBundleResponse> = objectOf({
   license: anyOf(isString, isNull),
   pages: arrayOf(isBundlePage),
   issues: arrayOf(isBundleIssue),
+});
+
+export interface WebCaptureResponse {
+  readonly content: string;
+}
+
+export const isWebCaptureResponse: Check<WebCaptureResponse> = objectOf({
+  content: isString,
 });
 
 export interface WebComparisonResponse {

@@ -19,6 +19,7 @@ import {
   validateSource,
 } from "./source";
 import { useImportQueue } from "./useImportQueue";
+import { Capture } from "./Capture";
 import { ImportQueuePage } from "./ImportQueuePage";
 
 const MAX_MODEL_CHARACTERS = 255;
@@ -160,6 +161,23 @@ function IngestionForm() {
           UTF-8 bytes.
         </p>
       </div>
+      <Capture
+        disabled={busy}
+        onPreview={(name, text) => {
+          if (
+            (content || files.length) &&
+            !window.confirm(
+              "Replace your current ingestion draft with the extracted text?",
+            )
+          )
+            return;
+          chooseMode("paste");
+          setFiles([]);
+          setSourceName(name);
+          setContent(text);
+          document.getElementById("ingestion-source-name")?.focus();
+        }}
+      />
       <form className="form card" onSubmit={(event) => void submit(event)}>
         <fieldset className="segmented" disabled={busy}>
           <legend>Source input</legend>
