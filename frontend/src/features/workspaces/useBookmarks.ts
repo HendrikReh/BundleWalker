@@ -4,7 +4,12 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 
 import { apiClient } from "../../api/queries";
-import type { WebBookmark, WebBookmarksResponse } from "../../api/contracts";
+import type {
+  WebBookmark,
+  WebBookmarkRequest,
+  WebBookmarksResponse,
+  WebCreateWorkspaceRequest,
+} from "../../api/contracts";
 
 const queryKey = ["bookmarks"] as const;
 
@@ -24,21 +29,33 @@ export function useChangeBookmarks() {
   });
 }
 
+export function useCreateWorkspace() {
+  const client = useQueryClient();
+  return useMutation({
+    mutationFn: (request: WebCreateWorkspaceRequest) =>
+      apiClient.createWorkspace(request),
+    gcTime: 0,
+    onSuccess: () => {
+      void client.invalidateQueries({ queryKey });
+    },
+  });
+}
+
 export function useOpenWorkspace() {
   const client = useQueryClient();
   const launch = useMutation({
-    mutationFn: (item: WebBookmark) => apiClient.openBookmark({ id: item.id }),
+    mutationFn: ({ id }: WebBookmarkRequest) => apiClient.openBookmark({ id }),
     onSettled: () => {
       void client.invalidateQueries({ queryKey });
     },
   });
 
-  async function open(item: WebBookmark) {
-    // Reserve a tab during the click, before the asynchronous access check.
+  async function open(item: WebBookmarkRequest | Promise<WebBookmarkRequest>) {
+    // Reserve a tab during the click, before creation or the access check can finish.
     const tab = window.open("about:blank", "_blank");
     if (tab) tab.opener = null;
     try {
-      const path = await launch.mutateAsync(item);
+      const path = await launch.mutateAsync(await item);
       if (tab) tab.location.replace(path);
       else window.location.assign(path);
     } catch {

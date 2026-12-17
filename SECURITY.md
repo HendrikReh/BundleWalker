@@ -48,7 +48,9 @@ transport, automatic telemetry, or remote crash reporting.
 
 The [workspace manager](docs/user-guide.md#manage-workspace-bookmarks) gives the authenticated
 local browser access to saved paths and the ability to add and open existing workspace folders.
-The browser can request a desktop folder picker. It receives only the selected directory path.
+In the development version the manager can also initialize a workspace on disk. A user
+can type a parent path or select one in a desktop folder picker. The picker returns
+only the selected directory path.
 The picker does not upload files or expose a directory listing.
 Treat a launch link as access to this local account's workspaces. Keep it private and stop the
 foreground process to end all its sessions. Omit the bookmark file from support reports.

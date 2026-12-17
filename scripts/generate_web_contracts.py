@@ -214,6 +214,7 @@ def _examples() -> dict[str, object]:
     responses = {
         "pick_directory": contracts.WebPickDirectoryResponse(path="/workspaces/Field notes"),
         "pick_directory_cancel": contracts.WebPickDirectoryResponse(path=None),
+        "create_workspace": contracts.WebCreateWorkspaceResponse(id="3" * 32),
         "open_bookmark": contracts.WebOpenBookmarkResponse(key="2" * 32),
         "bookmarks": contracts.WebBookmarksResponse(
             csrf_token="fixture-manager-csrf",

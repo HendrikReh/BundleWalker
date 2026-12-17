@@ -44,6 +44,9 @@
     ],
     "next_cursor": "page-2"
   },
+  "create_workspace": {
+    "id": "33333333333333333333333333333333"
+  },
   "error": {
     "error": {
       "code": "review_stale",

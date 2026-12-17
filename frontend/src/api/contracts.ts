@@ -17,6 +17,13 @@ import {
   type Check,
 } from "./check";
 
+export type ConventionsStyle =
+  | "default"
+  | "personal-workbook"
+  | "agent-context"
+  | "software-agent"
+  | "research-agent";
+
 export interface WebAddBookmarkRequest {
   readonly path: string;
   readonly name?: string | null;
@@ -31,6 +38,13 @@ export interface WebAskRequest {
 
 export interface WebBookmarkRequest {
   readonly id: string;
+}
+
+export interface WebCreateWorkspaceRequest {
+  readonly parent: string;
+  readonly name: string;
+  readonly conventions_style?: ConventionsStyle;
+  readonly favorite?: boolean;
 }
 
 export interface WebEditBookmarkRequest {
@@ -238,6 +252,13 @@ export const isWebConceptResponse: Check<WebConceptResponse> = objectOf({
   markdown: isString,
   digest: isString,
 });
+
+export interface WebCreateWorkspaceResponse {
+  readonly id: string;
+}
+
+export const isWebCreateWorkspaceResponse: Check<WebCreateWorkspaceResponse> =
+  objectOf({ id: isString });
 
 export interface WebCurrentRefreshResponse {
   readonly status: "current";

@@ -10,6 +10,7 @@ import * as contracts from "./contracts";
 const checks: Readonly<Record<keyof typeof examples, Check<unknown>>> = {
   answer: contracts.isWebAnswerResponse,
   bookmarks: contracts.isWebBookmarksResponse,
+  create_workspace: contracts.isWebCreateWorkspaceResponse,
   open_bookmark: contracts.isWebOpenBookmarkResponse,
   pick_directory: contracts.isWebPickDirectoryResponse,
   pick_directory_cancel: contracts.isWebPickDirectoryResponse,

@@ -180,9 +180,13 @@ Inside a cockpit, select the workspace name to open another in a
 new tab. The [workspace commands](docs/user-guide.md#workspace) share this list.
 
 Each cockpit serves one workspace on the local machine and loads its assets
-from the same process. Use the CLI to initialize, back up, restore or upgrade a
-workspace. See the [local web cockpit guide](docs/user-guide.md#use-the-local-web-review-cockpit)
+from the same process. Use the CLI for backups, restores, repairs and upgrades.
+See the [local web cockpit guide](docs/user-guide.md#use-the-local-web-review-cockpit)
 for the browser security model and troubleshooting.
+
+In the **unreleased development version**, choose
+[**New workspace**](docs/user-guide.md#create-a-workspace-in-the-manager) to create a
+workspace from a template and open it in a new tab. With 0.7.0, use `bundlewalker init`.
 
 ## Understand reviewed writes
 

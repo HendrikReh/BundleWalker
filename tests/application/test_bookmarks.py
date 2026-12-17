@@ -63,3 +63,33 @@ def test_invalid_catalog_is_never_overwritten(
     with pytest.raises(ApplicationError, match="Cannot read"):
         manager.remember(workspace.root)
     assert manager.path.read_bytes() == data
+
+
+def test_create_checks_saved_names_and_unavailable_paths_before_initializing(
+    manager: WorkspaceManager, tmp_path: Path
+) -> None:
+    earlier = initialize_workspace(tmp_path / "earlier")
+    saved = manager.add(earlier.root, "Field notes")
+    earlier.root.rename(tmp_path / "moved")
+    for name in ("field NOTES", "earlier"):
+        with pytest.raises(ApplicationError):
+            manager.create(tmp_path, name)
+        assert not (tmp_path / name).exists()
+    assert manager.entries() == [saved]
+
+
+def test_catalog_write_failure_keeps_created_files_and_explains_recovery(
+    manager: WorkspaceManager, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    replace = Path.replace
+
+    def fail_catalog_write(path: Path, target: Path) -> Path:
+        if target == manager.path:
+            raise OSError("private failure")
+        return replace(path, target)
+
+    monkeypatch.setattr(Path, "replace", fail_catalog_write)
+    with pytest.raises(ApplicationError, match="Add workspace"):
+        manager.create(tmp_path, "new")
+    assert (tmp_path / "new" / "bundlewalker.toml").is_file()
+    assert manager.entries() == []

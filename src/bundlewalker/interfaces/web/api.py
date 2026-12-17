@@ -30,6 +30,8 @@ from bundlewalker.interfaces.web.contracts import (
     WebBookmark,
     WebBookmarkRequest,
     WebBookmarksResponse,
+    WebCreateWorkspaceRequest,
+    WebCreateWorkspaceResponse,
     WebEditBookmarkRequest,
     WebEvidenceRequest,
     WebEvidenceResponse,
@@ -315,7 +317,7 @@ def _application_error(error: ApplicationError) -> JSONResponse:
 def create_manager_routes(
     manager: WorkspaceManager, launch: Callable[[Workspace], Response]
 ) -> tuple[Route, ...]:
-    """Only these routes accept bookmarks. Only add takes a local directory."""
+    """Only the manager accepts local paths for adding and creating workspaces."""
 
     picker = asyncio.Lock()
 
@@ -353,6 +355,18 @@ def create_manager_routes(
         return await listing(request)
 
     @_bounded
+    async def create(request: Request) -> Response:
+        payload = await _read_json(request, WebCreateWorkspaceRequest)
+        item = await asyncio.to_thread(
+            manager.create,
+            Path(payload.parent),
+            payload.name,
+            conventions_style=payload.conventions_style,
+            favorite=payload.favorite,
+        )
+        return _json_response(WebCreateWorkspaceResponse(id=item.id))
+
+    @_bounded
     async def edit(request: Request) -> Response:
         payload = await _read_json(request, WebEditBookmarkRequest)
         await asyncio.to_thread(manager.update, payload.id, payload.name, payload.favorite)
@@ -374,6 +388,7 @@ def create_manager_routes(
         Route("/api/v1/bookmarks", listing, methods=["GET"]),
         Route("/api/v1/bookmarks", add, methods=["POST"]),
         Route("/api/v1/bookmarks/pick-directory", pick_directory, methods=["POST"]),
+        Route("/api/v1/bookmarks/create", create, methods=["POST"]),
         Route("/api/v1/bookmarks/edit", edit, methods=["POST"]),
         Route("/api/v1/bookmarks/remove", remove, methods=["POST"]),
         Route("/api/v1/bookmarks/open", open_bookmark, methods=["POST"]),

@@ -4,6 +4,8 @@
 import { anyOf, isNull, type Check } from "./check";
 import {
   isWebBookmarksResponse,
+  isWebCreateWorkspaceResponse,
+  type WebCreateWorkspaceRequest,
   isWebOpenBookmarkResponse,
   isWebPickDirectoryResponse,
   type WebPickDirectoryRequest,
@@ -86,6 +88,14 @@ export class ApiClient {
 
   addBookmark(item: WebAddBookmarkRequest) {
     return this.#post("/api/v1/bookmarks", item, isWebBookmarksResponse);
+  }
+
+  createWorkspace(item: WebCreateWorkspaceRequest) {
+    return this.#post(
+      "/api/v1/bookmarks/create",
+      item,
+      isWebCreateWorkspaceResponse,
+    );
   }
 
   editBookmark(item: WebEditBookmarkRequest) {

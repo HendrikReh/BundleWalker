@@ -15,9 +15,15 @@ from tempfile import NamedTemporaryFile
 from pydantic import AwareDatetime, BaseModel, ConfigDict, Field, TypeAdapter, field_validator
 
 from bundlewalker.application.errors import ApplicationError, ApplicationErrorCode
-from bundlewalker.errors import BundleWalkerError
-from bundlewalker.files import path_is_file
-from bundlewalker.workspace import CONFIG_FILENAME, Workspace, load_workspace_config
+from bundlewalker.conventions import ConventionsStyle
+from bundlewalker.errors import BundleWalkerError, UsageError
+from bundlewalker.files import path_exists, path_is_dir, path_is_file, path_is_symlink
+from bundlewalker.workspace import (
+    CONFIG_FILENAME,
+    Workspace,
+    initialize_workspace,
+    load_workspace_config,
+)
 
 
 def _invalid(message: str) -> ApplicationError:
@@ -69,6 +75,22 @@ def _workspace(path: Path) -> Workspace:
     except (OSError, ValueError, BundleWalkerError):
         pass
     raise _invalid("Workspace unavailable. Check the directory and its bundlewalker.toml.")
+
+
+def _creation_target(parent: Path, name: str) -> Path:
+    if not name or name in {".", ".."} or "/" in name or "\\" in name or not name.isprintable():
+        raise _invalid("Use a single folder name without path separators.")
+    if not parent.is_absolute() or ".." in parent.parts or not str(parent).isprintable():
+        raise _invalid("Enter the full path of an existing parent folder.")
+    try:
+        root = parent.resolve(strict=True) / name
+        if not path_is_dir(root.parent) or path_is_symlink(root):
+            raise _invalid("Choose an existing parent folder and a target that is not a link.")
+        if any(path_exists(p / CONFIG_FILENAME, follow_symlinks=False) for p in root.parents):
+            raise _invalid("Choose a parent folder outside an existing workspace.")
+        return root
+    except (OSError, ValueError, RuntimeError) as error:
+        raise _invalid("Check the parent folder and workspace name.") from error
 
 
 _catalog = TypeAdapter(list[Bookmark])
@@ -130,6 +152,45 @@ class WorkspaceManager:
                 existing = _new_entry(root, entries, name)
                 entries.append(existing)
             return _update(entries, existing, name, favorite or existing.favorite)
+
+    def create(
+        self,
+        parent: Path,
+        name: str,
+        *,
+        conventions_style: ConventionsStyle = ConventionsStyle.DEFAULT,
+        favorite: bool = False,
+    ) -> Bookmark:
+        """Check the catalog before touching the target and save only after a successful init."""
+        name = name.strip()
+        created = False
+        try:
+            with self._edit() as entries:
+                root = _creation_target(parent, name)
+                if any(item.path == str(root) for item in entries):
+                    raise _invalid("That folder is already listed. Choose another folder.")
+                entry = _new_entry(root, entries, name)
+                entries.append(entry)
+                saved = _update(entries, entry, name, favorite)
+                try:
+                    initialize_workspace(root, conventions_style=conventions_style)
+                except UsageError as error:
+                    raise _invalid("Choose a new or empty folder for the workspace.") from error
+                except (OSError, ValueError, BundleWalkerError) as error:
+                    raise ApplicationError(
+                        ApplicationErrorCode.WORKSPACE_ERROR,
+                        "Cannot create the workspace. Check the folder and write permissions.",
+                    ) from error
+                created = True
+                return saved
+        except ApplicationError as error:
+            if not created:
+                raise
+            raise ApplicationError(
+                ApplicationErrorCode.WORKSPACE_ERROR,
+                "Workspace created, but the bookmark could not be saved. "
+                "Use Add workspace to register the folder.",
+            ) from error
 
     def update(self, bookmark_id: str, name: str, favorite: bool) -> None:
         with self._edit() as entries:

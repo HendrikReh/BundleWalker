@@ -35,6 +35,7 @@ from bundlewalker.application import (
     SynthesisResult,
     WorkspaceStatus,
 )
+from bundlewalker.conventions import ConventionsStyle
 from bundlewalker.domain import (
     MAX_CONCEPT_ID_CHARACTERS,
     MAX_LINT_CODE_CHARACTERS,
@@ -103,6 +104,17 @@ class WebAddBookmarkRequest(_WebModel):
     path: str = Field(min_length=1, max_length=4096, pattern=r"^/")
     name: str | None = Field(default=None, min_length=1, max_length=128)
     favorite: bool = False
+
+
+class WebCreateWorkspaceRequest(_WebModel):
+    parent: str = Field(min_length=1, max_length=4096, pattern=r"^/")
+    name: str = Field(min_length=1, max_length=128)
+    conventions_style: ConventionsStyle = Field(default=ConventionsStyle.DEFAULT, strict=False)
+    favorite: bool = False
+
+
+class WebCreateWorkspaceResponse(_WebModel):
+    id: str = Field(pattern=r"^[0-9a-f]{32}$")
 
 
 class WebEditBookmarkRequest(WebBookmarkRequest):
