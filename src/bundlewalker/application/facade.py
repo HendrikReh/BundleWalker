@@ -19,6 +19,7 @@ from pathlib import Path, PurePosixPath
 from typing import Literal, NoReturn
 from urllib.parse import quote
 
+from bundlewalker.application import maintenance
 from bundlewalker.application.contracts import (
     MAX_CONCEPT_PAGE_SIZE,
     MAX_QUESTION_CHARACTERS,
@@ -47,7 +48,7 @@ from bundlewalker.application.errors import (
     ApplicationErrorCode,
     translate_error,
 )
-from bundlewalker.coordination import off_event_loop
+from bundlewalker.coordination import off_event_loop, workspace_lock
 from bundlewalker.domain import CitedAnswer, OkfDocument, is_concept_id
 from bundlewalker.errors import BundleWalkerError, TransactionError
 from bundlewalker.okf.attribution import read_attribution
@@ -387,6 +388,32 @@ class WorkspaceApplication:
                 findings=result.findings,
                 deterministic_has_errors=result.deterministic_has_errors,
             )
+        except BundleWalkerError as exc:
+            raise translate_error(exc) from exc
+
+    async def inspect_bundle[T](self, read: Callable[[Workspace], T]) -> T:
+        """Read a consistent managed bundle, including any associated originals."""
+
+        def inspect() -> T:
+            recover_transactions(self.workspace)
+            with workspace_lock(self.workspace):
+                return read(self.workspace)
+
+        try:
+            return await off_event_loop(self.workspace, inspect)
+        except BundleWalkerError as exc:
+            raise translate_error(exc) from exc
+
+    async def prepare_revision(self, request: maintenance.Maintenance) -> ReviewResult:
+        def stage() -> ReviewResult:
+            review_id = maintenance.prepare(self.workspace, request, self.dependencies.clock())
+            result = _required_review_result(self.workspace)
+            if result.review_id != review_id:
+                raise TransactionError("pending review changed")
+            return result
+
+        try:
+            return await off_event_loop(self.workspace, stage)
         except BundleWalkerError as exc:
             raise translate_error(exc) from exc
 

@@ -63,6 +63,7 @@ export function App() {
   const pendingReview = workspace.data?.pending_review;
   const location = useLocation();
   const mainRef = useRef<HTMLElement>(null);
+  const onExplore = isSection(location.pathname, "/explore");
   const onImportPage = isSection(location.pathname, "/ingest");
   const imports = useImportQueueController(
     onImportPage,
@@ -127,6 +128,7 @@ export function App() {
                 isSection(location.pathname, "/refresh")
               }
             />
+            <NavItem to="/explore" label="Explore" active={onExplore} />
             <NavItem
               to="/ask"
               label="Ask"

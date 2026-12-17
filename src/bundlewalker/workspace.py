@@ -99,11 +99,31 @@ def find_workspace_config(start: Path | None = None) -> Path:
     raise WorkspaceError(f"could not find {CONFIG_FILENAME} from {candidate}")
 
 
+def _populate_wiki(wiki_dir: Path, seed: Path | None, occurred_at: datetime | None) -> None:
+    for category in _SOURCE_CATEGORIES:
+        (wiki_dir / category).mkdir()
+
+    if seed is None:
+        (wiki_dir / "index.md").write_text(BUNDLE_METADATA_SEED, encoding="utf-8")
+        regenerate_indexes(wiki_dir)
+    else:
+        # Only the private, validated copy is used here, never the source directory.
+        shutil.copytree(seed, wiki_dir, dirs_exist_ok=True)
+        regenerate_indexes(wiki_dir, preserve_custom=True)
+    prepend_log_entry(
+        wiki_dir,
+        "Initialized the knowledge workspace.",
+        date=occurred_at or datetime.now(UTC),
+        kind="Initialization",
+    )
+
+
 def initialize_workspace(
     path: Path,
     *,
     conventions_style: ConventionsStyle = ConventionsStyle.DEFAULT,
     occurred_at: datetime | None = None,
+    seed: Path | None = None,
 ) -> Workspace:
     root = path.expanduser().resolve(strict=False)
     missing = [root, *_missing_parents(root.parent)] if not path_exists(root) else []
@@ -142,18 +162,7 @@ def initialize_workspace(
         directories.append(raw_dir)
         wiki_dir.mkdir()
         created_wiki = True
-        for category in _SOURCE_CATEGORIES:
-            (wiki_dir / category).mkdir()
-
-        # Index regeneration keeps the root bundle metadata, so seeding it here is enough.
-        (wiki_dir / "index.md").write_text(BUNDLE_METADATA_SEED, encoding="utf-8")
-        regenerate_indexes(wiki_dir)
-        prepend_log_entry(
-            wiki_dir,
-            "Initialized the knowledge workspace.",
-            date=occurred_at or datetime.now(UTC),
-            kind="Initialization",
-        )
+        _populate_wiki(wiki_dir, seed, occurred_at)
         workspace = Workspace(root=root, config=load_workspace_config(root / CONFIG_FILENAME))
         findings = lint_bundle(workspace.wiki_dir, workspace)
         if has_errors(findings):

@@ -21,7 +21,10 @@ Support is community-based and has no guaranteed response time or service-level 
   in the local manager.
 - Ingestion accepts one regular UTF-8 Markdown or text file at a time. The development
   version lets you [queue files in the browser](docs/user-guide.md#import-several-files-in-the-browser)
-  for individual review.
+  for individual review. It can also [preview PDF and web text](docs/user-guide.md#preview-a-pdf-or-web-page)
+  before preparing one ingestion.
+- The development [OKF Explorer](docs/user-guide.md#explore-an-okf-bundle) reads external
+  bundles offline and supports separate managed copies. Review applies to edits in a workspace.
 - The reviewed local-workspace envelope is 5,000 knowledge documents, approximately 50 MiB of
   wiki content, and a 100,000-character ingestion source on four named macOS/Linux reference
   environments. It excludes remote-model latency and is not a promise for every machine or

@@ -1,0 +1,328 @@
+/* Copyright (C) 2026 Hendrik Reh
+ * SPDX-License-Identifier: LicenseRef-BundleWalker-NC-1.0 */
+.explorer {
+  max-width: 80rem;
+  margin: auto;
+  padding: clamp(1rem, 3vw, 2.25rem);
+  overflow-wrap: anywhere;
+}
+.x-actions,
+.x-heading,
+.x-flags,
+.x-modes {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 0.625rem;
+}
+.x-heading {
+  justify-content: space-between;
+  margin-block: 1rem 1.5rem;
+}
+.x-heading p {
+  max-width: 60ch;
+  color: var(--text-muted);
+}
+.x-meta,
+.explorer small {
+  color: var(--text-muted);
+  font-size: 0.875rem;
+}
+.explorer small {
+  display: block;
+}
+.x-modes {
+  border-bottom: 1px solid var(--border);
+  gap: 0.25rem;
+  margin-bottom: 1.5rem;
+}
+.x-modes button {
+  border: 0;
+  border-radius: 0;
+  padding: 0.6rem 0.8rem;
+}
+.x-modes button[aria-pressed="true"] {
+  color: var(--link);
+  box-shadow: inset 0 -3px var(--accent);
+}
+.x-modes .x-meta {
+  margin-inline-start: auto;
+  padding-block: 0.5rem;
+}
+.x-filters {
+  display: grid;
+  align-items: end;
+  grid-template-columns: minmax(12rem, 2fr) repeat(4, minmax(0, 1fr)) auto;
+  gap: 0.75rem;
+  margin-bottom: 1.5rem;
+}
+.x-filters label {
+  display: grid;
+  gap: 0.25rem;
+  min-width: 0;
+  font-size: 0.875rem;
+  font-weight: 600;
+}
+.x-filters label::first-letter {
+  text-transform: uppercase;
+}
+.x-filters select,
+.x-filters input {
+  min-width: 0;
+  width: 100%;
+  font-size: 1rem;
+}
+.x-grid {
+  display: grid;
+  grid-template-columns: minmax(13rem, 26%) minmax(0, 1fr);
+  gap: clamp(1rem, 3vw, 3rem);
+}
+.x-grid aside {
+  min-width: 0;
+}
+.x-list,
+.x-issues {
+  margin: 0.5rem 0;
+  padding: 0;
+  list-style: none;
+}
+.x-list {
+  max-height: 62vh;
+  overflow: auto;
+  padding: 0.25rem;
+}
+.x-list button,
+.x-graph button,
+.x-metrics button {
+  display: grid;
+  text-align: left;
+  width: 100%;
+  justify-content: stretch;
+  white-space: normal;
+  overflow-wrap: anywhere;
+  padding: 0.8rem;
+  gap: 0.2rem;
+}
+.x-list button {
+  border: 0;
+  border-bottom: 1px solid var(--border);
+  border-radius: 0;
+}
+.x-list button[aria-current] {
+  background: var(--surface-sunken);
+  box-shadow: inset 3px 0 var(--accent);
+}
+.x-grid h2 {
+  font-size: 1.7rem;
+  margin-block: 0.35rem;
+}
+.x-grid h3,
+.x-grid details {
+  margin-block: 1.2rem 0.6rem;
+}
+.explorer summary {
+  cursor: pointer;
+  font-weight: 600;
+}
+.explorer pre {
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  background: var(--surface-sunken);
+  padding: 1rem;
+  margin-block: 0.5rem;
+}
+.x-flags {
+  margin: 0.75rem 0 1.4rem;
+}
+.x-flags span {
+  font-size: 0.85rem;
+  font-weight: 600;
+  padding: 0.125rem 0.5rem;
+  background: var(--surface-sunken);
+  border-radius: var(--radius);
+}
+.explorer [data-tone="stale"],
+.explorer [data-tone="deprecated"],
+.explorer [data-tone="error"] {
+  color: var(--danger);
+  background: var(--danger-soft);
+}
+.explorer [data-tone="human-reviewed"],
+.explorer [data-tone="fresh"] {
+  color: var(--success);
+  background: var(--success-soft);
+}
+.x-related {
+  border-top: 1px solid var(--border);
+  margin-top: 1.3rem;
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 1rem;
+}
+.x-related button {
+  display: block;
+}
+.x-graph svg {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  color: var(--accent);
+  opacity: 0.7;
+}
+.x-graph {
+  position: relative;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 0.82fr) minmax(0, 1fr);
+  gap: clamp(0.85rem, 2.2vw, 2.2rem);
+  background: var(--surface-sunken);
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  padding: 0.75rem;
+  align-items: center;
+  text-align: center;
+  margin: 1rem 0;
+}
+.x-graph section {
+  max-height: 25rem;
+  overflow: auto;
+  padding: 0.25rem;
+}
+.x-graph h3 {
+  font-size: 0.95rem;
+  margin: 0.5rem auto;
+}
+.x-graph button {
+  margin-block: 0.45rem;
+}
+.x-node {
+  display: flex;
+  align-items: center;
+  gap: 0.25rem;
+  color: var(--accent);
+  justify-content: center;
+}
+.x-node strong {
+  padding: 0.6rem;
+  background: var(--accent);
+  color: var(--accent-contrast);
+  border-radius: var(--radius);
+}
+.x-graph + p {
+  margin-bottom: 1rem;
+}
+.x-chain {
+  padding-left: 1rem;
+  border-left: 2px solid var(--border);
+  list-style: none;
+}
+.x-chain li,
+.x-original {
+  margin-block: 0.75rem;
+}
+.x-original [data-cited="true"] {
+  background: var(--mark-top);
+  color: var(--mark-text);
+}
+.x-metrics {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 0.8rem;
+  margin-block: 1rem 2rem;
+}
+.x-metrics strong {
+  font-size: 1.7rem;
+  color: var(--link);
+}
+.x-issues li {
+  padding: 0.75rem 0;
+  border-bottom: 1px solid var(--border);
+}
+@media (max-width: 58rem) {
+  .x-filters {
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+  }
+  .x-metrics {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}
+@media (max-width: 42rem) {
+  .x-grid,
+  .x-graph {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .x-filters {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+  .x-filters label:first-child,
+  .x-filters button {
+    grid-column: span 2;
+  }
+  .x-list {
+    max-height: 12rem;
+  }
+  .x-modes button {
+    padding-inline: 0.4rem;
+    font-size: 0.9rem;
+  }
+  .x-graph svg {
+    display: none;
+  }
+  .x-node > span {
+    transform: rotate(90deg);
+  }
+  .x-node {
+    flex-direction: column;
+  }
+}
+
+.x-maintenance {
+  margin-block: 1.2rem;
+}
+.x-maintenance pre {
+  max-height: 23rem;
+  overflow: auto;
+}
+.x-maintenance .field {
+  min-width: 0;
+}
+.x-maintenance input[type="file"] {
+  max-width: 100%;
+}
+.x-maintenance textarea {
+  font-family: var(--font-mono);
+}
+
+.x-trace {
+  display: grid;
+  grid-template-columns: minmax(0, 3fr) minmax(0, 2fr);
+  gap: 1rem;
+  align-items: start;
+}
+.x-trace aside {
+  max-height: 65vh;
+  overflow: auto;
+  position: sticky;
+  top: 1rem;
+}
+.x-orphan {
+  display: block;
+  font-size: 0.8rem;
+}
+@media (max-width: 70rem) {
+  .x-trace {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .x-trace aside {
+    grid-row: 1;
+    position: static;
+  }
+}
+
+.x-copy {
+  width: 100%;
+  margin-block: 1rem;
+}
+.x-copy ul {
+  max-height: 12rem;
+  overflow: auto;
+}

@@ -21,9 +21,15 @@ from bundlewalker.application import (
     ApplicationErrorCode,
     InlineSource,
     WorkspaceApplication,
+    bundle_copy,
+    capture,
+    exchange,
+    maintenance,
 )
+from bundlewalker.application import explorer as ex
 from bundlewalker.application.bookmarks import WorkspaceManager
 from bundlewalker.domain import is_concept_id
+from bundlewalker.interfaces.web import contracts as dto
 from bundlewalker.interfaces.web.contracts import (
     WebAddBookmarkRequest,
     WebAskRequest,
@@ -113,6 +119,75 @@ def _evidence_handler(application: WorkspaceApplication) -> _Handler:
         return _json_response(WebEvidenceResponse(items=result.items))
 
     return evidence
+
+
+def _explorer_routes(application: WorkspaceApplication) -> tuple[Route, ...]:
+    @_bounded
+    async def export_bundle(request: Request) -> Response:
+        await _read_json(request, dto.WebExportRequest)
+        archive = await application.inspect_bundle(lambda ws: exchange.export(ws.wiki_dir))
+        return _json_response(dto.WebExportResponse(archive=archive))
+
+    @_bounded
+    async def preview(request: Request) -> Response:
+        payload = await _read_json(request, dto.WebCaptureRequest)
+        content = await asyncio.to_thread(capture.preview, payload.kind, payload.data)
+        return _json_response(dto.WebCaptureResponse(content=content))
+
+    @_bounded
+    async def explore(_: Request) -> Response:
+        return _json_response(await application.inspect_bundle(lambda ws: ex.explore(ws.wiki_dir)))
+
+    @_bounded
+    async def passage(request: Request) -> Response:
+        payload = await _read_json(request, dto.WebPassageRequest)
+        return _json_response(
+            await application.inspect_bundle(
+                lambda ws: ex.passage(ws, payload.id, payload.digest, payload.start, payload.end)
+            )
+        )
+
+    async def edit_request(request: Request) -> maintenance.Maintenance:
+        p = await _read_json(request, dto.WebEditRequest)
+        if p.action == "version":
+            try:
+                dto.WebIngestionRequest(source_name=p.source_name, content=p.content)
+            except ValidationError as error:
+                raise ex.invalid("Check the source name and content.") from error
+        return maintenance.make_request(
+            key=p.id,
+            action=p.action,
+            actor=p.actor,
+            status=p.status,
+            deadline=p.deadline,
+            successor=p.successor,
+            digest=p.digest,
+            title=p.title,
+            body=p.body,
+            source_name=p.source_name,
+            content=p.content,
+        )
+
+    @_bounded
+    async def edits(request: Request) -> Response:
+        return _json_response(
+            to_web_review(await application.prepare_revision(await edit_request(request)))
+        )
+
+    @_bounded
+    async def compare(request: Request) -> Response:
+        change = await edit_request(request)
+        diff = await application.inspect_bundle(lambda ws: maintenance.compare(ws, change))
+        return _json_response(dto.WebComparisonResponse(diff=diff))
+
+    return (
+        Route("/api/v1/explorer/export", export_bundle, methods=["POST"]),
+        Route("/api/v1/capture", preview, methods=["POST"]),
+        Route("/api/v1/explorer/edits", edits, methods=["POST"]),
+        Route("/api/v1/explorer/compare", compare, methods=["POST"]),
+        Route("/api/v1/explorer", explore, methods=["GET"]),
+        Route("/api/v1/explorer/passage", passage, methods=["POST"]),
+    )
 
 
 def create_api_routes(
@@ -237,6 +312,7 @@ def create_api_routes(
         return _json_response(to_web_mutation(result))
 
     return (
+        *_explorer_routes(application),
         Route("/api/v1/workspace", workspace, methods=["GET"]),
         Route("/api/v1/concepts", concepts, methods=["GET"]),
         Route("/api/v1/concepts/search", search, methods=["GET"]),
@@ -322,6 +398,31 @@ def create_manager_routes(
     picker = asyncio.Lock()
 
     @_bounded
+    async def preview_copy(request: Request) -> Response:
+        p = await _read_json(request, dto.WebFolderRequest)
+        return _json_response(await asyncio.to_thread(bundle_copy.preview, Path(p.path)))
+
+    @_bounded
+    async def create_copy(request: Request) -> Response:
+        p = await _read_json(request, dto.WebCopyRequest)
+        item = await asyncio.to_thread(
+            bundle_copy.create, manager, Path(p.path), p.digest, Path(p.parent), p.name
+        )
+        return _json_response(WebCreateWorkspaceResponse(id=item.id))
+
+    @_bounded
+    async def search_workspaces(request: Request) -> Response:
+        payload = await _read_json(request, dto.WebCrossSearchRequest)
+        return _json_response(
+            await asyncio.to_thread(exchange.search, manager, payload.ids, payload.query)
+        )
+
+    @_bounded
+    async def explore_folder(request: Request) -> Response:
+        payload = await _read_json(request, dto.WebFolderRequest)
+        return _json_response(await asyncio.to_thread(ex.explore, Path(payload.path)))
+
+    @_bounded
     async def pick_directory(request: Request) -> Response:
         await _read_json(request, WebPickDirectoryRequest)
         if picker.locked():
@@ -385,6 +486,10 @@ def create_manager_routes(
         return launch(workspace)
 
     return (
+        Route("/api/v1/bookmarks/copy-preview", preview_copy, methods=["POST"]),
+        Route("/api/v1/bookmarks/copy", create_copy, methods=["POST"]),
+        Route("/api/v1/bookmarks/search", search_workspaces, methods=["POST"]),
+        Route("/api/v1/bookmarks/explore", explore_folder, methods=["POST"]),
         Route("/api/v1/bookmarks", listing, methods=["GET"]),
         Route("/api/v1/bookmarks", add, methods=["POST"]),
         Route("/api/v1/bookmarks/pick-directory", pick_directory, methods=["POST"]),

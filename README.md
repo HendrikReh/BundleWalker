@@ -191,6 +191,12 @@ workspace from a template and open it in a new tab. You can also
 under **New ingestion** and review each new source in turn. With 0.7.0, use
 `bundlewalker init` and select one file at a time.
 
+The development version also lets you [explore a standalone OKF folder](docs/user-guide.md#explore-an-okf-bundle)
+offline. Follow backlinks and evidence, inspect knowledge health and make a separate
+workspace copy. Managed workspaces support reviewed edits, verification and source
+updates, cross-workspace search, portable ZIP export and
+[PDF and web previews](docs/user-guide.md#preview-a-pdf-or-web-page).
+
 ## Understand reviewed writes
 
 The CLI, MCP server and web cockpit share at most one pending review per workspace.

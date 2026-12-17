@@ -240,7 +240,7 @@ test("invalidates exact authoritative queries before navigating after success", 
     await screen.findByRole("button", { name: "Apply proposal" }),
   );
 
-  await waitFor(() => expect(invalidate).toHaveBeenCalledTimes(4));
+  await waitFor(() => expect(invalidate).toHaveBeenCalledTimes(9));
   expect(screen.getByTestId("location").textContent).toBe(
     `/review/${reviewId}`,
   );
@@ -248,6 +248,11 @@ test("invalidates exact authoritative queries before navigating after success", 
     queryKeys.workspace,
     queryKeys.review,
     queryKeys.concepts,
+    ["concept"],
+    ["concept-search"],
+    ["concept-evidence"],
+    ["relationships"],
+    ["explorer"],
     queryKeys.lint,
   ]);
   finishInvalidation();

@@ -94,6 +94,9 @@ export function ConceptPage() {
           </p>
           <h1>{title}</h1>
           <Evidence ids={[concept_id]} expectedDigest={concept.data.digest} />
+          <Link to={"/explore?concept=" + encodeURIComponent(concept_id)}>
+            Explore graph and evidence
+          </Link>
           {description ? <p className="page-lead">{description}</p> : null}
         </header>
         <MarkdownContent

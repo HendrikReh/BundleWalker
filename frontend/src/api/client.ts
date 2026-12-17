@@ -3,6 +3,13 @@
 
 import { anyOf, isNull, type Check } from "./check";
 import {
+  isWebExportResponse,
+  isWebCrossSearchResponse,
+  type WebCrossSearchRequest,
+  isWebCaptureResponse,
+  type WebCaptureRequest,
+  isWebCopyResponse,
+  type WebCopyRequest,
   isWebBookmarksResponse,
   isWebCreateWorkspaceResponse,
   type WebCreateWorkspaceRequest,
@@ -25,7 +32,13 @@ import {
   isWebReviewResponse,
   isWebSearchResponse,
   isWebSynthesisResponse,
+  type WebEditRequest,
+  isWebComparisonResponse,
+  isWebBundleResponse,
+  isWebPassageResponse,
   isWebWorkspaceResponse,
+  type WebPassageRequest,
+  type WebFolderRequest,
   type WebAnswerResponse,
   type WebConceptPageResponse,
   type WebConceptResponse,
@@ -71,6 +84,64 @@ export class ApiError extends Error {
 export class ApiClient {
   #csrfToken: string | null = null;
   #managerToken: string | null = null;
+
+  prepareEdit(request: WebEditRequest) {
+    return this.#post("/api/v1/explorer/edits", request, isWebReviewResponse);
+  }
+
+  compareSource(request: WebEditRequest) {
+    return this.#post(
+      "/api/v1/explorer/compare",
+      request,
+      isWebComparisonResponse,
+    );
+  }
+
+  exportBundle() {
+    return this.#post("/api/v1/explorer/export", {}, isWebExportResponse);
+  }
+
+  searchWorkspaces(request: WebCrossSearchRequest) {
+    return this.#post(
+      "/api/v1/bookmarks/search",
+      request,
+      isWebCrossSearchResponse,
+    );
+  }
+
+  capture(request: WebCaptureRequest) {
+    return this.#post("/api/v1/capture", request, isWebCaptureResponse);
+  }
+
+  previewCopy(path: string) {
+    return this.#post(
+      "/api/v1/bookmarks/copy-preview",
+      { path },
+      isWebCopyResponse,
+    );
+  }
+
+  copyBundle(request: WebCopyRequest) {
+    return this.#post(
+      "/api/v1/bookmarks/copy",
+      request,
+      isWebCreateWorkspaceResponse,
+    );
+  }
+
+  explore(path?: string) {
+    return path === undefined
+      ? this.#get("/api/v1/explorer", isWebBundleResponse)
+      : this.#post(
+          "/api/v1/bookmarks/explore",
+          { path } satisfies WebFolderRequest,
+          isWebBundleResponse,
+        );
+  }
+
+  passage(data: WebPassageRequest) {
+    return this.#post("/api/v1/explorer/passage", data, isWebPassageResponse);
+  }
 
   async bookmarks() {
     const list = await this.#get("/api/v1/bookmarks", isWebBookmarksResponse);

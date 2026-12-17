@@ -52,6 +52,13 @@ In the development version the manager can also initialize a workspace on disk. 
 can type a parent path or select one in a desktop folder picker. The picker returns
 only the selected directory path.
 The picker does not upload files or expose a directory listing.
+The development Explorer can read visible Markdown from a selected local directory.
+Workspace copies and portable ZIP exports include visible assets. Treat them as sensitive.
+Inspect the manifest before copying untrusted bundles. Code and HTML remain inert in the reader.
+Web preview is a separate, explicit outbound action. It checks resolved addresses, connects
+to a checked public address with HTTPS host verification, and rejects redirects. Saved HTML
+and PDF extraction run locally in a separate process with a timeout. Review extracted text
+before sending it to a model. Never enter private links or credentials.
 Treat a launch link as access to this local account's workspaces. Keep it private and stop the
 foreground process to end all its sessions. Omit the bookmark file from support reports.
 

@@ -45,6 +45,15 @@ export function Evidence({
                 {item.computation !== "not-applicable"
                   ? " · " + item.computation
                   : ""}
+                {" · "}
+                <Link
+                  to={
+                    "/explore?mode=evidence&concept=" +
+                    encodeURIComponent(item.concept_id)
+                  }
+                >
+                  Trace evidence
+                </Link>
                 {item.successor && (
                   <>
                     {" "}
