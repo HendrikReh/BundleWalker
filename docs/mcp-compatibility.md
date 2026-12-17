@@ -213,8 +213,8 @@ initiated MCP server restart and can then be applied by its exact ID.
 
 ## Recertification checklist
 
-The host workflow is due for `0.6.0`: the release, the MCP Python SDK, and PydanticAI have changed
-since the certified run. Repeat it when changing any of these boundaries:
+The host workflow is due for `0.7.0`. BundleWalker, the MCP Python SDK and PydanticAI have
+changed since the certified run. Repeat it when changing any of these boundaries:
 
 - BundleWalker release or MCP tool/resource schema;
 - MCP Python SDK or protocol constant;

@@ -67,6 +67,9 @@ lint may suggest maintenance, but it never authorizes or starts a write.
 
 ## Install and configure BundleWalker
 
+Starting with 0.7.0, commercial use requires separate permission. Review the
+[license terms](../LICENSE-SCOPE.md) before upgrading.
+
 BundleWalker requires Python 3.13 or 3.14 and [`uv`](https://docs.astral.sh/uv/). From a
 BundleWalker checkout, install the locked environment and inspect the CLI:
 
@@ -79,7 +82,7 @@ uv run bundlewalker --help
 For the current public beta without a checkout, install the exact release as an isolated tool:
 
 ```bash
-uv tool install "bundlewalker==0.6.0"
+uv tool install "bundlewalker==0.7.0"
 bundlewalker --help
 bundlewalker-web --help
 ```
@@ -88,7 +91,7 @@ The local web cockpit ships in the standard Python package rather than a separat
 The equivalent conventional installation is:
 
 ```bash
-pip install bundlewalker==0.6.0
+pip install bundlewalker==0.7.0
 bundlewalker-web --help
 ```
 
@@ -641,8 +644,8 @@ bundlewalker workspace repair [PATH]
 | `upgrade` | optional `PATH`; optional `--backup-dir DIRECTORY` | Request an explicit registered migration; current format `1` is a no-op. |
 | `repair` | optional `PATH` | Move transaction state that recovery refuses to `.bundlewalker/quarantine/` without deleting it; a healthy workspace is left unchanged. |
 
-The first four commands share the [workspace manager](#manage-workspace-bookmarks) list in the
-development checkout. Use a unique display name. Lookups ignore case.
+The first four commands share the [workspace manager](#manage-workspace-bookmarks) list.
+Use a unique display name. Lookups ignore case.
 
 Run `uv run bundlewalker workspace COMMAND --help` for the live signature. See
 [Back up, restore, upgrade, and roll back](#back-up-restore-upgrade-and-roll-back) for procedures
@@ -877,8 +880,8 @@ bundlewalker-web --workspace /path/to/workspace
 ```
 
 Without `--workspace`, BundleWalker opens the nearest workspace above or at the current
-directory. In the development checkout, it opens the [workspace manager](#manage-workspace-bookmarks)
-if it finds none. An invalid configuration or a failed explicit lookup still reports an error.
+directory. If it finds none, it opens the [workspace manager](#manage-workspace-bookmarks).
+An invalid configuration or a failed explicit lookup still reports an error.
 
 The foreground process binds an ephemeral port on `127.0.0.1`. There is no host or
 remote-bind option. Ctrl-C stops the server and invalidates all its browser sessions.
@@ -896,7 +899,7 @@ command lines. Until the page has opened, whoever reads the URL there can use it
 
 ### Manage workspace bookmarks
 
-In the development checkout, run `bundlewalker-web` outside a workspace or click the
+Run `bundlewalker-web` outside a workspace or click the
 workspace name in the cockpit header and choose **Manage workspaces**. The dropdown also
 offers favorites and recently opened workspaces for quick access.
 
@@ -1183,7 +1186,7 @@ which would print request bodies.
 
 ## Limits and compatibility
 
-BundleWalker is a public beta for technical solo users. The current public beta is `0.6.0`. It runs
+BundleWalker is a public beta for technical solo users. The current public beta is `0.7.0`. It runs
 on macOS and Linux. Windows is not supported. The local web cockpit is included in the standard
 installation.
 

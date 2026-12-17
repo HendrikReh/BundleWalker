@@ -4,19 +4,27 @@ All notable BundleWalker releases are recorded here.
 
 ## [Unreleased]
 
+## [v0.7.0] - 2026-12-17
+
+Run `bundlewalker-web` outside a workspace to open the workspace manager. Existing
+workspaces stay on format `1` and need no migration.
+
 ### Changed
 
-- The [BundleWalker Noncommercial License](LICENSE) applies to project-owned
-  software and documentation going forward. Earlier GPL releases, the CC0
-  presets and IBM Plex font licenses retain their terms.
+- **License change.** Starting with 0.7.0, the
+  [BundleWalker Noncommercial License](https://github.com/HendrikReh/BundleWalker/blob/v0.7.0/LICENSE)
+  applies to project-owned software and documentation. Commercial use requires separate
+  permission. Copies released under the GPL through 0.6.0 retain their terms. The CC0 presets
+  and IBM Plex font licenses are unchanged.
 
 ### Added
 
-- Added a local [workspace manager](docs/user-guide.md#manage-workspace-bookmarks).
-  Run `bundlewalker-web` outside a workspace or select the workspace name in the cockpit.
-  Use **Browse…** to select a workspace folder or enter its full path.
-  Search, rename, favorite and open existing workspaces in separate tabs. The CLI shares
-  the list through `workspace add`, `workspace list`, `workspace open` and `workspace remove`.
+- Choose **Add workspace** and **Browse…** to select an existing workspace folder,
+  or enter its full path. Search and rename bookmarks, star favorites and open workspaces
+  in separate tabs. Each workspace keeps its own pending review.
+- Use `bundlewalker workspace add`, `list`, `open` and `remove` to manage the same
+  [local bookmarks](https://github.com/HendrikReh/BundleWalker/blob/v0.7.0/docs/user-guide.md#manage-workspace-bookmarks)
+  from the CLI. Removing a bookmark leaves the workspace files intact.
 
 ## [v0.6.0] - 2026-12-16
 
@@ -408,7 +416,8 @@ Follow [workspace compatibility](docs/workspace-compatibility.md) before downgra
 - Added configurable conventions and presets for personal, agent, software, and research knowledge
   workspaces.
 
-[Unreleased]: https://github.com/HendrikReh/BundleWalker/compare/v0.6.0...HEAD
+[Unreleased]: https://github.com/HendrikReh/BundleWalker/compare/v0.7.0...HEAD
+[v0.7.0]: https://github.com/HendrikReh/BundleWalker/compare/v0.6.0...v0.7.0
 [v0.6.0]: https://github.com/HendrikReh/BundleWalker/compare/v0.5.0...v0.6.0
 [v0.5.0]: https://github.com/HendrikReh/BundleWalker/compare/v0.4.0...v0.5.0
 [v0.4.0]: https://github.com/HendrikReh/BundleWalker/compare/v0.4.0rc3...v0.4.0
