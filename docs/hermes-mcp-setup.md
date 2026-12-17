@@ -157,7 +157,7 @@ These tools do not need a BundleWalker model:
 
 - `workspace_status`
 - `search_concepts`
-- `concept_evidence` (development version)
+- `concept_evidence`
 - `get_pending_review`
 - deterministic `lint`
 - `apply_review`

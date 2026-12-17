@@ -41,19 +41,21 @@ pages.
 
 ## Project status
 
-BundleWalker is designed for technical solo users. The current public beta is `0.6.0`.
+BundleWalker is designed for technical solo users. The current public beta is `0.7.0`.
 BundleWalker runs on macOS and Linux. Windows is not supported.
 
 BundleWalker records [OKF v0.3 provenance](docs/user-guide.md#okf-version-bundle-metadata-and-page-provenance)
-on the pages it writes. Version 0.6.0 uses native footnotes for new and materially revised
-cited pages in 0.3 bundles. Older pages with numbered citations remain readable.
-Workspace format stays at `1`. See the [changelog](CHANGELOG.md#v060---2026-12-16)
+on the pages it writes. New and materially revised
+cited pages in 0.3 bundles use native footnotes. Older pages with numbered citations remain readable.
+Workspace format stays at `1`. See the [changelog](CHANGELOG.md#v070---2026-12-17)
 and [compatibility notes](docs/workspace-compatibility.md#okf-version-of-the-bundle)
 before switching versions.
 
-The [development checkout](CONTRIBUTING.md#development-setup) adds a local
-[workspace manager](docs/user-guide.md#manage-workspace-bookmarks) for opening saved workspaces
-in separate browser tabs.
+The [workspace manager](docs/user-guide.md#manage-workspace-bookmarks) lets you bookmark
+existing workspaces and open them in separate browser tabs. The CLI shares the same list.
+
+**Before upgrading from 0.6.0**, review the [new license terms](LICENSE-SCOPE.md).
+Starting with 0.7.0, commercial use requires separate permission.
 
 ## Install BundleWalker
 
@@ -62,7 +64,7 @@ command below installs the CLI, MCP server and web cockpit together in an
 isolated environment.
 
 ```bash
-uv tool install "bundlewalker==0.6.0"
+uv tool install "bundlewalker==0.7.0"
 bundlewalker --help
 bundlewalker-mcp --help
 bundlewalker-web --help
@@ -71,7 +73,7 @@ bundlewalker-web --help
 If you already have a virtual environment, activate it and install with pip instead.
 
 ```bash
-pip install bundlewalker==0.6.0
+pip install bundlewalker==0.7.0
 ```
 
 The Python package includes the web UI. Running it requires no Node.js setup.
@@ -171,7 +173,7 @@ single-use URL without launching a browser. Keep that URL private. The
 [page-by-page review](docs/user-guide.md#inspect-and-resolve-the-exact-proposal)
 lets you compare rendered changes with the exact diff.
 
-In the development checkout, run `bundlewalker-web` outside a workspace to open
+Run `bundlewalker-web` outside a workspace to open
 the **Workspaces** page. Choose **Add workspace** and **Browse…** to select an
 existing folder, or enter its full path. Star favorites and search by name or path.
 Inside a cockpit, select the workspace name to open another in a

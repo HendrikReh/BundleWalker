@@ -10,8 +10,8 @@ Support is community-based and has no guaranteed response time or service-level 
 - Python 3.13 and 3.14 are supported when their required CI jobs pass.
 - The supported product surface is the local CLI, workspace-bound MCP `stdio` server, and
   explicitly launched local web review cockpit.
-- Each cockpit serves one workspace. The development checkout adds a
-  [workspace manager](docs/user-guide.md#manage-workspace-bookmarks) that opens independent
+- Each cockpit serves one workspace. The
+  [workspace manager](docs/user-guide.md#manage-workspace-bookmarks) opens independent
   cockpits on the same ephemeral `127.0.0.1` port. Browse, Ask, lint,
   paste/single-file ingestion preparation, synthesis, refresh, exact review, Apply, and Discard
   are in scope.
