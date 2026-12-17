@@ -18,7 +18,7 @@ the diff. If you accept it, `raw/` keeps the exact input bytes and
 `wiki/` holds the editable [Open Knowledge Format (OKF)](https://github.com/open-knowledge-format/open-knowledge-format)
 pages.
 
-[Tutorial](docs/tutorial.md) · [User Guide](docs/user-guide.md) ·
+[Website](https://hendrikreh.github.io/BundleWalker/) · [Tutorial](docs/tutorial.md) · [User Guide](docs/user-guide.md) ·
 [Changelog](CHANGELOG.md) · [Contributing](CONTRIBUTING.md) ·
 [Security](SECURITY.md) · [Support](SUPPORT.md) · [License](LICENSE-SCOPE.md)
 
