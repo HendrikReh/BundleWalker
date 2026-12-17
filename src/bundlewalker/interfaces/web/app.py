@@ -100,6 +100,7 @@ def create_web_app(
 
     cockpit_pages = [
         Route("/", spa_shell, methods=["GET"]),
+        Route("/explore", spa_shell, methods=["GET"]),
         Route("/browse", spa_shell, methods=["GET"]),
         Route("/browse/{concept_id:path}", spa_shell, methods=["GET"]),
         Route("/ask", spa_shell, methods=["GET"]),

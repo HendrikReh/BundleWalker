@@ -35,6 +35,7 @@ from bundlewalker.application import (
     SynthesisResult,
     WorkspaceStatus,
 )
+from bundlewalker.application import explorer as ex
 from bundlewalker.conventions import ConventionsStyle
 from bundlewalker.domain import (
     MAX_CONCEPT_ID_CHARACTERS,
@@ -79,6 +80,25 @@ class _WebModel(BaseModel):
         strict=True,
         json_schema_serialization_defaults_required=True,
     )
+
+
+class WebFolderRequest(_WebModel):
+    path: str = Field(min_length=1, max_length=4096, pattern=r"^/")
+
+
+class WebBundleResponse(ex.BundleView):
+    """Read-only OKF snapshot."""
+
+
+class WebPassageRequest(_WebModel):
+    id: ConceptId
+    digest: str = Field(pattern=r"^[a-f0-9]{64}$")
+    start: int = Field(ge=1)
+    end: int = Field(ge=1)
+
+
+class WebPassageResponse(ex.Passage):
+    """Integrity-checked original lines."""
 
 
 class WebPendingReviewSummary(_WebModel):

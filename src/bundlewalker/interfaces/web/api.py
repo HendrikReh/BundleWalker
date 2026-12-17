@@ -22,8 +22,10 @@ from bundlewalker.application import (
     InlineSource,
     WorkspaceApplication,
 )
+from bundlewalker.application import explorer as ex
 from bundlewalker.application.bookmarks import WorkspaceManager
 from bundlewalker.domain import is_concept_id
+from bundlewalker.interfaces.web import contracts as dto
 from bundlewalker.interfaces.web.contracts import (
     WebAddBookmarkRequest,
     WebAskRequest,
@@ -113,6 +115,31 @@ def _evidence_handler(application: WorkspaceApplication) -> _Handler:
         return _json_response(WebEvidenceResponse(items=result.items))
 
     return evidence
+
+
+def _explorer_routes(application: WorkspaceApplication) -> tuple[Route, ...]:
+    @_bounded
+    async def explore(_: Request) -> Response:
+        return _json_response(await asyncio.to_thread(ex.explore, application.workspace.wiki_dir))
+
+    @_bounded
+    async def passage(request: Request) -> Response:
+        payload = await _read_json(request, dto.WebPassageRequest)
+        return _json_response(
+            await asyncio.to_thread(
+                ex.passage,
+                application.workspace,
+                payload.id,
+                payload.digest,
+                payload.start,
+                payload.end,
+            )
+        )
+
+    return (
+        Route("/api/v1/explorer", explore, methods=["GET"]),
+        Route("/api/v1/explorer/passage", passage, methods=["POST"]),
+    )
 
 
 def create_api_routes(
@@ -237,6 +264,7 @@ def create_api_routes(
         return _json_response(to_web_mutation(result))
 
     return (
+        *_explorer_routes(application),
         Route("/api/v1/workspace", workspace, methods=["GET"]),
         Route("/api/v1/concepts", concepts, methods=["GET"]),
         Route("/api/v1/concepts/search", search, methods=["GET"]),
@@ -322,6 +350,11 @@ def create_manager_routes(
     picker = asyncio.Lock()
 
     @_bounded
+    async def explore_folder(request: Request) -> Response:
+        payload = await _read_json(request, dto.WebFolderRequest)
+        return _json_response(await asyncio.to_thread(ex.explore, Path(payload.path)))
+
+    @_bounded
     async def pick_directory(request: Request) -> Response:
         await _read_json(request, WebPickDirectoryRequest)
         if picker.locked():
@@ -385,6 +418,7 @@ def create_manager_routes(
         return launch(workspace)
 
     return (
+        Route("/api/v1/bookmarks/explore", explore_folder, methods=["POST"]),
         Route("/api/v1/bookmarks", listing, methods=["GET"]),
         Route("/api/v1/bookmarks", add, methods=["POST"]),
         Route("/api/v1/bookmarks/pick-directory", pick_directory, methods=["POST"]),

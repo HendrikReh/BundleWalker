@@ -1,7 +1,7 @@
 // Copyright (C) 2026 Hendrik Reh
 // SPDX-License-Identifier: LicenseRef-BundleWalker-NC-1.0
 
-import { useEffect, useRef, useState } from "react";
+import { lazy, Suspense, useEffect, useRef, useState } from "react";
 import type { WebBookmark } from "../../api/contracts";
 import { apiClient } from "../../api/queries";
 import { BrandMark, Icon } from "../../components/Icon";
@@ -14,12 +14,14 @@ import {
   workspaceGroups,
 } from "./useBookmarks";
 
+const Explorer = lazy(() => import("../explorer/Explorer"));
 const dateFormat = new Intl.DateTimeFormat(undefined, {
   dateStyle: "medium",
   timeStyle: "short",
 });
 
 export default function WorkspaceManager() {
+  const [exploring, setExploring] = useState(false);
   const bookmarks = useBookmarks();
   const launch = useOpenWorkspace();
   const change = useChangeBookmarks();
@@ -61,6 +63,14 @@ export default function WorkspaceManager() {
     );
   }
 
+  if (exploring)
+    return (
+      <main>
+        <Suspense fallback={<p role="status">Loading explorer…</p>}>
+          <Explorer onClose={() => setExploring(false)} />
+        </Suspense>
+      </main>
+    );
   return (
     <>
       <header className="app-header">
@@ -76,6 +86,12 @@ export default function WorkspaceManager() {
               Workspaces
             </h1>
             <div className="workspace-actions">
+              <button
+                disabled={!bookmarks.data}
+                onClick={() => setExploring(true)}
+              >
+                Open OKF bundle
+              </button>
               <button
                 disabled={!bookmarks.data}
                 onClick={() => setEditor("add")}

@@ -25,7 +25,11 @@ import {
   isWebReviewResponse,
   isWebSearchResponse,
   isWebSynthesisResponse,
+  isWebBundleResponse,
+  isWebPassageResponse,
   isWebWorkspaceResponse,
+  type WebPassageRequest,
+  type WebFolderRequest,
   type WebAnswerResponse,
   type WebConceptPageResponse,
   type WebConceptResponse,
@@ -71,6 +75,20 @@ export class ApiError extends Error {
 export class ApiClient {
   #csrfToken: string | null = null;
   #managerToken: string | null = null;
+
+  explore(path?: string) {
+    return path === undefined
+      ? this.#get("/api/v1/explorer", isWebBundleResponse)
+      : this.#post(
+          "/api/v1/bookmarks/explore",
+          { path } satisfies WebFolderRequest,
+          isWebBundleResponse,
+        );
+  }
+
+  passage(data: WebPassageRequest) {
+    return this.#post("/api/v1/explorer/passage", data, isWebPassageResponse);
+  }
 
   async bookmarks() {
     const list = await this.#get("/api/v1/bookmarks", isWebBookmarksResponse);

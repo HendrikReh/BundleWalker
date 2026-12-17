@@ -1784,6 +1784,7 @@ html:has(.reader) {
   }
 
   .app-nav {
+    flex-wrap: wrap;
     flex: 1 0 100%;
     order: 1;
     justify-content: space-between;

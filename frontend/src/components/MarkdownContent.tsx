@@ -67,9 +67,11 @@ export function MarkdownContent({
   markdown,
   repeatedTitle,
   cited,
+  onFollow,
   targets,
 }: {
   readonly markdown: string;
+  readonly onFollow?: (target: string) => void;
   readonly targets?: ReadonlyMap<string, string>;
   /** The title already rendered above this content, if any. */
   readonly repeatedTitle?: string;
@@ -89,9 +91,22 @@ export function MarkdownContent({
             withCitationLinks(tree, new Set(cited)) as never,
         ]}
         components={{
-          a: ({ href, ...props }) => (
-            <SafeLink {...props} href={resolvedHref(href, targets)} />
-          ),
+          a: ({ href, ...props }) => {
+            if (onFollow) {
+              const target = targets?.get(href ?? "");
+              return target ? (
+                <button
+                  className="link-button"
+                  onClick={() => onFollow(target)}
+                >
+                  {props.children}
+                </button>
+              ) : (
+                <span title={href}>{props.children}</span>
+              );
+            }
+            return <SafeLink {...props} href={resolvedHref(href, targets)} />;
+          },
           img: ({ alt }) => <span>{alt}</span>,
           h1: "h2",
         }}

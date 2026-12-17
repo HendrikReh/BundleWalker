@@ -57,6 +57,10 @@ export interface WebEvidenceRequest {
   readonly concept_ids: readonly string[];
 }
 
+export interface WebFolderRequest {
+  readonly path: string;
+}
+
 export interface WebIngestionRequest {
   readonly source_name: string;
   readonly content: string;
@@ -66,6 +70,13 @@ export interface WebIngestionRequest {
 export interface WebLintRequest {
   readonly semantic?: boolean;
   readonly model?: string | null;
+}
+
+export interface WebPassageRequest {
+  readonly id: string;
+  readonly digest: string;
+  readonly start: number;
+  readonly end: number;
 }
 
 export type WebPickDirectoryRequest = Readonly<Record<string, never>>;
@@ -82,6 +93,74 @@ export interface WebSynthesisRequest {
   readonly question: string;
   readonly model?: string | null;
 }
+
+export interface BundleIssue {
+  readonly path: string;
+  readonly code: string;
+  readonly severity: string;
+  readonly message: string;
+}
+
+export const isBundleIssue: Check<BundleIssue> = objectOf({
+  path: isString,
+  code: isString,
+  severity: isString,
+  message: isString,
+});
+
+export interface BundleLink {
+  readonly field: string;
+  readonly target: string;
+  readonly href: string;
+  readonly label?: string | null;
+  readonly start?: number | null;
+  readonly end?: number | null;
+}
+
+export const isBundleLink: Check<BundleLink> = objectOf({
+  field: isString,
+  target: isString,
+  href: isString,
+  label: anyOf(isString, isNull),
+  start: anyOf(isNumber, isNull),
+  end: anyOf(isNumber, isNull),
+});
+
+export interface BundlePage {
+  readonly id: string;
+  readonly type: string;
+  readonly title: string;
+  readonly body: string;
+  readonly metadata: string;
+  readonly digest: string;
+  readonly links: readonly BundleLink[];
+  readonly status: string;
+  readonly trust: string;
+  readonly freshness: string;
+  readonly deadline: string;
+  readonly verifications: readonly string[];
+  readonly current: number;
+  readonly historical: number;
+  readonly sources: readonly string[];
+}
+
+export const isBundlePage: Check<BundlePage> = objectOf({
+  id: isString,
+  type: isString,
+  title: isString,
+  body: isString,
+  metadata: isString,
+  digest: isString,
+  links: arrayOf(isBundleLink),
+  status: isString,
+  trust: isString,
+  freshness: isString,
+  deadline: isString,
+  verifications: arrayOf(isString),
+  current: isNumber,
+  historical: isNumber,
+  sources: arrayOf(isString),
+});
 
 export interface EvidenceItem {
   readonly concept_id: string;
@@ -206,6 +285,24 @@ export interface WebBookmarksResponse {
 export const isWebBookmarksResponse: Check<WebBookmarksResponse> = objectOf({
   items: arrayOf(isWebBookmark),
   csrf_token: isString,
+});
+
+export interface WebBundleResponse {
+  readonly title: string;
+  readonly version: string | null;
+  readonly description: string | null;
+  readonly license: string | null;
+  readonly pages: readonly BundlePage[];
+  readonly issues: readonly BundleIssue[];
+}
+
+export const isWebBundleResponse: Check<WebBundleResponse> = objectOf({
+  title: isString,
+  version: anyOf(isString, isNull),
+  description: anyOf(isString, isNull),
+  license: anyOf(isString, isNull),
+  pages: arrayOf(isBundlePage),
+  issues: arrayOf(isBundleIssue),
 });
 
 export interface WebConceptSummary {
@@ -397,6 +494,20 @@ export interface WebOpenBookmarkResponse {
 
 export const isWebOpenBookmarkResponse: Check<WebOpenBookmarkResponse> =
   objectOf({ key: isString });
+
+export interface WebPassageResponse {
+  readonly first: number;
+  readonly lines: readonly string[];
+  readonly total: number;
+  readonly sha256: string;
+}
+
+export const isWebPassageResponse: Check<WebPassageResponse> = objectOf({
+  first: isNumber,
+  lines: arrayOf(isString),
+  total: isNumber,
+  sha256: isString,
+});
 
 export interface WebPendingRefreshResponse {
   readonly status: "pending";

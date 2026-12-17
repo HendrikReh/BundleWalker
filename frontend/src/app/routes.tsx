@@ -14,6 +14,7 @@ import { ReviewPage } from "../features/review/ReviewPage";
 import { useWorkspace } from "../api/queries";
 import { App } from "./App";
 
+const Explorer = lazy(() => import("../features/explorer/Explorer"));
 const IngestionPage = lazy(() => import("../features/ingestion/IngestionPage"));
 const WorkspaceManager = lazy(
   () => import("../features/workspaces/WorkspaceManager"),
@@ -43,6 +44,14 @@ export function AppRoutes() {
           <Route path="*" element={<ConceptPage />} />
         </Route>
         <Route path="refresh/*" element={<RefreshPage />} />
+        <Route
+          path="explore"
+          element={
+            <Suspense fallback={<p role="status">Reading bundle…</p>}>
+              <Explorer />
+            </Suspense>
+          }
+        />
         <Route path="ask" element={<AskPage />} />
         <Route path="lint" element={<LintPage />} />
         <Route
