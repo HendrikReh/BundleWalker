@@ -103,15 +103,13 @@ test("uploads one accepted file by reading its bytes and sending its basename as
   const user = userEvent.setup();
   renderIngestion();
 
-  await user.click(await screen.findByRole("radio", { name: "Choose a file" }));
-  const input = screen.getByLabelText("Source file") as HTMLInputElement;
+  await user.click(await screen.findByRole("radio", { name: "Choose files" }));
+  const input = screen.getByLabelText("Add files") as HTMLInputElement;
   expect(input.accept).toBe(".md,.txt");
-  expect(input.multiple).toBe(false);
+  expect(input.multiple).toBe(true);
   const first = textFile("meeting notes.md", "# Meeting\n\nEvidence.");
-  const second = textFile("ignored.txt", "Ignored.");
-  await user.upload(input, [first, second]);
+  await user.upload(input, first);
 
-  expect(input.files).toHaveLength(1);
   await user.click(screen.getByRole("button", { name: "Prepare ingestion" }));
 
   await screen.findByText("This source is already in the knowledge base.");
@@ -130,12 +128,12 @@ test("rejects malformed UTF-8 file bytes without sending replacement text", asyn
   const user = userEvent.setup();
   renderIngestion();
 
-  await user.click(await screen.findByRole("radio", { name: "Choose a file" }));
+  await user.click(await screen.findByRole("radio", { name: "Choose files" }));
   const file = byteFile(
     "malformed.md",
     new Uint8Array([0x23, 0x20, 0xc3, 0x28]),
   );
-  const input = screen.getByLabelText("Source file");
+  const input = screen.getByLabelText("Add files");
   await user.upload(input, file);
   await user.click(screen.getByRole("button", { name: "Prepare ingestion" }));
 
@@ -143,7 +141,7 @@ test("rejects malformed UTF-8 file bytes without sending replacement text", asyn
     "valid UTF-8",
   );
   expect(screen.getByText("Selected: malformed.md")).toBeTruthy();
-  expect(screen.getByRole("radio", { name: "Choose a file" })).toHaveProperty(
+  expect(screen.getByRole("radio", { name: "Choose files" })).toHaveProperty(
     "checked",
     true,
   );
@@ -162,13 +160,13 @@ test("preserves valid multibyte UTF-8 file content exactly", async () => {
   const user = userEvent.setup();
   renderIngestion();
 
-  await user.click(await screen.findByRole("radio", { name: "Choose a file" }));
+  await user.click(await screen.findByRole("radio", { name: "Choose files" }));
   const utf8 = new Uint8Array([
     0x23, 0x20, 0x47, 0x72, 0xc3, 0xbc, 0xc3, 0x9f, 0x65, 0x20, 0xf0, 0x9f,
     0x8c, 0x8d,
   ]);
   await user.upload(
-    screen.getByLabelText("Source file"),
+    screen.getByLabelText("Add files"),
     byteFile("grüße.md", utf8),
   );
   await user.click(screen.getByRole("button", { name: "Prepare ingestion" }));
@@ -190,7 +188,7 @@ test("submits only the active mode and supports dropping a single file", async (
 
   const pasted = await screen.findByRole("textbox", { name: "Content" });
   await user.type(pasted, "Pasted content that must stay inactive.");
-  await user.click(screen.getByRole("radio", { name: "Choose a file" }));
+  await user.click(screen.getByRole("radio", { name: "Choose files" }));
   const file = textFile("dropped.txt", "Dropped evidence.");
   fireEvent.drop(screen.getByTestId("file-drop-target"), {
     dataTransfer: { files: [file] },
@@ -223,7 +221,7 @@ test.each([
     renderIngestion();
 
     await user.click(
-      await screen.findByRole("radio", { name: "Choose a file" }),
+      await screen.findByRole("radio", { name: "Choose files" }),
     );
     fireEvent.drop(screen.getByTestId("file-drop-target"), {
       dataTransfer: { files: [file] },
@@ -594,3 +592,230 @@ test.each(["workspace", "review"] as const)(
     ).toHaveLength(1);
   },
 );
+
+function pendingResponse() {
+  let resolve!: (response: Response) => void;
+  const promise = new Promise<Response>((done) => {
+    resolve = done;
+  });
+  return { promise, resolve };
+}
+
+function servedFiles() {
+  return vi
+    .mocked(fetch)
+    .mock.calls.filter(([url]) => url === "/api/v1/ingestions")
+    .map(
+      ([, init]) =>
+        JSON.parse(String(init?.body)) as {
+          source_name: string;
+          content: string;
+          model: string | null;
+        },
+    );
+}
+
+async function startQueue(files: File[]) {
+  const user = userEvent.setup();
+  renderIngestion();
+  await user.click(await screen.findByRole("radio", { name: "Choose files" }));
+  fireEvent.drop(screen.getByTestId("file-drop-target"), {
+    dataTransfer: { files },
+  });
+  await user.type(
+    screen.getByRole("textbox", { name: "Model (optional)" }),
+    "test:model",
+  );
+  expect(servedFiles()).toEqual([]);
+  await user.click(screen.getByRole("button", { name: "Start import" }));
+  return user;
+}
+
+test("pausing a dropped queue defers even reading the next file, then resumes after a duplicate", async () => {
+  const first = pendingResponse();
+  const duplicate = { status: "duplicate", review: null };
+  vi.mocked(fetch)
+    .mockResolvedValueOnce(jsonResponse(workspace))
+    .mockReturnValueOnce(first.promise)
+    .mockResolvedValueOnce(jsonResponse(duplicate));
+  const later = textFile("later.txt", "\uFEFFsecond\r\n");
+  const user = await startQueue([textFile("first.md", "one"), later]);
+  await waitFor(() => expect(servedFiles()).toHaveLength(1));
+  await user.click(screen.getByRole("button", { name: "Pause" }));
+  first.resolve(jsonResponse(duplicate));
+  await screen.findByText("Duplicate");
+  expect(later.arrayBuffer).not.toHaveBeenCalled();
+  await user.click(screen.getByRole("button", { name: "Resume" }));
+  await screen.findByText("Import complete");
+  expect(servedFiles()).toEqual([
+    { source_name: "first.md", content: "one", model: "test:model" },
+    {
+      source_name: "later.txt",
+      content: "\uFEFFsecond\r\n",
+      model: "test:model",
+    },
+  ]);
+  await user.click(screen.getByRole("button", { name: "Clear queue" }));
+  expect(await screen.findByRole("radio", { name: "Paste text" })).toBeTruthy();
+});
+
+test("stops at a failed file until retry or skip and never submits invalid UTF-8", async () => {
+  vi.mocked(fetch)
+    .mockResolvedValueOnce(jsonResponse(workspace))
+    .mockRejectedValueOnce(new Error("private diagnostic"))
+    .mockResolvedValueOnce(jsonResponse(workspace))
+    .mockResolvedValueOnce(jsonResponse({ status: "duplicate", review: null }))
+    .mockResolvedValueOnce(jsonResponse({ status: "duplicate", review: null }));
+  const user = await startQueue([
+    textFile("first.md", "one"),
+    byteFile("bad.txt", new Uint8Array([0xff])),
+    textFile("last.md", "end"),
+  ]);
+  await screen.findByRole("alert");
+  expect(screen.queryByText("private diagnostic")).toBeNull();
+  expect(servedFiles()).toHaveLength(1);
+  await user.click(screen.getByRole("button", { name: "Retry" }));
+  await screen.findByText(/not valid UTF-8/);
+  expect(servedFiles().map((f) => f.source_name)).toEqual([
+    "first.md",
+    "first.md",
+  ]);
+  await user.click(screen.getByRole("button", { name: "Skip" }));
+  await screen.findByText("Import complete");
+  expect(screen.getByText("Skipped")).toBeTruthy();
+  expect(servedFiles().map((f) => f.source_name)).toEqual([
+    "first.md",
+    "first.md",
+    "last.md",
+  ]);
+});
+
+test("cancelling while a request is running keeps its result and never sends the rest", async () => {
+  const first = pendingResponse();
+  vi.mocked(fetch)
+    .mockResolvedValueOnce(jsonResponse(workspace))
+    .mockReturnValueOnce(first.promise);
+  const user = await startQueue([
+    textFile("first.md", "first"),
+    textFile("second.txt", "second"),
+  ]);
+  await waitFor(() => expect(servedFiles()).toHaveLength(1));
+  await user.click(screen.getByRole("button", { name: "Cancel remaining" }));
+  first.resolve(jsonResponse({ status: "duplicate", review: null }));
+  await screen.findByText("Duplicate");
+  expect(screen.getByText("Cancelled")).toBeTruthy();
+  expect(servedFiles()).toHaveLength(1);
+});
+
+test("a missing prepared review cannot silently advance the queue or count as an import", async () => {
+  vi.mocked(fetch).mockImplementation(async (url) => {
+    if (url === "/api/v1/workspace") return jsonResponse(workspace);
+    if (url === "/api/v1/review") return jsonResponse(null);
+    if (url === "/api/v1/ingestions") return jsonResponse(pendingResult);
+    throw new Error("unexpected request");
+  });
+  const user = await startQueue([
+    textFile("one.txt", "first"),
+    textFile("two.txt", "second"),
+  ]);
+  await user.click(
+    await screen.findByRole("button", { name: "Check review status" }),
+  );
+  await screen.findByText("Resolved elsewhere");
+  expect(screen.queryByText("Imported")).toBeNull();
+  expect(screen.getByRole("button", { name: "Resume" })).toBeTruthy();
+  expect(servedFiles()).toHaveLength(1);
+});
+
+test("does not start another file if review and workspace disagree after a decision", async () => {
+  let prepared = false;
+  let applied = false;
+  let recovered = false;
+  vi.stubGlobal("confirm", () => true);
+  vi.mocked(fetch).mockImplementation(async (url) => {
+    if (url === "/api/v1/workspace") {
+      return jsonResponse({
+        ...workspace,
+        pending_review: prepared && !applied ? pendingResult.review : null,
+      });
+    }
+    if (url === "/api/v1/ingestions") {
+      prepared = true;
+      return jsonResponse(pendingResult);
+    }
+    if (url === "/api/v1/review")
+      return jsonResponse(recovered ? null : pendingResult.review);
+    if (
+      url ===
+      "/api/v1/reviews/" + pendingResult.review.review_id + "/apply"
+    ) {
+      applied = true;
+      return jsonResponse({
+        review_id: pendingResult.review.review_id,
+        status: "applied",
+      });
+    }
+    throw new Error("unexpected request");
+  });
+  const second = textFile("later.txt", "later");
+  const user = await startQueue([textFile("first.md", "first"), second]);
+  await user.click(
+    await screen.findByRole("button", { name: "Apply proposal" }),
+  );
+  await screen.findByRole("status", { name: "Review reconciliation failed" });
+  recovered = true;
+  await user.click(screen.getByRole("link", { name: "New ingestion" }));
+  await user.click(
+    await screen.findByRole("button", { name: "Check review status" }),
+  );
+  await screen.findByText("Imported");
+  expect(screen.getByRole("button", { name: "Resume" })).toBeTruthy();
+  expect(second.arrayBuffer).not.toHaveBeenCalled();
+  expect(servedFiles()).toHaveLength(1);
+});
+
+test("a late discard updates the queue while away without starting a file or redirecting", async () => {
+  const discard = pendingResponse();
+  const review = pendingResult.review;
+  let prepared = false;
+  let decided = false;
+  let refreshed = false;
+  vi.stubGlobal("confirm", () => true);
+  vi.mocked(fetch).mockImplementation(async (url) => {
+    if (url === "/api/v1/workspace")
+      return jsonResponse({
+        ...workspace,
+        pending_review: prepared && !decided ? review : null,
+      });
+    if (url === "/api/v1/ingestions") {
+      prepared = true;
+      return jsonResponse(
+        decided ? { status: "duplicate", review: null } : pendingResult,
+      );
+    }
+    if (url === "/api/v1/review") {
+      if (decided) refreshed = true;
+      return jsonResponse(decided ? null : review);
+    }
+    if (url === "/api/v1/reviews/" + review.review_id + "/discard")
+      return discard.promise;
+    throw new Error("unexpected request");
+  });
+  const second = textFile("later.txt", "later");
+  const user = await startQueue([textFile("first.md", "first"), second]);
+  await user.click(
+    await screen.findByRole("button", { name: "Discard proposal" }),
+  );
+  await user.click(screen.getByRole("link", { name: "Ask" }));
+  decided = true;
+  discard.resolve(
+    jsonResponse({ review_id: review.review_id, status: "discarded" }),
+  );
+  await waitFor(() => expect(refreshed).toBe(true));
+  expect(screen.getByTestId("location").textContent).toBe("/ask");
+  expect(second.arrayBuffer).not.toHaveBeenCalled();
+  await user.click(screen.getByRole("link", { name: "New ingestion" }));
+  await screen.findByText("Import complete");
+  expect(screen.getByText("Discarded")).toBeTruthy();
+  expect(servedFiles()).toHaveLength(2);
+});

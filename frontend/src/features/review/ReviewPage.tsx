@@ -3,7 +3,7 @@
 
 import { useQueryClient } from "@tanstack/react-query";
 import { useEffect, useState } from "react";
-import { Link, useNavigate, useParams } from "react-router";
+import { Link, Navigate, useNavigate, useParams } from "react-router";
 
 import { ApiError } from "../../api/client";
 import {
@@ -13,10 +13,15 @@ import {
   useDiscardReview,
   useReview,
 } from "../../api/queries";
-import type { WebReviewResponse } from "../../api/contracts";
+import type {
+  WebReviewResponse,
+  WebWorkspaceResponse,
+} from "../../api/contracts";
 import { Icon } from "../../components/Icon";
 import { PageRequestError, RequestError } from "../../components/RequestError";
 import { ProposalWorkbench } from "./ProposalWorkbench";
+import { useImportQueue } from "../ingestion/useImportQueue";
+import { QueueControls } from "../ingestion/QueueControls";
 
 type Resolution = "apply" | "discard";
 
@@ -34,9 +39,16 @@ export function ReviewPage() {
   const queryClient = useQueryClient();
   const navigate = useNavigate();
   const [reconciling, setReconciling] = useState(false);
+  const [returnToQueue, setReturnToQueue] = useState(false);
   const [announcement, setAnnouncement] = useState<string | null>(null);
   const [reconciliationError, setReconciliationError] = useState<unknown>(null);
   const review = reviewQuery.data;
+  const imports = useImportQueue();
+  const queued =
+    imports.current?.status === "Awaiting review" &&
+    imports.current.id === review?.review_id
+      ? imports.current
+      : null;
 
   useEffect(() => {
     if (
@@ -64,8 +76,13 @@ export function ReviewPage() {
     if (!confirmed) return;
 
     const mutation = resolution === "apply" ? apply : discard;
+    let decision;
     try {
-      await mutation.mutateAsync(review.review_id);
+      decision = await mutation.mutateAsync(review.review_id);
+      if (decision.review_id !== review.review_id) {
+        await reconcileConflict();
+        return;
+      }
     } catch (error) {
       if (!(error instanceof ApiError) || !REVIEW_CONFLICTS.has(error.code)) {
         return;
@@ -83,7 +100,11 @@ export function ReviewPage() {
           { throwOnError: true },
         ),
         queryClient.invalidateQueries(
-          { queryKey: queryKeys.review },
+          // A queued decision can finish after the user has left Review.
+          {
+            queryKey: queryKeys.review,
+            refetchType: queued ? "all" : "active",
+          },
           { throwOnError: true },
         ),
         queryClient.invalidateQueries(
@@ -95,8 +116,24 @@ export function ReviewPage() {
           { throwOnError: true },
         ),
       ]);
-      navigate("/browse");
+      if (queued) {
+        // A successful POST alone does not mean the review slot is free.
+        const workspace = queryClient.getQueryData<WebWorkspaceResponse>(
+          queryKeys.workspace,
+        );
+        const pending = queryClient.getQueryData<WebReviewResponse | null>(
+          queryKeys.review,
+        );
+        if (workspace?.pending_review !== null || pending !== null) {
+          throw new Error("Cannot confirm that the previous review is clear.");
+        }
+        imports.recordDecision(decision, "complete");
+        setReturnToQueue(true);
+      } else {
+        navigate("/browse");
+      }
     } catch (error) {
+      if (queued) imports.recordDecision(decision, "uncertain");
       setReconciliationError(error);
     } finally {
       setReconciling(false);
@@ -134,6 +171,7 @@ export function ReviewPage() {
     }
   }
 
+  if (returnToQueue) return <Navigate to="/ingest" replace />;
   if (reviewQuery.error && reconciliationError === null) {
     return (
       <PageRequestError title="Review unavailable" error={reviewQuery.error} />
@@ -162,7 +200,7 @@ export function ReviewPage() {
           </p>
           <div className="empty-state-actions">
             <Link className="button" to="/ingest">
-              Add a source
+              {imports.current ? "Return to import queue" : "Add a source"}
             </Link>
             <Link className="button" to="/ask">
               Draft a synthesis
@@ -174,6 +212,7 @@ export function ReviewPage() {
   }
 
   const busy =
+    !!queued?.decision ||
     apply.isPending ||
     discard.isPending ||
     reconciling ||
@@ -209,6 +248,16 @@ export function ReviewPage() {
       }
       notices={
         <div className="proposal-notices">
+          {queued && (
+            <div className="queue-review">
+              <Link to="/ingest">Import queue</Link>
+              <strong>{queued.file.name}</strong>
+              <span>
+                {imports.items.indexOf(queued) + 1} of {imports.items.length}
+              </span>
+              <QueueControls />
+            </div>
+          )}
           <ReviewStateNotices
             announcement={announcement}
             reconciliationError={reconciliationError}

@@ -16,7 +16,10 @@ The [local workspace manager](docs/superpowers/specs/2026-12-16-local-workspace-
 opens workspaces in independently bound cockpits. Each workspace route keeps its own
 facade and each cockpit has a separate session. The manager also supports
 [workspace creation](docs/superpowers/specs/2026-12-17-workspace-creation-design.md)
-through the CLI's deterministic initializer. Keep backup, restore, repair and upgrade in the CLI.
+through the CLI's deterministic initializer. The browser's
+[import queue](docs/superpowers/specs/2026-12-17-browser-import-queue-design.md)
+submits one file per request and leaves each review decision to the user.
+Keep backup, restore, repair and upgrade in the CLI.
 
 Before proposing an expansion of that scope, read the original
 [v1 design](docs/superpowers/specs/2026-07-15-bundlewalker-v1-design.md), the accepted

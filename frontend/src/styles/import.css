@@ -1,0 +1,151 @@
+/*
+ * Copyright (C) 2026 Hendrik Reh
+ * SPDX-License-Identifier: LicenseRef-BundleWalker-NC-1.0
+ */
+
+.file-picker {
+  color: var(--text-muted);
+  font-size: 0.875rem;
+}
+
+.file-picker:focus-within .button {
+  outline: 2px solid var(--focus);
+  outline-offset: 3px;
+}
+
+.file-picker,
+.queue-heading,
+.queue-controls,
+.queue-footer,
+.queue-review,
+.import-selection li {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.5rem 1rem;
+  align-items: center;
+}
+
+.queue-heading,
+.queue-footer,
+.import-selection li {
+  justify-content: space-between;
+}
+
+.queue-heading span,
+.queue-review,
+.queue-number {
+  color: var(--text-muted);
+  font-size: 0.875rem;
+  font-variant-numeric: tabular-nums;
+}
+
+.import-queue progress {
+  display: block;
+  width: 100%;
+  height: 0.65rem;
+  margin-block: 0.75rem 1.25rem;
+  accent-color: var(--accent);
+}
+
+.import-selection,
+.queue-list {
+  padding: 0;
+  margin: 0;
+  list-style: none;
+  max-height: min(45vh, 23rem);
+  overflow: auto;
+}
+
+.import-selection li {
+  flex-wrap: nowrap;
+  padding: 0.5rem 0.25rem;
+  border-block-start: 1px solid var(--border);
+}
+
+.import-selection span,
+.queue-review strong {
+  flex: 1 1 9rem;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.queue-list li {
+  display: grid;
+  align-items: center;
+  grid-template-columns: minmax(2ch, max-content) minmax(0, 1fr) auto;
+  gap: 0.25rem 0.75rem;
+  padding: 0.75rem 0.5rem;
+  border-block-start: 1px solid var(--border);
+}
+
+.queue-list [aria-current] {
+  background: var(--surface-sunken);
+  box-shadow: inset 3px 0 var(--accent);
+}
+
+.queue-number {
+  text-align: end;
+}
+
+.queue-name,
+.queue-attention {
+  overflow-wrap: anywhere;
+}
+
+.queue-state {
+  padding: 0.15rem 0.5rem;
+  border-radius: var(--radius);
+  background: var(--selected);
+  font-size: 0.8125rem;
+  font-weight: 600;
+}
+
+.queue-state[data-state="Preparing"],
+.queue-state[data-state="Duplicate"] {
+  color: var(--info);
+  background: var(--info-soft);
+}
+
+.queue-state[data-state="Awaiting review"] {
+  color: var(--warning);
+  background: var(--warning-soft);
+}
+
+.queue-state[data-state="Imported"] {
+  color: var(--success);
+  background: var(--success-soft);
+}
+
+.queue-state[data-state="Failed"] {
+  color: var(--danger);
+  background: var(--danger-soft);
+}
+
+.queue-attention,
+.queue-footer {
+  border-block-start: 1px solid var(--border);
+  padding-block-start: 1rem;
+}
+
+.queue-attention {
+  padding-block-end: 1rem;
+}
+
+.queue-attention p {
+  margin-block-end: 0.75rem;
+}
+
+.queue-footer .field-hint {
+  flex: 1 1 14rem;
+}
+
+.queue-review strong {
+  color: var(--text);
+}
+
+@media (max-width: 34rem) {
+  .queue-state {
+    grid-column: 2;
+    justify-self: start;
+  }
+}

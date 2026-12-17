@@ -9,6 +9,9 @@ All notable BundleWalker releases are recorded here.
 - Choose **New workspace** in the local workspace manager to create and bookmark a wiki.
   Pick a parent folder and one of the five conventions templates, preview the destination,
   and choose whether to favorite or open the workspace. Creation works offline.
+- Queue several Markdown or text files in the browser. Review each new source separately,
+  pause or cancel the rest, and retry or skip individual failures. The queue skips
+  previously accepted content before calling a model.
 
 ### Fixed
 

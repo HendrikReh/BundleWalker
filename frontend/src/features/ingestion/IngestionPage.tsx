@@ -6,23 +6,39 @@ import { useEffect, useRef, useState } from "react";
 import type { DragEvent, FormEvent } from "react";
 import { Link, useNavigate } from "react-router";
 
-import { apiClient, queryKeys, usePrepareIngestion } from "../../api/queries";
+import { usePrepareIngestion } from "../../api/queries";
 import type { WebIngestionResponse } from "../../api/contracts";
 import { OperationProgress } from "../../components/OperationProgress";
 import { RequestError } from "../../components/RequestError";
 
-const MAX_SOURCE_NAME_CHARACTERS = 255;
-const MAX_SOURCE_CHARACTERS = 1_000_000;
-const MAX_SOURCE_BYTES = 4_000_000;
+import {
+  MAX_SOURCE_CHARACTERS,
+  MAX_SOURCE_NAME_CHARACTERS,
+  readSourceFile,
+  refreshReview,
+  validateSource,
+} from "./source";
+import { useImportQueue } from "./useImportQueue";
+import { ImportQueuePage } from "./ImportQueuePage";
+
 const MAX_MODEL_CHARACTERS = 255;
 
 type SourceMode = "paste" | "file";
 
-export function IngestionPage() {
+export default function IngestionPage() {
+  const imports = useImportQueue();
+  if (imports.items.length) return <ImportQueuePage />;
+  return <IngestionForm />;
+}
+
+function IngestionForm() {
+  const imports = useImportQueue();
   const [mode, setMode] = useState<SourceMode>("paste");
   const [sourceName, setSourceName] = useState("pasted-notes.md");
   const [content, setContent] = useState("");
-  const [selectedFile, setSelectedFile] = useState<File | null>(null);
+  const [files, setFiles] = useState<readonly File[]>([]);
+  const [reading, setReading] = useState(false);
+  const multiple = mode === "file" && files.length > 1;
   const [model, setModel] = useState("");
   const [validationError, setValidationError] = useState<string | null>(null);
   const [prepared, setPrepared] = useState<WebIngestionResponse | null>(null);
@@ -44,56 +60,49 @@ export function IngestionPage() {
     prepare.reset();
   }
 
-  function chooseFile(files: FileList | readonly File[]) {
-    if (files.length !== 1) {
-      setSelectedFile(null);
-      setValidationError("Choose exactly one Markdown or text file.");
-      return;
-    }
-    setSelectedFile(files[0] ?? null);
+  function addFiles(files: FileList | readonly File[]) {
+    if (files.length === 0 || busy) return;
+    const added = Array.from(files);
+    setFiles((previous) => [...previous, ...added]);
     setValidationError(null);
     prepare.reset();
   }
 
+  const busy = reading || prepare.isPending || prepared?.status === "pending";
+
   async function submit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
-    if (prepare.isPending || prepared?.status === "pending") return;
+    if (busy) return;
     setValidationError(null);
+
+    if (multiple) {
+      imports.start(files, model.trim() || null);
+      return;
+    }
 
     let activeName = sourceName;
     let activeContent = content;
     if (mode === "file") {
-      if (selectedFile === null) {
-        setValidationError("Choose one Markdown or text file.");
+      const file = files[0];
+      if (!file) {
+        setValidationError("Choose one or more Markdown or text files.");
         return;
       }
-      activeName = selectedFile.name;
-      const fileError = validateFileBeforeRead(selectedFile);
-      if (fileError !== null) {
-        setValidationError(fileError);
+      setReading(true);
+      const source = await readSourceFile(file);
+      setReading(false);
+      if ("error" in source) {
+        setValidationError(source.error);
         return;
       }
-      let fileBytes: ArrayBuffer;
-      try {
-        fileBytes = await selectedFile.arrayBuffer();
-      } catch {
-        setValidationError("The selected file could not be read.");
+      activeName = file.name;
+      activeContent = source.content;
+    } else {
+      const inputError = validateSource(activeName, activeContent);
+      if (inputError !== null) {
+        setValidationError(inputError);
         return;
       }
-      try {
-        activeContent = new TextDecoder("utf-8", { fatal: true }).decode(
-          fileBytes,
-        );
-      } catch {
-        setValidationError("The selected file is not valid UTF-8.");
-        return;
-      }
-    }
-
-    const inputError = validateSource(activeName, activeContent);
-    if (inputError !== null) {
-      setValidationError(inputError);
-      return;
     }
 
     let result: WebIngestionResponse;
@@ -110,33 +119,7 @@ export function IngestionPage() {
       setPrepared(result);
       setReconciliation("loading");
       try {
-        await Promise.all([
-          queryClient.invalidateQueries(
-            { queryKey: queryKeys.workspace, refetchType: "none" },
-            { throwOnError: true },
-          ),
-          queryClient.invalidateQueries(
-            { queryKey: queryKeys.review, refetchType: "none" },
-            { throwOnError: true },
-          ),
-        ]);
-        const [freshWorkspace, freshReview] = await Promise.all([
-          queryClient.fetchQuery({
-            queryKey: queryKeys.workspace,
-            queryFn: () => apiClient.workspace(),
-            staleTime: 0,
-          }),
-          queryClient.fetchQuery({
-            queryKey: queryKeys.review,
-            queryFn: () => apiClient.review(),
-            staleTime: 0,
-          }),
-        ]);
-        if (
-          freshWorkspace.pending_review?.review_id !==
-            result.review.review_id ||
-          freshReview?.review_id !== result.review.review_id
-        ) {
+        if ((await refreshReview(queryClient)) !== result.review.review_id) {
           setReconciliation("failed");
           return;
         }
@@ -149,7 +132,7 @@ export function IngestionPage() {
 
   function dropFile(event: DragEvent<HTMLDivElement>) {
     event.preventDefault();
-    chooseFile(event.dataTransfer.files);
+    addFiles(event.dataTransfer.files);
   }
 
   const status = prepare.isPending
@@ -172,13 +155,13 @@ export function IngestionPage() {
       <div className="page-header">
         <h1>New ingestion</h1>
         <p className="page-lead">
-          Paste text or choose one UTF-8 <code>.md</code> or <code>.txt</code>{" "}
-          file. Content is limited to 1,000,000 characters and 4,000,000 UTF-8
-          bytes.
+          Paste text or choose UTF-8 <code>.md</code> or <code>.txt</code>{" "}
+          files. Each source is limited to 1,000,000 characters and 4,000,000
+          UTF-8 bytes.
         </p>
       </div>
       <form className="form card" onSubmit={(event) => void submit(event)}>
-        <fieldset className="segmented">
+        <fieldset className="segmented" disabled={busy}>
           <legend>Source input</legend>
           <label>
             <input
@@ -200,7 +183,7 @@ export function IngestionPage() {
                 chooseMode("file");
               }}
             />
-            Choose a file
+            Choose files
           </label>
         </fieldset>
 
@@ -244,20 +227,59 @@ export function IngestionPage() {
             }}
             onDrop={dropFile}
           >
-            <label htmlFor="ingestion-file">Source file</label>
-            <input
-              id="ingestion-file"
-              type="file"
-              accept=".md,.txt"
-              onChange={(event) => {
-                chooseFile(event.currentTarget.files ?? []);
-              }}
-            />
-            <p>
-              {selectedFile
-                ? `Selected: ${selectedFile.name}`
-                : "Choose a file or drop one here."}
-            </p>
+            <div className="file-picker">
+              <label className="button" htmlFor="ingestion-file">
+                Add files
+              </label>
+              <input
+                className="visually-hidden"
+                id="ingestion-file"
+                type="file"
+                multiple
+                accept=".md,.txt"
+                disabled={busy}
+                onChange={(event) => {
+                  addFiles(event.currentTarget.files ?? []);
+                  event.currentTarget.value = "";
+                }}
+              />
+              <span role="status">
+                {files.length === 0
+                  ? "Or drop files here"
+                  : files.length === 1
+                    ? "1 file selected"
+                    : files.length + " files selected"}
+              </span>
+            </div>
+            {files.length > 0 && (
+              <>
+                <p>Choose or drop more files to append them in order.</p>
+                <ol className="import-selection" aria-label="Selected files">
+                  {files.map((file, index) => (
+                    <li key={index}>
+                      <span>
+                        {files.length === 1
+                          ? "Selected: " + file.name
+                          : file.name}
+                      </span>
+                      <button
+                        className="link-button"
+                        type="button"
+                        disabled={busy}
+                        aria-label={"Remove " + file.name}
+                        onClick={() => {
+                          setFiles(files.filter((_, i) => i !== index));
+                          setValidationError(null);
+                          prepare.reset();
+                        }}
+                      >
+                        Remove
+                      </button>
+                    </li>
+                  ))}
+                </ol>
+              </>
+            )}
           </div>
         )}
 
@@ -277,16 +299,17 @@ export function IngestionPage() {
           </span>
         </div>
         <p className="field-hint">
-          Nothing is written yet: the source is turned into a proposal that you
-          review before it changes the knowledge bundle.
+          {multiple
+            ? "Each new file may use your model. Review each proposal before the next file starts. Keep this tab open to retain the queue."
+            : "Review the proposal before it changes the knowledge bundle."}
         </p>
         <div className="form-actions">
           <button
             className="button--primary"
             type="submit"
-            disabled={prepare.isPending || prepared?.status === "pending"}
+            disabled={busy || (multiple && imports.blocked)}
           >
-            Prepare ingestion
+            {multiple ? "Start import" : "Prepare ingestion"}
           </button>
         </div>
       </form>
@@ -334,51 +357,4 @@ export function IngestionPage() {
       ) : null}
     </section>
   );
-}
-
-function validateFileBeforeRead(file: File): string | null {
-  const nameError = validateSourceName(file.name);
-  if (nameError !== null) return nameError;
-  if (file.size > MAX_SOURCE_BYTES) {
-    return "The selected file exceeds the 4,000,000-byte limit.";
-  }
-  return null;
-}
-
-function validateSource(sourceName: string, content: string): string | null {
-  const nameError = validateSourceName(sourceName);
-  if (nameError !== null) return nameError;
-  if (content.trim().length === 0) return "Source content must not be blank.";
-  if (content.length > MAX_SOURCE_CHARACTERS) {
-    return "Source content exceeds the 1,000,000-character limit.";
-  }
-  if (new TextEncoder().encode(content).byteLength > MAX_SOURCE_BYTES) {
-    return "Source content exceeds the 4,000,000-byte limit.";
-  }
-  return null;
-}
-
-function validateSourceName(sourceName: string): string | null {
-  if (
-    sourceName.length === 0 ||
-    sourceName.length > MAX_SOURCE_NAME_CHARACTERS ||
-    sourceName === "." ||
-    sourceName === ".." ||
-    sourceName.includes("/") ||
-    sourceName.includes("\\") ||
-    sourceName.includes(":") ||
-    /[\u0000-\u001f\u007f-\u009f]/u.test(sourceName)
-  ) {
-    return "Use one safe source filename.";
-  }
-  const suffix = sourceName.endsWith(".md")
-    ? ".md"
-    : sourceName.endsWith(".txt")
-      ? ".txt"
-      : null;
-  if (suffix === null) return "Source filename must end in .md or .txt.";
-  if (sourceName.slice(0, -suffix.length).trim().length === 0) {
-    return "Source filename must contain a usable name before its suffix.";
-  }
-  return null;
 }

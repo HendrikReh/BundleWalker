@@ -186,7 +186,10 @@ for the browser security model and troubleshooting.
 
 In the **unreleased development version**, choose
 [**New workspace**](docs/user-guide.md#create-a-workspace-in-the-manager) to create a
-workspace from a template and open it in a new tab. With 0.7.0, use `bundlewalker init`.
+workspace from a template and open it in a new tab. You can also
+[queue several files](docs/user-guide.md#import-several-files-in-the-browser)
+under **New ingestion** and review each new source in turn. With 0.7.0, use
+`bundlewalker init` and select one file at a time.
 
 ## Understand reviewed writes
 

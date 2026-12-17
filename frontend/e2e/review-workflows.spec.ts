@@ -60,8 +60,8 @@ test("prepares pasted and uploaded text, then applies and discards exact diffs",
   ).toBeVisible();
 
   await page.getByRole("link", { name: "New ingestion" }).click();
-  await page.getByRole("radio", { name: "Choose a file" }).check();
-  await page.getByLabel("Source file").setInputFiles({
+  await page.getByRole("radio", { name: "Choose files" }).check();
+  await page.getByLabel("Add files").setInputFiles({
     name: "uploaded-smoke.txt",
     mimeType: "text/plain",
     buffer: Buffer.from("Uploaded browser evidence."),
@@ -187,4 +187,97 @@ test("defaults exact diffs to unified mode in a narrow viewport", async ({
     ),
   ).toBe(true);
   await page.getByRole("button", { name: "Discard proposal" }).click();
+});
+
+test("imports a queue one decision at a time and skips identical accepted bytes", async ({
+  page,
+}) => {
+  const submitted: string[] = [];
+  page.on("request", (request) => {
+    if (new URL(request.url()).pathname === "/api/v1/ingestions") {
+      submitted.push(
+        (request.postDataJSON() as { source_name: string }).source_name,
+      );
+    }
+  });
+  await page.getByRole("link", { name: "New ingestion" }).click();
+  await page.getByRole("radio", { name: "Choose files" }).check();
+  const file = (name: string, text: string) => ({
+    name,
+    mimeType: "text/plain",
+    buffer: Buffer.from(text),
+  });
+  await page
+    .getByLabel("Add files")
+    .setInputFiles([
+      file("first.md", "Queue evidence A"),
+      file("copy.txt", "Queue evidence A"),
+      file("final.md", "Queue evidence B"),
+      file("unused.txt", "Remove before starting"),
+    ]);
+  await page.getByRole("button", { name: "Remove unused.txt" }).click();
+  await page
+    .getByRole("textbox", { name: "Model (optional)" })
+    .fill("test:model");
+  await page.setViewportSize({ width: 360, height: 740 });
+  await page.getByRole("button", { name: "Start import" }).click();
+  const apply = page.getByRole("button", { name: "Apply proposal" });
+  await expect(apply).toBeVisible();
+  expect(submitted).toEqual(["first.md"]);
+  await page.getByRole("button", { name: "Pause" }).click();
+  await apply.click();
+  await expect(page.getByText("Imported", { exact: true })).toBeVisible();
+  await page.getByRole("link", { name: "Browse", exact: true }).click();
+  await page.getByRole("link", { name: "New ingestion" }).click();
+  expect(submitted).toEqual(["first.md"]);
+  await page.getByRole("button", { name: "Resume" }).click();
+  await expect(
+    page.getByRole("button", { name: "Discard proposal" }),
+  ).toBeVisible();
+  expect(submitted).toEqual(["first.md", "copy.txt", "final.md"]);
+  await page.getByRole("button", { name: "Discard proposal" }).click();
+  await expect(page.getByText("Import complete")).toBeVisible();
+  await expect(page.getByText("Duplicate", { exact: true })).toBeVisible();
+  await expect(page.getByText("Discarded", { exact: true })).toBeVisible();
+  await expect(page.getByRole("progressbar")).toHaveAttribute("value", "3");
+  expect(
+    await page.evaluate(() => document.documentElement.scrollWidth),
+  ).toBeLessThanOrEqual(360);
+  const audit = await new AxeBuilder({ page }).analyze();
+  expect(
+    audit.violations.filter((v) =>
+      ["serious", "critical"].includes(v.impact ?? ""),
+    ),
+  ).toEqual([]);
+});
+
+test("continues after discard and cancels only the files behind an open review", async ({
+  page,
+}) => {
+  await page.getByRole("link", { name: "New ingestion" }).click();
+  await page.getByRole("radio", { name: "Choose files" }).check();
+  const picker = page.getByLabel("Add files");
+  for (const name of ["spring.md", "summer.md", "autumn.md"]) {
+    await picker.setInputFiles({
+      name,
+      mimeType: "text/markdown",
+      buffer: Buffer.from("# " + name),
+    });
+  }
+  await page
+    .getByRole("textbox", { name: "Model (optional)" })
+    .fill("test:model");
+  await page.getByRole("button", { name: "Start import" }).click();
+  await expect(page.getByText("1 of 3", { exact: true })).toBeVisible();
+  const discard = page.getByRole("button", { name: "Discard proposal" });
+  await discard.click();
+  await expect(page.getByText("2 of 3", { exact: true })).toBeVisible();
+  await page.getByRole("button", { name: "Cancel remaining" }).click();
+  await expect(discard).toBeEnabled();
+  await discard.click();
+  await expect(page.getByText("Import stopped")).toBeVisible();
+  await expect(page.getByText("Discarded", { exact: true })).toHaveCount(2);
+  await expect(
+    page.getByRole("listitem").filter({ hasText: "autumn.md" }),
+  ).toContainText("Cancelled");
 });

@@ -980,7 +980,8 @@ when a proposal is pending; otherwise it opens Browse. While a proposal is pendi
 - **Ask:** request a cited, read-only answer without creating a review.
 - **Lint:** run deterministic checks or an explicit model-backed semantic advisory pass.
 - **New ingestion:** paste text or select one bounded UTF-8 `.md` or `.txt` file. The browser sends
-  the basename and text, never a server-side path.
+  the basename and text, never a server-side path. The development version also supports
+  [queueing multiple files](#import-several-files-in-the-browser).
 - **Prepare synthesis:** run a separate model-backed preparation from the question. It is distinct
   from read-only Ask and returns an answer plus a pending review.
 - **Prepare refresh:** revise an eligible Synthesis from an explicit instruction. An already
@@ -1000,6 +1001,39 @@ A request that fails is reported immediately. Only a busy workspace is asked for
 `workspace is busy; try again` appears. The cockpit talks only to the BundleWalker process on the
 same machine, so browsing, deterministic lint, and review need no network connection;
 model-backed operations still have to reach their provider.
+
+### Import several files in the browser
+
+The import queue is available in the **unreleased development version**. With 0.7.0,
+select and review one file at a time.
+
+1. Open **New ingestion** and select **Choose files**. Use **Add files** or drop UTF-8
+   `.md` and `.txt` files in the box. You can append more or choose **Remove** beside
+   any file. Check the order before you start.
+2. With two or more files selected, choose **Start import**. The browser reads one file
+   at a time. Each new source can call the selected model and incur a charge. An exact
+   copy of an accepted source is marked **Duplicate** and skipped before any model call,
+   even when its filename differs.
+3. Inspect the proposal and choose **Apply proposal** or **Discard proposal**. After
+   you confirm that decision, the queue continues with the next file. Choosing
+   **Discard proposal** leaves the source unaccepted.
+4. Choose **Import queue** during review or return to **New ingestion** to see progress.
+   Once finished, choose **Clear queue** to return to the form.
+
+**Pause** stops the next file until you choose **Resume**. **Cancel remaining** stops
+the rest of the queue. Both leave any submitted request and pending review intact.
+If a file fails, choose **Retry** to try it again or **Skip** to move on. Retrying
+can incur another model charge.
+
+If the browser cannot confirm the review status, choose **Check review status** in the
+queue. A decision the server already acknowledged keeps its result. If the proposal
+disappeared without a matching response, for example after a decision in another tab,
+the CLI or an MCP host, the queue reports **Resolved elsewhere**. Resolve any other
+pending proposal and choose **Resume** to continue with the remaining files.
+
+The queue lives in the current tab. New files start only on the import page. You can
+navigate to another workbench and return. Reloading or closing the tab clears the queue.
+Any pending proposal remains in the workspace for review.
 
 ### Inspect and resolve the exact proposal
 
@@ -1419,7 +1453,7 @@ workspace merely to bypass the check. See [Create a workspace](#create-a-workspa
 ### A source is rejected
 
 Check that it is one regular UTF-8 `.md` or `.txt` file and fits `max_source_characters`. URL,
-PDF, image, audio, video, OCR, batch, and watched-directory ingestion are outside v3. See
+PDF, image, audio, video, OCR, unattended batch and watched-directory ingestion are outside v3. See
 [Ingest and review a source](#ingest-and-review-a-source).
 
 ### A proposal is rejected
