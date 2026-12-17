@@ -1,5 +1,5 @@
 # Copyright (C) 2026 Hendrik Reh
-# SPDX-License-Identifier: GPL-3.0-or-later
+# SPDX-License-Identifier: LicenseRef-BundleWalker-NC-1.0
 
 """The directory of a ZIP file, looked at before the ZIP library builds anything from it.
 

@@ -1,5 +1,5 @@
 # Copyright (C) 2026 Hendrik Reh
-# SPDX-License-Identifier: GPL-3.0-or-later
+# SPDX-License-Identifier: LicenseRef-BundleWalker-NC-1.0
 
 """The identity of a wiki tree: what it covers, and how much work finding it takes."""
 

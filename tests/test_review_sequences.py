@@ -1,5 +1,5 @@
 # Copyright (C) 2026 Hendrik Reh
-# SPDX-License-Identifier: GPL-3.0-or-later
+# SPDX-License-Identifier: LicenseRef-BundleWalker-NC-1.0
 
 """No sequence of reviews, edits and interruptions loses anything.
 

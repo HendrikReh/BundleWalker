@@ -3,7 +3,7 @@ name = "bundlewalker"
 version = "0.6.0"
 description = "Build a review-first personal knowledge wiki with OKF and PydanticAI."
 readme = "README.md"
-license = "GPL-3.0-or-later AND CC0-1.0 AND OFL-1.1"
+license = "LicenseRef-BundleWalker-NC-1.0 AND CC0-1.0 AND OFL-1.1"
 license-files = [
     "LICENSE",
     "LICENSES/CC0-1.0.txt",

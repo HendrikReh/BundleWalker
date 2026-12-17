@@ -7,7 +7,7 @@
 
 [![CI](https://github.com/HendrikReh/BundleWalker/actions/workflows/ci.yml/badge.svg?branch=master)](https://github.com/HendrikReh/BundleWalker/actions/workflows/ci.yml)
 [![PyPI](https://img.shields.io/pypi/v/bundlewalker?label=PyPI)](https://pypi.org/project/bundlewalker/)
-[![License](https://img.shields.io/badge/license-GPL--3.0--or--later%20%2B%20CC0--1.0%20%2B%20OFL--1.1-blue)](LICENSE-SCOPE.md)
+[![License](https://img.shields.io/badge/license-Noncommercial%20%2B%20CC0--1.0%20%2B%20OFL--1.1-blue)](LICENSE-SCOPE.md)
 
 BundleWalker turns Markdown and plain-text files into a local wiki.
 You can search the wiki, ask questions and trace answers back to the source.
@@ -260,7 +260,7 @@ Each active document has one canonical job:
   route.
 - The [Support Policy](SUPPORT.md) defines supported platforms, issue-reporting evidence, and the
   best-effort maintenance boundary.
-- [License Scope](LICENSE-SCOPE.md) maps GPL, CC0, and font paths and explains how user content and generated
+- [License Scope](LICENSE-SCOPE.md) maps the software, CC0, and font licenses and explains how user content and generated
   workspaces are treated.
 - The [Changelog](CHANGELOG.md) preserves immutable tagged history and the concise Unreleased record.
 
@@ -284,11 +284,12 @@ layers. [AGENTS.md](AGENTS.md) covers coding-agent workflows, including
 
 ## License
 
-BundleWalker's application code, tests, documentation, and internal agent prompts are available
-under the [GNU General Public License version 3 or later](LICENSE). The five packaged convention
-presets are dedicated under [CC0 1.0 Universal](LICENSES/CC0-1.0.txt). The web UI ships IBM's Plex
-fonts unchanged under the [SIL Open Font License 1.1](LICENSES/OFL-1.1.txt). User-provided sources and
-generated knowledge remain subject to the rights in that content; processing does not make them
-BundleWalker-owned. See [License Scope](LICENSE-SCOPE.md) for the exact path mapping.
+The [BundleWalker Noncommercial License](LICENSE) allows noncommercial use, modification
+and sharing. Commercial use requires separate permission. Earlier GPL releases retain their
+original terms.
+
+The five convention presets remain under [CC0](LICENSES/CC0-1.0.txt) and IBM Plex fonts
+under the [SIL Open Font License](LICENSES/OFL-1.1.txt). You keep your rights in your
+sources and generated workspaces. See [License Scope](LICENSE-SCOPE.md) for details.
 
 Copyright (C) 2026 Hendrik Reh
