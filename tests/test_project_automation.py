@@ -186,6 +186,29 @@ def test_frontend_publish_policy_rejects_missing_contract_diff() -> None:
         _assert_frontend_publish_gate(workflow)
 
 
+def test_pages_publishes_only_the_site_from_master() -> None:
+    workflow = _yaml(".github/workflows/pages.yml")
+    assert set(workflow["on"]) == {"push", "workflow_dispatch"}
+    assert workflow["on"]["push"] == {"branches": ["master"], "paths": ["pages/**"]}
+    assert workflow["permissions"] == {"contents": "read"}
+    assert workflow["concurrency"]["cancel-in-progress"] == "false"
+    _assert_actions_are_sha_pinned(workflow)
+
+    build = workflow["jobs"]["build"]
+    assert build["if"] == "github.ref == 'refs/heads/master'"
+    checkout = _step(workflow, "build", "Check out repository")
+    assert checkout["with"]["persist-credentials"] == "false"
+    upload = _step(workflow, "build", "Upload site")
+    assert upload["uses"].startswith("actions/upload-pages-artifact@")
+    assert upload["with"] == {"path": "pages"}
+
+    deploy = workflow["jobs"]["deploy"]
+    assert deploy["needs"] == ["build"]
+    assert deploy["permissions"] == {"pages": "write", "id-token": "write"}
+    assert deploy["environment"]["name"] == "github-pages"
+    assert _step(workflow, "deploy", "Deploy site")["uses"].startswith("actions/deploy-pages@")
+
+
 def test_benchmark_workflow_is_scheduled_manual_and_nonblocking() -> None:
     workflow = _yaml(".github/workflows/benchmarks.yml")
     assert workflow["permissions"] == {"contents": "read"}
