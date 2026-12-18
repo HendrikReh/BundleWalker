@@ -9,36 +9,45 @@
 [![PyPI](https://img.shields.io/pypi/v/bundlewalker?label=PyPI)](https://pypi.org/project/bundlewalker/)
 [![License](https://img.shields.io/badge/license-Noncommercial%20%2B%20CC0--1.0%20%2B%20OFL--1.1-blue)](LICENSE-SCOPE.md)
 
-Open an existing Open Knowledge Format (OKF) folder offline or turn your notes
-into a local wiki. Explore the graph, follow citations to the original text
-and review proposed changes before they reach your files.
+**Build a knowledge base that AI agents can use and you can audit.**
 
-BundleWalker ingests one UTF-8 `.md` or `.txt` source at a time. A model proposes
-linked pages and citations. BundleWalker checks the proposal and shows you
-the diff. If you accept it, `raw/` keeps the exact input bytes and
-`wiki/` holds the editable [Open Knowledge Format (OKF)](https://github.com/open-knowledge-format/open-knowledge-format)
-pages.
+BundleWalker turns your notes into a local wiki of linked Markdown pages.
+You review each proposed change, check claims against the original text
+and decide what to share with agents through the Model Context Protocol (MCP).
 
-[Website](https://hendrikreh.github.io/BundleWalker/) · [Tutorial](docs/tutorial.md) · [User Guide](docs/user-guide.md) ·
-[Changelog](CHANGELOG.md) · [Contributing](CONTRIBUTING.md) ·
-[Security](SECURITY.md) · [Support](SUPPORT.md) · [License](LICENSE-SCOPE.md)
+[Get started](#install-bundlewalker) · [Connect an agent](#mcp-server) ·
+[Explore an OKF bundle](docs/user-guide.md#explore-an-okf-bundle) ·
+[Website](https://hendrikreh.github.io/BundleWalker/) · [Documentation](#documentation)
 
 ## Why BundleWalker
 
-- **Keep the workspace local.** Browse and lint ordinary files on disk.
-  Model-backed operations can send source text, questions and selected pages to
-  your configured provider. Choose a provider appropriate for that material.
-- **Review every proposed write.** Inspect the complete diff before accepting
-  or discarding a change. The original source stays unchanged.
-- **Trace answers to evidence.** Follow citations from an answer to the pages
-  it used, then check those pages against the accepted source.
-- **Read the wiki in any Markdown editor.** Follow links between Source, Topic,
-  Entity and Synthesis pages. Generated indexes and a change log live with the pages.
-- **Use the same workspace from different interfaces.** Work directly through the command-line
-  interface, connect an AI agent through the local MCP server, or inspect and resolve work in the
-  local browser cockpit.
-- **Recover safely.** Authenticated transaction state lets an accepted write finish or roll back
-  after interruption without silently accepting a partial result.
+Imagine asking a photography assistant **“When can I format this memory card?”**
+You want it to find the backup policy, cite the rule and flag an overdue
+review before you rely on the answer.
+
+1. **Curate the wiki.** Ingest a UTF-8 `.md` or `.txt` file. A model proposes
+   pages and citations. BundleWalker validates the proposal and shows the
+   complete diff. You choose whether to apply it.
+2. **Check the evidence.** Follow a citation to its Source page and inspect the
+   original lines. Accepting a proposal and verifying its content are separate
+   decisions. Set a review deadline, then verify the page under your reviewer ID.
+3. **Connect an agent.** Search and read the wiki through the local MCP server.
+   [Trusted Agent Access on `master`](#trusted-agent-access-on-master) lets you
+   require fresh, human-verified evidence before the server returns a page.
+
+![The OKF Explorer shows two pages linking to Photo archive, which links to Backup plan and File naming.](https://raw.githubusercontent.com/HendrikReh/BundleWalker/master/pages/assets/okf-graph.png)
+
+*If the backup policy changes, follow the incoming links to see which checklists
+and notes may need another review.*
+
+Each workspace keeps the exact bytes of accepted sources in `raw/` and
+the editable [Open Knowledge Format (OKF)](https://github.com/open-knowledge-format/open-knowledge-format)
+bundle in `wiki/`. You can open the wiki in any Markdown editor or explore
+another OKF folder offline without creating a workspace.
+
+Browsing and deterministic lint run locally. Ingestion, `ask` and semantic lint
+can send content to your configured model provider. Choose a provider appropriate
+for your sources.
 
 ## Project status
 
@@ -135,24 +144,52 @@ covers options, exit codes, limits and recovery.
 
 ### MCP server
 
-Configure your MCP host to launch a local `stdio` process with an absolute
-workspace path. The process stays bound to that workspace. It exposes resources
-and tools for reading, preparing proposals and deciding on pending reviews.
+**Published version 0.8.0.** Configure your MCP host to start a local `stdio`
+process bound to one workspace. Replace the example path with an absolute path
+on the same machine.
 
-```text
+```bash
 bundlewalker-mcp --workspace /absolute/path/to/workspace
 ```
 
-See the [MCP guide](docs/user-guide.md#use-bundlewalker-through-a-local-mcp-host)
-for the tool contract, or follow the setup instructions for
-[Hermes Agent](docs/hermes-mcp-setup.md) or
-[VS Code/Copilot](docs/vscode-copilot-mcp-setup.md). The
-[MCP compatibility record](docs/mcp-compatibility.md) lists the hosts and
-capabilities tested.
+The standard server exposes eleven tools, including tools to prepare, apply
+and discard proposals. If an agent should only consult the wiki, restrict
+its tools in the host or use the development reader below.
 
-**Unreleased in the development checkout.** [Trusted agent access](docs/user-guide.md#trusted-agent-access-unreleased)
-adds an offline, read-only MCP interface with optional workspace rules for
-human verification, freshness and source integrity.
+#### Trusted Agent Access on master
+
+**Unreleased.** This command uses the development checkout. The PyPI
+package pinned above does not include these flags. Replace both paths
+with absolute paths on your machine.
+
+| What the agent needs | Launch mode |
+| --- | --- |
+| Browse the wiki offline, including drafts and overdue pages | `--read-only` |
+| Use fresh, stable pages with human checks and a citation trail to verified originals | `--trusted` |
+
+```bash
+uv run --project /path/to/BundleWalker bundlewalker-mcp --workspace /path/to/wiki-workspace --trusted
+```
+
+For broader browsing, replace `--trusted` with `--read-only`. Both modes expose
+only `search_concepts`, `read_concept` and `concept_evidence`. Neither can
+change the wiki, approve proposals or call a model. The MCP host may still
+send results to its own model. A workspace policy can further restrict what
+`--read-only` returns.
+
+**What happens when a page changes?** Suppose you verified a page that
+requires two copies of each photo. Someone edits the Markdown outside
+BundleWalker to say that one copy is enough. The digest changes and the
+previous check moves into history.
+The `read_concept` tool in trusted mode returns `insufficient_evidence` until
+the new revision qualifies.
+A digest detects changes. It cannot prove a claim is true or authenticate a reviewer.
+
+See [how to verify a page and set a workspace policy](docs/user-guide.md#trusted-agent-access-unreleased),
+the [standard MCP tool reference](docs/user-guide.md#tool-reference) and the
+[MCP compatibility record](docs/mcp-compatibility.md). Host setup guides are
+available for [Hermes Agent](docs/hermes-mcp-setup.md) and
+[VS Code/Copilot](docs/vscode-copilot-mcp-setup.md).
 
 ### Local web UI
 
@@ -197,7 +234,7 @@ for the browser security model and troubleshooting.
 
 ## Understand reviewed writes
 
-The CLI, MCP server and web cockpit share at most one pending review per workspace.
+The CLI, standard MCP server and web cockpit share at most one pending review per workspace.
 If you prepare a proposal in an MCP host, run the following command in that
 workspace to inspect it from the CLI.
 
@@ -220,8 +257,8 @@ for duplicate sources, stale reviews and recovery.
 
 ## Operate and protect a workspace
 
-Inspect compatibility before copying or changing a workspace, back it up outside itself, restore
-only into a separate target, and request format upgrades explicitly:
+Inspect compatibility before copying or changing a workspace, back it up outside itself, and restore
+only into a separate target. Request format upgrades explicitly.
 
 ```text
 bundlewalker workspace status [PATH]
@@ -247,35 +284,15 @@ an unrelated replacement installed at the same path.
 
 ## Documentation
 
-Each active document has one canonical job:
-
-- This README is the product landing page for maturity, platforms, installation, the shortest
-  useful workflow, interface choice, reviewed-write safety, and navigation.
-- The [Tutorial](docs/tutorial.md) is the reproducible personal-workbook journey from source notes
-  through reviewed knowledge, refresh, health checks, backup, and restore.
-- The [User Guide](docs/user-guide.md) is the canonical task, CLI, MCP, lifecycle, recovery, limits,
-  and troubleshooting reference.
-- The [Hermes MCP Setup Guide](docs/hermes-mcp-setup.md) covers portable Hermes-specific MCP
-  registration, tool filtering, environment forwarding, verification, and removal.
-- The [VS Code/Copilot MCP Setup Guide](docs/vscode-copilot-mcp-setup.md) covers workspace-scoped
-  registration, secret inputs, tool selection, approvals, resources, logs, and removal.
-- The [MCP Host Compatibility Record](docs/mcp-compatibility.md) publishes the tested host matrix,
-  exact environment, capability evidence, and limits of each certification claim.
-- The [Workspace Compatibility Policy](docs/workspace-compatibility.md) defines workspace formats,
-  backup, restore, upgrade, rollback, and portability boundaries.
-- [Performance and Capacity](docs/performance-and-capacity.md) publishes reviewed evidence, the
-  supported-capacity statement, exclusions, profiles, and reproduction procedure.
-- The [Release Procedure](docs/maintainers/releases.md) is the maintainer reference for current
-  TestPyPI and production-PyPI trusted publishing and immutable release recovery.
-- [Contributing](CONTRIBUTING.md) covers architecture, contributor workflow, verification,
-  documentation ownership, and the historical-record policy.
-- The [Security Policy](SECURITY.md) defines the supported reporting scope and private vulnerability
-  route.
-- The [Support Policy](SUPPORT.md) defines supported platforms, issue-reporting evidence, and the
-  best-effort maintenance boundary.
-- [License Scope](LICENSE-SCOPE.md) maps the software, CC0, and font licenses and explains how user content and generated
-  workspaces are treated.
-- The [Changelog](CHANGELOG.md) preserves immutable tagged history and the concise Unreleased record.
+| I want to… | Start here |
+| --- | --- |
+| Work through a complete example | [Tutorial](docs/tutorial.md) |
+| Look up a command, review a proposal or troubleshoot | [User Guide](docs/user-guide.md) |
+| Connect an agent and choose its access | [MCP guide](docs/user-guide.md#use-bundlewalker-through-a-local-mcp-host) · [Hermes](docs/hermes-mcp-setup.md) · [VS Code/Copilot](docs/vscode-copilot-mcp-setup.md) · [Tested hosts](docs/mcp-compatibility.md) |
+| Protect a workspace or plan a larger deployment | [Compatibility and backups](docs/workspace-compatibility.md) · [Performance and capacity](docs/performance-and-capacity.md) |
+| Get help or report a vulnerability | [Support](SUPPORT.md) · [Security](SECURITY.md) |
+| Contribute or review a release | [Contributing](CONTRIBUTING.md) · [Release procedure](docs/maintainers/releases.md) · [Changelog](CHANGELOG.md) |
+| Understand usage rights | [License](LICENSE) · [License scope](LICENSE-SCOPE.md) |
 
 ## Development
 
