@@ -9,7 +9,7 @@
 [![PyPI](https://img.shields.io/pypi/v/bundlewalker?label=PyPI)](https://pypi.org/project/bundlewalker/)
 [![License](https://img.shields.io/badge/license-Noncommercial%20%2B%20CC0--1.0%20%2B%20OFL--1.1-blue)](LICENSE-SCOPE.md)
 
-**Build a knowledge base that AI agents can use and you can audit.**
+## A local wiki for your agents
 
 BundleWalker turns your notes into a local wiki of linked Markdown pages.
 You review each proposed change, check claims against the original text
