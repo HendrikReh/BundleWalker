@@ -1,0 +1,7 @@
+{
+  "database": "dolt",
+  "backend": "dolt",
+  "dolt_mode": "embedded",
+  "dolt_database": "BundleWalker",
+  "project_id": "bb4e6c35-d40b-4c98-a603-de2afb2c0ad7"
+}
