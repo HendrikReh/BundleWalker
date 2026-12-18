@@ -6,6 +6,8 @@ All notable BundleWalker releases are recorded here.
 
 ### Added
 
+- A [shared skill](docs/agent-skill.md) helps Codex, Claude Code, Antigravity
+  and OpenCode consult the MCP reader, cite sources and report missing evidence.
 - Choose `bundlewalker-mcp --trusted` to require fresh, stable, human-verified
   pages with citations leading to checked originals. Choose `--read-only`
   for offline browsing without review or mutation tools. An optional

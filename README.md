@@ -185,6 +185,10 @@ The `read_concept` tool in trusted mode returns `insufficient_evidence` until
 the new revision qualifies.
 A digest detects changes. It cannot prove a claim is true or authenticate a reviewer.
 
+**Use your agent.** [Set up the shared BundleWalker skill](docs/agent-skill.md)
+for Codex, Claude Code, Antigravity or OpenCode. It teaches the agent to read
+the supporting page, cite the source and explain when evidence is missing.
+
 See [how to verify a page and set a workspace policy](docs/user-guide.md#trusted-agent-access-unreleased),
 the [standard MCP tool reference](docs/user-guide.md#tool-reference) and the
 [MCP compatibility record](docs/mcp-compatibility.md). Host setup guides are
