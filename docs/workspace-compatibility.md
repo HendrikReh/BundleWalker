@@ -30,13 +30,13 @@ Every released `v1`, `v2`, and `v3` durable workspace used workspace format `1`.
 exclude transaction manifests and durable review records because `.bundlewalker/` is temporary,
 private coordination state.
 
-### Optional MCP policy in the development checkout
+### Optional MCP policy in BundleWalker 0.9.0
 
 Format 1 remains current. No files are rewritten on upgrade. New verification
 events carry a content digest in an OKF extension. Older readers ignore the
 digest and can still display an outdated timestamp-only check. Servers through
 0.8.0 reject the optional `[agent_policy]` table as an unknown key. Use
-[reader launch flags](user-guide.md#trusted-agent-access-unreleased) to avoid
+[reader launch flags](user-guide.md#trusted-agent-access) to avoid
 changing a shared workspace configuration. Backups preserve the configuration.
 
 ## Compatibility status

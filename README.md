@@ -32,7 +32,7 @@ review before you rely on the answer.
    original lines. Accepting a proposal and verifying its content are separate
    decisions. Set a review deadline, then verify the page under your reviewer ID.
 3. **Connect an agent.** Search and read the wiki through the local MCP server.
-   [Trusted Agent Access on `master`](#trusted-agent-access-on-master) lets you
+   [Trusted Agent Access](#trusted-agent-access) lets you
    require fresh, human-verified evidence before the server returns a page.
 
 ![The OKF Explorer shows two pages linking to Photo archive, which links to Backup plan and File naming.](https://raw.githubusercontent.com/HendrikReh/BundleWalker/master/pages/assets/okf-graph.png)
@@ -51,13 +51,13 @@ for your sources.
 
 ## Project status
 
-BundleWalker is designed for technical solo users. The current public beta is `0.8.0`.
+BundleWalker is designed for technical solo users. The current public beta is `0.9.0`.
 BundleWalker runs on macOS and Linux. Windows is not supported.
 
 BundleWalker records [OKF v0.3 provenance](docs/user-guide.md#okf-version-bundle-metadata-and-page-provenance)
 on the pages it writes. New and materially revised
 cited pages in 0.3 bundles use native footnotes. Older pages with numbered citations remain readable.
-Workspace format stays at `1`. See the [changelog](CHANGELOG.md#v080---2026-12-18)
+Workspace format stays at `1`. See the [changelog](CHANGELOG.md#v090---2026-12-18)
 and [compatibility notes](docs/workspace-compatibility.md#okf-version-of-the-bundle)
 before switching versions.
 
@@ -74,7 +74,7 @@ command below installs the CLI, MCP server and web cockpit together in an
 isolated environment.
 
 ```bash
-uv tool install "bundlewalker==0.8.0"
+uv tool install "bundlewalker==0.9.0"
 bundlewalker --help
 bundlewalker-mcp --help
 bundlewalker-web --help
@@ -83,7 +83,7 @@ bundlewalker-web --help
 If you already have a virtual environment, activate it and install with pip instead.
 
 ```bash
-pip install bundlewalker==0.8.0
+pip install bundlewalker==0.9.0
 ```
 
 The Python package includes the web UI. Running it requires no Node.js setup.
@@ -144,23 +144,14 @@ covers options, exit codes, limits and recovery.
 
 ### MCP server
 
-**Published version 0.8.0.** Configure your MCP host to start a local `stdio`
-process bound to one workspace. Replace the example path with an absolute path
+Configure your MCP host to start a local `stdio` process bound to one
+workspace. For an agent that only consults your wiki, use a reader mode
+from the table below. Replace the workspace path with an absolute path
 on the same machine.
 
-```bash
-bundlewalker-mcp --workspace /absolute/path/to/workspace
-```
+<a id="trusted-agent-access-on-master"></a>
 
-The standard server exposes eleven tools, including tools to prepare, apply
-and discard proposals. If an agent should only consult the wiki, restrict
-its tools in the host or use the development reader below.
-
-#### Trusted Agent Access on master
-
-**Unreleased.** This command uses the development checkout. The PyPI
-package pinned above does not include these flags. Replace both paths
-with absolute paths on your machine.
+#### Trusted Agent Access
 
 | What the agent needs | Launch mode |
 | --- | --- |
@@ -168,7 +159,7 @@ with absolute paths on your machine.
 | Use fresh, stable pages with human checks and a citation trail to verified originals | `--trusted` |
 
 ```bash
-uv run --project /path/to/BundleWalker bundlewalker-mcp --workspace /path/to/wiki-workspace --trusted
+bundlewalker-mcp --workspace /absolute/path/to/workspace --trusted
 ```
 
 For broader browsing, replace `--trusted` with `--read-only`. Both modes expose
@@ -176,6 +167,10 @@ only `search_concepts`, `read_concept` and `concept_evidence`. Neither can
 change the wiki, approve proposals or call a model. The MCP host may still
 send results to its own model. A workspace policy can further restrict what
 `--read-only` returns.
+
+To prepare or resolve proposals, start the standard server with
+`bundlewalker-mcp --workspace /absolute/path/to/workspace`. It exposes
+eleven tools unless the workspace requires a reader.
 
 **What happens when a page changes?** Suppose you verified a page that
 requires two copies of each photo. Someone edits the Markdown outside
@@ -185,11 +180,11 @@ The `read_concept` tool in trusted mode returns `insufficient_evidence` until
 the new revision qualifies.
 A digest detects changes. It cannot prove a claim is true or authenticate a reviewer.
 
-**Use your agent.** [Set up the shared BundleWalker skill](docs/agent-skill.md)
+**Use your agent.** [Set up the shared BundleWalker skill](https://github.com/HendrikReh/BundleWalker/blob/v0.9.0/docs/agent-skill.md)
 for Codex, Claude Code, Antigravity or OpenCode. It teaches the agent to read
 the supporting page, cite the source and explain when evidence is missing.
 
-See [how to verify a page and set a workspace policy](docs/user-guide.md#trusted-agent-access-unreleased),
+See [how to verify a page and set a workspace policy](docs/user-guide.md#trusted-agent-access),
 the [standard MCP tool reference](docs/user-guide.md#tool-reference) and the
 [MCP compatibility record](docs/mcp-compatibility.md). Host setup guides are
 available for [Hermes Agent](docs/hermes-mcp-setup.md) and

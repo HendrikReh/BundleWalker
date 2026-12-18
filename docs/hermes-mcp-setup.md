@@ -4,7 +4,7 @@ Use this specialist guide after you have initialized a BundleWalker workspace an
 Hermes runs on the same machine. It covers only Hermes-specific registration, tool selection,
 credential forwarding, reload, troubleshooting, and removal for one local `stdio` connection.
 
-The instructions below use the standard server. In a development checkout
+The instructions below use the standard server. With BundleWalker 0.9.0,
 you can instead append `--trusted` or `--read-only` to the server arguments.
 Use only the [three reader tools](user-guide.md#reader-tools) in that mode.
 Restart the host after changing the command or workspace policy.

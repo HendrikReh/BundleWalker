@@ -1,26 +1,38 @@
 # Give your agent a local wiki
 
 Use the [BundleWalker skill](../.agents/skills/bundlewalker/SKILL.md) with
-the [trusted MCP reader](user-guide.md#trusted-agent-access-unreleased).
+the [trusted MCP reader](user-guide.md#trusted-agent-access).
 The skill teaches the agent how to check and cite a claim. The local server
 decides which revisions it can read.
 
-**Development checkout required.** The published 0.8.0 server lacks
-`--trusted` and `read_concept`. Use a checkout of `master` on macOS or Linux
-with [uv](https://docs.astral.sh/uv/) and an existing BundleWalker workspace.
-The skill lives in the repository and can be copied into other projects.
+## Install BundleWalker 0.9.0
+
+Use macOS or Linux with Python 3.13 or 3.14 and [uv](https://docs.astral.sh/uv/).
+Install the server and locate the executable your client will launch.
+
+```bash
+uv tool install "bundlewalker==0.9.0"
+bundlewalker-mcp --version
+command -v bundlewalker-mcp
+```
+
+You also need a [workspace](user-guide.md#create-a-workspace-in-the-manager)
+with reviewed pages. The [trusted page checklist](user-guide.md#prepare-a-trusted-page)
+covers citations, deadlines and verification.
 
 ## Install the skill in the project your agent opens
 
-In a Git checkout of BundleWalker, both discovery paths are already in place.
-For another project, set `BW` to the absolute path of your BundleWalker
-checkout and run these commands from the **other project's root**.
+The Python package installs the reader. Install the skill separately in
+each project where your agent should use it. A Git checkout of BundleWalker
+already has both discovery paths. For another project, review the
+[versioned skill](https://github.com/HendrikReh/BundleWalker/blob/v0.9.0/.agents/skills/bundlewalker/SKILL.md)
+and run these commands from that project's root.
 
 ```bash
-BW="/path/to/BundleWalker"
 mkdir -p .agents/skills &&
   mkdir .agents/skills/bundlewalker &&
-  cp "$BW/.agents/skills/bundlewalker/SKILL.md" .agents/skills/bundlewalker/
+  curl -fsSL "https://raw.githubusercontent.com/HendrikReh/BundleWalker/v0.9.0/.agents/skills/bundlewalker/SKILL.md" \
+    -o .agents/skills/bundlewalker/SKILL.md
 ```
 
 [Codex](https://developers.openai.com/codex/skills/),
@@ -41,9 +53,9 @@ the one file under `.agents`.
 
 ## Connect the reader
 
-Run `uv sync --locked` from the BundleWalker checkout. From your project,
-choose **one** example below for your client. Replace `/path/to/BundleWalker`
-and `/path/to/wiki` with absolute paths. The workspace root contains
+Choose **one** example for your client. Replace `/path/to/bundlewalker-mcp`
+with the executable path printed above and `/path/to/wiki` with the
+absolute path to the workspace root. That directory contains
 `bundlewalker.toml`. Merge the settings into existing configuration and
 keep machine-specific paths out of shared commits.
 
@@ -59,7 +71,7 @@ Add this server to the trusted project's
 
 ```toml
 [mcp_servers.bundlewalker]
-command = "/path/to/BundleWalker/.venv/bin/bundlewalker-mcp"
+command = "/path/to/bundlewalker-mcp"
 args = ["--workspace", "/path/to/wiki", "--trusted"]
 ```
 
@@ -69,7 +81,7 @@ args = ["--workspace", "/path/to/wiki", "--trusted"]
 
 ```bash
 claude mcp add --scope local --transport stdio bundlewalker -- \
-  "/path/to/BundleWalker/.venv/bin/bundlewalker-mcp" --workspace "/path/to/wiki" --trusted
+  "/path/to/bundlewalker-mcp" --workspace "/path/to/wiki" --trusted
 ```
 
 ### Antigravity
@@ -81,7 +93,7 @@ Use the workspace's
 {
   "mcpServers": {
     "bundlewalker": {
-      "command": "/path/to/BundleWalker/.venv/bin/bundlewalker-mcp",
+      "command": "/path/to/bundlewalker-mcp",
       "args": ["--workspace", "/path/to/wiki", "--trusted"]
     }
   }
@@ -95,7 +107,7 @@ it globally with the CLI.
 
 ```bash
 agy mcp add bundlewalker -- \
-  "/path/to/BundleWalker/.venv/bin/bundlewalker-mcp" --workspace "/path/to/wiki" --trusted
+  "/path/to/bundlewalker-mcp" --workspace "/path/to/wiki" --trusted
 ```
 
 ### OpenCode
@@ -109,7 +121,7 @@ An explicit project file keeps the workspace path out of global settings.
     "bundlewalker": {
       "type": "local",
       "command": [
-        "/path/to/BundleWalker/.venv/bin/bundlewalker-mcp",
+        "/path/to/bundlewalker-mcp",
         "--workspace",
         "/path/to/wiki",
         "--trusted"
@@ -136,7 +148,7 @@ ask the agent to check the backup rule.
 Expect a supported answer with concept and source IDs, or a clear explanation
 of missing evidence. If someone edits the verified rule, the previous check
 no longer covers the edited text. An `insufficient_evidence` result is a
-successful connection. [Review the affected page](user-guide.md#trusted-agent-access-unreleased)
+successful connection. [Review the affected page](user-guide.md#trusted-agent-access)
 before relying on it again.
 
 These are setup examples. The [compatibility record](mcp-compatibility.md)
