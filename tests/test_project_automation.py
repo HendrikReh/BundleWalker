@@ -293,7 +293,8 @@ def test_pages_uses_the_latest_release_for_every_pin_and_tagged_link(tmp_path: P
     assert (site / "assets/agent-preview.png").is_file()
     steps = html.partition('id="how-it-works"')[2].partition("</section>")[0]
     assert "/blob/v2.10.3/docs/user-guide.md#use-bundlewalker-through-a-local-mcp-host" in steps
-    assert "/blob/master/docs/agent-skill.md" in steps
+    assert "/blob/v2.10.3/docs/agent-skill.md" in steps
+    assert "/blob/master/docs/agent-skill.md" not in html
     assert "/releases/tag/v2.10.3" in html
     assert "v2.10.3 <span>Public beta</span>" in html
     assert html.count('uv tool install "bundlewalker==2.10.3"') == 2
@@ -302,6 +303,7 @@ def test_pages_uses_the_latest_release_for_every_pin_and_tagged_link(tmp_path: P
     for section in (
         "manage-workspace-bookmarks",
         "explore-an-okf-bundle",
+        "trusted-agent-access",
         "preview-a-pdf-or-web-page",
         "import-several-files-in-the-browser",
     ):
