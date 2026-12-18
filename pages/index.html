@@ -4,12 +4,12 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>BundleWalker · Turn your notes into a local wiki</title>
-  <meta name="description" content="Turn Markdown and plain text into a local wiki. Review proposed edits, ask questions and trace answers back to your source files with BundleWalker.">
+  <meta name="description" content="Open an OKF folder offline or turn your notes into a local wiki. Explore the graph, review edits and follow citations to the original text.">
   <meta name="theme-color" content="#fffbeb">
   <link rel="canonical" href="https://hendrikreh.github.io/BundleWalker/">
   <meta property="og:type" content="website">
   <meta property="og:title" content="BundleWalker · A local wiki for your notes">
-  <meta property="og:description" content="Link Markdown and text files, review every change and follow citations to the source.">
+  <meta property="og:description" content="Browse an OKF bundle offline, review changes and follow citations back to your notes.">
   <meta property="og:url" content="https://hendrikreh.github.io/BundleWalker/">
   <meta property="og:image" content="https://hendrikreh.github.io/BundleWalker/assets/social-preview.png">
   <meta name="twitter:card" content="summary_large_image">
@@ -52,7 +52,7 @@
           <path fill="#d97706" d="M1 14C44 5 179-4 281 3c19 1 41 4 47 7l-6 2 5 2C237 5 101 9 10 19L2 17l6-2Z"/>
           <path fill="none" stroke="#d97706" stroke-width="2" d="M29 19Q155 3 286 12"/>
         </svg></span>.</h1>
-        <p>BundleWalker turns Markdown and text files into linked pages on your machine. Review every change and trace answers back to the source.</p>
+        <p>Open an existing OKF folder or build a wiki from your notes. Follow the links between pages, check sources and review edits on your machine.</p>
         <div class="actions">
           <a class="button primary" href="#quickstart">Get started <svg class="icon" aria-hidden="true"><use href="#arrow"/></svg></a>
           <a class="button" href="https://github.com/HendrikReh/BundleWalker/blob/v{{VERSION}}/docs/user-guide.md"><svg class="icon" aria-hidden="true"><use href="#book"/></svg>Read the docs</a>
@@ -72,29 +72,41 @@
         <ol>
           <li>
             <img src="assets/import.svg" alt="" width="100" height="84">
-            <h3>Add a note</h3>
-            <p>Start with one <code>.md</code> or <code>.txt</code> file. Your model proposes wiki pages and links to the notes you’ve already added.</p>
+            <h3>Bring your notes</h3>
+            <p>Queue Markdown or text files. You can also preview text from a PDF or web page and correct it before import.</p>
           </li>
           <li>
             <img src="assets/review.svg" alt="" width="100" height="84">
             <h3>Review the diff</h3>
-            <p>Check each edit. Apply the changes to save a copy of the source and update the wiki, or discard the proposal.</p>
+            <p>Your model proposes linked pages for each source. Read the changes, then apply or discard each proposal.</p>
           </li>
           <li>
             <img src="assets/ask.svg" alt="" width="100" height="84">
             <h3>Ask a question</h3>
-            <p>Follow citations from an answer to the pages it used. Open any page in your favorite Markdown editor.</p>
+            <p>Follow a citation from the answer through the pages it used. Check the highlighted lines in the original text.</p>
           </li>
         </ol>
       </div>
+    </section>
+
+    <section class="wrap explore" aria-labelledby="explore-heading">
+      <div>
+        <h2 id="explore-heading">Explore an OKF bundle</h2>
+        <p>Choose <strong>Open OKF bundle</strong> in the workspace manager to read an Open Knowledge Format folder offline. Your files stay unchanged.</p>
+        <p>The <strong>Photo archive</strong> page links to a backup plan. If that plan changes, follow the incoming links to see which checklists and journal entries might need an update.</p>
+        <p><a href="https://github.com/HendrikReh/BundleWalker/blob/v{{VERSION}}/docs/user-guide.md#explore-an-okf-bundle">Read the Explorer guide</a></p>
+      </div>
+      <a class="example" href="assets/okf-graph.png">
+        <img src="assets/okf-graph.png" alt="View the full graph. Camera checklist and Travel journal link to Photo archive, which links to Backup plan and File naming." width="1484" height="808" loading="lazy">
+      </a>
     </section>
 
     <section class="wrap quick" id="quickstart" aria-labelledby="quick-heading">
       <div>
         <h2 id="quick-heading">Quickstart</h2>
         <p>Use Python 3.13 or 3.14 on macOS or Linux. Install with <a href="https://docs.astral.sh/uv/">uv</a> or use pip in an active virtual environment. <a href="https://github.com/HendrikReh/BundleWalker/blob/v{{VERSION}}/LICENSE-SCOPE.md">Commercial use requires separate permission.</a></p>
-        <p>Create a workspace in a new directory, run an offline check, then open the local web app. Press <kbd>Ctrl</kbd> + <kbd>C</kbd> in the terminal to stop it.</p>
-        <p>Already have a workspace? Run <code>bundlewalker-web</code> outside any workspace to open the <a href="https://github.com/HendrikReh/BundleWalker/blob/v{{VERSION}}/docs/user-guide.md#manage-workspace-bookmarks">workspace manager</a>. Choose <strong>Add workspace</strong> and then <strong>Browse…</strong> to select its folder.</p>
+        <p>Install BundleWalker, then run <code>bundlewalker-web</code> outside a workspace. Press <kbd>Ctrl</kbd> + <kbd>C</kbd> in the terminal to stop it.</p>
+        <p>In the <a href="https://github.com/HendrikReh/BundleWalker/blob/v{{VERSION}}/docs/user-guide.md#manage-workspace-bookmarks">workspace manager</a>, choose <strong>New workspace</strong> to start from a template, <strong>Add workspace</strong> to bookmark an existing wiki, or <strong>Open OKF bundle</strong> to explore a folder.</p>
       </div>
       <div class="terminal">
         <div class="choices" hidden>
@@ -105,17 +117,16 @@
           <button type="button" hidden class="copy" aria-label="Copy quickstart commands"><svg class="icon" aria-hidden="true"><use href="#copy"/></svg>Copy</button>
         </div>
         <pre><code><span data-method="uv">uv tool install "bundlewalker=={{VERSION}}"</span><span data-method="pip" hidden>pip install bundlewalker=={{VERSION}}</span>
-bundlewalker init my-wiki
-cd my-wiki
-bundlewalker lint
 bundlewalker-web</code></pre>
       </div>
-      <p class="next"><strong>Ready to add a note?</strong> <a href="https://github.com/HendrikReh/BundleWalker/blob/v{{VERSION}}/docs/user-guide.md#model-and-provider-setup">Set up a model</a> first. Ingesting files and asking questions can send text to your provider and incur charges.</p>
+      <p class="next"><strong>Ready to import?</strong> <a href="https://github.com/HendrikReh/BundleWalker/blob/v{{VERSION}}/docs/user-guide.md#model-and-provider-setup">Set up a model</a>, then <a href="https://github.com/HendrikReh/BundleWalker/blob/v{{VERSION}}/docs/user-guide.md#import-several-files-in-the-browser">queue your files</a> or <a href="https://github.com/HendrikReh/BundleWalker/blob/v{{VERSION}}/docs/user-guide.md#preview-a-pdf-or-web-page">preview a PDF or web page</a>. Public web previews contact the selected site. Ingestion and questions can send text to your provider and incur charges.</p>
     </section>
 
     <section id="docs" class="wrap docs" aria-labelledby="docs-heading">
       <h2 id="docs-heading">Documentation</h2>
       <div class="links">
+        <a href="https://github.com/HendrikReh/BundleWalker/blob/v{{VERSION}}/docs/user-guide.md#maintain-a-concept">Edit and verify pages</a>
+        <a href="https://github.com/HendrikReh/BundleWalker/blob/v{{VERSION}}/docs/user-guide.md#make-a-workspace-copy-or-export-a-bundle">Copy or export a bundle</a>
         <a href="https://github.com/HendrikReh/BundleWalker/blob/v{{VERSION}}/docs/tutorial.md">Personal workbook tutorial</a>
         <a href="https://github.com/HendrikReh/BundleWalker/blob/v{{VERSION}}/docs/user-guide.md">User guide</a>
         <a href="https://github.com/HendrikReh/BundleWalker/blob/v{{VERSION}}/docs/user-guide.md#complete-cli-reference">CLI reference</a>

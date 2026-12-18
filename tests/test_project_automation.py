@@ -274,7 +274,16 @@ def test_pages_uses_the_latest_release_for_every_pin_and_tagged_link(tmp_path: P
     assert html.count('uv tool install "bundlewalker==2.10.3"') == 2
     assert "pip install bundlewalker==2.10.3" in html
     assert set(re.findall(r"/blob/(v[^/]+)/", html)) == {"v2.10.3"}
-    assert "/blob/v2.10.3/docs/user-guide.md#manage-workspace-bookmarks" in html
+    for section in (
+        "manage-workspace-bookmarks",
+        "explore-an-okf-bundle",
+        "preview-a-pdf-or-web-page",
+        "import-several-files-in-the-browser",
+    ):
+        assert f"/blob/v2.10.3/docs/user-guide.md#{section}" in html
+    assert "Open OKF bundle" in html
+    assert "New workspace" in html
+    assert (site / "assets/okf-graph.png").is_file()
     assert "/blob/v2.10.3/LICENSE-SCOPE.md" in html
     assert (site / "assets/card-catalog.webp").is_file()
     assert (tmp_path / "output").read_text().strip() == "tag=v2.10.3"
