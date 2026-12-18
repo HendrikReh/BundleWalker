@@ -781,6 +781,9 @@ open the same workspace and inspect or resolve the MCP server's one pending revi
 
 ### Trusted agent access (unreleased)
 
+For Codex, Claude Code, Antigravity or OpenCode, follow the
+[shared skill and reader setup](agent-skill.md).
+
 Use the development checkout for these options. The published 0.8.0 server
 does not support them. Choose **one** launch command for your local MCP host.
 

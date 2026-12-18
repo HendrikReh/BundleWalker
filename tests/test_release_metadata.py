@@ -119,6 +119,7 @@ ACTIVE_DOCUMENTATION = (
     Path("LICENSE-SCOPE.md"),
     Path("SECURITY.md"),
     Path("SUPPORT.md"),
+    Path("docs/agent-skill.md"),
     Path("docs/hermes-mcp-setup.md"),
     Path("docs/maintainers/releases.md"),
     Path("docs/performance-and-capacity.md"),

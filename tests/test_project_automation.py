@@ -18,7 +18,7 @@ from typing import Any, cast
 import pytest
 import yaml
 
-from bundlewalker.interfaces.mcp_schemas import TOOL_SPECS
+from bundlewalker.interfaces.mcp_schemas import READER_TOOL_SPECS, TOOL_SPECS
 
 PROJECT_ROOT = Path(__file__).resolve().parents[1]
 FULL_SHA = re.compile(r"^[^@]+@[0-9a-f]{40}$")
@@ -262,6 +262,22 @@ def _build_pages(
     )
 
 
+def test_shared_skill_discovery_and_reader_examples() -> None:
+    skill = PROJECT_ROOT / ".agents/skills/bundlewalker/SKILL.md"
+    claude = PROJECT_ROOT / ".claude/skills/bundlewalker/SKILL.md"
+    assert skill.is_file() and claude.samefile(skill)
+
+    _, header, instructions = skill.read_text(encoding="utf-8").split("---", 2)
+    metadata = yaml.safe_load(header)
+    assert metadata["name"] == skill.parent.name
+    assert metadata["description"].strip()
+
+    examples = json.loads(instructions.split("```json\n", 1)[1].split("```", 1)[0])
+    assert examples.keys() == {spec.name for spec in READER_TOOL_SPECS}
+    for spec in READER_TOOL_SPECS:
+        spec.input_model.model_validate(examples[spec.name])
+
+
 def test_pages_uses_the_latest_release_for_every_pin_and_tagged_link(tmp_path: Path) -> None:
     result = _build_pages(tmp_path, "v2.10.3")
     assert result.returncode == 0, result.stderr
@@ -276,6 +292,7 @@ def test_pages_uses_the_latest_release_for_every_pin_and_tagged_link(tmp_path: P
     assert f'property="og:image" content="{preview}"' in html
     assert (site / "assets/agent-preview.png").is_file()
     assert "use-bundlewalker-through-a-local-mcp-host" in html
+    assert "/blob/master/docs/agent-skill.md" in html
     assert "/releases/tag/v2.10.3" in html
     assert "v2.10.3 <span>Public beta</span>" in html
     assert html.count('uv tool install "bundlewalker==2.10.3"') == 2
