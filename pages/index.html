@@ -86,7 +86,11 @@
           <li>
             <img src="assets/ask.svg" alt="" width="100" height="84">
             <h3>Connect your agent</h3>
-            <p>Use the local <a href="https://github.com/HendrikReh/BundleWalker/blob/v{{VERSION}}/docs/user-guide.md#use-bundlewalker-through-a-local-mcp-host">MCP server</a> to let your agent search the wiki, read pages and check when they were last reviewed.</p>
+            <p>Connect Codex, Claude Code, Antigravity or OpenCode through the local <a href="https://github.com/HendrikReh/BundleWalker/blob/v{{VERSION}}/docs/user-guide.md#use-bundlewalker-through-a-local-mcp-host">MCP server</a>. The BundleWalker skill helps your agent find verified pages, cite sources and flag missing evidence.</p>
+            <p class="agent-setup">
+              <a href="https://github.com/HendrikReh/BundleWalker/blob/master/docs/agent-skill.md">Set up your agent <span aria-hidden="true">→</span></a>
+              <small>The skill requires a development checkout.</small>
+            </p>
           </li>
         </ol>
       </div>
@@ -94,11 +98,13 @@
 
     <section class="wrap explore" aria-labelledby="explore-heading">
       <div>
-        <h2 id="explore-heading">Explore an OKF bundle</h2>
-        <p>Choose <strong>Open OKF bundle</strong> in the workspace manager to read an Open Knowledge Format folder offline. Your files stay unchanged.</p>
-        <p><strong>“Can I format this memory card?”</strong> Follow the link from Photo archive to Backup plan. Check the rule against its source and see which checklists depend on it.</p>
-        <p><a href="https://github.com/HendrikReh/BundleWalker/blob/v{{VERSION}}/docs/user-guide.md#explore-an-okf-bundle">Read the Explorer guide</a></p>
-        <p><strong>In development</strong> · <a href="https://github.com/HendrikReh/BundleWalker#trusted-agent-access-on-master">Trusted Agent Access</a> checks the exact page you verified. If someone edits the backup rule, a trusted read withholds the page until it qualifies again.</p>
+        <h2 id="explore-heading">See what your agent knows</h2>
+        <p><strong>“Can I format this memory card?”</strong></p>
+        <blockquote>
+          <p>“Your backup policy requires two independent copies. I found the verified rule in <strong>Backup plan</strong>, but I can’t confirm that both backups exist.”</p>
+        </blockquote>
+        <p>Follow <strong>Photo archive</strong> to <strong>Backup plan</strong> in the <a href="https://github.com/HendrikReh/BundleWalker/blob/v{{VERSION}}/docs/user-guide.md#explore-an-okf-bundle">OKF Explorer</a>. Trace the rule to its source and check when the page was reviewed.</p>
+        <p><strong>In development</strong> · <a href="https://github.com/HendrikReh/BundleWalker#trusted-agent-access-on-master">Trusted Agent Access</a> withholds an edited rule until someone verifies it again.</p>
       </div>
       <a class="example" href="assets/okf-graph.png">
         <img src="assets/okf-graph.png" alt="View the full graph. Camera checklist and Travel journal link to Photo archive, which links to Backup plan and File naming." width="1484" height="808" loading="lazy">
