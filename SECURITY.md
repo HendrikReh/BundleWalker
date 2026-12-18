@@ -46,6 +46,12 @@ workflow context to the selected provider. The local MCP server is a foreground 
 bound to one workspace at startup. BundleWalker does not provide a hosted service, remote MCP
 transport, automatic telemetry, or remote crash reporting.
 
+The [MCP reader modes](docs/user-guide.md#trusted-agent-access) expose only
+search, read and evidence tools. Trusted reads check the current page and
+its source chain. Reviewer IDs are self-declared and anyone with write
+access can change the files. A matching digest cannot establish authorship
+or factual accuracy. Restrict the host's other tools and file access separately.
+
 The [workspace manager](docs/user-guide.md#manage-workspace-bookmarks) gives the authenticated
 local browser access to saved paths and the ability to add and open existing workspace folders.
 The manager can also initialize a workspace on disk. A user

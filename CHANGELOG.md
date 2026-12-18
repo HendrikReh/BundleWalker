@@ -4,18 +4,33 @@ All notable BundleWalker releases are recorded here.
 
 ## [Unreleased]
 
-### Added
+## [v0.9.0] - 2026-12-18
 
-- A [shared skill](docs/agent-skill.md) helps Codex, Claude Code, Antigravity
-  and OpenCode consult the MCP reader, cite sources and report missing evidence.
-- Choose `bundlewalker-mcp --trusted` to require fresh, stable, human-verified
-  pages with citations leading to checked originals. Choose `--read-only`
-  for offline browsing without review or mutation tools. An optional
-  `[agent_policy]` table sets workspace requirements for MCP.
-- New human verifications bind to page content. Explorer distinguishes a
-  matching digest from a timestamp-only check. External content changes
-  move mismatched checks into history. See the
-  [trusted agent guide](docs/user-guide.md#trusted-agent-access-unreleased).
+Give your agent read-only access to a reviewed local wiki. Install with
+`uv tool install "bundlewalker==0.9.0"` and configure your MCP host to run
+`bundlewalker-mcp --workspace /absolute/path/to/workspace --trusted`.
+
+### Trusted Agent Access
+
+- `--trusted` returns stable, fresh pages with a human check on the current
+  content and a citation trail to checked originals. When evidence falls
+  short, the reader reports `insufficient_evidence` and explains why.
+- `--read-only` also allows broader browsing, including drafts and overdue
+  pages by default. Both modes expose only `search_concepts`, `read_concept`
+  and `concept_evidence`. Neither can change the wiki or call a model.
+- The [shared skill](https://github.com/HendrikReh/BundleWalker/blob/v0.9.0/docs/agent-skill.md)
+  helps Codex, Claude Code, Antigravity and OpenCode cite sources and
+  explain gaps in the evidence.
+
+### Upgrading
+
+Workspace format `1` stays unchanged. New human checks bind to page content.
+If a page changes, its old check moves into history. Verify older pages and
+their cited sources again before relying on them in trusted mode.
+The optional `[agent_policy]` table sets workspace requirements. Clients
+through 0.8.0 reject that table, so use launch flags for shared workspaces
+that older clients still open. See the
+[trusted reader guide](https://github.com/HendrikReh/BundleWalker/blob/v0.9.0/docs/user-guide.md#trusted-agent-access).
 
 ## [v0.8.0] - 2026-12-18
 
@@ -460,7 +475,8 @@ Follow [workspace compatibility](docs/workspace-compatibility.md) before downgra
 - Added configurable conventions and presets for personal, agent, software, and research knowledge
   workspaces.
 
-[Unreleased]: https://github.com/HendrikReh/BundleWalker/compare/v0.8.0...HEAD
+[Unreleased]: https://github.com/HendrikReh/BundleWalker/compare/v0.9.0...HEAD
+[v0.9.0]: https://github.com/HendrikReh/BundleWalker/compare/v0.8.0...v0.9.0
 [v0.8.0]: https://github.com/HendrikReh/BundleWalker/compare/v0.7.0...v0.8.0
 [v0.7.0]: https://github.com/HendrikReh/BundleWalker/compare/v0.6.0...v0.7.0
 [v0.6.0]: https://github.com/HendrikReh/BundleWalker/compare/v0.5.0...v0.6.0

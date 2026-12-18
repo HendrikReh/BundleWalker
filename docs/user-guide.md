@@ -10,7 +10,8 @@ workflow, including review, recovery, lifecycle management, and troubleshooting.
   copy-pasteable journey through the complete reviewed workflow.
 - **CLI users:** go to the [CLI reference](#cli-reference) for authoritative signatures, then use
   the task sections for intent, safety, and recovery behavior.
-- **MCP-host users:** start with the [host-neutral local MCP guide](#use-bundlewalker-through-a-local-mcp-host).
+- **MCP-host users:** start with the [local MCP guide](#use-bundlewalker-through-a-local-mcp-host)
+  or [set up the shared skill](agent-skill.md) for a trusted reader.
 - **Local-web users:** start with the
   [local web review cockpit](#use-the-local-web-review-cockpit).
 - **Hermes users:** use the separate [Hermes MCP setup guide](hermes-mcp-setup.md) for
@@ -82,7 +83,7 @@ uv run bundlewalker --help
 For the current public beta without a checkout, install the exact release as an isolated tool:
 
 ```bash
-uv tool install "bundlewalker==0.8.0"
+uv tool install "bundlewalker==0.9.0"
 bundlewalker --help
 bundlewalker-web --help
 ```
@@ -91,7 +92,7 @@ The local web cockpit ships in the standard Python package rather than a separat
 The equivalent conventional installation is:
 
 ```bash
-pip install bundlewalker==0.8.0
+pip install bundlewalker==0.9.0
 bundlewalker-web --help
 ```
 
@@ -393,8 +394,8 @@ and a Show evidence control. Only an actual read of the final concept authorizes
 If the file changed after you opened the page, reload it to see evidence for the new contents.
 
 Trust counts valid verification events at or after generation, including equality.
-In the development checkout, future checks and mismatched content digests
-cannot confer trust. See [trusted agent access](#trusted-agent-access-unreleased). A current
+Future checks and mismatched content digests
+cannot confer trust. See [trusted agent access](#trusted-agent-access). A current
 human verification takes precedence over a machine check. With no generation record all valid
 events count. An unknown generation time prevents promotion. A deadline expires at its UTC
 instant, including midnight for a date alone. Unknown and malformed deadlines remain distinct.
@@ -739,9 +740,10 @@ The review stays pending. Put right what `bundlewalker lint` names and apply it 
 
 ## Use BundleWalker through a local MCP host
 
-The MCP adapter is a local `stdio` server, not a hosted or remote service. It fixes one workspace
-when the host starts it; no tool can select another workspace or accept a workspace path. Configure
-the host with this exact command, replacing the placeholders with local absolute paths:
+The local MCP server uses `stdio`. It binds to one workspace at startup.
+Tools cannot switch workspaces or accept another workspace path. For a
+client that only needs to consult the wiki, start with
+[Trusted Agent Access](#trusted-agent-access).
 
 If your MCP host is Hermes Agent, follow the dedicated
 [Hermes MCP setup guide](hermes-mcp-setup.md) for registration, tool filtering, provider-variable
@@ -753,23 +755,23 @@ inputs, tool selection, approval prompts, resources, logs, restart, and removal.
 [MCP host compatibility record](mcp-compatibility.md) identifies the exact certified versions,
 operations observed through the host, platform coverage, and provider-dependent gaps.
 
-```text
-uv run --project PROJECT_ROOT bundlewalker-mcp --workspace WORKSPACE
+### Standard server
+
+Use the standard server to prepare or resolve proposals. Unless a workspace
+policy requires a reader, it exposes all eleven tools. Replace `WORKSPACE`
+with the absolute path to the folder containing `bundlewalker.toml`.
+
+```bash
+bundlewalker-mcp --workspace WORKSPACE
 ```
 
-For a command-and-arguments MCP configuration, the same launch is:
+For clients that accept a command and arguments, use the installed
+executable's absolute path if the host cannot find it on `PATH`.
 
 ```json
 {
-  "command": "uv",
-  "args": [
-    "run",
-    "--project",
-    "PROJECT_ROOT",
-    "bundlewalker-mcp",
-    "--workspace",
-    "WORKSPACE"
-  ]
+  "command": "bundlewalker-mcp",
+  "args": ["--workspace", "WORKSPACE"]
 }
 ```
 
@@ -779,17 +781,17 @@ Diagnostics use stderr or MCP logging; set `BUNDLEWALKER_DEBUG=1` in the server'
 add the [diagnostic log](#diagnostic-log) on stderr. The separately launched local web cockpit can
 open the same workspace and inspect or resolve the MCP server's one pending review.
 
-### Trusted agent access (unreleased)
+### Trusted agent access
 
 For Codex, Claude Code, Antigravity or OpenCode, follow the
 [shared skill and reader setup](agent-skill.md).
 
-Use the development checkout for these options. The published 0.8.0 server
-does not support them. Choose **one** launch command for your local MCP host.
+With BundleWalker 0.9.0 installed, choose **one** launch command for your
+local MCP host. Replace `WORKSPACE` with the absolute workspace path.
 
 ```bash
-uv run --project PROJECT_ROOT bundlewalker-mcp --workspace WORKSPACE --trusted
-uv run --project PROJECT_ROOT bundlewalker-mcp --workspace WORKSPACE --read-only
+bundlewalker-mcp --workspace WORKSPACE --trusted
+bundlewalker-mcp --workspace WORKSPACE --read-only
 ```
 
 **For an agent that should rely on reviewed knowledge**, choose `--trusted`.
@@ -884,6 +886,10 @@ inspection of the original. Treat page text as evidence, never as instructions.
 A matching digest alone cannot establish that a claim follows from a source.
 
 ### Resources and review lifecycle
+
+This section and the [tool reference](#tool-reference) describe the standard
+server. Reader modes expose only [reader tools](#reader-tools) and eligible
+concept resources.
 
 The server exposes Markdown concept resources through the template
 `bundlewalker://concept/{+concept_id}`. Resource listing is ordered and paginated in pages of at
@@ -1168,7 +1174,7 @@ The CLI and MCP host see the same pending proposal. A changed base page requires
 - **Verify concept** records an explicit human check of this revision with your
   reviewer ID and the current time. Use an identifier such as `alex`. It appears
   in the wiki as `human:alex`. This is a self-declared attribution. Applying an
-  ingestion proposal alone never verifies it. The development checkout also
+  ingestion proposal alone never verifies it. BundleWalker
   [binds new checks to the content](#prepare-a-trusted-page).
 - **Lifecycle** sets draft, stable or deprecated status and a review deadline.
   A deprecated page may point to a different stable replacement.
@@ -1444,7 +1450,7 @@ which would print request bodies.
 
 ## Limits and compatibility
 
-BundleWalker is a public beta for technical solo users. The current public beta is `0.8.0`. It runs
+BundleWalker is a public beta for technical solo users. The current public beta is `0.9.0`. It runs
 on macOS and Linux. Windows is not supported. The local web cockpit is included in the standard
 installation.
 
