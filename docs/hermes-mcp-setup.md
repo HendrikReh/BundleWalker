@@ -116,8 +116,8 @@ Start with this read-oriented set:
 
 - `workspace_status` — inspect counts and pending-review state;
 - `search_concepts` — run deterministic lexical search.
-- `concept_evidence` — inspect provenance locally when available. This development tool
-  has yet to be verified in Hermes.
+- `concept_evidence` — inspect provenance locally when available. This tool has
+  yet to be verified in Hermes.
 - `ask` — ask cited questions without changing workspace content;
 - `lint` — run deterministic checks or optional model-assisted advisories; and
 - `get_pending_review` — inspect the one pending review, if present.

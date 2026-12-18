@@ -82,7 +82,7 @@ uv run bundlewalker --help
 For the current public beta without a checkout, install the exact release as an isolated tool:
 
 ```bash
-uv tool install "bundlewalker==0.7.0"
+uv tool install "bundlewalker==0.8.0"
 bundlewalker --help
 bundlewalker-web --help
 ```
@@ -91,7 +91,7 @@ The local web cockpit ships in the standard Python package rather than a separat
 The equivalent conventional installation is:
 
 ```bash
-pip install bundlewalker==0.7.0
+pip install bundlewalker==0.8.0
 bundlewalker-web --help
 ```
 
@@ -868,8 +868,9 @@ listed above (and to explicit opt-in evaluations), not to deterministic tests or
 
 ## Use the local web review cockpit
 
-The local web UI opens existing workspaces. The development version also lets you
-[create a workspace in the manager](#create-a-workspace-in-the-manager).
+The local web UI lets you open an existing workspace,
+[create one in the manager](#create-a-workspace-in-the-manager) or
+[explore an OKF folder](#explore-an-okf-bundle) without creating a workspace.
 Use the CLI to migrate, repair, back up, restore or configure a workspace. Start the
 cockpit from the workspace or name it explicitly.
 
@@ -899,9 +900,6 @@ browser is started with the URL on its command line, and every account of the ma
 command lines. Until the page has opened, whoever reads the URL there can use it first.
 
 ### Create a workspace in the manager
-
-This feature is unreleased. In 0.7.0, [create the workspace from the CLI](#create-a-workspace)
-and then choose **Add workspace**.
 
 1. Run `bundlewalker-web` outside a workspace, or open **Manage workspaces** from a cockpit.
    Choose **New workspace**.
@@ -977,13 +975,14 @@ when a proposal is pending; otherwise it opens Browse. While a proposal is pendi
   concept ID; a marker such as `[1]` leads to its citation there. **Metadata** opens all of the
   frontmatter as it is in the file. A `# Citations` section with anything but citations in it
   stays in the text. A narrow screen shows either the list or the concept.
-- **Explore** in the [development version](#explore-an-okf-bundle) opens the reader,
+- [**Explore**](#explore-an-okf-bundle) opens the reader,
   graph, evidence and health views.
 - **Ask:** request a cited, read-only answer without creating a review.
 - **Lint:** run deterministic checks or an explicit model-backed semantic advisory pass.
-- **New ingestion:** paste text or select one bounded UTF-8 `.md` or `.txt` file. The browser sends
-  the basename and text, never a server-side path. The development version also supports
-  [queueing multiple files](#import-several-files-in-the-browser).
+- **New ingestion** accepts pasted text or UTF-8 `.md` and `.txt` files.
+  You can [queue several files](#import-several-files-in-the-browser) or
+  [preview text from a PDF or web page](#preview-a-pdf-or-web-page).
+  Each ingestion sends a filename and text to the local process.
 - **Prepare synthesis:** run a separate model-backed preparation from the question. It is distinct
   from read-only Ask and returns an answer plus a pending review.
 - **Prepare refresh:** revise an eligible Synthesis from an explicit instruction. An already
@@ -1001,14 +1000,10 @@ browser tab becomes visible again; a page also loads its own content when you op
 meanwhile through the CLI or an MCP host shows up then, and reloading the page shows it at once.
 A request that fails is reported immediately. Only a busy workspace is asked for once more before
 `workspace is busy; try again` appears. The cockpit talks only to the BundleWalker process on the
-same machine, so browsing, deterministic lint, and review need no network connection;
-model-backed operations still have to reach their provider. The optional web preview in the
-development version contacts the site you specify.
+same machine. Browsing, deterministic lint and review work offline. Model-backed operations
+contact the provider. Public web preview contacts the site you specify.
 
 ### Explore an OKF bundle
-
-These browser features are in the **unreleased development version**. With 0.7.0,
-use `bundlewalker lint --okf` to check a configured workspace's wiki.
 
 In **Workspaces**, choose **Open OKF bundle**, select the directory containing
 `index.md` and choose **Explore folder**. In a workspace, choose **Explore** to
@@ -1086,7 +1081,7 @@ Unavailable entries are reported. Select a hit to open that concept in its own c
 
 ### Preview a PDF or web page
 
-In the **unreleased development version**, go to **New ingestion** and expand
+Go to **New ingestion** and expand
 **Import PDF or web page**. Select one unlocked PDF with selectable text (up to
 200 pages), a saved UTF-8 HTML file or **Public web page**. Input is limited to
 3 MB and the extracted result to 1,000,000 characters. OCR is unavailable.
@@ -1104,9 +1099,6 @@ workspace size and model checks. The accepted text becomes the original for futu
 citations. Keep the PDF or web archive separately if needed.
 
 ### Import several files in the browser
-
-The import queue is available in the **unreleased development version**. With 0.7.0,
-select and review one file at a time.
 
 1. Open **New ingestion** and select **Choose files**. Use **Add files** or drop UTF-8
    `.md` and `.txt` files in the box. You can append more or choose **Remove** beside
@@ -1180,8 +1172,8 @@ raw HTML is not executed, executable links are rejected, and external links rece
 navigation attributes.
 
 The browser session belongs to one local user. Anyone with the launch link can claim that
-session before you do, see saved paths, open existing workspaces and, in the development
-version, create new ones. Each cockpit opened
+session before you do, see saved paths, read local bundles and create or open workspaces.
+Each cockpit opened
 from the manager has its own path, session cookie and CSRF token. Opening another workspace
 does not transfer unsaved forms or change the destination of a review decision. Ctrl-C ends
 all sessions served by that process. Remote access, accounts, teams, background jobs,
@@ -1345,7 +1337,7 @@ which would print request bodies.
 
 ## Limits and compatibility
 
-BundleWalker is a public beta for technical solo users. The current public beta is `0.7.0`. It runs
+BundleWalker is a public beta for technical solo users. The current public beta is `0.8.0`. It runs
 on macOS and Linux. Windows is not supported. The local web cockpit is included in the standard
 installation.
 
@@ -1554,7 +1546,7 @@ workspace merely to bypass the check. See [Create a workspace](#create-a-workspa
 ### A source is rejected
 
 Check that it is one regular UTF-8 `.md` or `.txt` file and fits `max_source_characters`.
-The development browser can [extract text from PDFs and web pages](#preview-a-pdf-or-web-page).
+The browser can [extract text from PDFs and web pages](#preview-a-pdf-or-web-page).
 Image, audio, video, OCR, unattended batch and watched-directory ingestion remain unsupported. See
 [Ingest and review a source](#ingest-and-review-a-source).
 

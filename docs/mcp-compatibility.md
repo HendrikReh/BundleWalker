@@ -62,7 +62,7 @@ provider or about the quality of a model.
 The version in the server's answer to `initialize`, `1.30.0`, is that of the MCP SDK.
 `bundlewalker-mcp --version` prints the version of BundleWalker.
 
-The development branch adds the read-only `concept_evidence` tool. The ten-tool scripted check
+BundleWalker 0.8.0 includes the read-only `concept_evidence` tool. The ten-tool scripted check
 above predates this addition. Host discovery and approval of the new tool remain unverified.
 
 ## Production-installed MCP evidence
@@ -213,7 +213,7 @@ initiated MCP server restart and can then be applied by its exact ID.
 
 ## Recertification checklist
 
-The host workflow is due for `0.7.0`. BundleWalker, the MCP Python SDK and PydanticAI have
+The host workflow is due for `0.8.0`. BundleWalker, the MCP Python SDK and PydanticAI have
 changed since the certified run. Repeat it when changing any of these boundaries:
 
 - BundleWalker release or MCP tool/resource schema;

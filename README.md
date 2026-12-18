@@ -9,10 +9,11 @@
 [![PyPI](https://img.shields.io/pypi/v/bundlewalker?label=PyPI)](https://pypi.org/project/bundlewalker/)
 [![License](https://img.shields.io/badge/license-Noncommercial%20%2B%20CC0--1.0%20%2B%20OFL--1.1-blue)](LICENSE-SCOPE.md)
 
-BundleWalker turns Markdown and plain-text files into a local wiki.
-You can search the wiki, ask questions and trace answers back to the source.
+Open an existing Open Knowledge Format (OKF) folder offline or turn your notes
+into a local wiki. Explore the graph, follow citations to the original text
+and review proposed changes before they reach your files.
 
-Give BundleWalker one UTF-8 `.md` or `.txt` file at a time. A model proposes
+BundleWalker ingests one UTF-8 `.md` or `.txt` source at a time. A model proposes
 linked pages and citations. BundleWalker checks the proposal and shows you
 the diff. If you accept it, `raw/` keeps the exact input bytes and
 `wiki/` holds the editable [Open Knowledge Format (OKF)](https://github.com/open-knowledge-format/open-knowledge-format)
@@ -41,13 +42,13 @@ pages.
 
 ## Project status
 
-BundleWalker is designed for technical solo users. The current public beta is `0.7.0`.
+BundleWalker is designed for technical solo users. The current public beta is `0.8.0`.
 BundleWalker runs on macOS and Linux. Windows is not supported.
 
 BundleWalker records [OKF v0.3 provenance](docs/user-guide.md#okf-version-bundle-metadata-and-page-provenance)
 on the pages it writes. New and materially revised
 cited pages in 0.3 bundles use native footnotes. Older pages with numbered citations remain readable.
-Workspace format stays at `1`. See the [changelog](CHANGELOG.md#v070---2026-12-17)
+Workspace format stays at `1`. See the [changelog](CHANGELOG.md#v080---2026-12-18)
 and [compatibility notes](docs/workspace-compatibility.md#okf-version-of-the-bundle)
 before switching versions.
 
@@ -64,7 +65,7 @@ command below installs the CLI, MCP server and web cockpit together in an
 isolated environment.
 
 ```bash
-uv tool install "bundlewalker==0.7.0"
+uv tool install "bundlewalker==0.8.0"
 bundlewalker --help
 bundlewalker-mcp --help
 bundlewalker-web --help
@@ -73,7 +74,7 @@ bundlewalker-web --help
 If you already have a virtual environment, activate it and install with pip instead.
 
 ```bash
-pip install bundlewalker==0.7.0
+pip install bundlewalker==0.8.0
 ```
 
 The Python package includes the web UI. Running it requires no Node.js setup.
@@ -173,29 +174,22 @@ single-use URL without launching a browser. Keep that URL private. The
 [page-by-page review](docs/user-guide.md#inspect-and-resolve-the-exact-proposal)
 lets you compare rendered changes with the exact diff.
 
-Run `bundlewalker-web` outside a workspace to open
-the **Workspaces** page. Choose **Add workspace** and **Browse…** to select an
-existing folder, or enter its full path. Star favorites and search by name or path.
-Inside a cockpit, select the workspace name to open another in a
-new tab. The [workspace commands](docs/user-guide.md#workspace) share this list.
+Run `bundlewalker-web` outside a workspace to open **Workspaces**.
 
-Each cockpit serves one workspace on the local machine and loads its assets
-from the same process. Use the CLI for backups, restores, repairs and upgrades.
-See the [local web cockpit guide](docs/user-guide.md#use-the-local-web-review-cockpit)
+- [**Open OKF bundle**](docs/user-guide.md#explore-an-okf-bundle) reads a folder
+  without changing it. Search custom concept types, inspect backlinks and evidence,
+  and use **Health** to find stale pages. You can make a separate workspace copy.
+- [**New workspace**](docs/user-guide.md#create-a-workspace-in-the-manager) creates a
+  wiki from a template. Under **New ingestion**, [queue several files](docs/user-guide.md#import-several-files-in-the-browser)
+  for individual review or [preview text from a PDF or web page](docs/user-guide.md#preview-a-pdf-or-web-page).
+- **Add workspace** and **Browse…** let you bookmark an existing workspace. You can
+  [search across selected workspaces](docs/user-guide.md#search-across-workspaces).
+  The [workspace commands](docs/user-guide.md#workspace) share the same bookmarks.
+
+Each workspace opens in its own tab. In **Explore**, edit and verify supported pages,
+compare source versions, or download a ZIP of the visible wiki. Use the CLI for full
+backups, restores, repairs and upgrades. See the [local web cockpit guide](docs/user-guide.md#use-the-local-web-review-cockpit)
 for the browser security model and troubleshooting.
-
-In the **unreleased development version**, choose
-[**New workspace**](docs/user-guide.md#create-a-workspace-in-the-manager) to create a
-workspace from a template and open it in a new tab. You can also
-[queue several files](docs/user-guide.md#import-several-files-in-the-browser)
-under **New ingestion** and review each new source in turn. With 0.7.0, use
-`bundlewalker init` and select one file at a time.
-
-The development version also lets you [explore a standalone OKF folder](docs/user-guide.md#explore-an-okf-bundle)
-offline. Follow backlinks and evidence, inspect knowledge health and make a separate
-workspace copy. Managed workspaces support reviewed edits, verification and source
-updates, cross-workspace search, portable ZIP export and
-[PDF and web previews](docs/user-guide.md#preview-a-pdf-or-web-page).
 
 ## Understand reviewed writes
 

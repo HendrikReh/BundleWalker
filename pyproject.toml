@@ -1,6 +1,6 @@
 [project]
 name = "bundlewalker"
-version = "0.7.0"
+version = "0.8.0"
 description = "Build a review-first personal knowledge wiki with OKF and PydanticAI."
 readme = "README.md"
 license = "LicenseRef-BundleWalker-NC-1.0 AND CC0-1.0 AND OFL-1.1"

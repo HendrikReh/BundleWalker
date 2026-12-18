@@ -4,6 +4,16 @@ All notable BundleWalker releases are recorded here.
 
 ## [Unreleased]
 
+## [v0.8.0] - 2026-12-18
+
+Run `bundlewalker-web` outside a workspace and choose **Open OKF bundle** to
+explore a folder offline, or **New workspace** to start a wiki. Existing
+workspaces stay on format `1` and need no migration.
+
+See the [Explorer guide](https://github.com/HendrikReh/BundleWalker/blob/v0.8.0/docs/user-guide.md#explore-an-okf-bundle)
+for the graph, evidence and health views. Web preview contacts the site you choose.
+Check extracted text before preparing an ingestion.
+
 ### Added
 
 - Open standalone OKF folders offline, follow links and citations, filter health findings
@@ -437,7 +447,8 @@ Follow [workspace compatibility](docs/workspace-compatibility.md) before downgra
 - Added configurable conventions and presets for personal, agent, software, and research knowledge
   workspaces.
 
-[Unreleased]: https://github.com/HendrikReh/BundleWalker/compare/v0.7.0...HEAD
+[Unreleased]: https://github.com/HendrikReh/BundleWalker/compare/v0.8.0...HEAD
+[v0.8.0]: https://github.com/HendrikReh/BundleWalker/compare/v0.7.0...v0.8.0
 [v0.7.0]: https://github.com/HendrikReh/BundleWalker/compare/v0.6.0...v0.7.0
 [v0.6.0]: https://github.com/HendrikReh/BundleWalker/compare/v0.5.0...v0.6.0
 [v0.5.0]: https://github.com/HendrikReh/BundleWalker/compare/v0.4.0...v0.5.0
