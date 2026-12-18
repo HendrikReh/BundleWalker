@@ -48,11 +48,11 @@ transport, automatic telemetry, or remote crash reporting.
 
 The [workspace manager](docs/user-guide.md#manage-workspace-bookmarks) gives the authenticated
 local browser access to saved paths and the ability to add and open existing workspace folders.
-In the development version the manager can also initialize a workspace on disk. A user
+The manager can also initialize a workspace on disk. A user
 can type a parent path or select one in a desktop folder picker. The picker returns
 only the selected directory path.
 The picker does not upload files or expose a directory listing.
-The development Explorer can read visible Markdown from a selected local directory.
+The OKF Explorer can read visible Markdown from a selected local directory.
 Workspace copies and portable ZIP exports include visible assets. Treat them as sensitive.
 Inspect the manifest before copying untrusted bundles. Code and HTML remain inert in the reader.
 Web preview is a separate, explicit outbound action. It checks resolved addresses, connects

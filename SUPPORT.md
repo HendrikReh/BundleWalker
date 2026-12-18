@@ -16,14 +16,14 @@ Support is community-based and has no guaranteed response time or service-level 
   ingestion from pasted text or local files, synthesis, refresh, exact review, Apply, and Discard
   are in scope.
 - Web sessions are local and single-user. Remote binding, accounts, daemon use and
-  browser-based backup, restore, repair and upgrade are unsupported. The development
-  version also supports [creating workspaces](docs/user-guide.md#create-a-workspace-in-the-manager)
+  browser-based backup, restore, repair and upgrade are unsupported. You can also
+  [create workspaces](docs/user-guide.md#create-a-workspace-in-the-manager)
   in the local manager.
-- Ingestion accepts one regular UTF-8 Markdown or text file at a time. The development
-  version lets you [queue files in the browser](docs/user-guide.md#import-several-files-in-the-browser)
+- Ingestion accepts one regular UTF-8 Markdown or text file at a time. You can
+  [queue files in the browser](docs/user-guide.md#import-several-files-in-the-browser)
   for individual review. It can also [preview PDF and web text](docs/user-guide.md#preview-a-pdf-or-web-page)
   before preparing one ingestion.
-- The development [OKF Explorer](docs/user-guide.md#explore-an-okf-bundle) reads external
+- The [OKF Explorer](docs/user-guide.md#explore-an-okf-bundle) reads external
   bundles offline and supports separate managed copies. Review applies to edits in a workspace.
 - The reviewed local-workspace envelope is 5,000 knowledge documents, approximately 50 MiB of
   wiki content, and a 100,000-character ingestion source on four named macOS/Linux reference
@@ -31,7 +31,7 @@ Support is community-based and has no guaranteed response time or service-level 
   filesystem; see the [reviewed performance and capacity evidence](docs/performance-and-capacity.md).
 
 Hosted operation, remote MCP or web transport, multi-user synchronization, embeddings, vector
-databases, additional source formats, and automatic Git operations are outside the first beta.
+databases, OCR and automatic Git operations are outside the current beta.
 
 Use the [User Guide](docs/user-guide.md) for supported CLI/MCP operation and troubleshooting, and
 the [Workspace Compatibility Policy](docs/workspace-compatibility.md) for format, backup, restore,

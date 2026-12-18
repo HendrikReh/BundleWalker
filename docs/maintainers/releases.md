@@ -39,7 +39,7 @@ rebuilding them.
 - `pyproject.toml` is the only authoritative build/runtime package-version source.
 - `bundlewalker.__version__` reads installed distribution metadata.
 - Historical `v1`, `v2`, and `v3` tags remain unchanged.
-- New tags match package versions, for example `v0.7.0` and `v0.7.1`.
+- New tags match package versions, for example `v0.8.0` and `v0.8.1`.
 - Alpha versions are rehearsed on TestPyPI; release candidates are published to production PyPI
   only through the protected production workflow.
 - A production tag is forbidden until its release-preparation pull request and complete local and
@@ -98,7 +98,7 @@ The workflow's build and publish jobs run only from `master`.
 Dispatch it with the exact version already present on `master`:
 
 ```bash
-gh workflow run publish-testpypi.yml --ref master -f version=0.7.0a1
+gh workflow run publish-testpypi.yml --ref master -f version=0.8.0a1
 ```
 
 The build, publish, and TestPyPI installation jobs must all pass. TestPyPI versions are immutable;
@@ -114,7 +114,7 @@ only the failed verification job; do not dispatch a new build or publication for
 
 Production publishing uses `publish-pypi.yml`, GitHub environment `pypi`, and a matching PyPI
 trusted publisher. The workflow starts only from a pushed `v*` tag, validates that the tag is
-exactly `v${project.version}`, and accepts only `0.7.0rcN` or final `0.7.0`. It builds one wheel and
+exactly `v${project.version}`, and accepts only `0.8.0rcN` or final `0.8.0`. It builds one wheel and
 one source archive, publishes those exact files, verifies production filenames and SHA-256
 digests, and attaches the same files to the GitHub release.
 
@@ -122,7 +122,7 @@ Before the first production upload, configure GitHub environment `pypi` with exa
 required-reviewers rule naming only GitHub user `HendrikReh`, self-review permitted, no wait timer
 or custom protection rule, custom deployment policies enabled, and protected-branch policy
 disabled. The only other protection-rule type must be the branch-policy rule, and the separate
-policy endpoint must contain exactly one tag rule `v0.7.0*` and no branch rule. Register the PyPI
+policy endpoint must contain exactly one tag rule `v0.8.0*` and no branch rule. Register the PyPI
 pending trusted publisher while signed in as `hereh`:
 
 | Field | Value |
@@ -154,27 +154,28 @@ exactly the same two filenames and SHA-256 digests. Only then rerun the original
 job with `gh run rerun "$RUN_ID" --job "$VERIFY_JOB_ID"`. Its dependent GitHub release job
 uses the retained files. Never restart the build, repeat the upload or move the tag.
 
-### Prepared 0.7.0 release
+### Prepared 0.8.0 release
 
-BundleWalker `0.7.0` adds a local workspace manager, a native folder picker and shared
-CLI bookmarks. The [changelog](../../CHANGELOG.md#v070---2026-12-17) also describes the
-[license change](../../LICENSE-SCOPE.md). Workspace format `1` stays unchanged.
+BundleWalker `0.8.0` adds workspace creation, queued ingestion, standalone OKF
+exploration, reviewed maintenance, portable exports, search across workspaces and
+PDF and web previews. See the [release notes](../../CHANGELOG.md#v080---2026-12-18).
+Workspace format `1` stays unchanged.
 
-During preparation, the `pypi` environment allowed only `v0.6.0*`. Before pushing the tag,
-replace that rule with `v0.7.0*` and verify the tag policy and reviewer settings above.
+During preparation, the `pypi` environment allowed only `v0.7.0*`. Before pushing the tag,
+replace that rule with `v0.8.0*` and verify the tag policy and reviewer settings above.
 GitHub rejects a deployment if the tag matches no rule.
 
-Create annotated tag `v0.7.0` only at the exact reviewed release merge commit after:
+Create annotated tag `v0.8.0` only at the exact reviewed release merge commit after:
 
 1. the release pull request's required CI and CodeQL checks pass on its exact head;
 2. the pull request is merged and local `master` equals fresh `origin/master`;
 3. `pyproject.toml`, installed metadata, `uv.lock`, changelog, and active user documentation all
-   identify exact `0.7.0`;
-4. production PyPI and GitHub do not already contain `0.7.0` or `v0.7.0`;
-5. the `pypi` environment permits only the `v0.7.0*` tag family and the trusted-publisher tuple
+   identify exact `0.8.0`;
+4. production PyPI and GitHub do not already contain `0.8.0` or `v0.8.0`;
+5. the `pypi` environment permits only the `v0.8.0*` tag family and the trusted-publisher tuple
    remains `bundlewalker/HendrikReh/BundleWalker/publish-pypi.yml/pypi`; and
 6. the merged tree passes the complete local release gate, including the production browser
-   journeys and exact `bundlewalker-0.7.0` wheel/source-archive validation.
+   journeys and exact `bundlewalker-0.8.0` wheel/source-archive validation.
 
 Push the annotated tag once. Inspect the retained build evidence, then approve only the exact
 protected `pypi` deployment for that tag and commit. Completion requires successful build,
@@ -182,9 +183,9 @@ authoritative production-PyPI checksum/install verification, and a non-prereleas
 using the same two artifacts. The installed smoke must cover `bundlewalker`, `bundlewalker-mcp`,
 `bundlewalker-web`, and the packaged browser assets.
 
-Never move, delete, reuse, or rebuild from a pushed `v0.7.0` tag. Apply the exact-set recovery
+Never move, delete, reuse, or rebuild from a pushed `v0.8.0` tag. Apply the exact-set recovery
 matrix below to the original workflow run. If a package defect is discovered after the tag is
-consumed, yank an unsafe publication when necessary and prepare a reviewed `0.7.1` patch release.
+consumed, yank an unsafe publication when necessary and prepare a reviewed `0.8.1` patch release.
 
 ### Verify the project website
 
@@ -199,6 +200,13 @@ shows the new version in the release badge, uv and pip commands, and tagged link
 update automatically. Review feature descriptions separately. If only the site failed,
 fix the [website build](../../CONTRIBUTING.md#project-website) or rerun **Deploy GitHub Pages**
 on `master`. Leave the package publication and tag untouched.
+
+### Historical 0.7.0 release
+
+The [0.7.0 release](https://github.com/HendrikReh/BundleWalker/releases/tag/v0.7.0)
+introduced workspace bookmarks and the native folder picker under the `v0.7.0*`
+policy. See the [changelog](../../CHANGELOG.md#v070---2026-12-17) for the license change.
+Keep the existing tag and distribution files immutable.
 
 ### Historical 0.6.0 release
 
