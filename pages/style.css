@@ -158,6 +158,8 @@ li + li::before {
 }
 li img { display: block; margin: 0 auto 20px; }
 li p { margin-top: 12px; font-size: 1.02rem; }
+.agent-setup a { color: #78350f; font-weight: 600; }
+.agent-setup small { display: block; margin-top: 4px; font-size: .9rem; }
 .explore {
   display: grid;
   grid-template-columns: 35% minmax(0, 1fr);
@@ -168,6 +170,11 @@ li p { margin-top: 12px; font-size: 1.02rem; }
 }
 .explore h2 { text-wrap: balance; }
 .explore p { margin-top: 18px; }
+.explore blockquote {
+  margin: 0;
+  border-left: 3px solid var(--gold);
+  padding-left: 16px;
+}
 .explore p a { font-weight: 600; color: #78350f; }
 .example { display: block; border-radius: 12px; }
 .example img {

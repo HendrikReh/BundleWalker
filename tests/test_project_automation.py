@@ -291,8 +291,9 @@ def test_pages_uses_the_latest_release_for_every_pin_and_tagged_link(tmp_path: P
     preview = "https://hendrikreh.github.io/BundleWalker/assets/agent-preview.png"
     assert f'property="og:image" content="{preview}"' in html
     assert (site / "assets/agent-preview.png").is_file()
-    assert "use-bundlewalker-through-a-local-mcp-host" in html
-    assert "/blob/master/docs/agent-skill.md" in html
+    steps = html.partition('id="how-it-works"')[2].partition("</section>")[0]
+    assert "/blob/v2.10.3/docs/user-guide.md#use-bundlewalker-through-a-local-mcp-host" in steps
+    assert "/blob/master/docs/agent-skill.md" in steps
     assert "/releases/tag/v2.10.3" in html
     assert "v2.10.3 <span>Public beta</span>" in html
     assert html.count('uv tool install "bundlewalker==2.10.3"') == 2
