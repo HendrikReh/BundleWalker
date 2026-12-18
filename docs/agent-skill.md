@@ -88,13 +88,35 @@ Use the workspace's
 }
 ```
 
-### OpenCode
-
-[Add the local server](https://opencode.ai/docs/mcp-servers/) to the project configuration.
+Check the tools in a new workspace session. In Antigravity CLI 1.5.32,
+`agy mcp list` did not show the workspace entry during a setup check.
+If you want this server available to **all projects** instead, register
+it globally with the CLI.
 
 ```bash
-opencode mcp add bundlewalker -- \
+agy mcp add bundlewalker -- \
   "/path/to/BundleWalker/.venv/bin/bundlewalker-mcp" --workspace "/path/to/wiki" --trusted
+```
+
+### OpenCode
+
+Use the project's [opencode.json](https://opencode.ai/docs/mcp-servers/).
+An explicit project file keeps the workspace path out of global settings.
+
+```json
+{
+  "mcp": {
+    "bundlewalker": {
+      "type": "local",
+      "command": [
+        "/path/to/BundleWalker/.venv/bin/bundlewalker-mcp",
+        "--workspace",
+        "/path/to/wiki",
+        "--trusted"
+      ]
+    }
+  }
+}
 ```
 
 ## Check the connection
@@ -104,7 +126,8 @@ skill. The server should offer only `search_concepts`, `read_concept` and
 `concept_evidence`. If it offers review or write tools, check the executable
 and launch flags before continuing.
 
-Try a question about a page you verified. For the photo archive example, ask the agent to check the backup rule.
+Try a question about a page you verified. For the photo archive example,
+ask the agent to check the backup rule.
 
 > Use BundleWalker to check how many backups I need before formatting a
 > memory card. Cite the page and original source. Tell me if the wiki
