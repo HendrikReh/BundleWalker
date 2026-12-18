@@ -269,6 +269,13 @@ def test_pages_uses_the_latest_release_for_every_pin_and_tagged_link(tmp_path: P
     site = tmp_path / upload["with"]["path"]
     html = (site / "index.html").read_text(encoding="utf-8")
     assert "{{VERSION}}" not in html
+    tagline = "A local wiki for your agents"
+    assert f"<title>BundleWalker · {tagline}</title>" in html
+    assert f'property="og:title" content="BundleWalker · {tagline}"' in html
+    preview = "https://hendrikreh.github.io/BundleWalker/assets/agent-preview.png"
+    assert f'property="og:image" content="{preview}"' in html
+    assert (site / "assets/agent-preview.png").is_file()
+    assert "use-bundlewalker-through-a-local-mcp-host" in html
     assert "/releases/tag/v2.10.3" in html
     assert "v2.10.3 <span>Public beta</span>" in html
     assert html.count('uv tool install "bundlewalker==2.10.3"') == 2

@@ -3,15 +3,18 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <title>BundleWalker · Turn your notes into a local wiki</title>
-  <meta name="description" content="Open an OKF folder offline or turn your notes into a local wiki. Explore the graph, review edits and follow citations to the original text.">
+  <title>BundleWalker · A local wiki for your agents</title>
+  <meta name="description" content="Curate a local Markdown wiki for AI agents. Review changes, trace claims to original sources and connect your agent through MCP.">
   <meta name="theme-color" content="#fffbeb">
   <link rel="canonical" href="https://hendrikreh.github.io/BundleWalker/">
   <meta property="og:type" content="website">
-  <meta property="og:title" content="BundleWalker · A local wiki for your notes">
-  <meta property="og:description" content="Browse an OKF bundle offline, review changes and follow citations back to your notes.">
+  <meta property="og:title" content="BundleWalker · A local wiki for your agents">
+  <meta property="og:description" content="Review every change, trace claims to their sources, and choose what your agents can trust.">
   <meta property="og:url" content="https://hendrikreh.github.io/BundleWalker/">
-  <meta property="og:image" content="https://hendrikreh.github.io/BundleWalker/assets/social-preview.png">
+  <meta property="og:image" content="https://hendrikreh.github.io/BundleWalker/assets/agent-preview.png">
+  <meta property="og:image:width" content="1200">
+  <meta property="og:image:height" content="630">
+  <meta property="og:image:alt" content="BundleWalker · A local wiki for your agents. Review every change, trace claims to their sources, and choose what your agents can trust.">
   <meta name="twitter:card" content="summary_large_image">
   <link rel="apple-touch-icon" href="assets/apple-touch-icon-180.png" sizes="180x180">
   <link rel="icon" href="assets/favicon.svg" type="image/svg+xml">
@@ -48,11 +51,11 @@
         <a class="release" href="https://github.com/HendrikReh/BundleWalker/releases/tag/v{{VERSION}}">
           v{{VERSION}} <span>Public beta</span>
         </a>
-        <h1 id="headline">Turn your notes<br> into a <span>local wiki<svg viewBox="0 0 330 20" preserveAspectRatio="none" aria-hidden="true">
+        <h1 id="headline">A local wiki<br> for <span>your agents<svg viewBox="0 0 330 20" preserveAspectRatio="none" aria-hidden="true">
           <path fill="#d97706" d="M1 14C44 5 179-4 281 3c19 1 41 4 47 7l-6 2 5 2C237 5 101 9 10 19L2 17l6-2Z"/>
           <path fill="none" stroke="#d97706" stroke-width="2" d="M29 19Q155 3 286 12"/>
-        </svg></span>.</h1>
-        <p>Open an existing OKF folder or build a wiki from your notes. Follow the links between pages, check sources and review edits on your machine.</p>
+        </svg></span></h1>
+        <p>Review every change, trace claims to their sources, and choose what your agents can trust.</p>
         <div class="actions">
           <a class="button primary" href="#quickstart">Get started <svg class="icon" aria-hidden="true"><use href="#arrow"/></svg></a>
           <a class="button" href="https://github.com/HendrikReh/BundleWalker/blob/v{{VERSION}}/docs/user-guide.md"><svg class="icon" aria-hidden="true"><use href="#book"/></svg>Read the docs</a>
@@ -77,13 +80,13 @@
           </li>
           <li>
             <img src="assets/review.svg" alt="" width="100" height="84">
-            <h3>Review the diff</h3>
-            <p>Your model proposes linked pages for each source. Read the changes, then apply or discard each proposal.</p>
+            <h3>Check the evidence</h3>
+            <p>Your model proposes linked Markdown pages. Review the diff, then follow citations back to the original lines before verifying a page.</p>
           </li>
           <li>
             <img src="assets/ask.svg" alt="" width="100" height="84">
-            <h3>Ask a question</h3>
-            <p>Follow a citation from the answer through the pages it used. Check the highlighted lines in the original text.</p>
+            <h3>Connect your agent</h3>
+            <p>Use the local <a href="https://github.com/HendrikReh/BundleWalker/blob/v{{VERSION}}/docs/user-guide.md#use-bundlewalker-through-a-local-mcp-host">MCP server</a> to let your agent search the wiki, read pages and check when they were last reviewed.</p>
           </li>
         </ol>
       </div>
@@ -93,8 +96,9 @@
       <div>
         <h2 id="explore-heading">Explore an OKF bundle</h2>
         <p>Choose <strong>Open OKF bundle</strong> in the workspace manager to read an Open Knowledge Format folder offline. Your files stay unchanged.</p>
-        <p>The <strong>Photo archive</strong> page links to a backup plan. If that plan changes, follow the incoming links to see which checklists and journal entries might need an update.</p>
+        <p><strong>“Can I format this memory card?”</strong> Follow the link from Photo archive to Backup plan. Check the rule against its source and see which checklists depend on it.</p>
         <p><a href="https://github.com/HendrikReh/BundleWalker/blob/v{{VERSION}}/docs/user-guide.md#explore-an-okf-bundle">Read the Explorer guide</a></p>
+        <p><strong>In development</strong> · <a href="https://github.com/HendrikReh/BundleWalker#trusted-agent-access-on-master">Trusted Agent Access</a> checks the exact page you verified. If someone edits the backup rule, a trusted read withholds the page until it qualifies again.</p>
       </div>
       <a class="example" href="assets/okf-graph.png">
         <img src="assets/okf-graph.png" alt="View the full graph. Camera checklist and Travel journal link to Photo archive, which links to Backup plan and File naming." width="1484" height="808" loading="lazy">
