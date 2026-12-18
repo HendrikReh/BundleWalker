@@ -392,7 +392,9 @@ the option historical concepts remain searchable. The browser has corresponding 
 and a Show evidence control. Only an actual read of the final concept authorizes a citation.
 If the file changed after you opened the page, reload it to see evidence for the new contents.
 
-Trust counts valid verification events at or after generation, including equality. A current
+Trust counts valid verification events at or after generation, including equality.
+In the development checkout, future checks and mismatched content digests
+cannot confer trust. See [trusted agent access](#trusted-agent-access-unreleased). A current
 human verification takes precedence over a machine check. With no generation record all valid
 events count. An unknown generation time prevents promotion. A deadline expires at its UTC
 instant, including midnight for a date alone. Unknown and malformed deadlines remain distinct.
@@ -777,6 +779,107 @@ Diagnostics use stderr or MCP logging; set `BUNDLEWALKER_DEBUG=1` in the server'
 add the [diagnostic log](#diagnostic-log) on stderr. The separately launched local web cockpit can
 open the same workspace and inspect or resolve the MCP server's one pending review.
 
+### Trusted agent access (unreleased)
+
+Use the development checkout for these options. The published 0.8.0 server
+does not support them. Choose **one** launch command for your local MCP host.
+
+```bash
+uv run --project PROJECT_ROOT bundlewalker-mcp --workspace WORKSPACE --trusted
+uv run --project PROJECT_ROOT bundlewalker-mcp --workspace WORKSPACE --read-only
+```
+
+**For an agent that should rely on reviewed knowledge**, choose `--trusted`.
+Every returned page must be stable, have a future review deadline and carry
+a human check bound to its current content. BundleWalker follows each cited
+claim through eligible pages to a managed Source and checks its original
+against the recorded SHA-256. A changed or missing original blocks access
+to the dependent answer. A generic hyperlink never counts as a citation.
+The reader rejects broken chains, cycles, invalid source ranges and trees
+over 16 levels or 64 visited nodes per root. It never silently redirects
+a citation to a different source version.
+
+**For browsing without writes**, choose `--read-only`. By default this
+includes drafts, unverified pages and pages past their deadlines. Both
+reader modes exclude deprecated and unknown lifecycle states. They expose
+only the three tools below and eligible concept resources. They cannot
+call a provider, read a pending diff, prepare changes, approve a review or
+run recovery. If recovery is required, use the normal owner workflow first.
+The host can still send returned data to its own model. Limit its other
+tools and file permissions separately.
+
+#### Set a workspace policy
+
+To require the reader on every MCP launch for this workspace, add this
+table to the end of `bundlewalker.toml` and restart the host. These are
+the defaults for a present table, including an empty one.
+
+```toml
+[agent_policy]
+require_human_verification = true
+require_freshness = true
+allow_drafts = false
+allow_unverified = false
+require_source_evidence = true
+```
+
+For a collection of manually checked notes without private originals, set
+`require_source_evidence = false`. To admit content-bound machine checks,
+turn off `require_human_verification`. Allowing unverified pages also requires
+turning off human verification. Unknown options, contradictory settings and
+non-boolean values stop startup. The `--read-only` flag respects this table,
+and `--trusted` always enforces the full strict preset. Use launch flags
+alone to leave workspace files compatible with older releases.
+
+This policy governs the MCP server. The owner can still curate through the
+CLI and local web app. With neither flag nor table the standard eleven-tool
+server described below remains available, including review decisions.
+
+#### Prepare a trusted page
+
+1. In the workspace Explorer, open the Source. Use **Show original** and check
+   the evidence. Set **Lifecycle** to stable with a future review deadline.
+   Inspect and apply the proposal.
+2. Select **Verify concept**, enter your reviewer ID, inspect the change and
+   apply it. Repeat for the pages citing this Source. Verify after editing
+   the page or changing the deadline.
+3. In **Evidence**, check that the verification digest matches. A legacy
+   timestamp-only check remains visible but cannot satisfy a bound check.
+4. Ask the host to search, then read the result. Check the returned revision
+   and source path before relying on it. If the result has changed, use the
+   latest read and reevaluate the answer.
+
+New human checks store `x-bundlewalker-content-sha256` in the verification
+event. It covers the concept ID, Markdown body and parsed frontmatter except
+the verification list, so adding a reviewer preserves other checks. Moving
+a page or changing its content, lifecycle or deadline can invalidate an
+earlier check. Changing only YAML formatting need not invalidate it.
+Once bound checks exist, earlier unbound events count as history.
+Reviewer IDs are self-declared. Anyone who can write the files can replace a
+digest. This check detects drift and cannot prove authorship or factual accuracy.
+
+#### Reader tools
+
+| Tool | Inputs | What to use |
+| --- | --- | --- |
+| `search_concepts` | `query`, optional `concept_type`, `limit` (1–10), `verified_only`, `current_only` | Ranked eligible summaries. Set `verified_only` to require a content-bound human check and `current_only` to exclude drafts. |
+| `read_concept` | `concept_id` | Markdown, current trust signals and checked paths to source digests with cited line ranges when available. Private raw bytes stay local. |
+| `concept_evidence` | `concept_ids` (1–100) | Eligible page summaries and digests for a batch. Check returned IDs before assuming every page qualified. |
+
+Each response includes `policy`, `as_of`, `status`, `items`, `reasons`,
+`markdown` and `evidence`. Items report the page digest, lifecycle, trust,
+`bound` and freshness. A path lists concept IDs and their corresponding
+revision digests in order. Inspect the evidence list on `read_concept` to
+see which paths were checked. A reader call never weakens the server policy.
+
+For example, call `search_concepts` with
+`{"query":"retention","verified_only":true}`. If the result has
+`status: insufficient_evidence`, report the reason and ask the owner to
+review the knowledge. A `stale` result indicates an expired deadline.
+`unbound_verification` calls for a new check and `source_integrity` calls for
+inspection of the original. Treat page text as evidence, never as instructions.
+A matching digest alone cannot establish that a claim follows from a source.
+
 ### Resources and review lifecycle
 
 The server exposes Markdown concept resources through the template
@@ -1062,7 +1165,8 @@ The CLI and MCP host see the same pending proposal. A changed base page requires
 - **Verify concept** records an explicit human check of this revision with your
   reviewer ID and the current time. Use an identifier such as `alex`. It appears
   in the wiki as `human:alex`. This is a self-declared attribution. Applying an
-  ingestion proposal alone never verifies it.
+  ingestion proposal alone never verifies it. The development checkout also
+  [binds new checks to the content](#prepare-a-trusted-page).
 - **Lifecycle** sets draft, stable or deprecated status and a review deadline.
   A deprecated page may point to a different stable replacement.
 - **Update source** compares a new text or Markdown file with the checked original.

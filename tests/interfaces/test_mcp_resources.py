@@ -327,3 +327,26 @@ async def test_mcp_reports_an_error_when_no_review_is_pending(
     async with create_connected_server_and_client_session(server) as session:
         with pytest.raises(McpError, match="pending review was not found"):
             await session.read_resource(AnyUrl("bundlewalker://review/pending"))
+
+
+async def test_reader_hides_pending_review_and_refuses_direct_resolution(
+    application_with_pending_review: WorkspaceApplication,
+) -> None:
+    app = application_with_pending_review
+    pending = await app.get_pending_review()
+    assert pending is not None
+    async with create_connected_server_and_client_session(
+        create_mcp_server(app, read_only=True)
+    ) as client:
+        first = await client.list_resources()
+        assert len(first.resources) == 100 and first.nextCursor
+        second = await client.list_resources(
+            params=types.PaginatedRequestParams(cursor=first.nextCursor)
+        )
+        assert len(second.resources) == 1 and second.nextCursor is None
+        with pytest.raises(McpError):
+            await client.read_resource(AnyUrl("bundlewalker://review/pending"))
+        for tool in ("apply_review", "discard_review"):
+            result = await client.call_tool(tool, {"review_id": pending.review_id})
+            assert result.isError and pending.diff not in str(result.content)
+    assert await app.get_pending_review() == pending

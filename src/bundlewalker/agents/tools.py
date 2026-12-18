@@ -19,11 +19,10 @@ from bundlewalker.errors import OkfError, UsageError
 from bundlewalker.okf.bundle import read_bundle_info
 from bundlewalker.okf.current import current_target
 from bundlewalker.okf.documents import document_links
-from bundlewalker.okf.fields import normalize_fields
 from bundlewalker.okf.graph import path_fields
 from bundlewalker.okf.references import Inventory
 from bundlewalker.okf.repository import ConceptSummary
-from bundlewalker.okf.signals import evaluate
+from bundlewalker.okf.signals import document_signals
 
 _MAX_LIST_ENTRIES = 50
 _MAX_SEARCH_RESULTS = 10
@@ -155,9 +154,7 @@ def read_concept(
 
     try:
         body = document.body[:_MAX_BODY_CHARACTERS]
-        signals = evaluate(
-            normalize_fields(document.metadata.model_extra or {}), now=ctx.deps.as_of
-        )
+        signals = document_signals(document, now=ctx.deps.as_of)
         result = ReadResult(
             structured_references=[
                 (field, path[:4096]) for field, path in list(path_fields(document))[:100]

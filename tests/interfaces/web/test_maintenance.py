@@ -45,6 +45,19 @@ def test_verification_edit_and_lifecycle_are_separate_reviews(
     assert page.read_bytes() == before
     resolve(client, client.post_json(EDIT, payload).json())
     assert "human:alice" in page.read_text()
+    assert "x-bundlewalker-content-sha256" in page.read_text()
+
+    def current_page() -> dict[str, Any]:
+        return next(
+            p for p in client.get("/api/v1/explorer").json()["pages"] if p["id"] == "topics/agents"
+        )
+
+    assert current_page()["bound"] is True
+    verified = page.read_bytes()
+    page.write_text(page.read_text() + "\nExternal edit.\n")
+    assert current_page()["bound"] is False
+    assert current_page()["trust"] == "unverified"
+    page.write_bytes(verified)
     assert client.post_json(EDIT, payload).status_code == 422
     edit = client.post_json(
         EDIT,

@@ -27,16 +27,21 @@ from bundlewalker.application import (
     WorkspaceApplication,
     WorkspaceStatus,
 )
+from bundlewalker.application.agent_access import AgentReader
 from bundlewalker.interfaces.mcp_schemas import (
+    READER_TOOL_SPECS,
     TOOL_SPECS,
+    AgentSearchInput,
     AskInput,
     EvidenceInput,
     LintInput,
     PrepareIngestionInput,
     PrepareRefreshInput,
     PrepareSynthesisInput,
+    ReadConceptInput,
     ReviewIdInput,
     SearchInput,
+    ToolSpec,
 )
 
 logger = logging.getLogger(__name__)
@@ -48,8 +53,12 @@ _TOOL_SPECS_BY_NAME = {spec.name: spec for spec in TOOL_SPECS}
 def register_mcp_tools(
     server: Server[None],
     application: WorkspaceApplication,
+    reader: AgentReader | None = None,
 ) -> None:
     """Register static definitions and the workspace-bound tool dispatcher."""
+
+    specs = READER_TOOL_SPECS if reader else TOOL_SPECS
+    by_name = {spec.name: spec for spec in specs}
 
     async def _list_tools() -> list[types.Tool]:
         return [
@@ -61,13 +70,15 @@ def register_mcp_tools(
                 outputSchema=spec.output_model.model_json_schema(),
                 annotations=spec.annotations,
             )
-            for spec in TOOL_SPECS
+            for spec in specs
         ]
 
     async def _call_tool(
         name: str,
         arguments: dict[str, Any],
     ) -> types.CallToolResult:
+        if reader is not None:
+            return await _dispatch_reader(reader, by_name.get(name), arguments)
         return await _dispatch_tool(server, application, name, arguments)
 
     server.list_tools()(_list_tools)
@@ -115,6 +126,42 @@ async def report_progress(
         total=1.0,
         message=message,
     )
+
+
+async def _dispatch_reader(
+    reader: AgentReader, spec: ToolSpec | None, arguments: dict[str, Any]
+) -> types.CallToolResult:
+    if spec is None:
+        return _unknown_tool_result()
+    try:
+        try:
+            request = _validated_input(spec, arguments)
+        except (jsonschema.ValidationError, ValidationError):
+            return error_result(
+                ApplicationError(ApplicationErrorCode.INVALID_INPUT, "invalid tool input")
+            )
+        if isinstance(request, AgentSearchInput):
+            result = await reader.search(
+                request.query,
+                request.concept_type,
+                request.limit,
+                current_only=request.current_only,
+                verified_only=request.verified_only,
+            )
+        elif isinstance(request, ReadConceptInput):
+            result = await reader.read(request.concept_id)
+        elif isinstance(request, EvidenceInput):
+            result = await reader.evidence(request.concept_ids)
+        else:
+            return _unknown_tool_result()
+        return success_result(result, result.model_dump_json())
+    except ApplicationError as error:
+        return error_result(error)
+    except Exception:
+        logger.exception("Unexpected failure in agent reader")
+        return error_result(
+            ApplicationError(ApplicationErrorCode.WORKSPACE_ERROR, "Agent read failed")
+        )
 
 
 async def _dispatch_tool(
@@ -298,6 +345,10 @@ def _validate_tool_input(name: str, arguments: dict[str, Any]) -> BaseModel:
     spec = _TOOL_SPECS_BY_NAME.get(name)
     if spec is None:
         raise _UnknownToolError
+    return _validated_input(spec, arguments)
+
+
+def _validated_input(spec: ToolSpec, arguments: dict[str, Any]) -> BaseModel:
     jsonschema.validate(
         instance=arguments,
         schema=spec.input_model.model_json_schema(),

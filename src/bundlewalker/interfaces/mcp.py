@@ -29,12 +29,13 @@ from bundlewalker.application import (
     WorkspaceApplication,
     translate_error,
 )
+from bundlewalker.application.agent_access import AgentReader
 from bundlewalker.coordination import prompt_thread_switches
 from bundlewalker.domain import is_concept_id
 from bundlewalker.errors import BundleWalkerError
 from bundlewalker.interfaces.mcp_tools import register_mcp_tools
 from bundlewalker.logs import debug_requested, enable_debug_log
-from bundlewalker.workspace import discover_workspace
+from bundlewalker.workspace import AgentPolicy, discover_workspace
 
 _CONCEPT_AUTHORITY = "concept"
 _INVALID_RESOURCE_URI = "bundlewalker://invalid/resource-uri"
@@ -72,14 +73,49 @@ class _RawUriValidatingServer(Server[None]):
             task_group.cancel_scope.cancel()
 
 
-def create_mcp_server(application: WorkspaceApplication) -> Server[None]:
+def _reader(
+    application: WorkspaceApplication, read_only: bool, trusted: bool
+) -> AgentReader | None:
+    policy = application.workspace.config.agent_policy
+    if trusted:
+        policy = AgentPolicy()
+    elif read_only and policy is None:
+        policy = AgentPolicy(
+            require_human_verification=False,
+            require_freshness=False,
+            allow_drafts=True,
+            allow_unverified=True,
+            require_source_evidence=False,
+        )
+    return AgentReader(application, policy) if policy is not None else None
+
+
+async def _read_markdown(
+    application: WorkspaceApplication, reader: AgentReader | None, concept_id: str
+) -> str:
+    if reader is None:
+        return (await application.read_concept(concept_id)).markdown
+    result = await reader.read(concept_id)
+    if result.markdown is None:
+        raise ValueError("insufficient evidence")
+    return result.markdown
+
+
+def create_mcp_server(
+    application: WorkspaceApplication, *, read_only: bool = False, trusted: bool = False
+) -> Server[None]:
     """Create a transport-free MCP server backed by ``application``."""
+    reader = _reader(application, read_only, trusted)
     server: Server[None] = _RawUriValidatingServer("bundlewalker", lifespan=_lifespan)
 
     async def _list_resources(request: types.ListResourcesRequest) -> types.ListResourcesResult:
         cursor = request.params.cursor if request.params is not None else None
         try:
-            page = await application.list_concepts(cursor=cursor, limit=100)
+            page = (
+                await reader.page(cursor)
+                if reader
+                else await application.list_concepts(cursor=cursor, limit=100)
+            )
             resources = [
                 types.Resource(
                     name=concept.concept_id,
@@ -90,7 +126,7 @@ def create_mcp_server(application: WorkspaceApplication) -> Server[None]:
                 )
                 for concept in page.items
             ]
-            if cursor is None:
+            if cursor is None and reader is None:
                 review = await application.get_pending_review()
                 if review is not None:
                     resources.append(_pending_review_resource())
@@ -130,12 +166,12 @@ def create_mcp_server(application: WorkspaceApplication) -> Server[None]:
             if not is_concept_id(concept_id):
                 raise ValueError("invalid resource URI")
             try:
-                concept = await application.read_concept(concept_id)
+                markdown = await _read_markdown(application, reader, concept_id)
             except ApplicationError as error:
                 raise _resource_error(error) from error
-            return [ReadResourceContents(content=concept.markdown, mime_type="text/markdown")]
+            return [ReadResourceContents(content=markdown, mime_type="text/markdown")]
 
-        if parsed.path != "/pending":
+        if reader is not None or parsed.path != "/pending":
             raise ValueError("invalid resource URI")
         try:
             review = await application.get_pending_review()
@@ -153,13 +189,15 @@ def create_mcp_server(application: WorkspaceApplication) -> Server[None]:
     server.list_resources()(_list_resources)
     server.list_resource_templates()(_list_resource_templates)
     server.read_resource()(_read_resource)
-    register_mcp_tools(server, application)
+    register_mcp_tools(server, application, reader)
     return server
 
 
-async def serve_stdio(application: WorkspaceApplication) -> None:
+async def serve_stdio(
+    application: WorkspaceApplication, *, read_only: bool = False, trusted: bool = False
+) -> None:
     """Serve ``application`` over the SDK's local standard-I/O transport."""
-    server = create_mcp_server(application)
+    server = create_mcp_server(application, read_only=read_only, trusted=trusted)
     async with mcp.server.stdio.stdio_server() as (read_stream, write_stream):
         await server.run(
             read_stream,
@@ -180,6 +218,16 @@ def main(argv: Sequence[str] | None = None) -> None:
     parser = argparse.ArgumentParser(prog="bundlewalker-mcp")
     parser.add_argument("--version", action="version", version=f"%(prog)s {__version__}")
     parser.add_argument("--workspace", type=Path)
+    parser.add_argument(
+        "--read-only",
+        action="store_true",
+        help="Serve only offline concept and evidence reads. Respect any workspace agent policy.",
+    )
+    parser.add_argument(
+        "--trusted",
+        action="store_true",
+        help="Require fresh, human-verified evidence to checked originals. Implies --read-only.",
+    )
     arguments = parser.parse_args(argv)
     if debug_requested(os.environ):
         enable_debug_log()
@@ -189,7 +237,13 @@ def main(argv: Sequence[str] | None = None) -> None:
         print(f"Error: {translate_error(error).safe_message}", file=sys.stderr)
         raise SystemExit(error.exit_code) from None
     with prompt_thread_switches():
-        asyncio.run(serve_stdio(WorkspaceApplication(workspace)))
+        asyncio.run(
+            serve_stdio(
+                WorkspaceApplication(workspace),
+                read_only=arguments.read_only,
+                trusted=arguments.trusted,
+            )
+        )
 
 
 async def _forward_validated_messages(

@@ -17,7 +17,7 @@ test("explores an external bundle without initialization and follows backlinks",
   );
   writeFileSync(
     join(root, "ledger.md"),
-    "---\ntype: Dataset\ntitle: Ledger\n---\nUnusual ledger text",
+    "---\ntype: Dataset\ntitle: Ledger\nverified: {by: 'human:reader', at: '2020-03-01'}\n---\nUnusual ledger text",
   );
   writeFileSync(
     join(root, "margin.md"),
@@ -36,6 +36,8 @@ test("explores an external bundle without initialization and follows backlinks",
     .first()
     .click();
   await expect(page.getByText("Unusual ledger text")).toBeVisible();
+  await page.getByRole("button", { name: "Evidence", exact: true }).click();
+  await expect(page.getByText(/timestamp only/i)).toBeVisible();
   await page.getByRole("button", { name: "Graph", exact: true }).click();
   await expect(page.locator(".x-graph svg path").first()).toBeVisible();
   await expect(

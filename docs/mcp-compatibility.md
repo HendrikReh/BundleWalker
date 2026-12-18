@@ -4,6 +4,11 @@ This record distinguishes a documented configuration from an observed compatibil
 is certified only for the capabilities listed as observed; BundleWalker's model-provider behavior
 is a separate boundary from MCP transport and host behavior.
 
+The development checkout adds an [offline MCP reader](user-guide.md#trusted-agent-access-unreleased).
+Its three tools have separate schemas. The offline suite exercises both flags
+through the MCP SDK. Existing editor certifications cover the versions listed
+below and make no claim about these new modes.
+
 ## Host status
 
 | Host | Status | Configuration | Evidence scope |

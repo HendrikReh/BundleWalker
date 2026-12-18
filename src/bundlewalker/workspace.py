@@ -44,12 +44,41 @@ _MAX_BYTES_OF_A_CHARACTER = 4
 
 
 @dataclass(frozen=True, slots=True)
+class AgentPolicy:
+    """Minimum conditions for this workspace's offline MCP reader."""
+
+    require_human_verification: bool = True
+    require_freshness: bool = True
+    allow_drafts: bool = False
+    allow_unverified: bool = False
+    require_source_evidence: bool = True
+
+    @classmethod
+    def from_table(cls, value: object) -> AgentPolicy:
+        if not isinstance(value, dict):
+            raise ConfigurationError("agent_policy must be a table")
+        options = cast(dict[str, object], value)
+        if any(
+            key not in cls.__dataclass_fields__ or type(flag) is not bool
+            for key, flag in options.items()
+        ):
+            raise ConfigurationError("agent_policy requires known boolean options")
+        policy = cls(**cast(dict[str, bool], options))
+        if policy.allow_unverified and policy.require_human_verification:
+            raise ConfigurationError(
+                "agent_policy cannot allow unverified pages and require human verification"
+            )
+        return policy
+
+
+@dataclass(frozen=True, slots=True)
 class WorkspaceConfig:
     version: int = 1
     wiki_dir: str = "wiki"
     raw_dir: str = "raw"
     conventions_file: str = "conventions.md"
     max_source_characters: int = 100_000
+    agent_policy: AgentPolicy | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -325,7 +354,7 @@ def workspace_config_from_mapping(
         "conventions_file",
         "max_source_characters",
     }
-    if set(values) != expected:
+    if set(values) - {"agent_policy"} != expected:
         raise ConfigurationError(f"workspace configuration has unexpected keys: {source}")
 
     version = values["version"]
@@ -349,6 +378,9 @@ def workspace_config_from_mapping(
         raw_dir=path_values["raw_dir"],
         conventions_file=path_values["conventions_file"],
         max_source_characters=max_characters,
+        agent_policy=AgentPolicy.from_table(values["agent_policy"])
+        if "agent_policy" in values
+        else None,
     )
 
 

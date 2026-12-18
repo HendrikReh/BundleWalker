@@ -169,6 +169,7 @@ export interface BundlePage {
   readonly links: readonly BundleLink[];
   readonly status: string;
   readonly trust: string;
+  readonly bound: boolean;
   readonly freshness: string;
   readonly deadline: string;
   readonly verifications: readonly string[];
@@ -187,6 +188,7 @@ export const isBundlePage: Check<BundlePage> = objectOf({
   links: arrayOf(isBundleLink),
   status: isString,
   trust: isString,
+  bound: isBoolean,
   freshness: isString,
   deadline: isString,
   verifications: arrayOf(isString),

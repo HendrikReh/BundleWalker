@@ -55,13 +55,12 @@ from bundlewalker.okf.attribution import read_attribution
 from bundlewalker.okf.bundle import read_bundle_info
 from bundlewalker.okf.computations import computation_state
 from bundlewalker.okf.current import current_target
-from bundlewalker.okf.fields import normalize_fields
 from bundlewalker.okf.graph import edges_for
 from bundlewalker.okf.lint import verified_line_counts
 from bundlewalker.okf.provenance import format_timestamp
 from bundlewalker.okf.references import Inventory
 from bundlewalker.okf.repository import ConceptSummary, OkfRepository, SkippedDocument
-from bundlewalker.okf.signals import evaluate
+from bundlewalker.okf.signals import document_signals
 from bundlewalker.retrieval import search_documents
 from bundlewalker.transactions import (
     TransactionReview,
@@ -140,15 +139,15 @@ class WorkspaceApplication:
             recover_transactions(self.workspace)
             documents = OkfRepository(self.workspace.wiki_dir).scan_readable().documents
             ordered_ids = sorted(documents)
-            start = _cursor_start(ordered_ids, cursor)
+            start = cursor_start(ordered_ids, cursor)
             selected = ordered_ids[start : start + limit]
             next_cursor = (
-                _encode_cursor(selected[-1])
+                encode_cursor(selected[-1])
                 if selected and start + limit < len(ordered_ids)
                 else None
             )
             return ConceptPage(
-                items=tuple(_concept_summary(documents[concept_id]) for concept_id in selected),
+                items=tuple(concept_summary(documents[concept_id]) for concept_id in selected),
                 next_cursor=next_cursor,
             )
 
@@ -158,7 +157,7 @@ class WorkspaceApplication:
             raise translate_error(exc) from exc
 
     async def relationships(self, concept_id: str) -> RelationshipResult:
-        _validate_public_concept_id(concept_id)
+        validate_public_concept_id(concept_id)
 
         def read() -> RelationshipResult:
             recover_transactions(self.workspace)
@@ -221,7 +220,7 @@ class WorkspaceApplication:
         if not 1 <= len(concept_ids) <= 100:
             raise ApplicationError(ApplicationErrorCode.INVALID_INPUT, "request 1 to 100 concepts")
         for key in concept_ids:
-            _validate_public_concept_id(key)
+            validate_public_concept_id(key)
 
         def read() -> EvidenceResult:
             recover_transactions(self.workspace)
@@ -237,7 +236,7 @@ class WorkspaceApplication:
                     raise ApplicationError(
                         ApplicationErrorCode.CONCEPT_NOT_FOUND, "concept unavailable"
                     )
-                signals = evaluate(normalize_fields(doc.metadata.model_extra or {}), now=now)
+                signals = document_signals(doc, now=now)
                 successor = current_target(key, documents=docs, bundle=bundle, inventory=inventory)
                 computation = computation_state(doc, bundle=bundle, inventory=inventory)
                 result.append(
@@ -269,7 +268,7 @@ class WorkspaceApplication:
             ) from exc
 
     async def read_concept(self, concept_id: str) -> ConceptContent:
-        _validate_public_concept_id(concept_id)
+        validate_public_concept_id(concept_id)
 
         def read() -> ConceptContent:
             recover_transactions(self.workspace)
@@ -285,7 +284,7 @@ class WorkspaceApplication:
                     "concept is not a valid OKF document; run lint for the reason",
                     detail=f"{document.reason}: {self.workspace.wiki_dir.joinpath(document.path)}",
                 )
-            summary = _concept_summary(document)
+            summary = concept_summary(document)
             markdown = document.path.read_text(encoding="utf-8")
             return ConceptContent(
                 **summary.model_dump(),
@@ -594,7 +593,7 @@ def _answer_result(workspace: Workspace, answer: CitedAnswer) -> AnswerResult:
     return AnswerResult(answer=answer, markdown=rendered)
 
 
-def _concept_summary(document: OkfDocument) -> ConceptSummaryResult:
+def concept_summary(document: OkfDocument) -> ConceptSummaryResult:
     return _concept_summary_result(ConceptSummary.from_document(document))
 
 
@@ -651,11 +650,11 @@ def _ingestion_result(
     return IngestionResult(status="pending", review=_required_review_result(workspace))
 
 
-def _encode_cursor(concept_id: str) -> str:
+def encode_cursor(concept_id: str) -> str:
     return urlsafe_b64encode(concept_id.encode("utf-8")).decode("ascii").rstrip("=")
 
 
-def _cursor_start(ordered_ids: list[str], cursor: str | None) -> int:
+def cursor_start(ordered_ids: list[str], cursor: str | None) -> int:
     if cursor is None:
         return 0
     if not cursor:
@@ -665,10 +664,10 @@ def _cursor_start(ordered_ids: list[str], cursor: str | None) -> int:
         concept_id = b64decode(cursor + padding, altchars=b"-_", validate=True).decode("utf-8")
     except (ValueError, UnicodeDecodeError, binascii.Error):
         _raise_invalid_cursor()
-    if _encode_cursor(concept_id) != cursor:
+    if encode_cursor(concept_id) != cursor:
         _raise_invalid_cursor()
     try:
-        _validate_public_concept_id(concept_id)
+        validate_public_concept_id(concept_id)
     except ApplicationError:
         _raise_invalid_cursor()
     for index, candidate in enumerate(ordered_ids):
@@ -677,7 +676,7 @@ def _cursor_start(ordered_ids: list[str], cursor: str | None) -> int:
     return len(ordered_ids)
 
 
-def _validate_public_concept_id(concept_id: str) -> None:
+def validate_public_concept_id(concept_id: str) -> None:
     if not is_concept_id(concept_id):
         raise ApplicationError(ApplicationErrorCode.INVALID_INPUT, _INVALID_CONCEPT_ID_MESSAGE)
 

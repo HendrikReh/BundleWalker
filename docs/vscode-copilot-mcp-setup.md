@@ -4,6 +4,11 @@ Use this guide after installing BundleWalker and initializing a workspace. Visua
 starts `bundlewalker-mcp` as a local subprocess, communicates over `stdio`, and makes the bound
 workspace's tools and read-only resources available to the local GitHub Copilot agent.
 
+The standard server is described below. In a development checkout, add
+`"--trusted"` or `"--read-only"` to the server's `args` list for the
+[offline reader](user-guide.md#trusted-agent-access-unreleased). Restart
+the server and check that only the three reader tools are listed.
+
 For the complete resource, tool-schema, and durable-review contracts, use the
 [host-neutral MCP reference](user-guide.md#use-bundlewalker-through-a-local-mcp-host). For the
 observed host versions and evidence, see the [MCP compatibility record](mcp-compatibility.md).
