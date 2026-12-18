@@ -4,6 +4,17 @@ All notable BundleWalker releases are recorded here.
 
 ## [Unreleased]
 
+### Added
+
+- Choose `bundlewalker-mcp --trusted` to require fresh, stable, human-verified
+  pages with citations leading to checked originals. Choose `--read-only`
+  for offline browsing without review or mutation tools. An optional
+  `[agent_policy]` table sets workspace requirements for MCP.
+- New human verifications bind to page content. Explorer distinguishes a
+  matching digest from a timestamp-only check. External content changes
+  move mismatched checks into history. See the
+  [trusted agent guide](docs/user-guide.md#trusted-agent-access-unreleased).
+
 ## [v0.8.0] - 2026-12-18
 
 Run `bundlewalker-web` outside a workspace and choose **Open OKF bundle** to

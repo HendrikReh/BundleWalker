@@ -269,7 +269,8 @@ def test_main_serves_with_prompt_thread_switches_and_puts_the_setting_back(
         prompt = sys.getswitchinterval()
     while_serving: list[float] = []
 
-    async def serve(_application: WorkspaceApplication) -> None:
+    async def serve(_application: WorkspaceApplication, *, read_only: bool, trusted: bool) -> None:
+        assert not read_only and not trusted
         while_serving.append(sys.getswitchinterval())
 
     monkeypatch.setattr(mcp_module, "serve_stdio", serve)
@@ -352,3 +353,26 @@ def test_mcp_runtime_dependencies_are_direct_and_bounded() -> None:
     packages = {package["name"]: package for package in lock["package"]}
     assert packages["mcp"]["version"] == "1.30.0"
     assert packages["jsonschema"]["version"].startswith("4.")
+
+
+@pytest.mark.parametrize("flag", ["--trusted", "--read-only"])
+async def test_offline_profiles_over_stdio(tmp_path: Path, flag: str) -> None:
+    ws = _workspace(tmp_path)
+    params = _parameters(workspace=ws)
+    params.args.append(flag)
+    with anyio.fail_after(STDIO_TIMEOUT_SECONDS):
+        async with stdio_client(params) as (read, write), ClientSession(read, write) as session:
+            await session.initialize()
+            assert {t.name for t in (await session.list_tools()).tools} == {
+                "search_concepts",
+                "read_concept",
+                "concept_evidence",
+            }
+            result = await session.call_tool("search_concepts", {"query": "agents"})
+            assert not result.isError and result.structuredContent is not None
+            expected = "ok" if flag == "--read-only" else "insufficient_evidence"
+            assert result.structuredContent["status"] == expected
+            assert result.structuredContent["policy"]["require_source_evidence"] == (
+                flag == "--trusted"
+            )
+            assert bool((await session.list_resources()).resources) == (flag == "--read-only")

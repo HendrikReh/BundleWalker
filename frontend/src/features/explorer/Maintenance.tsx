@@ -172,8 +172,10 @@ function Editor({
       )}
       {action === "verify" && (
         <p>
-          Confirm that you checked this revision against its sources. Your
-          personal ID and the time will be visible in the bundle after approval.
+          Confirm that you checked this revision against its sources. Your ID,
+          time and a digest of the page will be saved after approval. Set the
+          review deadline first. Changes to content or metadata require another
+          check.
         </p>
       )}
       {action === "lifecycle" && (

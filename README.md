@@ -150,6 +150,10 @@ for the tool contract, or follow the setup instructions for
 [MCP compatibility record](docs/mcp-compatibility.md) lists the hosts and
 capabilities tested.
 
+**Unreleased in the development checkout.** [Trusted agent access](docs/user-guide.md#trusted-agent-access-unreleased)
+adds an offline, read-only MCP interface with optional workspace rules for
+human verification, freshness and source integrity.
+
 ### Local web UI
 
 The local web UI lets you browse one workspace, follow citations, ask questions,

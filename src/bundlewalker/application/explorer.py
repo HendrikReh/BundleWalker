@@ -26,7 +26,7 @@ from bundlewalker.okf.fields import normalize_fields, text
 from bundlewalker.okf.graph import edges_for
 from bundlewalker.okf.lint import lint_bundle
 from bundlewalker.okf.references import Inventory
-from bundlewalker.okf.signals import evaluate
+from bundlewalker.okf.signals import document_signals
 from bundlewalker.paths import belongs_to_another_program
 from bundlewalker.workspace import Workspace
 
@@ -53,6 +53,7 @@ class BundlePage(BaseModel):
     links: tuple[BundleLink, ...]
     status: str
     trust: str
+    bound: bool
     freshness: str
     deadline: str
     verifications: tuple[str, ...]
@@ -198,7 +199,7 @@ def _links(doc: OkfDocument, info: BundleInfo, inventory: Inventory) -> tuple[Bu
 
 def _page(doc: OkfDocument, info: BundleInfo, inventory: Inventory, now: datetime) -> BundlePage:
     fields = normalize_fields(doc.metadata.model_extra or {})
-    signals = evaluate(fields, now=now)
+    signals = document_signals(doc, now=now)
     metadata, _ = split_bundle_metadata(doc.path.read_bytes().decode("utf-8"))
     return BundlePage(
         id=doc.concept_id,
@@ -210,6 +211,7 @@ def _page(doc: OkfDocument, info: BundleInfo, inventory: Inventory, now: datetim
         links=_links(doc, info, inventory),
         status=signals.status,
         trust=signals.trust,
+        bound=signals.bound,
         freshness=signals.freshness,
         current=signals.current,
         historical=signals.historical,

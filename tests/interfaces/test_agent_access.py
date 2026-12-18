@@ -1,0 +1,281 @@
+# Copyright (C) 2026 Hendrik Reh
+# SPDX-License-Identifier: LicenseRef-BundleWalker-NC-1.0
+
+from datetime import UTC, datetime
+from hashlib import sha256
+from pathlib import Path
+from typing import Any
+
+import pytest
+from mcp import types
+from mcp.client.session import ClientSession
+from mcp.shared.exceptions import McpError
+from mcp.shared.memory import create_connected_server_and_client_session
+from pydantic import AnyUrl
+
+from bundlewalker.application import WorkspaceApplication
+from bundlewalker.errors import ConfigurationError
+from bundlewalker.interfaces.mcp import create_mcp_server
+from bundlewalker.okf.documents import parse_document
+from bundlewalker.okf.revision import Revision, revise
+from bundlewalker.workspace import Workspace, discover_workspace, initialize_workspace
+
+NOW = datetime(2026, 1, 1, tzinfo=UTC)
+FRESH = "stale_after: 2099-01-01\n"
+POLICY = "\n[agent_policy]\nrequire_source_evidence = false\n"
+
+
+def configure(ws: Workspace, policy: str) -> WorkspaceApplication:
+    with (ws.root / "bundlewalker.toml").open("a") as f:
+        f.write(policy)
+    return WorkspaceApplication(discover_workspace(ws.root))
+
+
+def verify(ws: Workspace, page: Path, actor: str = "alice") -> None:
+    doc = parse_document(page, ws.wiki_dir)
+    page.write_text(revise(doc, Revision(doc.concept_id, "verify", actor), "", "", NOW))
+
+
+def topic(
+    ws: Workspace,
+    name: str,
+    fields: str = FRESH,
+    body: str = "Keep for 30 days.",
+    *,
+    reviewed: bool = True,
+) -> Path:
+    path = ws.wiki_dir / "topics" / f"{name}.md"
+    path.write_text(f"---\ntype: Topic\ntitle: Retention {name}\n{fields}---\n{body}\n")
+    if reviewed:
+        verify(ws, path)
+    return path
+
+
+async def call(client: ClientSession, name: str, **kwargs: object) -> dict[str, Any]:
+    result = await client.call_tool(name, kwargs)
+    assert not result.isError and result.structuredContent is not None, result.content
+    return result.structuredContent
+
+
+async def test_external_edits_invalidate_current_checks(tmp_path: Path) -> None:
+    ws = initialize_workspace(tmp_path / "wiki")
+    page = topic(ws, "policy")
+    verify(ws, page, "bob")
+    app = WorkspaceApplication(ws)
+
+    async def evidence():
+        return (await app.evidence(("topics/policy",))).items[0]
+
+    assert (await evidence()).current == 2
+    page.write_text(page.read_text().replace("30 days", "300 days"))
+    changed = await evidence()
+    assert (changed.trust, changed.current, changed.historical) == ("unverified", 0, 2)
+    verify(ws, page)
+    assert (await evidence()).current == 1
+    page.write_text(page.read_text().replace("Retention", "Other"))
+    assert (await evidence()).current == 0
+
+
+async def test_configured_reader_enforces_all_routes(tmp_path: Path) -> None:
+    ws = initialize_workspace(tmp_path / "wiki")
+    good = topic(ws, "policy")
+    topic(ws, "older", "stale_after: 2020-01-01\n")
+    topic(ws, "draft", FRESH + "status: draft\n")
+    topic(ws, "secret", reviewed=False)
+    topic(ws, "legacy", FRESH + "verified: {by: 'human:t', at: 2025-01-01}\n", reviewed=False)
+    app = configure(ws, POLICY)
+    async with create_connected_server_and_client_session(create_mcp_server(app)) as client:
+        tools = (await client.list_tools()).tools
+        assert {t.name for t in tools} == {"search_concepts", "concept_evidence", "read_concept"}
+        assert all(t.annotations and t.annotations.readOnlyHint for t in tools)
+        assert [x.name for x in (await client.list_resources()).resources] == ["topics/policy"]
+        for name in ("apply_review", "prepare_ingestion", "ask", "lint", "get_pending_review"):
+            result = await client.call_tool(name, {})
+            assert result.isError
+        for uri in ("review/pending", "concept/topics/secret", "concept/topics/older"):
+            with pytest.raises(McpError):
+                await client.read_resource(AnyUrl("bundlewalker://" + uri))
+        found = await call(
+            client, "search_concepts", query="retention", current_only=False, limit=1
+        )
+        assert [m["concept_id"] for m in found["items"]] == ["topics/policy"]
+        hit = found["items"][0]
+        assert hit["trust"] == "human-reviewed" and hit["freshness"] == "fresh"
+        assert hit["bound"] and hit["digest"] == sha256(good.read_bytes()).hexdigest()
+        assert (
+            "30 days"
+            in (await call(client, "read_concept", concept_id="topics/policy"))["markdown"]
+        )
+        hidden = await call(client, "concept_evidence", concept_ids=["topics/secret"])
+        assert not hidden["items"] and hidden["reasons"]
+        expired = await call(client, "search_concepts", query="older")
+        assert expired["status"] == "insufficient_evidence" and "stale" in expired["reasons"]
+        good.write_text(good.read_text().replace("30 days", "300 days"))
+        with pytest.raises(McpError):
+            await client.read_resource(AnyUrl(hit["resource_uri"]))
+        assert not (await call(client, "read_concept", concept_id="topics/policy"))["markdown"]
+
+
+def test_bad_policy_rejected(tmp_path: Path) -> None:
+    for n, field in enumerate(
+        ('allow_drafts = "false"', "unknown = true", "require_freshness = 1")
+    ):
+        ws = initialize_workspace(tmp_path / str(n))
+        with pytest.raises(ConfigurationError, match="agent_policy"):
+            configure(ws, "\n[agent_policy]\n" + field)
+
+
+async def test_verified_original_required_for_whole_chain(tmp_path: Path) -> None:
+    ws = initialize_workspace(tmp_path / "wiki")
+    data = b"Private source text\n"
+    digest = sha256(data).hexdigest()
+    raw = ws.raw_dir / f"{digest[:12]}-record.txt"
+    raw.write_bytes(data)
+    source = ws.wiki_dir / "sources/record.md"
+    source.write_text(
+        f"---\ntype: Source\n{FRESH}resource: urn:bundlewalker:source:sha256:{digest}\n"
+        f"raw_path: raw/{raw.name}\nsource_sha256: {digest}\n---\nRetention policy\n"
+    )
+    verify(ws, source)
+    topic(
+        ws,
+        "native",
+        fields=FRESH + "sources: [{id: record, resource: /topics/policy.md}]\n",
+        body="Retention [^record].\n\n[^record]: [Policy](/topics/policy.md)",
+    )
+    topic(
+        ws,
+        "bad-range",
+        body="Claim [1].\n\n# Citations\n\n[1] [Record](/sources/record.md) - raw lines 1-9",
+    )
+    topic(
+        ws,
+        "policy",
+        body="30 days [1].\n\n# Citations\n\n[1] [Record](/sources/record.md) — raw lines 1-1",
+    )
+    app = configure(ws, "\n[agent_policy]\n")
+    async with create_connected_server_and_client_session(create_mcp_server(app)) as client:
+        read = await call(client, "read_concept", concept_id="topics/policy")
+        assert read["status"] == "ok"
+        assert read["evidence"][0]["source_sha256"] == digest
+        assert read["evidence"][0]["path"] == ["topics/policy", "sources/record"]
+        assert read["evidence"][0]["start_line"] == 1
+        assert "Private source" not in str(read)
+        native = await call(client, "read_concept", concept_id="topics/native")
+        (trace,) = native["evidence"]
+        assert trace["path"] == ["topics/native", "topics/policy", "sources/record"]
+        assert len(trace["revisions"]) == 3 and trace["start_line"] == 1
+        bad_range = await call(client, "read_concept", concept_id="topics/bad-range")
+        assert bad_range["reasons"] == ["invalid_span"]
+        raw.write_bytes(b"changed")
+        denied = await call(client, "read_concept", concept_id="topics/policy")
+        assert denied["status"] == "insufficient_evidence" and denied["markdown"] is None
+        assert not (await client.list_resources()).resources
+
+
+async def test_read_only_surface_and_tighter_queries(tmp_path: Path) -> None:
+    ws = initialize_workspace(tmp_path / "docs")
+    topic(ws, "policy")
+    topic(ws, "notes", reviewed=False)
+    topic(ws, "draft", FRESH + "status: draft\n")
+
+    def tree() -> dict[Path, bytes]:
+        return {p: p.read_bytes() for p in ws.root.rglob("*") if p.is_file()}
+
+    before = tree()
+    app = WorkspaceApplication(ws)
+    async with create_connected_server_and_client_session(
+        create_mcp_server(app, read_only=True)
+    ) as client:
+        hits = await call(client, "search_concepts", query="retention", concept_type="Topic")
+        assert len(hits["items"]) == 3
+        verified = await call(
+            client, "search_concepts", query="retention", verified_only=True, current_only=True
+        )
+        assert [x["concept_id"] for x in verified["items"]] == ["topics/policy"]
+        assert verified["policy"]["require_human_verification"]
+        resource = await client.read_resource(AnyUrl(verified["items"][0]["resource_uri"]))
+        content = resource.contents[0]
+        assert isinstance(content, types.TextResourceContents) and "30 days" in content.text
+        for request in ({"verified_only": "false"}, {"allow_unverified": True}, {"limit": 11}):
+            assert (
+                await client.call_tool("search_concepts", {"query": "retention", **request})
+            ).isError
+        assert (await client.call_tool("read_concept", {"concept_id": "../raw/foo"})).isError
+    assert tree() == before
+
+
+async def test_host_can_strengthen_but_cannot_weaken_policy(tmp_path: Path) -> None:
+    ws = initialize_workspace(tmp_path / "host")
+    topic(ws, "policy")
+    topic(ws, "expired", "stale_after: 2020-12-01\n")
+    app = configure(ws, POLICY)
+    async with create_connected_server_and_client_session(
+        create_mcp_server(app, read_only=True)
+    ) as client:
+        assert len((await client.list_resources()).resources) == 1
+    async with create_connected_server_and_client_session(
+        create_mcp_server(app, trusted=True)
+    ) as client:
+        assert not (await client.list_resources()).resources
+        result = await call(client, "read_concept", concept_id="topics/policy")
+        assert result["reasons"] == ["no_source_evidence"]
+        assert result["policy"]["require_source_evidence"]
+
+
+def reference(name: str, suffix: str = "") -> str:
+    return f"Claim [1].\n\n# Citations\n\n[1] [target](/topics/{name}.md){suffix}"
+
+
+@pytest.mark.parametrize(
+    ("body", "reason"),
+    [
+        (reference("policy"), "cycle_or_limit"),
+        (reference("missing"), "unresolved_citation"),
+        (reference("expired"), "stale"),
+        (reference("fresh", " - raw lines 1-2"), "invalid_span"),
+        (reference("missing").replace("Claim [1]", "Claim"), "invalid_citations"),
+        ("[Evidence](/topics/expired.md)", "no_source_evidence"),
+        ("Claim [^unknown].\n\n[^unknown]: unbound", "invalid_citations"),
+    ],
+)
+async def test_rejects_bad_evidence(tmp_path: Path, body: str, reason: str) -> None:
+    ws = initialize_workspace(tmp_path / "workspace")
+    topic(ws, "expired", "stale_after: 2020-12-01\n")
+    topic(ws, "fresh")
+    topic(ws, "policy", body=body)
+    app = WorkspaceApplication(ws)
+    async with create_connected_server_and_client_session(
+        create_mcp_server(app, trusted=True)
+    ) as client:
+        denied = await call(client, "read_concept", concept_id="topics/policy")
+        assert denied["reasons"] == [reason]
+        assert not denied["items"] and not denied["evidence"] and not denied["markdown"]
+
+
+async def test_relocation_future_checks_and_expiry_are_fail_closed(tmp_path: Path) -> None:
+    ws = initialize_workspace(tmp_path / "docs")
+    good = topic(ws, "policy")
+    (good.parent / "copy.md").write_bytes(good.read_bytes())
+    future = topic(ws, "future", reviewed=False)
+    page = parse_document(future, ws.wiki_dir)
+    future.write_text(
+        revise(
+            page,
+            Revision("topics/future", "verify", "sam"),
+            "",
+            "",
+            datetime(2098, 1, 1, tzinfo=UTC),
+        )
+    )
+    topic(ws, "missing", "")
+    topic(ws, "malformed", "stale_after: bad\n")
+    topic(ws, "deprecated", FRESH + "status: deprecated\nsuperseded_by: /topics/policy.md\n")
+    app = configure(ws, POLICY)
+    async with create_connected_server_and_client_session(create_mcp_server(app)) as client:
+        hits = await call(client, "search_concepts", query="retention")
+        assert [p["concept_id"] for p in hits["items"]] == ["topics/policy"]
+        assert (await call(client, "search_concepts", query="malformed"))["reasons"] == [
+            "missing_or_invalid_deadline"
+        ]
+        assert (await call(client, "search_concepts", query="unrelated"))["reasons"] == ["no_match"]

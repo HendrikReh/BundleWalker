@@ -530,6 +530,19 @@ function View({
                 {mode === "Evidence" && (
                   <>
                     <h3>Verification history</h3>
+                    {current.bound ? (
+                      <p>The verification digest matches this revision.</p>
+                    ) : current.current > 0 ? (
+                      <p className="notice notice--warning">
+                        Timestamp only. Verify this revision to bind the check
+                        to its content.
+                      </p>
+                    ) : current.historical > 0 ? (
+                      <p className="notice notice--warning">
+                        No current check covers this revision. Review the
+                        content again.
+                      </p>
+                    ) : null}
                     <p>
                       {current.current} current · {current.historical} past{" "}
                       {current.deadline && " · Review by " + current.deadline}

@@ -18,6 +18,7 @@ from bundlewalker.okf.editing import authenticated_text, mapping, patch_frontmat
 from bundlewalker.okf.fields import items, normalize_fields, parse_okf_instant
 from bundlewalker.okf.frontmatter import parse_frontmatter
 from bundlewalker.okf.provenance import format_timestamp, generated_record
+from bundlewalker.okf.signals import CONTENT_DIGEST, content_digest
 
 
 @dataclass(frozen=True)
@@ -77,7 +78,9 @@ def _updated(
             generation = parse_okf_instant(fields.generated.get("at"))
             if generation is None or generation > now:
                 raise ChangeSetError("Cannot verify a future or unknown revision.")
-        values["verified"] = [*items(values.get("verified")), generated_record(by=actor, at=now)]
+        event = generated_record(by=actor, at=now)
+        event[CONTENT_DIGEST] = content_digest(doc.concept_id, values, body)
+        values["verified"] = [*items(values.get("verified")), event]
         return
     if not title.strip() or not body.strip() or "\n" in title or "\r" in title:
         raise ChangeSetError("A title and Markdown body are required.")
