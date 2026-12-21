@@ -1190,6 +1190,7 @@ The CLI and MCP host see the same pending proposal. A changed base page requires
 In **Workspaces**, expand **Search across workspaces**. Select up to 16 bookmarks
 and enter a word or phrase. **Search knowledge** searches title, concept ID, type
 and body text locally. Results are grouped by workspace with up to 50 hits in each.
+A page whose title or concept ID is the search text comes first.
 Unavailable entries are reported. Select a hit to open that concept in its own cockpit.
 
 ### Preview a PDF or web page

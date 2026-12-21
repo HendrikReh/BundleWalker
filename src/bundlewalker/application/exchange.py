@@ -15,6 +15,9 @@ from bundlewalker.application.errors import ApplicationError
 from bundlewalker.application.explorer import documents, invalid, snapshot
 from bundlewalker.files import path_is_file
 
+_MAX_HITS = 50
+"""How many hits one workspace contributes. One more is kept to tell that there are others."""
+
 
 class Hit(BaseModel):
     bookmark: str
@@ -58,34 +61,44 @@ def search(manager: WorkspaceManager, ids: list[str], query: str) -> Results:
         if item is None:
             unavailable.append(key)
             continue
-        selected: list[Hit] = []
         try:
             with snapshot(item.workspace().wiki_dir) as root:
-                for doc in documents(root):
-                    title = doc.metadata.title or doc.concept_id
-                    text = " ".join(doc.body.split())
-                    offset = text.casefold().find(term)
-                    if (
-                        offset < 0
-                        and term not in f"{title} {doc.concept_id} {doc.metadata.type}".casefold()
-                    ):
-                        continue
-                    if len(selected) >= 50:
-                        truncated = True
-                        break
-                    start = max(offset - 70, 0)
-                    selected.append(
-                        Hit(
-                            bookmark=key,
-                            id=doc.concept_id,
-                            title=title[:300],
-                            type=doc.metadata.type[:128],
-                            excerpt=text[start : start + 200],
-                        )
-                    )
+                selected, more = _matches(root, key, term)
         except ApplicationError:
             unavailable.append(key)
         else:
-            selected.sort(key=lambda hit: term not in (hit.id.casefold(), hit.title.casefold()))
             hits.extend(selected)
+            truncated = truncated or more
     return Results(hits=tuple(hits), unavailable=tuple(unavailable), truncated=truncated)
+
+
+def _matches(root: Path, bookmark: str, term: str) -> tuple[list[Hit], bool]:
+    """Return the first hits of one workspace, and whether there are more.
+
+    A page whose title or ID is the term comes first, wherever it is in the workspace. So the
+    limit applies only after every page was seen.
+    """
+    exact: list[Hit] = []
+    others: list[Hit] = []
+    for doc in documents(root):
+        title = doc.metadata.title or doc.concept_id
+        is_exact = term in (doc.concept_id.casefold(), title.casefold())
+        found = exact if is_exact else others
+        if len(found) > _MAX_HITS:
+            continue
+        text = " ".join(doc.body.split())
+        offset = text.casefold().find(term)
+        if offset < 0 and term not in f"{title} {doc.concept_id} {doc.metadata.type}".casefold():
+            continue
+        start = max(offset - 70, 0)
+        found.append(
+            Hit(
+                bookmark=bookmark,
+                id=doc.concept_id,
+                title=title[:300],
+                type=doc.metadata.type[:128],
+                excerpt=text[start : start + 200],
+            )
+        )
+    hits = exact + others
+    return hits[:_MAX_HITS], len(hits) > _MAX_HITS

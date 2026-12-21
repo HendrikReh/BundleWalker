@@ -1,6 +1,6 @@
 {
   "index.html": {
-    "file": "assets/index-DEy_UIq9.js",
+    "file": "assets/index-B9SB5a8t.js",
     "name": "index",
     "src": "index.html",
     "isEntry": true,
@@ -76,7 +76,7 @@
     "src": "src/assets/fonts/ibm-plex/IBMPlexSerif-Regular-Latin1.woff2"
   },
   "src/features/explorer/Explorer.tsx": {
-    "file": "assets/Explorer-B8EAEcwS.js",
+    "file": "assets/Explorer-OQ3YxKFc.js",
     "name": "Explorer",
     "src": "src/features/explorer/Explorer.tsx",
     "isDynamicEntry": true,
@@ -88,7 +88,7 @@
     ]
   },
   "src/features/ingestion/IngestionPage.tsx": {
-    "file": "assets/IngestionPage-Dm_-jA0p.js",
+    "file": "assets/IngestionPage-BF3H4nHN.js",
     "name": "IngestionPage",
     "src": "src/features/ingestion/IngestionPage.tsx",
     "isDynamicEntry": true,
@@ -97,7 +97,7 @@
     ]
   },
   "src/features/workspaces/WorkspaceManager.tsx": {
-    "file": "assets/WorkspaceManager-BcbS_BHg.js",
+    "file": "assets/WorkspaceManager-r5PQ8z3c.js",
     "name": "WorkspaceManager",
     "src": "src/features/workspaces/WorkspaceManager.tsx",
     "isDynamicEntry": true,

@@ -1,8 +1,14 @@
 // Copyright (C) 2026 Hendrik Reh
 // SPDX-License-Identifier: LicenseRef-BundleWalker-NC-1.0
 
-import type { ComponentPropsWithoutRef, ReactNode } from "react";
-import ReactMarkdown from "react-markdown";
+import {
+  createContext,
+  memo,
+  useContext,
+  type ComponentPropsWithoutRef,
+  type ReactNode,
+} from "react";
+import ReactMarkdown, { type Components } from "react-markdown";
 import { Link } from "react-router";
 import remarkGfm from "remark-gfm";
 
@@ -27,7 +33,7 @@ const MARKER = /\[(\d{1,4})\]/u;
 /** Turn each marker such as `[1]` that has a citation into a link to it. */
 function withCitationLinks(
   node: MarkdownNode,
-  cited: ReadonlySet<number>,
+  cited: ReadonlySet<string>,
 ): MarkdownNode {
   if (node.children === undefined || node.type.startsWith("link")) return node;
   return {
@@ -42,13 +48,13 @@ function withCitationLinks(
 
 function linkMarkers(
   text: string,
-  cited: ReadonlySet<number>,
+  cited: ReadonlySet<string>,
 ): readonly MarkdownNode[] {
   // The numbers stand at the odd places, between the texts around them.
   return text.split(MARKER).map((part, index): MarkdownNode => {
     if (index % 2 === 0) return { type: "text", value: part };
     const marker = { type: "text", value: `[${part}]` };
-    if (!cited.has(Number(part))) return marker;
+    if (!cited.has(String(Number(part)))) return marker;
     return {
       type: "link",
       url: `#${citationId(Number(part))}`,
@@ -63,18 +69,85 @@ function linkMarkers(
   });
 }
 
+interface LinkHandling {
+  readonly onFollow?: ((target: string) => void) | undefined;
+  readonly onCitation?: ((label: string) => void) | undefined;
+  readonly targets?: ReadonlyMap<string, string> | undefined;
+}
+
+const LinkHandlingContext = createContext<LinkHandling>({});
+
+const CITATION_HREF = /^#(?:citation-|(?:user-content-)?fn-)(.+)$/u;
+
+/** A link of the text. It follows what the content around it says about links. */
+function ContentLink({
+  href,
+  ...props
+}: ComponentPropsWithoutRef<"a"> & { readonly node?: unknown }) {
+  const { onFollow, onCitation, targets } = useContext(LinkHandlingContext);
+  if (!onFollow)
+    return <SafeLink {...props} href={resolvedHref(href, targets)} />;
+  const label = href === undefined ? undefined : CITATION_HREF.exec(href)?.[1];
+  if (label && onCitation)
+    return (
+      <button
+        className="link-button"
+        aria-label={"Trace citation " + label}
+        onClick={() => onCitation(label)}
+      >
+        {props.children}
+      </button>
+    );
+  const target = targets?.get(href ?? "");
+  return target ? (
+    <button className="link-button" onClick={() => onFollow(target)}>
+      {props.children}
+    </button>
+  ) : (
+    <span title={href}>{props.children}</span>
+  );
+}
+
+// A component that is created while rendering is a new one each time, and then React would
+// replace every link, together with the focus that may be on it.
+const COMPONENTS: Components = {
+  a: ContentLink,
+  img: ({ alt }) => <span>{alt}</span>,
+  h1: "h2",
+};
+
+/** Parsing takes long for a long text, so it is done only if the text changes. */
+const ParsedText = memo(function ParsedText({
+  text,
+  cited,
+}: {
+  readonly text: string;
+  /** The numbers of the citations, separated by spaces. */
+  readonly cited: string;
+}) {
+  const numbers = new Set(cited.split(" "));
+  return (
+    <ReactMarkdown
+      remarkPlugins={[
+        remarkGfm,
+        () => (tree: MarkdownNode) => withCitationLinks(tree, numbers) as never,
+      ]}
+      components={COMPONENTS}
+    >
+      {text}
+    </ReactMarkdown>
+  );
+});
+
 export function MarkdownContent({
   markdown,
   repeatedTitle,
-  cited,
+  cited = [],
   onFollow,
   onCitation,
   targets,
-}: {
+}: LinkHandling & {
   readonly markdown: string;
-  readonly onFollow?: (target: string) => void;
-  readonly onCitation?: (label: string) => void;
-  readonly targets?: ReadonlyMap<string, string>;
   /** The title already rendered above this content, if any. */
   readonly repeatedTitle?: string;
   /** The numbers of the citations that are shown beside this content, if any. */
@@ -86,48 +159,9 @@ export function MarkdownContent({
       : withoutRepeatedTitle(markdown, repeatedTitle);
   return (
     <div className="markdown-content">
-      <ReactMarkdown
-        remarkPlugins={[
-          remarkGfm,
-          () => (tree: MarkdownNode) =>
-            withCitationLinks(tree, new Set(cited)) as never,
-        ]}
-        components={{
-          a: ({ href, ...props }) => {
-            if (onFollow) {
-              const label = href?.match(
-                /^#(?:citation-|(?:user-content-)?fn-)(.+)$/u,
-              )?.[1];
-              if (label && onCitation)
-                return (
-                  <button
-                    className="link-button"
-                    aria-label={"Trace citation " + label}
-                    onClick={() => onCitation(label)}
-                  >
-                    {props.children}
-                  </button>
-                );
-              const target = targets?.get(href ?? "");
-              return target ? (
-                <button
-                  className="link-button"
-                  onClick={() => onFollow(target)}
-                >
-                  {props.children}
-                </button>
-              ) : (
-                <span title={href}>{props.children}</span>
-              );
-            }
-            return <SafeLink {...props} href={resolvedHref(href, targets)} />;
-          },
-          img: ({ alt }) => <span>{alt}</span>,
-          h1: "h2",
-        }}
-      >
-        {content}
-      </ReactMarkdown>
+      <LinkHandlingContext value={{ onFollow, onCitation, targets }}>
+        <ParsedText text={content} cited={cited.join(" ")} />
+      </LinkHandlingContext>
     </div>
   );
 }
