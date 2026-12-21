@@ -177,7 +177,10 @@ def _explorer_routes(application: WorkspaceApplication) -> tuple[Route, ...]:
     @_bounded
     async def compare(request: Request) -> Response:
         change = await edit_request(request)
-        diff = await application.inspect_bundle(lambda ws: maintenance.compare(ws, change))
+        versions = await application.inspect_bundle(
+            lambda ws: maintenance.source_versions(ws, change)
+        )
+        diff = await asyncio.to_thread(maintenance.compare, *versions)
         return _json_response(dto.WebComparisonResponse(diff=diff))
 
     return (
