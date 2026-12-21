@@ -12,6 +12,8 @@ All notable BundleWalker releases are recorded here.
   previews as empty. The page title is left out of the extracted text.
 - Comparing a long source with its replacement no longer keeps other requests to
   the workspace waiting.
+- Search across workspaces shows the text around a match again on pages with letters
+  such as “ß”. The excerpt could be empty or show another part of the page.
 - Links in answers and pages keep the keyboard focus while you type elsewhere on
   the page.
 

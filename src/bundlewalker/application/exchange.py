@@ -87,7 +87,7 @@ def _matches(root: Path, bookmark: str, term: str) -> tuple[list[Hit], bool]:
         if len(found) > _MAX_HITS:
             continue
         text = " ".join(doc.body.split())
-        offset = text.casefold().find(term)
+        offset = _find_folded(text, term)
         if offset < 0 and term not in f"{title} {doc.concept_id} {doc.metadata.type}".casefold():
             continue
         start = max(offset - 70, 0)
@@ -102,3 +102,21 @@ def _matches(root: Path, bookmark: str, term: str) -> tuple[list[Hit], bool]:
         )
     hits = exact + others
     return hits[:_MAX_HITS], len(hits) > _MAX_HITS
+
+
+def _find_folded(text: str, term: str) -> int:
+    """Return where a case-folded term starts in the text, or -1.
+
+    Some letters grow when folded, as "ß" becomes "ss". So a position in the folded text is
+    counted back to the letter of the text that it belongs to.
+    """
+    folded = text.casefold()
+    offset = folded.find(term)
+    if offset < 0 or len(folded) == len(text):
+        return offset
+    end = 0
+    for position, letter in enumerate(text):
+        end += len(letter.casefold())
+        if end > offset:
+            return position
+    return -1
