@@ -414,7 +414,6 @@ function View({
                 {results.slice(0, limit).map((p) => (
                   <li key={p.id}>
                     <button
-                      aria-label={p.title}
                       aria-current={p === current ? "page" : undefined}
                       onClick={() => select(p.id)}
                     >
