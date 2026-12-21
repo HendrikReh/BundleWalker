@@ -5,12 +5,11 @@
 
 from dataclasses import dataclass
 
-from markdown_it import MarkdownIt
-
 from bundlewalker.domain import OkfDocument
 from bundlewalker.okf.bundle import BundleInfo
 from bundlewalker.okf.editing import mapping
 from bundlewalker.okf.fields import items, normalize_fields, text
+from bundlewalker.okf.markdown import computation_blocks
 from bundlewalker.okf.references import Inventory, resolve_reference
 
 
@@ -18,26 +17,6 @@ from bundlewalker.okf.references import Inventory, resolve_reference
 class ComputationState:
     state: str
     issues: tuple[str, ...] = ()
-
-
-def computation_blocks(body: str) -> int:
-    tokens = MarkdownIt("commonmark").parse(body)
-    level = 0
-    count = 0
-    for i, token in enumerate(tokens):
-        if token.type == "heading_open":
-            depth = int(token.tag[1:])
-            if level and depth <= level:
-                break
-            if (
-                not level
-                and token.markup.startswith("#")
-                and tokens[i + 1].content == "Computation"
-            ):
-                level = depth
-        elif level and token.type == "fence" and token.content.strip():
-            count += 1
-    return count
 
 
 def computation_state(

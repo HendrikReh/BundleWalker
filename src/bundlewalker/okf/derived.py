@@ -5,6 +5,8 @@ from __future__ import annotations
 
 import difflib
 import re
+from collections import defaultdict
+from collections.abc import Iterable, Iterator
 from datetime import datetime
 from pathlib import Path, PurePosixPath
 from urllib.parse import quote, unquote
@@ -47,29 +49,8 @@ def regenerate_indexes(root: Path, *, preserve_custom: bool = False) -> None:
         path for path in bundle_entries(root) if path_is_dir(path) and not path_is_symlink(path)
     )
 
-    for directory in sorted(directories, key=lambda path: path.relative_to(root).as_posix()):
-        relative_directory = directory.relative_to(root)
-        child_directories = sorted(
-            (
-                candidate
-                for candidate in directories
-                if candidate != root and candidate.parent == directory
-            ),
-            key=lambda path: path.relative_to(root).as_posix(),
-        )
-        child_documents = [
-            document
-            for document in documents.values()
-            if PurePosixPath(document.concept_id).parent
-            == PurePosixPath(relative_directory.as_posix())
-        ]
+    for directory, listing in index_listings(root, directories, documents.values()):
         index_path = directory / "index.md"
-        listing = render_index(
-            directory,
-            relative_directory,
-            child_directories,
-            child_documents,
-        )
         if preserve_custom:
             if not path_is_file(index_path):
                 if not managed_tree:
@@ -162,6 +143,34 @@ def _terminate_diff_chunk(chunk: str) -> str:
     if chunk.endswith(("\n", "\r")):
         return chunk
     return f"{chunk}\n\\ No newline at end of file\n"
+
+
+def index_listings(
+    root: Path, directories: Iterable[Path], documents: Iterable[OkfDocument]
+) -> Iterator[tuple[Path, str]]:
+    """Render the index of each directory of a bundle, in the order of their paths.
+
+    The directories include the root. The documents keep their order.
+    """
+    by_path = sorted((path.relative_to(root).as_posix(), path) for path in directories)
+    # What belongs to a directory is collected in one pass, by the path of the directory.
+    child_directories: defaultdict[str, list[Path]] = defaultdict(list)
+    child_documents: defaultdict[str, list[OkfDocument]] = defaultdict(list)
+    for relative, path in by_path:
+        if path != root:
+            child_directories[PurePosixPath(relative).parent.as_posix()].append(path)
+    for document in documents:
+        child_documents[PurePosixPath(document.concept_id).parent.as_posix()].append(document)
+    for relative, path in by_path:
+        yield (
+            path,
+            render_index(
+                path,
+                Path(relative),
+                child_directories.get(relative, []),
+                child_documents.get(relative, []),
+            ),
+        )
 
 
 def render_index(

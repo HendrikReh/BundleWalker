@@ -6,20 +6,12 @@
 from collections import Counter
 from dataclasses import dataclass
 
-from markdown_it import MarkdownIt
-from mdit_py_plugins.footnote import footnote_plugin
-
 from bundlewalker.domain import MAX_CITATION_LINE, OkfDocument
 from bundlewalker.okf.citations import MAX_MARKERS, parse_references, read_citations
 from bundlewalker.okf.editing import mapping
 from bundlewalker.okf.fields import normalize_fields, text
+from bundlewalker.okf.markdown import read_footnotes
 from bundlewalker.okf.provenance import RAW_LINES_FIELD
-
-_PARSER = (
-    MarkdownIt("commonmark")
-    .enable("table")
-    .use(footnote_plugin, inline=False, move_to_end=False, always_match_refs=True)
-)
 
 
 @dataclass(frozen=True)
@@ -38,24 +30,6 @@ class Attribution:
     labels: tuple[str, ...]
 
 
-def footnotes(body: str) -> tuple[list[str], Counter[str]]:
-    labels: list[str] = []
-    definitions: Counter[str] = Counter()
-    if "[^" in body:
-        depth = 0
-        for token in _PARSER.parse(body):
-            if token.type == "footnote_reference_open":
-                depth += 1
-                definitions[str(token.meta["label"])] += 1
-            elif token.type == "footnote_reference_close":
-                depth -= 1
-            elif token.type == "inline" and not depth:
-                labels.extend(
-                    str(c.meta["label"]) for c in token.children or () if c.type == "footnote_ref"
-                )
-    return labels, definitions
-
-
 def _binding(label: str, entry: dict[str, object]) -> Binding | None:
     resource = text(entry.get("resource"))
     if not resource:
@@ -71,7 +45,8 @@ def _binding(label: str, entry: dict[str, object]) -> Binding | None:
 
 def read_attribution(document: OkfDocument) -> Attribution:
     layout = read_citations(document.body)
-    labels, definitions = footnotes(document.body)
+    footnotes = read_footnotes(document.body)
+    labels, definitions = footnotes.references, Counter(footnotes.definitions)
     style = "numbered" if layout.heading else "none"
     if labels or definitions:
         style = "mixed" if layout.heading else "footnote"
@@ -112,4 +87,4 @@ def read_attribution(document: OkfDocument) -> Attribution:
             )
             if _binding(key, entries[key]) != expected:
                 issues.append("numbered and structured evidence disagree")
-    return Attribution(style, tuple(bindings), tuple(dict.fromkeys(issues)), tuple(labels))
+    return Attribution(style, tuple(bindings), tuple(dict.fromkeys(issues)), labels)
