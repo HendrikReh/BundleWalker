@@ -58,18 +58,24 @@ def make_request(
     )
 
 
-def compare(workspace: Workspace, request: Maintenance) -> str:
+def source_versions(workspace: Workspace, request: Maintenance) -> tuple[list[str], list[str]]:
+    """Return the lines of the accepted source and of the one to replace it with."""
     if request.revision.action != "version" or not request.content.strip():
         raise invalid("Select a replacement text source.")
     old, _ = original(workspace, request.revision.key, request.digest)
     if old == request.content:
         raise invalid("The selected bytes are already current.")
     # Bound very long diffs and preserve the distinction between line endings.
-    a = old.splitlines(keepends=True)
-    b = request.content.splitlines(keepends=True)
-    if len(a) + len(b) > 40000:
+    accepted = old.splitlines(keepends=True)
+    proposed = request.content.splitlines(keepends=True)
+    if len(accepted) + len(proposed) > 40000:
         raise invalid("Compare sources of up to 40,000 combined lines.")
-    return "".join(unified_diff(a, b, fromfile="accepted", tofile="proposed"))
+    return accepted, proposed
+
+
+def compare(accepted: list[str], proposed: list[str]) -> str:
+    """Return the difference. It can take seconds, so do not hold a workspace meanwhile."""
+    return "".join(unified_diff(accepted, proposed, fromfile="accepted", tofile="proposed"))
 
 
 def prepare(workspace: Workspace, request: Maintenance, now: datetime) -> str:
@@ -97,7 +103,7 @@ def prepare(workspace: Workspace, request: Maintenance, now: datetime) -> str:
         if revision.action == "version":
             if (page.metadata.model_extra or {}).get("status") == "deprecated":
                 raise invalid("Update the current version of this source instead.")
-            compare(workspace, request)
+            source_versions(workspace, request)
             source = load_inline_source(request.source_name, request.content, workspace)
             if any(
                 (d.metadata.model_extra or {}).get("source_sha256") == source.sha256

@@ -19,8 +19,9 @@ MAX_TEXT = 1_000_000
 
 
 class _Text(HTMLParser):
+    # The end tag of a head is optional, so what is in it is named instead of the head.
     _ignore = frozenset(
-        {"script", "style", "template", "noscript", "svg", "iframe", "object", "head"}
+        {"script", "style", "template", "noscript", "svg", "iframe", "object", "title"}
     )
     _blocks = frozenset(
         {

@@ -58,6 +58,21 @@ def test_capture_previews_readable_data_without_persisting_it(
 
 
 @pytest.mark.parametrize(
+    "document",
+    [
+        "<html><head><title>private</title></head><body><p>Hello</p></body></html>",
+        "<html><head><title>private</title><body><p>Hello</p></body></html>",
+        "<html><head><meta charset=utf-8><title>private</title><p>Hello</p></html>",
+        "<head><title>private</title><script>private</script>Hello",
+        "<title>private</title><p>Hello",
+        "<p>Hello</p><svg><title>private</title><text>private</text></svg>",
+    ],
+)
+def test_html_text_does_not_need_the_optional_head_tags(document: str) -> None:
+    assert worker.html_text(document.encode()) == "Hello"
+
+
+@pytest.mark.parametrize(
     "kind,data",
     [
         ("url", "http://example.org"),

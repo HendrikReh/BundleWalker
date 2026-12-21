@@ -4,6 +4,17 @@ All notable BundleWalker releases are recorded here.
 
 ## [Unreleased]
 
+### Fixed
+
+- Search across workspaces shows a page whose title or ID is the search text first,
+  even if 50 other pages match before it.
+- A saved HTML file or web page without the optional `</head>` tag no longer
+  previews as empty. The page title is left out of the extracted text.
+- Comparing a long source with its replacement no longer keeps other requests to
+  the workspace waiting.
+- Links in answers and pages keep the keyboard focus while you type elsewhere on
+  the page.
+
 ## [v0.9.0] - 2026-12-18
 
 Give your agent read-only access to a reviewed local wiki. Install with

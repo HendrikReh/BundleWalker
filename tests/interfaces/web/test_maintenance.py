@@ -1,10 +1,16 @@
 # Copyright (C) 2026 Hendrik Reh
 # SPDX-License-Identifier: LicenseRef-BundleWalker-NC-1.0
 
+import asyncio
+from collections.abc import Iterator
 from hashlib import sha256
 from pathlib import Path
 from typing import Any
 
+import pytest
+
+from bundlewalker import coordination
+from bundlewalker.application import WorkspaceApplication, maintenance
 from tests.interfaces.web.conftest import AuthenticatedWebClient
 
 EDIT = "/api/v1/explorer/edits"
@@ -26,6 +32,19 @@ def resolve(
     assert (
         client.post_json(f"/api/v1/reviews/{review['review_id']}/{decision}", {}).status_code == 200
     )
+
+
+def accept_source(root: Path, content: bytes) -> tuple[Path, Path]:
+    digest = sha256(content).hexdigest()
+    raw = root / "raw" / "old.txt"
+    raw.write_bytes(content)
+    page = root / "wiki" / "sources" / "old.md"
+    page.write_text(
+        f"---\ntype: Source\ntitle: Notes\nsource_sha256: {digest}\n"
+        f"resource: urn:bundlewalker:source:sha256:{digest}\n"
+        "raw_path: raw/old.txt\n---\nNotes\n"
+    )
+    return raw, page
 
 
 def test_verification_edit_and_lifecycle_are_separate_reviews(
@@ -107,17 +126,8 @@ def test_refuses_unsafe_or_unverifiable_edits(
 def test_update_preserves_original_and_redirects_after_apply(
     authenticated_client: AuthenticatedWebClient, tmp_path: Path
 ) -> None:
-    root = tmp_path / "knowledge"
     content = b"original\n"
-    digest = sha256(content).hexdigest()
-    raw = root / "raw" / "old.txt"
-    raw.write_bytes(content)
-    old = root / "wiki" / "sources" / "old.md"
-    old.write_text(
-        f"---\ntype: Source\ntitle: Notes\nsource_sha256: {digest}\n"
-        f"resource: urn:bundlewalker:source:sha256:{digest}\n"
-        "raw_path: raw/old.txt\n---\nNotes\n"
-    )
+    raw, old = accept_source(tmp_path / "knowledge", content)
     client = authenticated_client
     payload = request(old, "version", source_name="next.txt", content="updated\n")
     preview = client.post_json(COMPARE, payload)
@@ -135,3 +145,38 @@ def test_update_preserves_original_and_redirects_after_apply(
     second = request(old, "version", source_name="again.txt", content="third")
     assert client.post_json(EDIT, second).status_code == 422
     assert {p.read_bytes() for p in raw.parent.iterdir()} == {content, b"updated\n"}
+
+
+def test_comparing_sources_leaves_the_workspace_free(
+    authenticated_client: AuthenticatedWebClient,
+    application: WorkspaceApplication,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    _, page = accept_source(tmp_path / "knowledge", b"original\n")
+    payload = request(page, "version", source_name="next.txt", content="updated\n")
+    monkeypatch.setattr(coordination, "LOCK_WAIT_SECONDS", 0.1)
+    compared: list[str] = []
+
+    def slow_diff(*_: object, **__: object) -> Iterator[str]:
+        # Another request arrives while the versions are compared.
+        compared.append(asyncio.run(application.status()).display_name)
+        yield "+updated\n"
+
+    monkeypatch.setattr(maintenance, "unified_diff", slow_diff)
+    preview = authenticated_client.post_json(COMPARE, payload)
+    assert preview.status_code == 200 and preview.json()["diff"] == "+updated\n"
+    assert compared == ["knowledge"]
+    # Preparing the update checks the versions. It has no use for their difference.
+    assert authenticated_client.post_json(EDIT, payload).status_code == 200
+    assert compared == ["knowledge"]
+
+
+def test_comparing_sources_is_bounded(
+    authenticated_client: AuthenticatedWebClient, tmp_path: Path
+) -> None:
+    _, page = accept_source(tmp_path / "knowledge", b"original\n")
+    for content in ("original\n", " \n", "line\n" * 40_000):
+        payload = request(page, "version", source_name="next.txt", content=content)
+        for endpoint in (COMPARE, EDIT):
+            assert authenticated_client.post_json(endpoint, payload).status_code == 422
