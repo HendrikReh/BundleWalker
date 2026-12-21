@@ -11,12 +11,12 @@ from hashlib import sha256
 
 from bundlewalker.domain import OkfDocument
 from bundlewalker.errors import ChangeSetError
-from bundlewalker.okf.attribution import Attribution, footnotes, read_attribution
+from bundlewalker.okf.attribution import Attribution, read_attribution
 from bundlewalker.okf.bundle import BundleInfo
 from bundlewalker.okf.citations import read_citations
 from bundlewalker.okf.editing import source_key
 from bundlewalker.okf.fields import normalize_fields, text
-from bundlewalker.okf.markdown import read_markdown
+from bundlewalker.okf.markdown import read_footnotes, read_markdown
 from bundlewalker.okf.references import Inventory
 
 _LABEL = re.compile(r"[A-Za-z0-9][A-Za-z0-9_.-]{0,127}")
@@ -113,7 +113,9 @@ def render_attribution(
         display = f"[{title}]({resource})" if resource.startswith("/") else title
         definitions.append(f"[^{label}]: {display}")
     result = claims + "\n\n" + "\n".join(definitions)
-    labels, counts = footnotes(result)
-    if labels != expected or counts != Counter(sources.keys()):
+    footnotes = read_footnotes(result)
+    if list(footnotes.references) != expected or Counter(footnotes.definitions) != Counter(
+        sources.keys()
+    ):
         raise ChangeSetError("footnotes would change claim attribution")
     return result, list(sources.values())
