@@ -6,7 +6,8 @@
 Parsing Markdown costs far more than everything else that reading a document involves, and one
 command asks about the same bodies many times: lint follows the links of a body and checks its
 citations, and so does every review that is built from it. So a body is parsed once for all
-that is read out of it. What was found is remembered by the text it was found in, never by
+that is read out of it, except for footnotes and computations, which need another parser and
+so a parse of their own. What was found is remembered by the text it was found in, never by
 path or modification time, so a changed file can never be answered from memory.
 """
 
@@ -19,6 +20,7 @@ from hashlib import sha256
 
 from markdown_it import MarkdownIt
 from markdown_it.token import Token
+from mdit_py_plugins.footnote import footnote_plugin
 
 from bundlewalker.okf.cache import BoundedCache
 
@@ -40,6 +42,12 @@ def _parser() -> MarkdownIt:
 
 
 _MARKDOWN = _parser()
+_PLAIN_MARKDOWN = MarkdownIt("commonmark")
+_FOOTNOTE_MARKDOWN = (
+    MarkdownIt("commonmark")
+    .enable("table")
+    .use(footnote_plugin, inline=False, move_to_end=False, always_match_refs=True)
+)
 
 
 @dataclass(frozen=True, slots=True)
@@ -88,7 +96,7 @@ _READINGS = BoundedCache[bytes, MarkdownReading](budget=32 * 1024 * 1024)
 
 def read_markdown(markdown: str) -> MarkdownReading:
     """Return what the text holds, parsing it only if this text was not read before."""
-    key = sha256(markdown.encode("utf-8", "surrogatepass")).digest()
+    key = text_key(markdown)
     reading = _READINGS.get(key)
     if reading is None:
         reading = _read(markdown)
@@ -96,9 +104,59 @@ def read_markdown(markdown: str) -> MarkdownReading:
     return reading
 
 
+def text_key(text: str) -> bytes:
+    """Return what identifies a text without keeping it."""
+    return sha256(text.encode("utf-8", "surrogatepass")).digest()
+
+
+@dataclass(frozen=True, slots=True)
+class Footnotes:
+    """The footnotes of one text by their labels, in reading order."""
+
+    references: tuple[str, ...] = ()
+    """The label of every reference outside a definition."""
+    definitions: tuple[str, ...] = ()
+
+
+_NO_FOOTNOTES = Footnotes()
+_FOOTNOTES = BoundedCache[bytes, Footnotes](budget=16 * 1024 * 1024)
+
+
+def read_footnotes(markdown: str) -> Footnotes:
+    """Return the footnotes of a text, parsing it only if it was not read for them before.
+
+    They need a parse of their own: a parser that knows footnotes reads the text around them
+    in another way, which would change the links and the numbers of a ``MarkdownReading``.
+    """
+    if "[^" not in markdown:
+        return _NO_FOOTNOTES
+    key = text_key(markdown)
+    footnotes = _FOOTNOTES.get(key)
+    if footnotes is None:
+        footnotes = _read_footnotes(markdown)
+        labels = footnotes.references + footnotes.definitions
+        _FOOTNOTES.put(key, footnotes, 512 + sum(64 + len(label) for label in labels))
+    return footnotes
+
+
+_COMPUTATION_BLOCKS = BoundedCache[bytes, int](budget=1024 * 1024)
+
+
+def computation_blocks(markdown: str) -> int:
+    """Count the fenced blocks below the first ``Computation`` heading, parsing a text once."""
+    key = text_key(markdown)
+    count = _COMPUTATION_BLOCKS.get(key)
+    if count is None:
+        count = _count_computation_blocks(markdown)
+        _COMPUTATION_BLOCKS.put(key, count, 256)
+    return count
+
+
 def forget_readings() -> None:
     """Forget what was read so far."""
     _READINGS.clear()
+    _FOOTNOTES.clear()
+    _COMPUTATION_BLOCKS.clear()
 
 
 def extract_links(markdown: str) -> tuple[str, ...]:
@@ -140,6 +198,45 @@ def _read(markdown: str) -> MarkdownReading:
         heading_lines=frozenset(heading_lines),
         last_block=_last_block(last),
     )
+
+
+def _read_footnotes(markdown: str) -> Footnotes:
+    references: list[str] = []
+    definitions: list[str] = []
+    depth = 0
+    for token in _FOOTNOTE_MARKDOWN.parse(markdown):
+        if token.type == "footnote_reference_open":
+            depth += 1
+            definitions.append(str(token.meta["label"]))
+        elif token.type == "footnote_reference_close":
+            depth -= 1
+        elif token.type == "inline" and not depth:
+            references.extend(
+                str(child.meta["label"])
+                for child in token.children or ()
+                if child.type == "footnote_ref"
+            )
+    return Footnotes(tuple(references), tuple(definitions))
+
+
+def _count_computation_blocks(markdown: str) -> int:
+    tokens = _PLAIN_MARKDOWN.parse(markdown)
+    level = 0
+    count = 0
+    for i, token in enumerate(tokens):
+        if token.type == "heading_open":
+            depth = int(token.tag[1:])
+            if level and depth <= level:
+                break
+            if (
+                not level
+                and token.markup.startswith("#")
+                and tokens[i + 1].content == "Computation"
+            ):
+                level = depth
+        elif level and token.type == "fence" and token.content.strip():
+            count += 1
+    return count
 
 
 def _last_block(token: Token | None) -> LastBlock | None:

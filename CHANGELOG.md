@@ -4,6 +4,13 @@ All notable BundleWalker releases are recorded here.
 
 ## [Unreleased]
 
+### Changed
+
+- Lint and prepared reviews are much faster for a wiki with many folders. The time
+  no longer grows with the square of their number.
+- Reading pages with footnotes or a content-bound human verification again is faster.
+  Unchanged pages are not parsed a second time by the same process.
+
 ## [v0.9.0] - 2026-12-18
 
 Give your agent read-only access to a reviewed local wiki. Install with

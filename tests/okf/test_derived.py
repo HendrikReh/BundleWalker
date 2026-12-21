@@ -5,7 +5,7 @@ from __future__ import annotations
 
 import os
 from datetime import UTC, datetime
-from pathlib import Path
+from pathlib import Path, PurePath
 from urllib.parse import unquote
 
 import pytest
@@ -16,6 +16,7 @@ from bundlewalker.okf.derived import (
     split_bundle_metadata,
     tree_diff,
 )
+from bundlewalker.okf.lint import has_errors, lint_bundle
 from bundlewalker.okf.markdown import extract_links
 from tests.other_programs import add_files_of_other_programs
 
@@ -195,6 +196,35 @@ def test_regenerate_indexes_never_keeps_frontmatter_below_the_bundle_root(
     assert (root / "topics" / "index.md").read_text(encoding="utf-8") == (
         "# Topics\n\n## Concepts\n\n* [Alpha](alpha.md) - A nested concept.\n"
     )
+
+
+def test_the_work_on_indexes_grows_with_the_bundle_and_not_with_its_square(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    asked = 0
+    parent = PurePath.parent
+
+    def counting(path: PurePath) -> PurePath:
+        nonlocal asked
+        asked += 1
+        return parent.__get__(path)
+
+    monkeypatch.setattr(PurePath, "parent", property(counting))
+
+    def work(folders: int) -> tuple[int, int]:
+        nonlocal asked
+        root = tmp_path / str(folders)
+        for number in range(folders):
+            _write_concept(root, f"topics/{number}/page", title="Page", description="One.")
+        asked = 0
+        regenerate_indexes(root)
+        regenerated, asked = asked, 0
+        assert not has_errors(lint_bundle(root))
+        return regenerated, asked
+
+    for few, many in zip(work(20), work(80), strict=True):
+        # Four times as many folders, each with one page.
+        assert many < 6 * few
 
 
 def test_split_bundle_metadata_returns_the_verbatim_block_and_the_rest() -> None:

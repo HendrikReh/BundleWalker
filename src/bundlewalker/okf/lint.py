@@ -33,7 +33,7 @@ from bundlewalker.okf.citations import parse_references, read_citations
 from bundlewalker.okf.computations import computation_state
 from bundlewalker.okf.derived import (
     index_kind,
-    render_index,
+    index_listings,
     split_bundle_metadata,
     with_bundle_metadata,
 )
@@ -344,34 +344,9 @@ def _lint_indexes(
         )
     except (OSError, UnicodeError):
         managed = False
-    ordered_directories = sorted(
-        directories,
-        key=lambda path: path.relative_to(root).as_posix(),
-    )
-    for directory in ordered_directories:
-        relative_directory = directory.relative_to(root)
-        child_directories = sorted(
-            (
-                candidate
-                for candidate in directories
-                if candidate != root and candidate.parent == directory
-            ),
-            key=lambda path: path.relative_to(root).as_posix(),
-        )
-        child_documents = [
-            document
-            for document in documents
-            if PurePosixPath(document.concept_id).parent
-            == PurePosixPath(relative_directory.as_posix())
-        ]
+    for directory, expected in index_listings(root, directories, documents):
         index_path = directory / "index.md"
         relative_index = index_path.relative_to(root).as_posix()
-        expected = render_index(
-            directory,
-            relative_directory,
-            child_directories,
-            child_documents,
-        )
         findings.extend(
             _finding(
                 Severity.WARNING if problem == "custom index retained" else Severity.ERROR,
