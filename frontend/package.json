@@ -17,11 +17,11 @@
     "test:e2e": "playwright test"
   },
   "dependencies": {
-    "@tanstack/react-query": "5.101.4",
-    "react": "19.2.8",
-    "react-dom": "19.2.8",
+    "@tanstack/react-query": "5.108.9",
+    "react": "19.3.1",
+    "react-dom": "19.3.1",
     "react-markdown": "10.1.0",
-    "react-router": "8.5.3",
+    "react-router": "8.5.5",
     "remark-gfm": "4.0.1"
   },
   "devDependencies": {
@@ -29,8 +29,8 @@
     "@playwright/test": "1.66.1",
     "@testing-library/react": "16.3.3",
     "@testing-library/user-event": "14.6.15",
-    "@types/react": "19.2.17",
-    "@types/react-dom": "19.2.3",
+    "@types/react": "19.3.4",
+    "@types/react-dom": "19.3.0",
     "@vitejs/plugin-react": "6.3.1",
     "axe-core": "4.14.1",
     "eslint": "10.17.0",
