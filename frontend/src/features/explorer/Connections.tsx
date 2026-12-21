@@ -188,7 +188,7 @@ function Neighborhood({ children }: { children: ReactNode }) {
         const left = box.right <= center.left;
         if (!left && box.left < center.right) continue;
         const x = (left ? center.left : center.right) - frame.left;
-        for (const button of column.querySelectorAll("button[aria-label]")) {
+        for (const button of column.querySelectorAll("button[data-node]")) {
           const r = button.getBoundingClientRect();
           const neighborY = r.top + r.height / 2;
           if (neighborY < box.top || neighborY > box.bottom) continue;
@@ -262,7 +262,7 @@ function Column({
       {nodes.slice(0, limit).map((node) => (
         <button
           key={node.id}
-          aria-label={node.title}
+          data-node={node.id}
           onClick={() => focus(node.id)}
         >
           <small>

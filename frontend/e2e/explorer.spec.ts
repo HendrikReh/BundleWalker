@@ -32,7 +32,8 @@ test("explores an external bundle without initialization and follows backlinks",
   ).toBeVisible();
   await page.getByRole("searchbox", { name: "Search bundle" }).fill("unusual");
   await page
-    .getByRole("button", { name: "Ledger", exact: true })
+    .locator(".x-list")
+    .getByRole("button", { name: /Ledger/ })
     .first()
     .click();
   await expect(page.getByText("Unusual ledger text")).toBeVisible();
@@ -41,7 +42,10 @@ test("explores an external bundle without initialization and follows backlinks",
   await page.getByRole("button", { name: "Graph", exact: true }).click();
   await expect(page.locator(".x-graph svg path").first()).toBeVisible();
   await expect(
-    page.getByRole("button", { name: "Margin", exact: true }).first(),
+    page
+      .locator(".x-graph")
+      .getByRole("button", { name: /Margin/ })
+      .first(),
   ).toBeVisible();
   await page.getByRole("button", { name: "Health", exact: true }).click();
   await expect(
