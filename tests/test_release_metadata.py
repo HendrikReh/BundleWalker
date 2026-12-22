@@ -926,8 +926,8 @@ def test_active_documentation_publishes_the_standard_local_web_contract() -> Non
 def test_development_version_is_public_beta() -> None:
     project = tomllib.loads((PROJECT_ROOT / "pyproject.toml").read_text(encoding="utf-8"))
 
-    assert project["project"]["version"] == "0.9.0"
-    assert bundlewalker.__version__ == "0.9.0"
+    assert project["project"]["version"] == "0.10.0"
+    assert bundlewalker.__version__ == "0.10.0"
     assert "Development Status :: 4 - Beta" in project["project"]["classifiers"]
     assert "Development Status :: 3 - Alpha" not in project["project"]["classifiers"]
 
@@ -1004,7 +1004,7 @@ def test_source_distribution_excludes_untracked_state_of_coding_agents(
     assert not any("/.beads/" in path for path in packaged_paths)
     assert not any(path.endswith("/.claude/settings.local.json") for path in packaged_paths)
     assert (
-        "bundlewalker-0.9.0/docs/superpowers/plans/2026-07-19-bundlewalker-0.4.0a2-release.md"
+        "bundlewalker-0.10.0/docs/superpowers/plans/2026-07-19-bundlewalker-0.4.0a2-release.md"
     ) in packaged_paths
 
 
@@ -1062,12 +1062,12 @@ def test_public_beta_documents_preserve_release_candidate_history() -> None:
     normalized_user_guide = " ".join(user_guide.split())
     normalized_performance = " ".join(performance.split())
 
-    assert "current public beta is `0.9.0`" in readme
-    assert 'uv tool install "bundlewalker==0.9.0"' in readme
-    assert "pip install bundlewalker==0.9.0" in readme
-    assert "current public beta is `0.9.0`" in user_guide
-    assert 'uv tool install "bundlewalker==0.9.0"' in user_guide
-    assert "pip install bundlewalker==0.9.0" in user_guide
+    assert "current public beta is `0.10.0`" in readme
+    assert 'uv tool install "bundlewalker==0.10.0"' in readme
+    assert "pip install bundlewalker==0.10.0" in readme
+    assert "current public beta is `0.10.0`" in user_guide
+    assert 'uv tool install "bundlewalker==0.10.0"' in user_guide
+    assert "pip install bundlewalker==0.10.0" in user_guide
     for active_guide in (
         normalized_readme,
         normalized_support,
@@ -1078,8 +1078,9 @@ def test_public_beta_documents_preserve_release_candidate_history() -> None:
         assert "proof of concept" not in active_guide.casefold()
         assert "approaching beta" not in active_guide.casefold()
         assert "release candidate" not in active_guide.casefold()
-    assert "BundleWalker `0.9.0` installed as a tool" in vscode_setup
+    assert "BundleWalker `0.10.0` installed as a tool" in vscode_setup
     assert "## [Unreleased]" in changelog
+    assert "## [v0.10.0] - 2026-12-22" in changelog
     assert "## [v0.9.0] - 2026-12-18" in changelog
     assert "## [v0.8.0] - 2026-12-18" in changelog
     assert "## [v0.7.0] - 2026-12-17" in changelog
@@ -1097,7 +1098,10 @@ def test_public_beta_documents_preserve_release_candidate_history() -> None:
         "## [v0.4.0rc2] - 2026-07-21", maxsplit=1
     )[0]
     assert (
-        "[Unreleased]: https://github.com/HendrikReh/BundleWalker/compare/v0.9.0...HEAD"
+        "[Unreleased]: https://github.com/HendrikReh/BundleWalker/compare/v0.10.0...HEAD"
+    ) in changelog
+    assert (
+        "[v0.10.0]: https://github.com/HendrikReh/BundleWalker/compare/v0.9.0...v0.10.0"
     ) in changelog
     assert (
         "[v0.9.0]: https://github.com/HendrikReh/BundleWalker/compare/v0.8.0...v0.9.0"

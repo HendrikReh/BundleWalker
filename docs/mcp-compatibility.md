@@ -15,7 +15,7 @@ below and make no claim about these new modes.
 | --- | --- | --- | --- |
 | Hermes Agent | Supported integration | [Hermes MCP setup](hermes-mcp-setup.md) | Existing Hermes-specific registration, filtering, credential-forwarding, reload, and removal guide; not re-run as part of the 2026-07-21 VS Code certification. |
 | Visual Studio Code with GitHub Copilot | Certified with `0.4.0rc2` on 2026-07-21 | [VS Code/Copilot setup](vscode-copilot-mcp-setup.md) | Not repeated for a later release. Local source-checkout launch, ten-tool discovery, deterministic calls, approvals, exact-ID discard and apply, restart persistence, search, and resources on the named macOS environment below. |
-| Codex, Claude Code, Antigravity and OpenCode | Setup documented | [Shared skill and reader](agent-skill.md) | No end-to-end host certification for 0.9.0. |
+| Codex, Claude Code, Antigravity and OpenCode | Setup documented | [Shared skill and reader](agent-skill.md) | No end-to-end host certification for 0.10.0. |
 | Other local `stdio` hosts | Unverified | [Host-neutral MCP reference](user-guide.md#use-bundlewalker-through-a-local-mcp-host) | The protocol contract is documented, but no host-specific certification claim is made. |
 
 Certification does not mean that a host can bypass BundleWalker's review, validation, workspace,
@@ -219,7 +219,7 @@ initiated MCP server restart and can then be applied by its exact ID.
 
 ## Recertification checklist
 
-The host workflow is due for `0.9.0`. BundleWalker, the MCP Python SDK and PydanticAI have
+The host workflow is due for `0.10.0`. BundleWalker, the MCP Python SDK and PydanticAI have
 changed since the certified run. Repeat it when changing any of these boundaries:
 
 - BundleWalker release or MCP tool/resource schema;
