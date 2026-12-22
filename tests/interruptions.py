@@ -16,6 +16,7 @@ import pytest
 from bundlewalker.changes import ChangeValidationContext
 from bundlewalker.domain import ChangeOperation, ChangeSet, Citation, ConceptType, DraftConcept
 from bundlewalker.okf.repository import OkfRepository
+from bundlewalker.transactions import storage
 from bundlewalker.workspace import RawSource, Workspace, load_raw_source
 
 # Every change to the directory structure goes through one of these calls. ``fsync`` is left
@@ -82,15 +83,13 @@ class Interruptions:
         return False
 
 
-def tree_bytes(root: Path) -> dict[str, bytes]:
-    """Return the content of every regular file below a directory, by its path."""
-    if not root.is_dir():
-        return {}
-    return {
-        path.relative_to(root).as_posix(): path.read_bytes()
-        for path in sorted(root.rglob("*"))
-        if path.is_file() and not path.is_symlink()
-    }
+def crash_before_the_cleanup(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Let every operation end right before it tidies up after itself."""
+
+    def crash(*_arguments: object) -> None:
+        raise SimulatedCrash
+
+    monkeypatch.setattr(storage, "cleanup_transaction", crash)
 
 
 def private_entries(workspace: Workspace, name: str) -> list[str]:

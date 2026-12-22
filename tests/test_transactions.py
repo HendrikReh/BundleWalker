@@ -64,18 +64,9 @@ from bundlewalker.workspace import (
     initialize_workspace,
     load_raw_source,
 )
+from tests.trees import tree_bytes
 
 NOW = datetime(2026, 7, 15, 12, 0, tzinfo=UTC)
-
-
-def _tree_bytes(root: Path) -> dict[str, bytes]:
-    if not root.is_dir():
-        return {}
-    return {
-        path.relative_to(root).as_posix(): path.read_bytes()
-        for path in sorted(root.rglob("*"))
-        if path.is_file() and not path.is_symlink()
-    }
 
 
 def _transaction_tree_digest(root: Path) -> str:
@@ -312,9 +303,9 @@ def _concurrent_prepare_worker(
 
 def test_prepare_stages_a_complete_review_without_live_writes(tmp_path: Path) -> None:
     workspace, source, change_set, context = _ingestion(tmp_path)
-    live_wiki = _tree_bytes(workspace.wiki_dir)
-    live_raw = _tree_bytes(workspace.raw_dir)
-    files_before = set(_tree_bytes(workspace.root))
+    live_wiki = tree_bytes(workspace.wiki_dir)
+    live_raw = tree_bytes(workspace.raw_dir)
+    files_before = set(tree_bytes(workspace.root))
 
     prepared = prepare_transaction(
         workspace,
@@ -325,15 +316,15 @@ def test_prepare_stages_a_complete_review_without_live_writes(tmp_path: Path) ->
         kind=ReviewKind.INGESTION,
     )
 
-    added_files = set(_tree_bytes(workspace.root)) - files_before
+    added_files = set(tree_bytes(workspace.root)) - files_before
     transaction_prefix = f".bundlewalker/transactions/{prepared.transaction_id}/"
     assert added_files
     assert all(
         path.startswith(transaction_prefix) or path == ".bundlewalker/transaction.lock"
         for path in added_files
     )
-    assert _tree_bytes(workspace.wiki_dir) == live_wiki
-    assert _tree_bytes(workspace.raw_dir) == live_raw
+    assert tree_bytes(workspace.wiki_dir) == live_wiki
+    assert tree_bytes(workspace.raw_dir) == live_raw
     assert prepared.diff
     assert "--- /dev/null" in prepared.diff
     assert f"+++ wiki/{source.concept_id}.md" in prepared.diff
@@ -633,12 +624,12 @@ def test_corrupted_review_record_is_never_shown_and_makes_the_review_stale(
 
 def test_recovery_cleans_legacy_schema_v1_prepared_transaction(tmp_path: Path) -> None:
     prepared, _source = _prepare(tmp_path)
-    live_wiki = _tree_bytes(prepared.workspace.wiki_dir)
+    live_wiki = tree_bytes(prepared.workspace.wiki_dir)
     _set_legacy_schema(prepared)
 
     recover_transactions(prepared.workspace)
 
-    assert _tree_bytes(prepared.workspace.wiki_dir) == live_wiki
+    assert tree_bytes(prepared.workspace.wiki_dir) == live_wiki
     assert not prepared.transaction_dir.exists()
 
 
@@ -674,24 +665,24 @@ def test_schema_v2_pending_recovery_rejects_unexpected_backup_and_retains_journa
 
 def test_discard_removes_only_the_prepared_transaction(tmp_path: Path) -> None:
     prepared, _ = _prepare(tmp_path)
-    live_wiki = _tree_bytes(prepared.workspace.wiki_dir)
-    live_raw = _tree_bytes(prepared.workspace.raw_dir)
+    live_wiki = tree_bytes(prepared.workspace.wiki_dir)
+    live_raw = tree_bytes(prepared.workspace.raw_dir)
 
     discard_pending_review(prepared.workspace, prepared.transaction_id)
 
     assert not prepared.transaction_dir.exists()
-    assert _tree_bytes(prepared.workspace.wiki_dir) == live_wiki
-    assert _tree_bytes(prepared.workspace.raw_dir) == live_raw
+    assert tree_bytes(prepared.workspace.wiki_dir) == live_wiki
+    assert tree_bytes(prepared.workspace.raw_dir) == live_raw
 
 
 def test_commit_persists_exact_raw_bytes_and_the_reviewed_wiki(tmp_path: Path) -> None:
     prepared, source = _prepare(tmp_path)
-    prospective = _tree_bytes(prepared.prospective_wiki)
+    prospective = tree_bytes(prepared.prospective_wiki)
 
     apply_pending_review(prepared.workspace, prepared.transaction_id)
 
     assert (prepared.workspace.root / source.stored_relative_path).read_bytes() == source.content
-    assert _tree_bytes(prepared.workspace.wiki_dir) == prospective
+    assert tree_bytes(prepared.workspace.wiki_dir) == prospective
     assert not has_errors(lint_bundle(prepared.workspace.wiki_dir, prepared.workspace))
     assert not prepared.transaction_dir.exists()
 
@@ -852,7 +843,7 @@ def test_commit_does_not_enter_swapping_when_the_backup_path_is_occupied(
     tmp_path: Path,
 ) -> None:
     prepared, _ = _prepare(tmp_path)
-    live_wiki = _tree_bytes(prepared.workspace.wiki_dir)
+    live_wiki = tree_bytes(prepared.workspace.wiki_dir)
     prepared.backup_wiki.mkdir()
     (prepared.backup_wiki / "unexpected.txt").write_text("occupied\n", encoding="utf-8")
 
@@ -860,7 +851,7 @@ def test_commit_does_not_enter_swapping_when_the_backup_path_is_occupied(
         apply_pending_review(prepared.workspace, prepared.transaction_id)
 
     assert _manifest(prepared)["phase"] == "prepared"
-    assert _tree_bytes(prepared.workspace.wiki_dir) == live_wiki
+    assert tree_bytes(prepared.workspace.wiki_dir) == live_wiki
 
 
 @pytest.mark.parametrize(
@@ -880,8 +871,8 @@ def test_recovery_at_each_phase_boundary_is_complete_and_idempotent(
 ) -> None:
     prepared, source = _prepare(tmp_path)
     workspace = prepared.workspace
-    old_tree = _tree_bytes(workspace.wiki_dir)
-    new_tree = _tree_bytes(prepared.prospective_wiki)
+    old_tree = tree_bytes(workspace.wiki_dir)
+    new_tree = tree_bytes(prepared.prospective_wiki)
 
     if state != "prepared":
         _persist_raw(prepared, source)
@@ -898,7 +889,7 @@ def test_recovery_at_each_phase_boundary_is_complete_and_idempotent(
         prepared.prospective_wiki.rename(workspace.wiki_dir)
 
     recover_transactions(workspace)
-    recovered = _tree_bytes(workspace.wiki_dir)
+    recovered = tree_bytes(workspace.wiki_dir)
 
     assert recovered == (old_tree if expected_tree == "old" else new_tree)
     assert recovered in [old_tree, new_tree]
@@ -906,7 +897,7 @@ def test_recovery_at_each_phase_boundary_is_complete_and_idempotent(
     assert not prepared.transaction_dir.exists()
 
     recover_transactions(workspace)
-    assert _tree_bytes(workspace.wiki_dir) == recovered
+    assert tree_bytes(workspace.wiki_dir) == recovered
 
 
 @pytest.mark.parametrize(
@@ -923,7 +914,7 @@ def test_later_accepted_recovery_only_publishes_monotonic_phases(
     expected_writes: list[str],
 ) -> None:
     prepared, source = _prepare(tmp_path)
-    expected_wiki = _tree_bytes(prepared.prospective_wiki)
+    expected_wiki = tree_bytes(prepared.prospective_wiki)
     _persist_raw(prepared, source)
     _set_phase(prepared, phase)
     writes: list[str] = []
@@ -941,13 +932,13 @@ def test_later_accepted_recovery_only_publishes_monotonic_phases(
     recover_transactions(prepared.workspace)
 
     assert writes == expected_writes
-    assert _tree_bytes(prepared.workspace.wiki_dir) == expected_wiki
+    assert tree_bytes(prepared.workspace.wiki_dir) == expected_wiki
     assert not prepared.transaction_dir.exists()
 
 
 def test_accepted_recovery_blocks_corrupt_transaction_owned_tree(tmp_path: Path) -> None:
     prepared, source = _prepare(tmp_path)
-    live_wiki = _tree_bytes(prepared.workspace.wiki_dir)
+    live_wiki = tree_bytes(prepared.workspace.wiki_dir)
     _set_phase(prepared, "accepted")
     (prepared.prospective_wiki / "index.md").write_text(
         "corrupt prospective bytes\n",
@@ -957,7 +948,7 @@ def test_accepted_recovery_blocks_corrupt_transaction_owned_tree(tmp_path: Path)
     with pytest.raises(TransactionError, match="reviewed tree"):
         recover_transactions(prepared.workspace)
 
-    assert _tree_bytes(prepared.workspace.wiki_dir) == live_wiki
+    assert tree_bytes(prepared.workspace.wiki_dir) == live_wiki
     assert not (prepared.workspace.root / source.stored_relative_path).exists()
     assert prepared.transaction_dir.is_dir()
 
@@ -978,12 +969,12 @@ def test_accepted_recovery_refuses_an_edited_wiki_once_the_raw_source_is_stored(
     )
     external = prepared.workspace.wiki_dir / "external.md"
     external.write_text("external live bytes\n", encoding="utf-8")
-    live_after_external_edit = _tree_bytes(prepared.workspace.wiki_dir)
+    live_after_external_edit = tree_bytes(prepared.workspace.wiki_dir)
 
     with pytest.raises(TransactionError, match="before it replaced the wiki"):
         recover_transactions(prepared.workspace)
 
-    assert _tree_bytes(prepared.workspace.wiki_dir) == live_after_external_edit
+    assert tree_bytes(prepared.workspace.wiki_dir) == live_after_external_edit
     assert (prepared.workspace.root / source.stored_relative_path).read_bytes() == source.content
     assert prepared.transaction_dir.is_dir()
 
@@ -1001,8 +992,8 @@ def test_later_accepted_recovery_retains_evidence_when_raw_is_missing_and_live_c
         "external live bytes\n",
         encoding="utf-8",
     )
-    actor_live = _tree_bytes(prepared.workspace.wiki_dir)
-    prospective = _tree_bytes(prepared.prospective_wiki)
+    actor_live = tree_bytes(prepared.workspace.wiki_dir)
+    prospective = tree_bytes(prepared.prospective_wiki)
     review = (prepared.transaction_dir / "review.json").read_bytes()
 
     for _attempt in range(2):
@@ -1010,8 +1001,8 @@ def test_later_accepted_recovery_retains_evidence_when_raw_is_missing_and_live_c
             recover_transactions(prepared.workspace)
 
         assert _manifest(prepared)["phase"] == phase
-        assert _tree_bytes(prepared.workspace.wiki_dir) == actor_live
-        assert _tree_bytes(prepared.prospective_wiki) == prospective
+        assert tree_bytes(prepared.workspace.wiki_dir) == actor_live
+        assert tree_bytes(prepared.prospective_wiki) == prospective
         assert (prepared.transaction_dir / "review.json").read_bytes() == review
 
 
@@ -1022,7 +1013,7 @@ def test_swapping_recovery_retains_evidence_when_pre_swap_topology_is_incomplete
     _persist_raw(prepared, source)
     _set_phase(prepared, "swapping")
     shutil.rmtree(prepared.prospective_wiki)
-    live = _tree_bytes(prepared.workspace.wiki_dir)
+    live = tree_bytes(prepared.workspace.wiki_dir)
     review = (prepared.transaction_dir / "review.json").read_bytes()
 
     for _attempt in range(2):
@@ -1030,7 +1021,7 @@ def test_swapping_recovery_retains_evidence_when_pre_swap_topology_is_incomplete
             recover_transactions(prepared.workspace)
 
         assert _manifest(prepared)["phase"] == "swapping"
-        assert _tree_bytes(prepared.workspace.wiki_dir) == live
+        assert tree_bytes(prepared.workspace.wiki_dir) == live
         assert not prepared.prospective_wiki.exists()
         assert (prepared.transaction_dir / "review.json").read_bytes() == review
 
@@ -1039,7 +1030,7 @@ def test_accepted_raw_link_with_unreadable_identity_preserves_journal(
     tmp_path: Path,
 ) -> None:
     prepared, source = _prepare(tmp_path)
-    live_wiki = _tree_bytes(prepared.workspace.wiki_dir)
+    live_wiki = tree_bytes(prepared.workspace.wiki_dir)
     _set_phase(prepared, "accepted")
     manifest = journal.load_manifest(
         prepared.workspace,
@@ -1057,7 +1048,7 @@ def test_accepted_raw_link_with_unreadable_identity_preserves_journal(
         recover_transactions(prepared.workspace)
 
     assert raw_path.read_bytes() == source.content
-    assert _tree_bytes(prepared.workspace.wiki_dir) == live_wiki
+    assert tree_bytes(prepared.workspace.wiki_dir) == live_wiki
     assert prepared.transaction_dir.is_dir()
 
 
@@ -1065,7 +1056,7 @@ def test_accepted_raw_link_with_unreadable_manifest_preserves_journal(
     tmp_path: Path,
 ) -> None:
     prepared, source = _prepare(tmp_path)
-    live_wiki = _tree_bytes(prepared.workspace.wiki_dir)
+    live_wiki = tree_bytes(prepared.workspace.wiki_dir)
     _set_phase(prepared, "accepted")
     manifest = journal.load_manifest(
         prepared.workspace,
@@ -1083,7 +1074,7 @@ def test_accepted_raw_link_with_unreadable_manifest_preserves_journal(
         recover_transactions(prepared.workspace)
 
     assert raw_path.read_bytes() == source.content
-    assert _tree_bytes(prepared.workspace.wiki_dir) == live_wiki
+    assert tree_bytes(prepared.workspace.wiki_dir) == live_wiki
     assert prepared.transaction_dir.is_dir()
 
 
@@ -1091,33 +1082,33 @@ def test_new_live_recovery_keeps_both_wikis_when_the_new_tree_is_invalid(
     tmp_path: Path,
 ) -> None:
     prepared, source = _prepare(tmp_path)
-    old_tree = _tree_bytes(prepared.workspace.wiki_dir)
+    old_tree = tree_bytes(prepared.workspace.wiki_dir)
     _persist_raw(prepared, source)
     _set_phase(prepared, "new-live")
     prepared.workspace.wiki_dir.rename(prepared.backup_wiki)
     prepared.prospective_wiki.rename(prepared.workspace.wiki_dir)
     (prepared.workspace.wiki_dir / "index.md").write_text("corrupt\n", encoding="utf-8")
-    live_tree = _tree_bytes(prepared.workspace.wiki_dir)
+    live_tree = tree_bytes(prepared.workspace.wiki_dir)
 
     with pytest.raises(TransactionError, match="the wiki has changed since"):
         recover_transactions(prepared.workspace)
 
-    assert _tree_bytes(prepared.workspace.wiki_dir) == live_tree
-    assert _tree_bytes(prepared.backup_wiki) == old_tree
+    assert tree_bytes(prepared.workspace.wiki_dir) == live_tree
+    assert tree_bytes(prepared.backup_wiki) == old_tree
 
 
 def test_legacy_recovery_restores_a_backup_when_the_manifest_is_incomplete(
     tmp_path: Path,
 ) -> None:
     prepared, _ = _prepare(tmp_path)
-    old_tree = _tree_bytes(prepared.workspace.wiki_dir)
+    old_tree = tree_bytes(prepared.workspace.wiki_dir)
     _set_legacy_schema(prepared)
     prepared.workspace.wiki_dir.rename(prepared.backup_wiki)
     (prepared.transaction_dir / "manifest.json").unlink()
 
     recover_transactions(prepared.workspace)
 
-    assert _tree_bytes(prepared.workspace.wiki_dir) == old_tree
+    assert tree_bytes(prepared.workspace.wiki_dir) == old_tree
     assert not prepared.transaction_dir.exists()
 
 
@@ -1535,7 +1526,7 @@ def test_manifest_update_does_not_follow_a_planted_fixed_temp_symlink(
 
 def test_legacy_raw_persisted_recovery_restores_the_only_wiki_copy(tmp_path: Path) -> None:
     prepared, source = _prepare(tmp_path)
-    old_tree = _tree_bytes(prepared.workspace.wiki_dir)
+    old_tree = tree_bytes(prepared.workspace.wiki_dir)
     _persist_raw(prepared, source)
     _set_phase(prepared, "raw-persisted")
     _set_legacy_schema(prepared)
@@ -1543,7 +1534,7 @@ def test_legacy_raw_persisted_recovery_restores_the_only_wiki_copy(tmp_path: Pat
 
     recover_transactions(prepared.workspace)
 
-    assert _tree_bytes(prepared.workspace.wiki_dir) == old_tree
+    assert tree_bytes(prepared.workspace.wiki_dir) == old_tree
     assert not prepared.transaction_dir.exists()
 
 
@@ -1551,12 +1542,12 @@ def test_schema_v2_raw_persisted_recovery_retains_impossible_backup_topology(
     tmp_path: Path,
 ) -> None:
     prepared, source = _prepare(tmp_path)
-    prospective = _tree_bytes(prepared.prospective_wiki)
+    prospective = tree_bytes(prepared.prospective_wiki)
     review = (prepared.transaction_dir / "review.json").read_bytes()
     _persist_raw(prepared, source)
     _set_phase(prepared, "raw-persisted")
     prepared.workspace.wiki_dir.rename(prepared.backup_wiki)
-    backup = _tree_bytes(prepared.backup_wiki)
+    backup = tree_bytes(prepared.backup_wiki)
 
     for _attempt in range(2):
         with pytest.raises(TransactionError):
@@ -1564,8 +1555,8 @@ def test_schema_v2_raw_persisted_recovery_retains_impossible_backup_topology(
 
         assert _manifest(prepared)["phase"] == "raw-persisted"
         assert not prepared.workspace.wiki_dir.exists()
-        assert _tree_bytes(prepared.backup_wiki) == backup
-        assert _tree_bytes(prepared.prospective_wiki) == prospective
+        assert tree_bytes(prepared.backup_wiki) == backup
+        assert tree_bytes(prepared.prospective_wiki) == prospective
         assert (prepared.transaction_dir / "review.json").read_bytes() == review
 
 
@@ -1865,8 +1856,8 @@ def test_a_commit_that_cannot_move_the_old_wiki_out_fails_once_and_can_be_tried_
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     prepared, _ = _prepare(tmp_path)
-    old_tree = _tree_bytes(prepared.workspace.wiki_dir)
-    new_tree = _tree_bytes(prepared.prospective_wiki)
+    old_tree = tree_bytes(prepared.workspace.wiki_dir)
+    new_tree = tree_bytes(prepared.prospective_wiki)
     original_rename = os.rename
     attempts = 0
 
@@ -1892,13 +1883,13 @@ def test_a_commit_that_cannot_move_the_old_wiki_out_fails_once_and_can_be_tried_
     # from inside its own failure would only fail the same way, again and again.
     assert attempts == 1
     assert str(raised.value).count("could not rename workspace entry") == 1
-    assert _tree_bytes(prepared.workspace.wiki_dir) == old_tree
+    assert tree_bytes(prepared.workspace.wiki_dir) == old_tree
     assert prepared.transaction_dir.is_dir()
 
     # The review stays accepted. The next command finishes it once the cause is gone.
     recover_transactions(prepared.workspace)
 
-    assert _tree_bytes(prepared.workspace.wiki_dir) == new_tree
+    assert tree_bytes(prepared.workspace.wiki_dir) == new_tree
     assert not prepared.transaction_dir.exists()
 
 
@@ -1907,7 +1898,7 @@ def test_a_failure_between_the_two_renames_puts_the_old_wiki_back(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     prepared, _ = _prepare(tmp_path)
-    old_tree = _tree_bytes(prepared.workspace.wiki_dir)
+    old_tree = tree_bytes(prepared.workspace.wiki_dir)
     original_rename = os.rename
     failed = False
 
@@ -1933,7 +1924,7 @@ def test_a_failure_between_the_two_renames_puts_the_old_wiki_back(
 
     assert failed
     assert "prospective-wiki" in str(raised.value)
-    assert _tree_bytes(prepared.workspace.wiki_dir) == old_tree
+    assert tree_bytes(prepared.workspace.wiki_dir) == old_tree
     assert not prepared.transaction_dir.exists()
 
 
@@ -1942,7 +1933,7 @@ def test_parent_fsync_failure_after_cleanup_recognizes_the_valid_live_tree(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     prepared, _ = _prepare(tmp_path)
-    new_tree = _tree_bytes(prepared.prospective_wiki)
+    new_tree = tree_bytes(prepared.prospective_wiki)
     original_sync = disk.sync_directory
     failed = False
 
@@ -1963,7 +1954,7 @@ def test_parent_fsync_failure_after_cleanup_recognizes_the_valid_live_tree(
         apply_pending_review(prepared.workspace, prepared.transaction_id)
 
     assert failed
-    assert _tree_bytes(prepared.workspace.wiki_dir) == new_tree
+    assert tree_bytes(prepared.workspace.wiki_dir) == new_tree
     assert not prepared.transaction_dir.exists()
 
 
@@ -1971,7 +1962,7 @@ def test_corrupt_prospective_staging_does_not_block_exact_backup_recovery(
     tmp_path: Path,
 ) -> None:
     prepared, _ = _prepare(tmp_path)
-    old_tree = _tree_bytes(prepared.workspace.wiki_dir)
+    old_tree = tree_bytes(prepared.workspace.wiki_dir)
     _set_phase(prepared, "swapping")
     prepared.workspace.wiki_dir.rename(prepared.backup_wiki)
     outside = tmp_path / "outside.txt"
@@ -1980,7 +1971,7 @@ def test_corrupt_prospective_staging_does_not_block_exact_backup_recovery(
 
     recover_transactions(prepared.workspace)
 
-    assert _tree_bytes(prepared.workspace.wiki_dir) == old_tree
+    assert tree_bytes(prepared.workspace.wiki_dir) == old_tree
     assert outside.read_text(encoding="utf-8") == "outside\n"
 
 
@@ -2044,7 +2035,7 @@ def test_commit_rejects_a_linked_configured_wiki_ancestor_without_touching_outsi
     outside = tmp_path / "outside-wiki-parent"
     outside.mkdir()
     shutil.copytree(workspace.wiki_dir, outside / "wiki")
-    outside_before = _tree_bytes(outside)
+    outside_before = tree_bytes(outside)
     configured = workspace.root / "configured"
     configured.rename(workspace.root / "detached-configured")
     configured.symlink_to(outside, target_is_directory=True)
@@ -2052,7 +2043,7 @@ def test_commit_rejects_a_linked_configured_wiki_ancestor_without_touching_outsi
     with pytest.raises(TransactionError, match=r"wiki.*symlink|configured wiki"):
         apply_pending_review(prepared.workspace, prepared.transaction_id)
 
-    assert _tree_bytes(outside) == outside_before
+    assert tree_bytes(outside) == outside_before
     assert not (outside / "wiki" / f"{source.concept_id}.md").exists()
 
 

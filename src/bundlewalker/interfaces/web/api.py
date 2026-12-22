@@ -154,19 +154,7 @@ def _explorer_routes(application: WorkspaceApplication) -> tuple[Route, ...]:
                 dto.WebIngestionRequest(source_name=p.source_name, content=p.content)
             except ValidationError as error:
                 raise ex.invalid("Check the source name and content.") from error
-        return maintenance.make_request(
-            key=p.id,
-            action=p.action,
-            actor=p.actor,
-            status=p.status,
-            deadline=p.deadline,
-            successor=p.successor,
-            digest=p.digest,
-            title=p.title,
-            body=p.body,
-            source_name=p.source_name,
-            content=p.content,
-        )
+        return maintenance.Maintenance(**p.model_dump())
 
     @_bounded
     async def edits(request: Request) -> Response:

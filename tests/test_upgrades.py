@@ -30,13 +30,14 @@ from bundlewalker.okf.lint import has_errors, lint_bundle
 from bundlewalker.transactions import QuiescentWorkspace, quiescent_workspace
 from bundlewalker.upgrades import upgrade_workspace
 from bundlewalker.workspace import Workspace, initialize_workspace
+from tests.trees import tree_bytes
 
 NOW = datetime(2026, 7, 18, 12, 0, tzinfo=UTC)
 
 
 def test_current_upgrade_is_an_exact_noop_without_backup(tmp_path: Path) -> None:
     workspace = initialize_workspace(tmp_path / "knowledge", occurred_at=NOW)
-    before = _tree_bytes(workspace.root)
+    before = tree_bytes(workspace.root)
 
     def fail_clock() -> datetime:
         raise AssertionError("a no-op must not consult the migration clock")
@@ -48,7 +49,7 @@ def test_current_upgrade_is_an_exact_noop_without_backup(tmp_path: Path) -> None
     assert outcome.source_version == 1
     assert outcome.target_version == 1
     assert outcome.backup is None
-    assert _tree_bytes(workspace.root) == before
+    assert tree_bytes(workspace.root) == before
     assert list(tmp_path.glob("*.zip")) == []
     assert not backup_dir.exists()
     assert not (workspace.root / ".bundlewalker").exists()
@@ -88,7 +89,7 @@ def test_synthetic_migration_creates_verified_backup_before_apply(tmp_path: Path
 
 def test_failed_migration_reports_restorable_preupgrade_backup(tmp_path: Path) -> None:
     workspace = initialize_workspace(tmp_path / "knowledge", occurred_at=NOW)
-    original = _tree_bytes(workspace.root)
+    original = tree_bytes(workspace.root)
 
     def fail(quiescent: QuiescentWorkspace) -> None:
         config = quiescent.workspace.root / "bundlewalker.toml"
@@ -109,7 +110,7 @@ def test_failed_migration_reports_restorable_preupgrade_backup(tmp_path: Path) -
     assert backup.archive_sha256 == raised.value.backup_sha256
     assert (workspace.root / "bundlewalker.toml").read_bytes() == b"version = 2\n"
     restored = restore_workspace_backup(backup.archive_path, tmp_path / "rollback")
-    assert _tree_bytes(restored.workspace.root) == original
+    assert tree_bytes(restored.workspace.root) == original
     compatibility = inspect_workspace(restored.workspace.root)
     assert compatibility.status is CompatibilityStatus.CURRENT
     assert compatibility.readable is True
@@ -120,7 +121,7 @@ def test_failed_migration_reports_restorable_preupgrade_backup(tmp_path: Path) -
 
 def test_incomplete_path_refuses_before_backup(tmp_path: Path) -> None:
     workspace = initialize_workspace(tmp_path / "knowledge", occurred_at=NOW)
-    before = _tree_bytes(workspace.root)
+    before = tree_bytes(workspace.root)
 
     def fail_clock() -> datetime:
         raise AssertionError("an unavailable path must not consult the migration clock")
@@ -134,7 +135,7 @@ def test_incomplete_path_refuses_before_backup(tmp_path: Path) -> None:
             clock=fail_clock,
         )
 
-    assert _tree_bytes(workspace.root) == before
+    assert tree_bytes(workspace.root) == before
     assert not (workspace.root / ".bundlewalker").exists()
     assert list(tmp_path.glob("*.zip")) == []
 
@@ -160,7 +161,7 @@ def test_unsupported_upgrade_direction_refuses_before_lock_or_backup(
         workspace.root,
         replace(workspace.config, version=source_version),
     )
-    before = _tree_bytes(workspace.root)
+    before = tree_bytes(workspace.root)
     migrations = {0: MigrationStep(0, 1, lambda _quiescent: None, lambda _workspace: None)}
 
     with pytest.raises(MigrationUnavailableError):
@@ -172,7 +173,7 @@ def test_unsupported_upgrade_direction_refuses_before_lock_or_backup(
             clock=lambda: NOW,
         )
 
-    assert _tree_bytes(workspace.root) == before
+    assert tree_bytes(workspace.root) == before
     assert not (workspace.root / ".bundlewalker").exists()
     assert list(tmp_path.glob("*.zip")) == []
 
@@ -376,11 +377,3 @@ def _assert_workspace_unlocked(workspace: Workspace) -> None:
         fcntl.flock(descriptor, fcntl.LOCK_UN)
     finally:
         os.close(descriptor)
-
-
-def _tree_bytes(root: Path) -> dict[str, bytes]:
-    return {
-        path.relative_to(root).as_posix(): path.read_bytes()
-        for path in sorted(root.rglob("*"))
-        if path.is_file() and not path.is_symlink()
-    }

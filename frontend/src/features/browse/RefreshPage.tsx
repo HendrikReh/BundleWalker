@@ -7,17 +7,18 @@ import { useState } from "react";
 import type { FormEvent } from "react";
 import { Link, useNavigate, useParams } from "react-router";
 
-import { queryKeys, useConcept, usePrepareRefresh } from "../../api/queries";
+import { confirmReview } from "../../api/pendingReview";
+import { useConcept, usePrepareRefresh } from "../../api/queries";
 import type { WebRefreshResponse } from "../../api/contracts";
 import { Icon } from "../../components/Icon";
 import { MarkdownContent } from "../../components/MarkdownContent";
+import { ModelField } from "../../components/ModelField";
 import { OperationProgress } from "../../components/OperationProgress";
 import { PageRequestError, RequestError } from "../../components/RequestError";
 import { encodeConceptRoute } from "../../routing/conceptRoute";
 import { isRefreshEligibleConcept } from "./refresh";
 
 const MAX_INSTRUCTION_CHARACTERS = 20_000;
-const MAX_MODEL_CHARACTERS = 255;
 
 export function RefreshPage() {
   const conceptId = useParams()["*"] ?? "";
@@ -34,21 +35,9 @@ export function RefreshPage() {
   const navigate = useNavigate();
 
   async function reconcilePendingReview(reviewId: string) {
-    try {
-      await Promise.all([
-        queryClient.invalidateQueries(
-          { queryKey: queryKeys.workspace },
-          { throwOnError: true },
-        ),
-        queryClient.invalidateQueries(
-          { queryKey: queryKeys.review },
-          { throwOnError: true },
-        ),
-      ]);
+    if (await confirmReview(queryClient, reviewId))
       navigate(`/review/${encodeURIComponent(reviewId)}`);
-    } catch {
-      setReconciliation("failed");
-    }
+    else setReconciliation("failed");
   }
 
   function submit(event: FormEvent<HTMLFormElement>) {
@@ -115,7 +104,7 @@ export function RefreshPage() {
 
   const reconciliationWarning =
     reconciliation === "failed"
-      ? "Refresh preparation succeeded, but workspace status could not refresh. The proposal remains ready for review."
+      ? "Refresh preparation succeeded, but workspace and review status could not refresh. The proposal remains ready for review."
       : "";
 
   return (
@@ -154,21 +143,7 @@ export function RefreshPage() {
             }}
           />
         </div>
-        <div className="field field--compact">
-          <label htmlFor="refresh-model">Model (optional)</label>
-          <input
-            id="refresh-model"
-            maxLength={MAX_MODEL_CHARACTERS}
-            value={model}
-            aria-describedby="refresh-model-help"
-            onChange={(event) => {
-              setModel(event.currentTarget.value);
-            }}
-          />
-          <span className="field-hint" id="refresh-model-help">
-            Leave empty to use <code>BUNDLEWALKER_MODEL</code>.
-          </span>
-        </div>
+        <ModelField value={model} onChange={setModel} />
         <div className="form-actions">
           <button
             className="button--primary"

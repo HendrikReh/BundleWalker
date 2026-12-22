@@ -25,12 +25,7 @@ from bundlewalker.application import (
     WorkspaceApplication,
 )
 from bundlewalker.domain import (
-    ChangeOperation,
-    ChangeSet,
-    Citation,
     CitedAnswer,
-    ConceptType,
-    DraftConcept,
     OkfDocument,
     OkfMetadata,
 )
@@ -39,7 +34,14 @@ from bundlewalker.okf.documents import render_document
 from bundlewalker.okf.repository import OkfRepository, ReadableBundle
 from bundlewalker.transactions import get_pending_review
 from bundlewalker.workflows.ask import AnsweredQuestion, prepare_synthesis
-from bundlewalker.workspace import RawSource, Workspace, initialize_workspace, load_inline_source
+from bundlewalker.workspace import Workspace, initialize_workspace, load_inline_source
+from tests.runners import (
+    agents_answer,
+    current_refresh_runner,
+    ingestion_runner,
+    query_runner,
+    write_refresh_target,
+)
 
 NOW = datetime(2026, 7, 17, 12, tzinfo=UTC)
 
@@ -70,49 +72,6 @@ def _workspace(tmp_path: Path) -> Workspace:
     return workspace
 
 
-def _answer() -> CitedAnswer:
-    return CitedAnswer(
-        title="Agent tools",
-        body="# Answer\n\nAgents can use tools [1].\n",
-        citations=[Citation(number=1, concept_id="topics/agents")],
-    )
-
-
-def _ingestion_change_set(source: RawSource) -> ChangeSet:
-    return ChangeSet(
-        summary="Integrated notes.",
-        source_sha256=source.sha256,
-        drafts=[
-            DraftConcept(
-                operation=ChangeOperation.CREATE,
-                path=source.concept_id,
-                type=ConceptType.SOURCE,
-                title="Notes",
-                description="Notes from the incoming source.",
-                tags=["notes"],
-                body="# Notes\n\nThe source contains text [1].\n",
-                citations=[
-                    Citation(
-                        number=1,
-                        concept_id=source.concept_id,
-                        start_line=1,
-                        end_line=1,
-                    )
-                ],
-            )
-        ],
-    )
-
-
-async def _ingestion_runner(
-    model: AgentModel,
-    _dependencies: AgentDependencies,
-    source: RawSource,
-) -> tuple[ChangeSet, frozenset[str]]:
-    assert model == "test:model"
-    return _ingestion_change_set(source), frozenset()
-
-
 def _live_tree_bytes(workspace: Workspace) -> dict[str, bytes]:
     return {
         path.relative_to(workspace.root).as_posix(): path.read_bytes()
@@ -122,70 +81,14 @@ def _live_tree_bytes(workspace: Workspace) -> dict[str, bytes]:
     }
 
 
-def _write_refresh_target(
-    workspace: Workspace,
-    *,
-    concept_id: str = "syntheses/current-agent-framework",
-    concept_type: str = "Synthesis",
-) -> None:
-    path = workspace.wiki_dir / f"{concept_id}.md"
-    path.parent.mkdir(parents=True, exist_ok=True)
-    path.write_text(
-        render_document(
-            OkfMetadata(
-                type=concept_type,
-                title="Current Agent Framework",
-                description="A maintained decision framework.",
-                tags=["agents"],
-                timestamp=NOW,
-            ),
-            "# Current answer\n\nAgents can use tools [1].\n\n"
-            "# Citations\n\n[1] [Agents](/topics/agents.md)\n",
-        ),
-        encoding="utf-8",
-    )
-    regenerate_indexes(workspace.wiki_dir)
-
-
-async def _current_refresh_runner(
-    model: AgentModel,
-    dependencies: AgentDependencies,
-    instruction: str,
-    target: OkfDocument,
-) -> tuple[CitedAnswer, frozenset[str]]:
-    assert model == "test:model"
-    assert instruction == "Refresh this answer"
-    assert target.concept_id == "syntheses/current-agent-framework"
-    dependencies.read_ids.add("topics/agents")
-    return (
-        CitedAnswer(
-            title="Current Agent Framework",
-            body="# Current answer\n\nAgents can use tools [1].\n",
-            citations=[Citation(number=1, concept_id="topics/agents")],
-        ),
-        frozenset({"topics/agents"}),
-    )
-
-
-async def _query_runner(
-    model: AgentModel,
-    dependencies: AgentDependencies,
-    question: str,
-) -> tuple[CitedAnswer, frozenset[str]]:
-    assert model == "test:model"
-    assert question == "What do agents use?"
-    dependencies.read_ids.add("topics/agents")
-    return _answer(), frozenset({"topics/agents"})
-
-
 @pytest.fixture
 def application(tmp_path: Path) -> WorkspaceApplication:
     return WorkspaceApplication(
         _workspace(tmp_path),
         ApplicationDependencies(
             environment={},
-            ingestion_runner=_ingestion_runner,
-            query_runner=_query_runner,
+            ingestion_runner=ingestion_runner,
+            query_runner=query_runner,
         ),
     )
 
@@ -195,12 +98,12 @@ def application_with_pending_review(tmp_path: Path) -> WorkspaceApplication:
     workspace = _workspace(tmp_path)
     prepare_synthesis(
         workspace,
-        AnsweredQuestion(answer=_answer(), read_ids=frozenset({"topics/agents"})),
+        AnsweredQuestion(answer=agents_answer(), read_ids=frozenset({"topics/agents"})),
         occurred_at=NOW,
     )
     return WorkspaceApplication(
         workspace,
-        ApplicationDependencies(environment={}, query_runner=_query_runner),
+        ApplicationDependencies(environment={}, query_runner=query_runner),
     )
 
 
@@ -482,7 +385,7 @@ async def test_work_that_cites_the_wiki_refuses_an_invalid_document_and_says_wha
 async def test_ask_uses_injected_offline_runner(application: WorkspaceApplication) -> None:
     result = await application.ask("What do agents use?", explicit_model="test:model")
 
-    assert result.answer == _answer()
+    assert result.answer == agents_answer()
     assert result.markdown.startswith("# Answer")
 
 
@@ -596,7 +499,7 @@ async def test_saved_synthesis_uses_one_model_call_and_persisted_review(
     ) -> tuple[CitedAnswer, frozenset[str]]:
         nonlocal calls
         calls += 1
-        return await _query_runner(model, dependencies, question)
+        return await query_runner(model, dependencies, question)
 
     application = WorkspaceApplication(
         _workspace(tmp_path),
@@ -610,7 +513,7 @@ async def test_saved_synthesis_uses_one_model_call_and_persisted_review(
     persisted = get_pending_review(application.workspace)
 
     assert calls == 1
-    assert result.answer.answer == _answer()
+    assert result.answer.answer == agents_answer()
     assert persisted is not None
     assert result.review.review_id == persisted.review_id
     assert result.review.diff == persisted.diff
@@ -618,12 +521,12 @@ async def test_saved_synthesis_uses_one_model_call_and_persisted_review(
 
 async def test_refresh_reports_current_without_review(tmp_path: Path) -> None:
     workspace = _workspace(tmp_path)
-    _write_refresh_target(workspace)
+    write_refresh_target(workspace)
     application = WorkspaceApplication(
         workspace,
         ApplicationDependencies(
             environment={},
-            refresh_runner=_current_refresh_runner,
+            refresh_runner=current_refresh_runner,
             clock=lambda: NOW,
         ),
     )
@@ -701,14 +604,14 @@ async def test_refresh_validation_precedes_pending_review_through_facade(
 ) -> None:
     workspace = _workspace(tmp_path)
     if target_type is not None:
-        _write_refresh_target(
+        write_refresh_target(
             workspace,
             concept_id=concept_id,
             concept_type=target_type,
         )
     prepare_synthesis(
         workspace,
-        AnsweredQuestion(answer=_answer(), read_ids=frozenset({"topics/agents"})),
+        AnsweredQuestion(answer=agents_answer(), read_ids=frozenset({"topics/agents"})),
         occurred_at=NOW,
     )
     pending = get_pending_review(workspace)

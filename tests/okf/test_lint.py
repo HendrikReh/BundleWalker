@@ -11,7 +11,7 @@ from collections import Counter
 from dataclasses import dataclass
 from datetime import UTC, datetime
 from pathlib import Path
-from typing import Any
+from typing import Any, Literal
 
 import pytest
 import yaml
@@ -24,10 +24,11 @@ from bundlewalker.domain import (
     OkfDocument,
     Severity,
 )
-from bundlewalker.okf import lint as lint_module
+from bundlewalker.okf import lint_pages
 from bundlewalker.okf import markdown as markdown_module
 from bundlewalker.okf.derived import prepend_log_entry, regenerate_indexes
 from bundlewalker.okf.documents import parse_document
+from bundlewalker.okf.findings import finding
 from bundlewalker.okf.lint import has_errors, lint_bundle
 from tests.other_programs import add_files_of_other_programs
 
@@ -106,7 +107,7 @@ def test_case_folded_concept_collision_is_an_okf_error(
         concept_id = "topics/Straße" if path.stem == "first" else "topics/STRASSE"
         return document.model_copy(update={"concept_id": concept_id})
 
-    monkeypatch.setattr(lint_module, "parse_document", parse_with_collision)
+    monkeypatch.setattr(lint_pages, "parse_document", parse_with_collision)
 
     collisions = _findings_with_code(lint_bundle(root), "OKF001")
 
@@ -521,18 +522,18 @@ def test_very_long_broken_link_is_reported_with_bounded_message(tmp_path: Path) 
 
 
 def test_deterministic_finding_bounds_untrusted_path_and_message() -> None:
-    finding = lint_module._finding(  # pyright: ignore[reportPrivateUsage]
+    bounded = finding(
         Severity.ERROR,
         "TEST001",
         "m" * (MAX_LINT_MESSAGE_CHARACTERS + 1_000),
         "p" * (MAX_LINT_PATH_CHARACTERS + 1_000),
     )
 
-    assert len(finding.message) == MAX_LINT_MESSAGE_CHARACTERS
-    assert finding.message.endswith("…")
-    assert finding.path is not None
-    assert len(finding.path) == MAX_LINT_PATH_CHARACTERS
-    assert finding.path.endswith("…")
+    assert len(bounded.message) == MAX_LINT_MESSAGE_CHARACTERS
+    assert bounded.message.endswith("…")
+    assert bounded.path is not None
+    assert len(bounded.path) == MAX_LINT_PATH_CHARACTERS
+    assert bounded.path.endswith("…")
 
 
 def test_malformed_internal_target_does_not_abort_other_lint_passes(tmp_path: Path) -> None:
@@ -1195,3 +1196,29 @@ def test_citation_line_ranges_must_fit_raw_source(
     assert findings[0].severity is Severity.ERROR
     assert findings[0].path == "topics/agents.md"
     assert "line range" in findings[0].message
+
+
+@pytest.mark.parametrize("profile", ["workspace", "okf"])
+def test_one_lint_lists_each_directory_once(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, profile: Literal["workspace", "okf"]
+) -> None:
+    root = _copy_fixture(tmp_path)
+    (root / "topics" / "deeper").mkdir()
+    listed: Counter[Path] = Counter()
+    scandir, listdir = os.scandir, os.listdir
+
+    def counted_scandir(path: str) -> Any:
+        listed[Path(path)] += 1
+        return scandir(path)
+
+    def counted_listdir(path: str) -> list[str]:
+        listed[Path(path)] += 1
+        return listdir(path)
+
+    monkeypatch.setattr(os, "scandir", counted_scandir)
+    monkeypatch.setattr(os, "listdir", counted_listdir)
+    lint_bundle(root, profile=profile)
+    monkeypatch.undo()
+
+    directories = [path for path in root.rglob("*") if path.is_dir()]
+    assert listed == dict.fromkeys([root, *directories], 1)

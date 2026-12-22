@@ -15,13 +15,12 @@ import tomllib
 from collections.abc import Callable, Mapping
 from dataclasses import dataclass
 from datetime import UTC, datetime
-from enum import Enum, auto
 from importlib import metadata as importlib_metadata
 from pathlib import Path
 
 from bundlewalker import __version__
+from bundlewalker.application import diagnostic_outcomes as outcomes
 from bundlewalker.application.contracts import (
-    DiagnosticCategory,
     DiagnosticCheck,
     DiagnosticCounts,
     DiagnosticResult,
@@ -60,20 +59,13 @@ ONE_GIB = 1024**3
 MAX_MODEL_PREFIX_CHARACTERS = 128
 _EXPECTED_MCP_ENTRYPOINT = "bundlewalker.interfaces.mcp:main"
 _PACKAGE_IDENTITY = re.compile(r"^(?=.*[0-9])[A-Za-z0-9][A-Za-z0-9.!+_-]{0,79}$")
-
-_SKIPPED_CONFIGURATION = "Workspace configuration was not checked because discovery failed."
-_SKIPPED_COMPATIBILITY = (
-    "Workspace compatibility was not checked because configuration is unavailable."
-)
-_SKIPPED_STRUCTURE = (
-    "Workspace structure was not checked because a usable workspace is unavailable."
-)
-_SKIPPED_PERMISSIONS = (
-    "Workspace permissions were not checked because a usable workspace is unavailable."
-)
-_SKIPPED_TRANSACTIONS = (
-    "Transaction state was not checked because a usable workspace is unavailable."
-)
+_TRANSACTION_OUTCOMES: Mapping[TransactionDiagnosticStatus, DiagnosticCheck] = {
+    TransactionDiagnosticStatus.CLEAN: outcomes.TRANSACTIONS_CLEAN,
+    TransactionDiagnosticStatus.PENDING: outcomes.TRANSACTIONS_PENDING,
+    TransactionDiagnosticStatus.BUSY: outcomes.TRANSACTIONS_BUSY,
+    TransactionDiagnosticStatus.INTERRUPTED: outcomes.TRANSACTIONS_INTERRUPTED,
+    TransactionDiagnosticStatus.MALFORMED: outcomes.TRANSACTIONS_MALFORMED,
+}
 
 
 def _utc_now() -> datetime:
@@ -148,28 +140,6 @@ class _WorkspaceConfigSnapshot:
     content: bytes
 
 
-class _WorkspaceConfigDiscoveryStatus(Enum):
-    FOUND = auto()
-    NOT_FOUND = auto()
-    UNSAFE = auto()
-
-
-def _check(
-    code: str,
-    category: DiagnosticCategory,
-    severity: DiagnosticSeverity,
-    summary: str,
-    *remediation: str,
-) -> DiagnosticCheck:
-    return DiagnosticCheck(
-        code=code,
-        category=category,
-        severity=severity,
-        summary=summary,
-        remediation=remediation,
-    )
-
-
 def _normalized_platform(name: str) -> str:
     normalized = name.strip().casefold()
     if normalized == "darwin":
@@ -214,54 +184,14 @@ def _result(
     )
 
 
-def _bundlewalker_check(version: str) -> DiagnosticCheck:
-    if _normalized_bundlewalker_version(version) is not None:
-        return _check(
-            "runtime.bundlewalker",
-            DiagnosticCategory.RUNTIME,
-            DiagnosticSeverity.PASS,
-            "BundleWalker package identity is available.",
-        )
-    return _check(
-        "runtime.bundlewalker",
-        DiagnosticCategory.RUNTIME,
-        DiagnosticSeverity.FAILURE,
-        "BundleWalker package identity is unavailable.",
-        "Reinstall BundleWalker in the active Python environment.",
-    )
-
-
-def _python_check(version: tuple[int, int, int]) -> DiagnosticCheck:
-    if version[:2] in {(3, 13), (3, 14)}:
-        return _check(
-            "runtime.python",
-            DiagnosticCategory.RUNTIME,
-            DiagnosticSeverity.PASS,
-            "The active Python version is supported.",
-        )
-    return _check(
-        "runtime.python",
-        DiagnosticCategory.RUNTIME,
-        DiagnosticSeverity.FAILURE,
-        "The active Python version is not supported.",
-        "Use Python 3.13 or Python 3.14.",
-    )
-
-
-def _platform_check(name: str) -> DiagnosticCheck:
-    if _normalized_platform(name) in {"macos", "linux"}:
-        return _check(
-            "runtime.platform",
-            DiagnosticCategory.RUNTIME,
-            DiagnosticSeverity.PASS,
-            "The active operating system is supported.",
-        )
-    return _check(
-        "runtime.platform",
-        DiagnosticCategory.RUNTIME,
-        DiagnosticSeverity.WARNING,
-        "The active operating system is not supported.",
-        "Use macOS or Linux.",
+def _runtime_checks(dependencies: DiagnosticsDependencies) -> tuple[DiagnosticCheck, ...]:
+    version = _normalized_bundlewalker_version(dependencies.bundlewalker_version)
+    supported_python = dependencies.python_version[:2] in {(3, 13), (3, 14)}
+    supported_platform = _normalized_platform(dependencies.platform_name) in {"macos", "linux"}
+    return (
+        outcomes.BUNDLEWALKER_UNAVAILABLE if version is None else outcomes.BUNDLEWALKER_AVAILABLE,
+        outcomes.PYTHON_SUPPORTED if supported_python else outcomes.PYTHON_UNSUPPORTED,
+        outcomes.PLATFORM_SUPPORTED if supported_platform else outcomes.PLATFORM_UNSUPPORTED,
     )
 
 
@@ -269,94 +199,41 @@ def _workspace_checks(
     start: Path | None,
     dependencies: DiagnosticsDependencies,
 ) -> tuple[tuple[DiagnosticCheck, ...], Workspace | None]:
-    discovery_status, config_path = _find_nearest_workspace_config(start)
-    if discovery_status is not _WorkspaceConfigDiscoveryStatus.FOUND:
-        discovery_check = (
-            _check(
-                "workspace.discovery",
-                DiagnosticCategory.WORKSPACE,
-                DiagnosticSeverity.FAILURE,
-                "An unsafe BundleWalker workspace configuration was found.",
-                "Replace bundlewalker.toml with a regular non-linked configuration file.",
-            )
-            if discovery_status is _WorkspaceConfigDiscoveryStatus.UNSAFE
-            else _check(
-                "workspace.discovery",
-                DiagnosticCategory.WORKSPACE,
-                DiagnosticSeverity.FAILURE,
-                "No usable BundleWalker workspace was found.",
-                "Run `bundlewalker init PATH` or pass an existing workspace to "
-                "`bundlewalker doctor PATH`.",
-            )
-        )
-        return _unavailable_workspace_checks(
-            discovery_check,
-            _SKIPPED_CONFIGURATION,
-        )
-    if config_path is None:
-        raise TypeError("found workspace configuration has no path")
-
-    discovery_check = _check(
-        "workspace.discovery",
-        DiagnosticCategory.WORKSPACE,
-        DiagnosticSeverity.PASS,
-        "A BundleWalker workspace configuration was found.",
-    )
+    """Check the workspace step by step. After one that fails, the others are skipped."""
+    config_path = _find_nearest_workspace_config(start)
+    if isinstance(config_path, DiagnosticCheck):
+        return (
+            config_path,
+            outcomes.CONFIGURATION_SKIPPED,
+            outcomes.FORMAT_SKIPPED,
+            outcomes.STRUCTURE_SKIPPED,
+            outcomes.PERMISSIONS_SKIPPED,
+        ), None
     try:
         snapshot = _read_selected_workspace_config(config_path)
-        compatibility_status, workspace_config = _inspect_selected_workspace_config(
-            snapshot,
-            dependencies,
-        )
+        config = _inspect_selected_workspace_config(snapshot, dependencies)
     except (BundleWalkerError, OSError):
-        return _unavailable_workspace_checks(
-            discovery_check,
-            "Workspace configuration is invalid or unreadable.",
-            configuration_severity=DiagnosticSeverity.FAILURE,
-        )
-
-    if compatibility_status is not CompatibilityStatus.CURRENT:
         return (
-            (
-                discovery_check,
-                _check(
-                    "workspace.configuration",
-                    DiagnosticCategory.WORKSPACE,
-                    DiagnosticSeverity.WARNING,
-                    "Current-format configuration parsing was not attempted for this workspace.",
-                ),
-                _compatibility_failure(compatibility_status),
-                _check(
-                    "workspace.structure",
-                    DiagnosticCategory.WORKSPACE,
-                    DiagnosticSeverity.WARNING,
-                    _SKIPPED_STRUCTURE,
-                ),
-                _check(
-                    "workspace.permissions",
-                    DiagnosticCategory.WORKSPACE,
-                    DiagnosticSeverity.WARNING,
-                    _SKIPPED_PERMISSIONS,
-                ),
-            ),
-            None,
-        )
+            outcomes.DISCOVERY_FOUND,
+            outcomes.CONFIGURATION_INVALID,
+            outcomes.FORMAT_SKIPPED,
+            outcomes.STRUCTURE_SKIPPED,
+            outcomes.PERMISSIONS_SKIPPED,
+        ), None
+    if isinstance(config, DiagnosticCheck):
+        return (
+            outcomes.DISCOVERY_FOUND,
+            outcomes.CONFIGURATION_OF_OTHER_FORMAT,
+            config,
+            outcomes.STRUCTURE_SKIPPED,
+            outcomes.PERMISSIONS_SKIPPED,
+        ), None
 
-    if workspace_config is None:
-        raise TypeError("current workspace inspection returned no configuration")
-    workspace = Workspace(root=snapshot.root, config=workspace_config)
-
-    configuration_check = _check(
-        "workspace.configuration",
-        DiagnosticCategory.WORKSPACE,
-        DiagnosticSeverity.PASS,
-        "Workspace configuration is valid.",
-    )
-    compatibility_check = _check(
-        "workspace.compatibility",
-        DiagnosticCategory.WORKSPACE,
-        DiagnosticSeverity.PASS,
-        "The workspace format is current.",
+    workspace = Workspace(root=snapshot.root, config=config)
+    usable = (
+        outcomes.DISCOVERY_FOUND,
+        outcomes.CONFIGURATION_VALID,
+        outcomes.FORMAT_CURRENT,
     )
     try:
         structure_valid = _workspace_root_matches_snapshot(snapshot) and _workspace_structure_valid(
@@ -365,102 +242,46 @@ def _workspace_checks(
     except (BundleWalkerError, OSError):
         structure_valid = False
     if not structure_valid:
-        return (
-            (
-                discovery_check,
-                configuration_check,
-                compatibility_check,
-                _check(
-                    "workspace.structure",
-                    DiagnosticCategory.WORKSPACE,
-                    DiagnosticSeverity.FAILURE,
-                    "Workspace structure is missing, linked, or has an unexpected kind.",
-                    "Restore the required workspace structure without symlinked managed paths.",
-                ),
-                _check(
-                    "workspace.permissions",
-                    DiagnosticCategory.WORKSPACE,
-                    DiagnosticSeverity.WARNING,
-                    _SKIPPED_PERMISSIONS,
-                ),
-            ),
-            None,
-        )
-
-    structure_check = _check(
-        "workspace.structure",
-        DiagnosticCategory.WORKSPACE,
-        DiagnosticSeverity.PASS,
-        "Workspace structure is valid.",
-    )
+        return (*usable, outcomes.STRUCTURE_INVALID, outcomes.PERMISSIONS_SKIPPED), None
     try:
         permissions_valid = _workspace_permissions_valid(workspace, dependencies.permission_check)
     except OSError:
         permissions_valid = False
-    permissions_check = (
-        _check(
-            "workspace.permissions",
-            DiagnosticCategory.WORKSPACE,
-            DiagnosticSeverity.PASS,
-            "Required workspace paths passed non-mutating access checks.",
-        )
-        if permissions_valid
-        else _check(
-            "workspace.permissions",
-            DiagnosticCategory.WORKSPACE,
-            DiagnosticSeverity.FAILURE,
-            "Required workspace paths are not readable, writable, and traversable.",
-            "Correct workspace permissions before running write operations.",
-        )
-    )
-    return (
-        (
-            discovery_check,
-            configuration_check,
-            compatibility_check,
-            structure_check,
-            permissions_check,
-        ),
-        workspace,
-    )
+    permissions = outcomes.PERMISSIONS_VALID if permissions_valid else outcomes.PERMISSIONS_INVALID
+    return (*usable, outcomes.STRUCTURE_VALID, permissions), workspace
 
 
-def _find_nearest_workspace_config(
-    start: Path | None,
-) -> tuple[_WorkspaceConfigDiscoveryStatus, Path | None]:
+def _find_nearest_workspace_config(start: Path | None) -> Path | DiagnosticCheck:
+    """Return the configuration file to check, or the outcome of not finding a usable one."""
     try:
         candidate = (start if start is not None else Path.cwd()).expanduser()
     except (OSError, RuntimeError):
-        return _WorkspaceConfigDiscoveryStatus.NOT_FOUND, None
+        return outcomes.DISCOVERY_NOT_FOUND
 
     if candidate.name == CONFIG_FILENAME:
         try:
             candidate = candidate.parent.resolve(strict=False) / CONFIG_FILENAME
         except OSError:
-            return _WorkspaceConfigDiscoveryStatus.NOT_FOUND, None
+            return outcomes.DISCOVERY_NOT_FOUND
 
     try:
         candidate_metadata = candidate.lstat()
     except FileNotFoundError:
         candidate_metadata = None
     except OSError:
-        return _WorkspaceConfigDiscoveryStatus.UNSAFE, None
+        return outcomes.DISCOVERY_UNSAFE
 
     if candidate.name == CONFIG_FILENAME:
-        if candidate_metadata is not None and stat.S_ISREG(candidate_metadata.st_mode):
-            return _WorkspaceConfigDiscoveryStatus.FOUND, candidate
-        status = (
-            _WorkspaceConfigDiscoveryStatus.NOT_FOUND
-            if candidate_metadata is None
-            else _WorkspaceConfigDiscoveryStatus.UNSAFE
-        )
-        return status, None
+        if candidate_metadata is None:
+            return outcomes.DISCOVERY_NOT_FOUND
+        regular = stat.S_ISREG(candidate_metadata.st_mode)
+        return candidate if regular else outcomes.DISCOVERY_UNSAFE
 
     try:
         candidate = candidate.resolve(strict=False)
         search_root = candidate.parent if path_is_file(candidate) else candidate
     except OSError:
-        return _WorkspaceConfigDiscoveryStatus.UNSAFE, None
+        return outcomes.DISCOVERY_UNSAFE
     for directory in (search_root, *search_root.parents):
         config_path = directory / CONFIG_FILENAME
         try:
@@ -468,17 +289,17 @@ def _find_nearest_workspace_config(
         except FileNotFoundError:
             continue
         except OSError:
-            return _WorkspaceConfigDiscoveryStatus.UNSAFE, None
-        if stat.S_ISREG(config_metadata.st_mode):
-            return _WorkspaceConfigDiscoveryStatus.FOUND, config_path
-        return _WorkspaceConfigDiscoveryStatus.UNSAFE, None
-    return _WorkspaceConfigDiscoveryStatus.NOT_FOUND, None
+            return outcomes.DISCOVERY_UNSAFE
+        regular = stat.S_ISREG(config_metadata.st_mode)
+        return config_path if regular else outcomes.DISCOVERY_UNSAFE
+    return outcomes.DISCOVERY_NOT_FOUND
 
 
 def _inspect_selected_workspace_config(
     snapshot: _WorkspaceConfigSnapshot,
     dependencies: DiagnosticsDependencies,
-) -> tuple[CompatibilityStatus, WorkspaceConfig | None]:
+) -> WorkspaceConfig | DiagnosticCheck:
+    """Return the configuration, or the outcome for a format that this version does not use."""
     try:
         text = snapshot.content.decode("utf-8", errors="strict")
         parsed = tomllib.loads(text)
@@ -490,9 +311,13 @@ def _inspect_selected_workspace_config(
         target_version=dependencies.workspace_target_version,
         migrations=dependencies.workspace_migrations,
     )
-    if status is not CompatibilityStatus.CURRENT:
-        return status, None
-    return status, workspace_config_from_mapping(parsed)
+    if status is CompatibilityStatus.CURRENT:
+        return workspace_config_from_mapping(parsed)
+    if status is CompatibilityStatus.UPGRADEABLE:
+        return outcomes.FORMAT_UPGRADEABLE
+    if status is CompatibilityStatus.TOO_NEW:
+        return outcomes.FORMAT_TOO_NEW
+    return outcomes.FORMAT_UNSUPPORTED
 
 
 def _read_selected_workspace_config(config_path: Path) -> _WorkspaceConfigSnapshot:
@@ -537,71 +362,6 @@ def _workspace_root_matches_snapshot(snapshot: _WorkspaceConfigSnapshot) -> bool
         metadata.st_dev,
         metadata.st_ino,
     ) == (snapshot.root_device, snapshot.root_inode)
-
-
-def _unavailable_workspace_checks(
-    discovery_check: DiagnosticCheck,
-    configuration_summary: str,
-    *,
-    configuration_severity: DiagnosticSeverity = DiagnosticSeverity.WARNING,
-) -> tuple[tuple[DiagnosticCheck, ...], None]:
-    return (
-        (
-            discovery_check,
-            _check(
-                "workspace.configuration",
-                DiagnosticCategory.WORKSPACE,
-                configuration_severity,
-                configuration_summary,
-                *(
-                    ("Restore a valid bundlewalker.toml configuration.",)
-                    if configuration_severity is DiagnosticSeverity.FAILURE
-                    else ()
-                ),
-            ),
-            _check(
-                "workspace.compatibility",
-                DiagnosticCategory.WORKSPACE,
-                DiagnosticSeverity.WARNING,
-                _SKIPPED_COMPATIBILITY,
-            ),
-            _check(
-                "workspace.structure",
-                DiagnosticCategory.WORKSPACE,
-                DiagnosticSeverity.WARNING,
-                _SKIPPED_STRUCTURE,
-            ),
-            _check(
-                "workspace.permissions",
-                DiagnosticCategory.WORKSPACE,
-                DiagnosticSeverity.WARNING,
-                _SKIPPED_PERMISSIONS,
-            ),
-        ),
-        None,
-    )
-
-
-def _compatibility_failure(status: CompatibilityStatus) -> DiagnosticCheck:
-    if status is CompatibilityStatus.UPGRADEABLE:
-        return _check(
-            "workspace.compatibility",
-            DiagnosticCategory.WORKSPACE,
-            DiagnosticSeverity.FAILURE,
-            "The workspace format requires an explicit upgrade.",
-            "Run `bundlewalker workspace upgrade PATH` after reviewing the upgrade plan.",
-        )
-    if status is CompatibilityStatus.TOO_NEW:
-        summary = "The workspace format is newer than this BundleWalker version supports."
-    else:
-        summary = "The workspace format is unsupported."
-    return _check(
-        "workspace.compatibility",
-        DiagnosticCategory.WORKSPACE,
-        DiagnosticSeverity.FAILURE,
-        summary,
-        "Run `bundlewalker workspace status PATH` with a compatible BundleWalker version.",
-    )
 
 
 def _workspace_structure_valid(workspace: Workspace) -> bool:
@@ -657,53 +417,12 @@ def _configuration_checks(
         environment.get("BUNDLEWALKER_MODEL", "")
     )
     if not model_present:
-        return (
-            _check(
-                "configuration.model",
-                DiagnosticCategory.CONFIGURATION,
-                DiagnosticSeverity.WARNING,
-                "No agent model is configured.",
-                "Set BUNDLEWALKER_MODEL to a supported provider model.",
-            ),
-            _check(
-                "configuration.credential",
-                DiagnosticCategory.CONFIGURATION,
-                DiagnosticSeverity.WARNING,
-                "Provider credentials were not checked because no model is configured.",
-            ),
-        )
-
-    model_check = _check(
-        "configuration.model",
-        DiagnosticCategory.CONFIGURATION,
-        DiagnosticSeverity.PASS,
-        "An agent model is configured through BUNDLEWALKER_MODEL.",
-    )
-    if openai_provider:
-        if environment.get("OPENAI_API_KEY", "").strip():
-            credential_check = _check(
-                "configuration.credential",
-                DiagnosticCategory.CONFIGURATION,
-                DiagnosticSeverity.PASS,
-                "The OpenAI credential is configured.",
-            )
-        else:
-            credential_check = _check(
-                "configuration.credential",
-                DiagnosticCategory.CONFIGURATION,
-                DiagnosticSeverity.WARNING,
-                "The OpenAI credential is not configured.",
-                "Set OPENAI_API_KEY before running model-backed operations.",
-            )
-    else:
-        credential_check = _check(
-            "configuration.credential",
-            DiagnosticCategory.CONFIGURATION,
-            DiagnosticSeverity.WARNING,
-            "Credential verification is unavailable for the configured provider.",
-            "Review the configured provider documentation for credential requirements.",
-        )
-    return model_check, credential_check
+        return outcomes.MODEL_MISSING, outcomes.CREDENTIAL_SKIPPED
+    if not openai_provider:
+        return outcomes.MODEL_CONFIGURED, outcomes.CREDENTIAL_OF_OTHER_PROVIDER
+    if environment.get("OPENAI_API_KEY", "").strip():
+        return outcomes.MODEL_CONFIGURED, outcomes.CREDENTIAL_CONFIGURED
+    return outcomes.MODEL_CONFIGURED, outcomes.CREDENTIAL_MISSING
 
 
 def _model_configuration_facts(model_value: str) -> tuple[bool, bool]:
@@ -727,68 +446,14 @@ def _transaction_check(
     inspector: Callable[[Workspace], TransactionDiagnosticStatus],
 ) -> DiagnosticCheck:
     if workspace is None:
-        return _check(
-            "transactions.state",
-            DiagnosticCategory.TRANSACTIONS,
-            DiagnosticSeverity.WARNING,
-            _SKIPPED_TRANSACTIONS,
-        )
+        return outcomes.TRANSACTIONS_SKIPPED
     try:
         state = inspector(workspace)
     except (BundleWalkerError, OSError):
-        return _check(
-            "transactions.state",
-            DiagnosticCategory.TRANSACTIONS,
-            DiagnosticSeverity.FAILURE,
-            "Transaction state could not be inspected safely.",
-            "Run a normal BundleWalker workspace command to recover interrupted state.",
-        )
-    if state is TransactionDiagnosticStatus.CLEAN:
-        return _check(
-            "transactions.state",
-            DiagnosticCategory.TRANSACTIONS,
-            DiagnosticSeverity.PASS,
-            "No pending or interrupted transaction state was found.",
-        )
-    if state is TransactionDiagnosticStatus.PENDING:
-        return _check(
-            "transactions.state",
-            DiagnosticCategory.TRANSACTIONS,
-            DiagnosticSeverity.WARNING,
-            "A valid pending review requires a decision.",
-            "Run `bundlewalker review show`.",
-            "Run `bundlewalker review apply <REVIEW_ID>` to accept it.",
-            "Run `bundlewalker review discard <REVIEW_ID>` to reject it.",
-        )
-    if state is TransactionDiagnosticStatus.BUSY:
-        return _check(
-            "transactions.state",
-            DiagnosticCategory.TRANSACTIONS,
-            DiagnosticSeverity.WARNING,
-            "The workspace is busy with another operation.",
-            "Rerun `bundlewalker doctor PATH` after the active operation finishes.",
-        )
-    if state is TransactionDiagnosticStatus.INTERRUPTED:
-        return _check(
-            "transactions.state",
-            DiagnosticCategory.TRANSACTIONS,
-            DiagnosticSeverity.FAILURE,
-            "Interrupted transaction state requires recovery.",
-            "Run a normal BundleWalker workspace command to trigger recovery.",
-            "If recovery keeps failing, run `bundlewalker workspace repair PATH`; it sets the "
-            "state aside without deleting it.",
-        )
-    if state is TransactionDiagnosticStatus.MALFORMED:
-        return _check(
-            "transactions.state",
-            DiagnosticCategory.TRANSACTIONS,
-            DiagnosticSeverity.FAILURE,
-            "Transaction state is malformed or ambiguous.",
-            "Run `bundlewalker review show`; a damaged pending review is reported as stale "
-            "and can be discarded.",
-            "If commands keep failing, run `bundlewalker workspace repair PATH`; it sets the "
-            "state aside without deleting it.",
-        )
+        return outcomes.TRANSACTIONS_UNREADABLE
+    for status, outcome in _TRANSACTION_OUTCOMES.items():
+        if state is status:  # A plain string would be equal to a status without being one.
+            return outcome
     raise TypeError("transaction inspector returned an invalid status")
 
 
@@ -800,20 +465,7 @@ def _mcp_package_check(
         installed = distribution_available("mcp") and module_available("mcp")
     except (ImportError, AttributeError, ValueError, OSError):
         installed = False
-    if installed:
-        return _check(
-            "mcp.package",
-            DiagnosticCategory.MCP,
-            DiagnosticSeverity.PASS,
-            "The MCP package is available.",
-        )
-    return _check(
-        "mcp.package",
-        DiagnosticCategory.MCP,
-        DiagnosticSeverity.FAILURE,
-        "The MCP package is unavailable or inconsistent.",
-        "Reinstall BundleWalker with its MCP dependencies.",
-    )
+    return outcomes.MCP_PACKAGE_AVAILABLE if installed else outcomes.MCP_PACKAGE_UNAVAILABLE
 
 
 def _mcp_entrypoint_check(
@@ -821,27 +473,13 @@ def _mcp_entrypoint_check(
     lookup: Callable[[str], str | None],
 ) -> DiagnosticCheck:
     try:
-        registered_targets = targets("bundlewalker-mcp")
         installed = (
-            registered_targets == (_EXPECTED_MCP_ENTRYPOINT,)
+            targets("bundlewalker-mcp") == (_EXPECTED_MCP_ENTRYPOINT,)
             and lookup("bundlewalker-mcp") is not None
         )
     except (ImportError, AttributeError, ValueError, OSError):
         installed = False
-    if installed:
-        return _check(
-            "mcp.entrypoint",
-            DiagnosticCategory.MCP,
-            DiagnosticSeverity.PASS,
-            "The bundlewalker-mcp entry point is available.",
-        )
-    return _check(
-        "mcp.entrypoint",
-        DiagnosticCategory.MCP,
-        DiagnosticSeverity.FAILURE,
-        "The bundlewalker-mcp entry point is unavailable.",
-        "Reinstall BundleWalker in the active Python environment.",
-    )
+    return outcomes.MCP_ENTRYPOINT_AVAILABLE if installed else outcomes.MCP_ENTRYPOINT_UNAVAILABLE
 
 
 def _storage_check(
@@ -852,35 +490,12 @@ def _storage_check(
     try:
         target = workspace.root if workspace is not None else start or Path.cwd()
     except (OSError, RuntimeError):
-        return _storage_unavailable_check()
+        return outcomes.DISK_SPACE_UNKNOWN
     try:
         free = disk_free(target)
     except OSError:
-        return _storage_unavailable_check()
-    if free >= ONE_GIB:
-        return _check(
-            "storage.disk",
-            DiagnosticCategory.STORAGE,
-            DiagnosticSeverity.PASS,
-            "At least 1 GiB of disk space is available.",
-        )
-    return _check(
-        "storage.disk",
-        DiagnosticCategory.STORAGE,
-        DiagnosticSeverity.WARNING,
-        "Less than 1 GiB of disk space is available.",
-        "Free disk space before running write operations.",
-    )
-
-
-def _storage_unavailable_check() -> DiagnosticCheck:
-    return _check(
-        "storage.disk",
-        DiagnosticCategory.STORAGE,
-        DiagnosticSeverity.WARNING,
-        "Available disk space could not be inspected.",
-        "Check available disk space before running write operations.",
-    )
+        return outcomes.DISK_SPACE_UNKNOWN
+    return outcomes.DISK_SPACE_AVAILABLE if free >= ONE_GIB else outcomes.DISK_SPACE_LOW
 
 
 class DiagnosticsApplication:
@@ -904,14 +519,10 @@ class DiagnosticsApplication:
             os.environ if self.dependencies.environment is None else self.dependencies.environment
         )
         workspace_checks, workspace = _workspace_checks(start, self.dependencies)
-        model_check, credential_check = _configuration_checks(environment)
         checks = (
-            _bundlewalker_check(self.dependencies.bundlewalker_version),
-            _python_check(self.dependencies.python_version),
-            _platform_check(self.dependencies.platform_name),
+            *_runtime_checks(self.dependencies),
             *workspace_checks,
-            model_check,
-            credential_check,
+            *_configuration_checks(environment),
             _transaction_check(workspace, self.dependencies.transaction_inspector),
             _mcp_package_check(
                 self.dependencies.distribution_available,

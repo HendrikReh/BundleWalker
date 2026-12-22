@@ -1,9 +1,6 @@
 // Copyright (C) 2026 Hendrik Reh
 // SPDX-License-Identifier: LicenseRef-BundleWalker-NC-1.0
 
-import type { QueryClient } from "@tanstack/react-query";
-import { apiClient, queryKeys } from "../../api/queries";
-
 export const MAX_SOURCE_NAME_CHARACTERS = 255;
 export const MAX_SOURCE_CHARACTERS = 1_000_000;
 const MAX_SOURCE_BYTES = 4_000_000;
@@ -30,36 +27,6 @@ export async function readSourceFile(
   }
   const error = validateSource(file.name, content);
   return error ? { error } : { content };
-}
-
-export async function refreshReview(queryClient: QueryClient) {
-  await Promise.all([
-    queryClient.invalidateQueries(
-      { queryKey: queryKeys.workspace, refetchType: "none" },
-      { throwOnError: true },
-    ),
-    queryClient.invalidateQueries(
-      { queryKey: queryKeys.review, refetchType: "none" },
-      { throwOnError: true },
-    ),
-  ]);
-  const [freshWorkspace, freshReview] = await Promise.all([
-    queryClient.fetchQuery({
-      queryKey: queryKeys.workspace,
-      queryFn: () => apiClient.workspace(),
-      staleTime: 0,
-    }),
-    queryClient.fetchQuery({
-      queryKey: queryKeys.review,
-      queryFn: () => apiClient.review(),
-      staleTime: 0,
-    }),
-  ]);
-
-  const id = freshWorkspace.pending_review?.review_id;
-  if (id !== freshReview?.review_id)
-    throw new Error("Review state changed during refresh");
-  return id;
 }
 
 function validateFileBeforeRead(file: File): string | null {

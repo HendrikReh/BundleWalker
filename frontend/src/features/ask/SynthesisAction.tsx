@@ -6,7 +6,8 @@ import { useQueryClient } from "@tanstack/react-query";
 import { useState } from "react";
 import { Link } from "react-router";
 
-import { apiClient, queryKeys, usePrepareSynthesis } from "../../api/queries";
+import { confirmReview } from "../../api/pendingReview";
+import { usePrepareSynthesis } from "../../api/queries";
 import type { WebSynthesisResponse } from "../../api/contracts";
 import { MarkdownContent } from "../../components/MarkdownContent";
 import { OperationProgress } from "../../components/OperationProgress";
@@ -31,40 +32,8 @@ export function SynthesisAction({
   >("idle");
 
   async function reconcileWorkspace(result: WebSynthesisResponse) {
-    try {
-      await Promise.all([
-        queryClient.invalidateQueries(
-          { queryKey: queryKeys.workspace, refetchType: "none" },
-          { throwOnError: true },
-        ),
-        queryClient.invalidateQueries(
-          { queryKey: queryKeys.review, refetchType: "none" },
-          { throwOnError: true },
-        ),
-      ]);
-      const [freshWorkspace, freshReview] = await Promise.all([
-        queryClient.fetchQuery({
-          queryKey: queryKeys.workspace,
-          queryFn: () => apiClient.workspace(),
-          staleTime: 0,
-        }),
-        queryClient.fetchQuery({
-          queryKey: queryKeys.review,
-          queryFn: () => apiClient.review(),
-          staleTime: 0,
-        }),
-      ]);
-      if (
-        freshWorkspace.pending_review?.review_id !== result.review.review_id ||
-        freshReview?.review_id !== result.review.review_id
-      ) {
-        setReconciliation("failed");
-        return;
-      }
-      setReconciliation("complete");
-    } catch {
-      setReconciliation("failed");
-    }
+    const confirmed = await confirmReview(queryClient, result.review.review_id);
+    setReconciliation(confirmed ? "complete" : "failed");
   }
 
   function prepare() {

@@ -14,6 +14,7 @@ from typing import Literal
 from pydantic import ValidationError
 
 from bundlewalker.domain import (
+    CATEGORY_BY_TYPE,
     ChangeOperation,
     ChangeSet,
     Citation,
@@ -41,6 +42,7 @@ from bundlewalker.okf.lint import has_errors, lint_bundle
 from bundlewalker.okf.provenance import (
     GENERATED_FIELD,
     RAW_LINES_FIELD,
+    SOURCE_RESOURCE_PREFIX,
     SOURCES_FIELD,
     generated_record,
     producer_actor,
@@ -50,19 +52,11 @@ from bundlewalker.okf.repository import OkfRepository
 from bundlewalker.okf.revision import Revision, revise
 from bundlewalker.okf.tree import bundle_entries
 from bundlewalker.okf.writer import render_attribution
-from bundlewalker.paths import names_of_other_programs
+from bundlewalker.paths import SLUG_PATTERN, names_of_other_programs
 from bundlewalker.workspace import RawSource, Workspace
 
-_CATEGORY_BY_TYPE = {
-    ConceptType.SOURCE: "sources",
-    ConceptType.TOPIC: "topics",
-    ConceptType.ENTITY: "entities",
-    ConceptType.SYNTHESIS: "syntheses",
-}
 _SOURCE_EXTENSION_FIELDS = frozenset({"source_sha256", "raw_path"})
-_CANONICAL_DRAFT_PATH = re.compile(
-    r"^(?:sources|topics|entities|syntheses)/[a-z0-9]+(?:-[a-z0-9]+)*$"
-)
+_CANONICAL_DRAFT_PATH = re.compile(rf"^(?:{'|'.join(CATEGORY_BY_TYPE.values())})/{SLUG_PATTERN}$")
 
 
 @dataclass(frozen=True, slots=True)
@@ -113,9 +107,10 @@ def validate_change_set(
         folded_drafts[folded_id] = concept_id
 
     occupied = occupied_paths(context.repository.root)
+    live_ids = {concept_id.casefold(): concept_id for concept_id in live_documents}
     for concept_id, draft in normalized_drafts.items():
         _validate_category(concept_id, draft.type)
-        _validate_operation(concept_id, draft, live_documents)
+        _validate_operation(concept_id, draft, live_documents, live_ids)
         if draft.operation is ChangeOperation.CREATE and path_key(f"{concept_id}.md") in occupied:
             raise ChangeSetError(f"create target is occupied: {concept_id}")
 
@@ -161,7 +156,7 @@ def render_draft(
         source = context.source
         if source is None or concept_id != source.concept_id:
             raise ChangeSetError("Source drafts require their matching raw source")
-        source_urn = f"urn:bundlewalker:source:sha256:{source.sha256}"
+        source_urn = SOURCE_RESOURCE_PREFIX + source.sha256
         source_fields = {
             "resource": source_urn,
             "source_sha256": source.sha256,
@@ -325,7 +320,7 @@ def _normalized_draft_path(value: str) -> str:
 
 def _validate_category(concept_id: str, concept_type: ConceptType) -> None:
     parts = PurePosixPath(concept_id).parts
-    expected = _CATEGORY_BY_TYPE[concept_type]
+    expected = CATEGORY_BY_TYPE[concept_type]
     if not parts or parts[0] != expected:
         raise ChangeSetError(
             f"{concept_type.value} path must be in the {expected} category: {concept_id}"
@@ -340,11 +335,12 @@ def _validate_operation(
     concept_id: str,
     draft: DraftConcept,
     live_documents: dict[str, OkfDocument],
+    live_ids: dict[str, str],
 ) -> None:
+    """Check a draft against the live wiki, whose IDs are given by their case-folded form."""
     existing = live_documents.get(concept_id)
-    folded_existing = {item.casefold(): item for item in live_documents}
     if draft.operation is ChangeOperation.CREATE:
-        collision = folded_existing.get(concept_id.casefold())
+        collision = live_ids.get(concept_id.casefold())
         if collision is not None:
             raise ChangeSetError(f"create target already exists: {collision}")
         return

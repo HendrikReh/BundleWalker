@@ -147,39 +147,67 @@ def test_a_switch_interval_that_is_already_shorter_is_left_alone() -> None:
     assert sys.getswitchinterval() == shorter
 
 
+def _longest_short_wait() -> float:
+    """Return how many seconds a wait as long as the switch interval of a server really takes."""
+    held = threading.Lock()
+    held.acquire()
+    longest = 0.0
+    for _ in range(20):
+        began = time.perf_counter()
+        held.acquire(timeout=0.000_05)
+        longest = max(longest, time.perf_counter() - began)
+    return longest
+
+
+async def _pages_for_each_answer(seconds_per_page: float) -> float:
+    """Let a worker read pages, and return how many it reads until this thread gets a turn."""
+    finished = threading.Event()
+    here = Path()
+    pages = 0
+
+    def read_pages() -> None:
+        nonlocal pages
+        while not finished.is_set():
+            page_ends = time.perf_counter() + seconds_per_page
+            while time.perf_counter() < page_ends:
+                pass
+            # Like every short system call, this lets go of the interpreter and takes it back
+            # at once. A thread that waits for the interpreter starts to wait anew.
+            here.stat()
+            pages += 1
+
+    answers = 0
+    reading = asyncio.create_task(asyncio.to_thread(read_pages))
+    try:
+        ends = time.perf_counter() + 0.5
+        while time.perf_counter() < ends:
+            await asyncio.to_thread(threading.get_ident)
+            answers += 1
+    finally:
+        finished.set()
+        await reading
+    return pages / answers
+
+
 @pytest.mark.usefixtures("restored_switch_interval")
 @pytest.mark.parametrize("milliseconds_per_page", [0.3, 0.8])
 async def test_a_server_answers_while_a_worker_reads_page_after_page(
     milliseconds_per_page: float,
 ) -> None:
     sys.setswitchinterval(0.005)
-    finished = threading.Event()
-    here = Path()
+    measured: list[float] = []
 
-    def read_pages() -> None:
-        while not finished.is_set():
-            page_ends = time.perf_counter() + milliseconds_per_page / 1_000
-            while time.perf_counter() < page_ends:
-                pass
-            # Like every short system call, this lets go of the interpreter and takes it back
-            # at once. A thread that waits for the interpreter starts to wait anew.
-            here.stat()
-
-    answers = 0
     with prompt_thread_switches():
-        reading = asyncio.create_task(asyncio.to_thread(read_pages))
-        try:
-            ends = time.perf_counter() + 0.5
-            while time.perf_counter() < ends:
-                await asyncio.to_thread(threading.get_ident)
-                answers += 1
-        finally:
-            finished.set()
-            await reading
+        # A system that holds a process back also makes its short waits longer: macOS has been
+        # seen to take 1.7 ms for one of 0.05 ms. An interval longer than a page helps nobody,
+        # so a page takes longer there too. The system can change its mind during a measurement.
+        while len(measured) < 3 and (not measured or measured[-1] > 4):
+            seconds_per_page = max(milliseconds_per_page / 1_000, 2 * _longest_short_wait())
+            measured.append(await _pages_for_each_answer(seconds_per_page))
 
-    # Measured: 1 to 9 with an interval longer than a page takes, more than 1,600 with a
-    # shorter one, and still 80 when the machine gives the test almost no time.
-    assert answers >= 25
+    # Measured with pages of 0.3 ms or adapted ones: 1 to 2.2 with the interval of a server,
+    # on a fast machine and on one that holds the process back; 6 to 550 with Python's own.
+    assert measured[-1] <= 4, measured
 
 
 def test_workspace_lock_creates_one_regular_private_lock(tmp_path: Path) -> None:

@@ -30,7 +30,6 @@ from bundlewalker.domain import (
     ReviewStatus,
 )
 from bundlewalker.errors import ReviewStaleError, TransactionError
-from bundlewalker.okf import lint as okf_lint
 from bundlewalker.okf import repository as okf_repository
 from bundlewalker.okf import tree as okf_tree
 from bundlewalker.okf.lint import has_errors, lint_bundle
@@ -370,7 +369,7 @@ def test_a_review_from_a_version_that_took_those_files_for_the_wiki_is_stale(
         return False
 
     with monkeypatch.context() as earlier_version:
-        for module in (paths, disk, other_programs, okf_tree, okf_repository, okf_lint):
+        for module in (paths, disk, other_programs, okf_tree, okf_repository):
             earlier_version.setattr(
                 module,
                 "belongs_to_another_program",

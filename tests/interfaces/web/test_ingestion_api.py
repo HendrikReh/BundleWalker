@@ -4,10 +4,8 @@
 """Authenticated paste and single-file-text ingestion API coverage."""
 
 from pathlib import Path
-from typing import Protocol
 
 import pytest
-from httpx2 import Response
 
 from bundlewalker.agents.common import AgentDependencies
 from bundlewalker.agents.ingest import AgentModel
@@ -26,21 +24,7 @@ from bundlewalker.domain import (
     DraftConcept,
 )
 from bundlewalker.workspace import RawSource
-
-
-class AuthenticatedWebClient(Protocol):
-    csrf_token: str
-    expected_origin: str
-
-    def post(
-        self,
-        path: str,
-        *,
-        headers: dict[str, str] | None = None,
-        content: bytes | str | None = None,
-    ) -> Response: ...
-
-    def post_json(self, path: str, body: object) -> Response: ...
+from tests.interfaces.web.conftest import AuthenticatedWebClient
 
 
 def _live_tree_bytes(application: WorkspaceApplication) -> dict[str, bytes]:

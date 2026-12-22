@@ -21,6 +21,7 @@ from pathlib import Path
 from pydantic import BaseModel
 
 from benchmarks.contracts import (
+    READ_ONLY_SCENARIOS,
     CheckpointBytes,
     CheckpointName,
     EnvironmentRecord,
@@ -28,21 +29,8 @@ from benchmarks.contracts import (
     SampleObservation,
     ScenarioDisposition,
     ScenarioEvidence,
-    ScenarioName,
 )
 
-_READ_ONLY_SCENARIOS = frozenset(
-    {
-        ScenarioName.INITIALIZE,
-        ScenarioName.STATUS,
-        ScenarioName.LIST_CONCEPTS,
-        ScenarioName.READ_CONCEPT,
-        ScenarioName.SEARCH_PRESENT,
-        ScenarioName.SEARCH_ABSENT,
-        ScenarioName.LINT,
-        ScenarioName.MCP_STARTUP,
-    }
-)
 _STAT_TIMEOUT_SECONDS = 5
 _MAX_FILESYSTEM_TYPE_CHARACTERS = 64
 _TEMPORARY_CREATION_ATTEMPTS = 32
@@ -102,7 +90,7 @@ def summarize_samples(
         raise ValueError("sample group must contain exactly one output digest")
 
     scenario = next(iter(scenarios))
-    expected_count = 1 if correctness_only else 7 if scenario in _READ_ONLY_SCENARIOS else 5
+    expected_count = 1 if correctness_only else 7 if scenario in READ_ONLY_SCENARIOS else 5
     if len(observations) != expected_count:
         raise ValueError(f"sample group requires exactly {expected_count} observations")
 

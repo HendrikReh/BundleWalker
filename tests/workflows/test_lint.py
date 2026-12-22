@@ -30,16 +30,9 @@ from bundlewalker.transactions import get_pending_review
 from bundlewalker.workflows.ask import AnsweredQuestion, prepare_synthesis
 from bundlewalker.workflows.lint import LintRun, run_lint
 from bundlewalker.workspace import Workspace, initialize_workspace
+from tests.trees import tree_bytes
 
 NOW = datetime(2026, 7, 15, 12, tzinfo=UTC)
-
-
-def _tree_bytes(root: Path) -> dict[str, bytes]:
-    return {
-        path.relative_to(root).as_posix(): path.read_bytes()
-        for path in sorted(root.rglob("*"))
-        if path.is_file() and not path.is_symlink()
-    }
 
 
 def _workspace(tmp_path: Path, *, regenerate: bool) -> Workspace:
@@ -74,7 +67,7 @@ async def test_plain_lint_without_pending_transaction_is_sorted_offline_and_read
 ) -> None:
     workspace = _workspace(tmp_path, regenerate=False)
     workspace.conventions_file.unlink()
-    before = _tree_bytes(workspace.root)
+    before = tree_bytes(workspace.root)
 
     result = await run_lint(
         workspace,
@@ -90,7 +83,7 @@ async def test_plain_lint_without_pending_transaction_is_sorted_offline_and_read
         (Severity.WARNING, "ORPHAN001"),
     ]
     assert all(finding.origin is FindingOrigin.DETERMINISTIC for finding in result.findings)
-    assert _tree_bytes(workspace.root) == before
+    assert tree_bytes(workspace.root) == before
 
 
 async def test_plain_lint_recovers_authenticated_swap_before_scanning(tmp_path: Path) -> None:
@@ -107,7 +100,7 @@ async def test_plain_lint_recovers_authenticated_swap_before_scanning(tmp_path: 
         ),
         occurred_at=NOW,
     )
-    expected_wiki = _tree_bytes(workspace.wiki_dir)
+    expected_wiki = tree_bytes(workspace.wiki_dir)
     manifest_path = prepared.transaction_dir / "manifest.json"
     manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
     manifest["phase"] = "swapping"
@@ -125,7 +118,7 @@ async def test_plain_lint_recovers_authenticated_swap_before_scanning(tmp_path: 
 
     assert result.deterministic_has_errors is False
     assert workspace.wiki_dir.is_dir()
-    assert _tree_bytes(workspace.wiki_dir) == expected_wiki
+    assert tree_bytes(workspace.wiki_dir) == expected_wiki
     assert not prepared.transaction_dir.exists()
 
 
@@ -175,7 +168,7 @@ async def test_semantic_lint_runs_after_deterministic_lint_and_stays_advisory(
     tmp_path: Path,
 ) -> None:
     workspace = _workspace(tmp_path, regenerate=True)
-    before = _tree_bytes(workspace.root)
+    before = tree_bytes(workspace.root)
     calls: list[tuple[str, tuple[str, ...]]] = []
 
     async def runner(
@@ -216,7 +209,7 @@ async def test_semantic_lint_runs_after_deterministic_lint_and_stays_advisory(
         (FindingOrigin.SEMANTIC, "SEM-GAP"),
         (FindingOrigin.DETERMINISTIC, "ORPHAN001"),
     ]
-    assert _tree_bytes(workspace.root) == before
+    assert tree_bytes(workspace.root) == before
 
 
 async def test_semantic_lint_revalidates_injected_runner_read_evidence(tmp_path: Path) -> None:

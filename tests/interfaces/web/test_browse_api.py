@@ -3,23 +3,16 @@
 
 """Authenticated workspace and concept browser API coverage."""
 
-from typing import Protocol
 from urllib.parse import quote
 
 import pytest
-from httpx2 import Response
 
 from bundlewalker.application import WorkspaceApplication
 from bundlewalker.domain import Citation, CitedAnswer
 from bundlewalker.transactions import discard_pending_review
 from bundlewalker.workflows.ask import AnsweredQuestion, prepare_synthesis
+from tests.interfaces.web.conftest import AuthenticatedWebClient
 from tests.locks import workspace_held_elsewhere
-
-
-class AuthenticatedWebClient(Protocol):
-    csrf_token: str
-
-    def get(self, path: str) -> Response: ...
 
 
 def test_workspace_endpoint_returns_status_and_csrf(

@@ -8,6 +8,7 @@ import { MemoryRouter, useLocation } from "react-router";
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
 
 import { AppRoutes } from "../../app/routes";
+import { jsonResponse } from "../../test/responses";
 
 const reviewId = "b".repeat(32);
 const workspace = {
@@ -45,13 +46,6 @@ const pendingReview = {
   changed_paths: ["syntheses/agent-framework.md"],
   created_at: "2026-07-25T12:00:00Z",
 };
-
-function jsonResponse(body: unknown, status = 200): Response {
-  return new Response(JSON.stringify(body), {
-    status,
-    headers: { "Content-Type": "application/json" },
-  });
-}
 
 function LocationProbe() {
   return <output data-testid="location">{useLocation().pathname}</output>;
@@ -312,7 +306,7 @@ test("retains a pending refresh when workspace reconciliation fails", async () =
       })
     ).textContent,
   ).toContain(
-    "Refresh preparation succeeded, but workspace status could not refresh",
+    "Refresh preparation succeeded, but workspace and review status could not refresh",
   );
   expect(screen.queryByText("Refresh preparation failed")).toBeNull();
   expect(screen.getByTestId("location").textContent).toBe(
@@ -325,3 +319,80 @@ test("retains a pending refresh when workspace reconciliation fails", async () =
     screen.getByRole("button", { name: "Prepare refresh" }),
   ).toHaveProperty("disabled", true);
 });
+
+test.each(["workspace", "review"] as const)(
+  "does not navigate when the authoritative %s review identity differs",
+  async (mismatch) => {
+    const otherReviewId = "c".repeat(32);
+    let prepared = false;
+    vi.mocked(fetch).mockImplementation((input) => {
+      const path = String(input);
+      if (path === "/api/v1/workspace") {
+        return Promise.resolve(
+          jsonResponse({
+            ...workspace,
+            pending_review: prepared
+              ? {
+                  review_id:
+                    mismatch === "workspace" ? otherReviewId : reviewId,
+                  kind: "refresh",
+                  status: "pending",
+                  summary: pendingReview.summary,
+                }
+              : null,
+          }),
+        );
+      }
+      if (path === "/api/v1/concepts/syntheses/agent-framework") {
+        return Promise.resolve(jsonResponse(synthesisConcept));
+      }
+      if (path === "/api/v1/refreshes") {
+        prepared = true;
+        return Promise.resolve(
+          jsonResponse({
+            status: "pending",
+            concept_id: synthesisConcept.concept_id,
+            answer,
+            review: pendingReview,
+          }),
+        );
+      }
+      if (path === "/api/v1/review") {
+        return Promise.resolve(
+          jsonResponse({
+            ...pendingReview,
+            review_id: mismatch === "review" ? otherReviewId : reviewId,
+          }),
+        );
+      }
+      throw new Error(`Unexpected request: ${path}`);
+    });
+    const user = userEvent.setup();
+    renderRoute("/refresh/syntheses/agent-framework");
+
+    await user.type(
+      await screen.findByRole("textbox", { name: "Refresh instruction" }),
+      "Add current evidence",
+    );
+    await user.click(screen.getByRole("button", { name: "Prepare refresh" }));
+
+    expect(
+      await screen.findByRole("status", {
+        name: "Refresh reconciliation warning",
+      }),
+    ).toBeTruthy();
+    expect(screen.getByTestId("location").textContent).toBe(
+      "/refresh/syntheses/agent-framework",
+    );
+    expect(
+      screen
+        .getByRole("link", { name: "Review the refresh proposal" })
+        .getAttribute("href"),
+    ).toBe(`/review/${reviewId}`);
+    expect(
+      vi
+        .mocked(fetch)
+        .mock.calls.filter(([url]) => url === "/api/v1/refreshes"),
+    ).toHaveLength(1);
+  },
+);

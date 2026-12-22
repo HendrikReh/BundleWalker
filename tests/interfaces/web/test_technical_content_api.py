@@ -11,7 +11,6 @@ model's summary as much as in the proposed documents.
 from __future__ import annotations
 
 import re
-from typing import Protocol
 
 import pytest
 from httpx2 import Response
@@ -27,13 +26,7 @@ from bundlewalker.domain import (
     DraftConcept,
 )
 from bundlewalker.workspace import RawSource
-
-
-class AuthenticatedWebClient(Protocol):
-    def get(self, path: str) -> Response: ...
-
-    def post_json(self, path: str, body: object) -> Response: ...
-
+from tests.interfaces.web.conftest import AuthenticatedWebClient
 
 TECHNICAL_TEXT = [
     pytest.param("Edit /etc/hosts and restart the resolver.", id="unix-path"),

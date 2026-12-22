@@ -33,7 +33,7 @@ def configure(ws: Workspace, policy: str) -> WorkspaceApplication:
 
 def verify(ws: Workspace, page: Path, actor: str = "alice") -> None:
     doc = parse_document(page, ws.wiki_dir)
-    page.write_text(revise(doc, Revision(doc.concept_id, "verify", actor), "", "", NOW))
+    page.write_text(revise(doc, Revision(doc.concept_id, "verify", actor=actor), "", "", NOW))
 
 
 def topic(
@@ -262,7 +262,7 @@ async def test_relocation_future_checks_and_expiry_are_fail_closed(tmp_path: Pat
     future.write_text(
         revise(
             page,
-            Revision("topics/future", "verify", "sam"),
+            Revision("topics/future", "verify", actor="sam"),
             "",
             "",
             datetime(2098, 1, 1, tzinfo=UTC),

@@ -5,7 +5,6 @@ from __future__ import annotations
 
 import os
 import re
-import unicodedata
 from collections.abc import Awaitable, Callable, Mapping
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
@@ -45,6 +44,7 @@ from bundlewalker.okf.equivalence import equivalent_content
 from bundlewalker.okf.provenance import GENERATED_FIELD, recorded_generator
 from bundlewalker.okf.references import Inventory
 from bundlewalker.okf.repository import OkfRepository
+from bundlewalker.paths import SLUG_PATTERN, slugify
 from bundlewalker.transactions import (
     PreparedTransaction,
     ensure_no_pending_review,
@@ -69,7 +69,7 @@ type RefreshQueryRunner = Callable[
     Awaitable[tuple[CitedAnswer, frozenset[str]]],
 ]
 
-_CANONICAL_SYNTHESIS_ID = re.compile(r"^syntheses/[a-z0-9]+(?:-[a-z0-9]+)*$")
+_CANONICAL_SYNTHESIS_ID = re.compile(f"^syntheses/{SLUG_PATTERN}$")
 _DEFAULT_SYNTHESIS_DESCRIPTION = "A saved answer to a knowledge query."
 
 
@@ -373,8 +373,7 @@ def render_cited_answer(answer: CitedAnswer, documents: Mapping[str, OkfDocument
 
 
 def _available_synthesis_slug(workspace: Workspace, title: str) -> str:
-    normalized = unicodedata.normalize("NFKD", title).encode("ascii", "ignore").decode()
-    base = re.sub(r"[^a-z0-9]+", "-", normalized.casefold()).strip("-") or "synthesis"
+    base = slugify(title, fallback="synthesis")
     wiki_parts = safe_configured_parts(workspace.config.wiki_dir, "configured wiki path")
     with open_workspace_directory(
         workspace,

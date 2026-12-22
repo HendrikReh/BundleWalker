@@ -38,6 +38,7 @@ from bundlewalker.workspace import (
     initialize_workspace,
     load_raw_source,
 )
+from tests.trees import tree_bytes
 
 NOW = datetime(2026, 7, 18, 12, 0, tzinfo=UTC)
 CRASH_EXIT = 86
@@ -123,11 +124,13 @@ def _run_child(workspace: Workspace, phase: str, review_id: str | None) -> None:
     result = subprocess.run(
         [
             sys.executable,
-            str(Path(__file__).resolve()),
+            "-m",
+            __spec__.name,
             str(workspace.root),
             phase,
             review_id or "-",
         ],
+        cwd=Path(__file__).parents[1],
         check=False,
         env=environment,
         timeout=30,
@@ -144,7 +147,7 @@ if __name__ == "__main__" and os.environ.get("BUNDLEWALKER_CRASH_WORKER") == "1"
 
 def test_abrupt_exit_after_prepared_retains_review_and_live_base(tmp_path: Path) -> None:
     workspace = initialize_workspace(tmp_path / "knowledge", occurred_at=NOW)
-    base = _tree_bytes(workspace.wiki_dir)
+    base = tree_bytes(workspace.wiki_dir)
 
     _run_child(workspace, "prepared", None)
     recover_transactions(workspace)
@@ -152,11 +155,11 @@ def test_abrupt_exit_after_prepared_retains_review_and_live_base(tmp_path: Path)
     pending = get_pending_review(workspace)
     assert pending is not None
     assert pending.status is ReviewStatus.PENDING
-    assert _tree_bytes(workspace.wiki_dir) == base
+    assert tree_bytes(workspace.wiki_dir) == base
     assert not any(workspace.raw_dir.rglob("*"))
-    first = _tree_bytes(workspace.root / ".bundlewalker/transactions")
+    first = tree_bytes(workspace.root / ".bundlewalker/transactions")
     recover_transactions(workspace)
-    assert _tree_bytes(workspace.root / ".bundlewalker/transactions") == first
+    assert tree_bytes(workspace.root / ".bundlewalker/transactions") == first
 
 
 @pytest.mark.parametrize("phase", ["accepted", "raw-persisted", "swapping", "new-live"])
@@ -166,29 +169,19 @@ def test_abrupt_exit_after_accepted_phase_completes_exact_commit(
 ) -> None:
     workspace = initialize_workspace(tmp_path / "knowledge", occurred_at=NOW)
     prepared, source = _prepare_review(workspace)
-    expected_wiki = _tree_bytes(prepared.prospective_wiki)
+    expected_wiki = tree_bytes(prepared.prospective_wiki)
 
     _run_child(workspace, phase, prepared.transaction_id)
     recover_transactions(workspace)
 
     assert get_pending_review(workspace) is None
-    assert _tree_bytes(workspace.wiki_dir) == expected_wiki
+    assert tree_bytes(workspace.wiki_dir) == expected_wiki
     assert (workspace.root / source.stored_relative_path).read_bytes() == source.content
     transactions_root = workspace.root / ".bundlewalker/transactions"
     assert not any(transactions_root.iterdir())
-    committed = _tree_bytes(workspace.root)
+    committed = tree_bytes(workspace.root)
     recover_transactions(workspace)
-    assert _tree_bytes(workspace.root) == committed
-
-
-def _tree_bytes(root: Path) -> dict[str, bytes]:
-    if not root.is_dir():
-        return {}
-    return {
-        path.relative_to(root).as_posix(): path.read_bytes()
-        for path in sorted(root.rglob("*"))
-        if path.is_file() and not path.is_symlink()
-    }
+    assert tree_bytes(workspace.root) == committed
 
 
 def test_interrupted_mixed_write_recovers_one_tree(tmp_path: Path) -> None:
@@ -203,14 +196,14 @@ def test_interrupted_mixed_write_recovers_one_tree(tmp_path: Path) -> None:
     regenerate_indexes(workspace.wiki_dir)
     historical = page.read_bytes()
     tx, source = _prepare_review(workspace)
-    expected = _tree_bytes(tx.prospective_wiki)
+    expected = tree_bytes(tx.prospective_wiki)
     _run_child(workspace, "swapping", tx.transaction_id)
     recover_transactions(workspace)
-    assert _tree_bytes(workspace.wiki_dir) == expected
+    assert tree_bytes(workspace.wiki_dir) == expected
     assert page.read_bytes() == historical
     assert b"[^bw-" in (workspace.wiki_dir / (source.concept_id + ".md")).read_bytes()
     archive = tmp_path / "mixed.zip"
     create_workspace_backup(workspace, archive)
     restored = restore_workspace_backup(archive, tmp_path / "copy").workspace
-    assert _tree_bytes(restored.wiki_dir) == expected
-    assert _tree_bytes(restored.raw_dir) == _tree_bytes(workspace.raw_dir)
+    assert tree_bytes(restored.wiki_dir) == expected
+    assert tree_bytes(restored.raw_dir) == tree_bytes(workspace.raw_dir)

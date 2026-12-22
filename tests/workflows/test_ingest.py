@@ -42,16 +42,9 @@ from bundlewalker.workspace import (
     initialize_workspace,
     load_inline_source,
 )
+from tests.trees import tree_bytes
 
 NOW = datetime(2026, 7, 15, 12, tzinfo=UTC)
-
-
-def _tree_bytes(root: Path) -> dict[str, bytes]:
-    return {
-        path.relative_to(root).as_posix(): path.read_bytes()
-        for path in sorted(root.rglob("*"))
-        if path.is_file() and not path.is_symlink()
-    }
 
 
 def _valid_change_set(source: RawSource, *, summary: str = "Integrated notes.") -> ChangeSet:
@@ -108,8 +101,8 @@ async def test_prepare_ingestion_returns_a_staged_review_without_live_mutation(
     workspace = initialize_workspace(tmp_path / "knowledge", occurred_at=NOW)
     input_path = tmp_path / "notes.txt"
     input_path.write_text("first\nsecond\n", encoding="utf-8")
-    before_wiki = _tree_bytes(workspace.wiki_dir)
-    before_raw = _tree_bytes(workspace.raw_dir)
+    before_wiki = tree_bytes(workspace.wiki_dir)
+    before_raw = tree_bytes(workspace.raw_dir)
 
     outcome = await prepare_ingestion(
         workspace,
@@ -123,8 +116,8 @@ async def test_prepare_ingestion_returns_a_staged_review_without_live_mutation(
     assert isinstance(outcome, PreparedIngestion)
     assert outcome.status == "prepared"
     assert outcome.transaction.diff
-    assert _tree_bytes(workspace.wiki_dir) == before_wiki
-    assert _tree_bytes(workspace.raw_dir) == before_raw
+    assert tree_bytes(workspace.wiki_dir) == before_wiki
+    assert tree_bytes(workspace.raw_dir) == before_raw
     assert outcome.transaction.transaction_dir.is_dir()
     discard_pending_review(outcome.transaction.workspace, outcome.transaction.transaction_id)
 
@@ -286,8 +279,8 @@ async def test_invalid_proposal_leaves_live_raw_and_wiki_byte_identical(
     workspace = initialize_workspace(tmp_path / "knowledge", occurred_at=NOW)
     input_path = tmp_path / "notes.txt"
     input_path.write_text("first\nsecond\n", encoding="utf-8")
-    before_wiki = _tree_bytes(workspace.wiki_dir)
-    before_raw = _tree_bytes(workspace.raw_dir)
+    before_wiki = tree_bytes(workspace.wiki_dir)
+    before_raw = tree_bytes(workspace.raw_dir)
 
     async def invalid_runner(
         _model: AgentModel,
@@ -307,8 +300,8 @@ async def test_invalid_proposal_leaves_live_raw_and_wiki_byte_identical(
             occurred_at=NOW,
         )
 
-    assert _tree_bytes(workspace.wiki_dir) == before_wiki
-    assert _tree_bytes(workspace.raw_dir) == before_raw
+    assert tree_bytes(workspace.wiki_dir) == before_wiki
+    assert tree_bytes(workspace.raw_dir) == before_raw
     assert OkfRepository(workspace.wiki_dir).scan() == {}
 
 

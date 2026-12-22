@@ -37,24 +37,10 @@ from bundlewalker.interfaces.doctor import (
     write_support_report,
 )
 from bundlewalker.workspace import initialize_workspace
+from tests.trees import tree_snapshot
 
 NOW = datetime(2026, 7, 19, 8, 0, tzinfo=UTC)
 runner = CliRunner()
-
-
-def _tree_snapshot(root: Path) -> dict[str, tuple[str, int, bytes | str]]:
-    snapshot: dict[str, tuple[str, int, bytes | str]] = {}
-    for path in sorted(root.rglob("*")):
-        relative = path.relative_to(root).as_posix()
-        metadata = path.lstat()
-        mode = stat.S_IMODE(metadata.st_mode)
-        if path.is_symlink():
-            snapshot[relative] = ("symlink", mode, os.readlink(path))
-        elif path.is_dir():
-            snapshot[relative] = ("directory", mode, b"")
-        else:
-            snapshot[relative] = ("file", mode, path.read_bytes())
-    return snapshot
 
 
 def _result(
@@ -490,14 +476,14 @@ def test_doctor_warning_only_workspace_exits_zero_and_does_not_mutate(
     workspace = initialize_workspace(tmp_path / "knowledge", occurred_at=NOW)
     monkeypatch.delenv("BUNDLEWALKER_MODEL", raising=False)
     monkeypatch.delenv("OPENAI_API_KEY", raising=False)
-    before = _tree_snapshot(workspace.root)
+    before = tree_snapshot(workspace.root)
 
     result = runner.invoke(app, ["doctor", str(workspace.root)])
 
     assert result.exit_code == 0
     assert "WARN configuration.model" in result.stdout
     assert "0 failures" in result.stdout
-    assert _tree_snapshot(workspace.root) == before
+    assert tree_snapshot(workspace.root) == before
 
 
 @pytest.mark.parametrize("start_kind", ["linked_directory", "explicit_config"])
@@ -540,7 +526,7 @@ def test_doctor_writes_only_explicit_report_and_never_echoes_private_values(
     model = "openai:private-model"
     monkeypatch.setenv("OPENAI_API_KEY", secret)
     monkeypatch.setenv("BUNDLEWALKER_MODEL", model)
-    before = _tree_snapshot(workspace.root)
+    before = tree_snapshot(workspace.root)
 
     result = runner.invoke(
         app,
@@ -555,7 +541,7 @@ def test_doctor_writes_only_explicit_report_and_never_echoes_private_values(
     assert model not in combined
     assert str(workspace.root) not in combined
     assert str(report) not in combined
-    assert _tree_snapshot(workspace.root) == before
+    assert tree_snapshot(workspace.root) == before
 
 
 def test_doctor_existing_report_target_is_a_usage_error(tmp_path: Path) -> None:

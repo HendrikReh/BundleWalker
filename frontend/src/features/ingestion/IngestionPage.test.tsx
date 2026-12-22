@@ -8,6 +8,7 @@ import { MemoryRouter, useLocation } from "react-router";
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
 
 import { AppRoutes } from "../../app/routes";
+import { jsonResponse } from "../../test/responses";
 
 const workspace = {
   display_name: "knowledge",
@@ -30,13 +31,6 @@ const pendingResult = {
     created_at: "2026-07-25T12:00:00Z",
   },
 };
-
-function jsonResponse(body: unknown, status = 200): Response {
-  return new Response(JSON.stringify(body), {
-    status,
-    headers: { "Content-Type": "application/json" },
-  });
-}
 
 function LocationProbe() {
   return <div data-testid="location">{useLocation().pathname}</div>;

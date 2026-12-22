@@ -4,7 +4,7 @@
 """Human changes are narrow operations, never arbitrary frontmatter replacements."""
 
 import re
-from dataclasses import dataclass
+from dataclasses import KW_ONLY, dataclass
 from datetime import datetime
 from typing import Literal
 
@@ -25,6 +25,7 @@ from bundlewalker.okf.signals import CONTENT_DIGEST, content_digest
 class Revision:
     key: str
     action: Literal["edit", "verify", "lifecycle", "version"]
+    _: KW_ONLY  # All the others are text, which a caller could mix up.
     actor: str = ""
     status: str = ""
     deadline: str | None = None

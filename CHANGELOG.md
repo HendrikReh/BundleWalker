@@ -28,6 +28,9 @@ All notable BundleWalker releases are recorded here.
   such as “ß”. The excerpt could be empty or show another part of the page.
 - Links in answers and pages keep the keyboard focus while you type elsewhere on
   the page.
+- Preparing a refresh in the cockpit opens the review only after confirming that it
+  is the pending one. If another review is pending, the page says that the status
+  could not refresh, as it does for an ingestion.
 
 ## [v0.9.0] - 2026-12-18
 

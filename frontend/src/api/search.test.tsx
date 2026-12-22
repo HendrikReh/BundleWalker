@@ -8,12 +8,7 @@ import { afterEach, beforeEach, expect, test, vi } from "vitest";
 
 import { ApiClient } from "./client";
 import { queryKeys, useConceptSearch } from "./queries";
-
-function jsonResponse(body: unknown): Response {
-  return new Response(JSON.stringify(body), {
-    headers: { "Content-Type": "application/json" },
-  });
-}
+import { jsonResponse } from "../test/responses";
 
 beforeEach(() => {
   vi.stubGlobal("fetch", vi.fn());

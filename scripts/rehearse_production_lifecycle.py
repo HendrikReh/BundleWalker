@@ -295,6 +295,15 @@ def _safe_label(value: str) -> str:
     return normalized or "unknown"
 
 
+def _describe_failure(phase: str, exc: Exception) -> tuple[str, str]:
+    if isinstance(exc, RehearsalFailure):
+        return exc.category, exc.message
+    return "harness_internal", (
+        "unexpected internal failure in phase "
+        f"{_safe_label(phase)} ({_safe_label(type(exc).__name__)})"
+    )
+
+
 def execute_phases(
     evidence: dict[str, object],
     phases: Sequence[tuple[str, Callable[[], dict[str, object]]]],
@@ -305,40 +314,16 @@ def execute_phases(
         recorded.append(record)
         try:
             details = phase()
-        except RehearsalFailure as exc:
-            commands = record.get("commands")
-            record.clear()
-            record.update(
-                {
-                    "name": name,
-                    "status": "failed",
-                    "failure_category": exc.category,
-                    "message": exc.message,
-                }
-            )
-            if commands is not None:
-                record["commands"] = commands
-            recorded.extend(
-                {
-                    "name": later_name,
-                    "status": "skipped",
-                    "reason": f"blocked by failed phase {name}",
-                }
-                for later_name, _ in phases[index + 1 :]
-            )
-            raise
         except Exception as exc:
+            category, message = _describe_failure(name, exc)
             commands = record.get("commands")
             record.clear()
             record.update(
                 {
                     "name": name,
                     "status": "failed",
-                    "failure_category": "harness_internal",
-                    "message": (
-                        "unexpected internal failure in phase "
-                        f"{_safe_label(name)} ({_safe_label(type(exc).__name__)})"
-                    ),
+                    "failure_category": category,
+                    "message": message,
                 }
             )
             if commands is not None:
@@ -675,7 +660,8 @@ def _execute_rehearsal(  # noqa: C901 - a nested function for each phase, one af
                 "archive_bytes": archive_identity["bytes"],
             }
 
-        def restore() -> dict[str, object]:
+        def restore_and_check(target: Path, *, name: str, category: str) -> dict[str, object]:
+            """Restore the archive to a new place and compare it with the original."""
             restore_command = _record_command(
                 evidence,
                 [
@@ -683,23 +669,23 @@ def _execute_rehearsal(  # noqa: C901 - a nested function for each phase, one af
                     "workspace",
                     "restore",
                     os.fspath(archive),
-                    os.fspath(restored),
+                    os.fspath(target),
                 ],
                 cwd=config.run_root,
                 run_root=config.run_root,
             )
-            require_success(restore_command, category="restore")
+            require_success(restore_command, category=category)
             if (
-                parse_reported_sha256(_stdout(restore_command, category="restore"))
+                parse_reported_sha256(_stdout(restore_command, category=category))
                 != archive_identity["sha256"]
             ):
                 raise RehearsalFailure(
-                    "archive_identity", "restore archive digest does not match backup"
+                    "archive_identity", f"{category} archive digest does not match backup"
                 )
-            digests["restored"] = portable_tree_sha256(restored)
-            if digests["restored"] != digests["original"]:
+            digests[name] = portable_tree_sha256(target)
+            if digests[name] != digests["original"]:
                 raise RehearsalFailure(
-                    "workspace_identity", "restored portable identity does not match original"
+                    "workspace_identity", f"{name} portable identity does not match original"
                 )
             status_command = _record_command(
                 evidence,
@@ -707,38 +693,38 @@ def _execute_rehearsal(  # noqa: C901 - a nested function for each phase, one af
                     os.fspath(entrypoints["bundlewalker"]),
                     "workspace",
                     "status",
-                    os.fspath(restored),
+                    os.fspath(target),
                 ],
                 cwd=config.run_root,
                 run_root=config.run_root,
             )
-            _require_status(status_command, category="restore")
+            _require_status(status_command, category=category)
             lint_command = _record_command(
                 evidence,
                 [os.fspath(entrypoints["bundlewalker"]), "lint"],
-                cwd=restored,
+                cwd=target,
                 run_root=config.run_root,
             )
-            require_success(lint_command, category="restore")
-            raw_report = raw_doctor / "restored.json"
+            require_success(lint_command, category=category)
+            raw_report = raw_doctor / f"{name}.json"
             doctor_command = _record_command(
                 evidence,
                 [
                     os.fspath(entrypoints["bundlewalker"]),
                     "doctor",
-                    os.fspath(restored),
+                    os.fspath(target),
                     "--report",
                     os.fspath(raw_report),
                 ],
                 cwd=config.run_root,
                 run_root=config.run_root,
             )
-            require_success(doctor_command, category="restore")
+            require_success(doctor_command, category=category)
             _preserve_doctor_report(
                 raw_report,
-                doctor_reports["restored"],
+                doctor_reports[name],
                 run_root=config.run_root,
-                category="restore",
+                category=category,
             )
             return {
                 "commands": [
@@ -747,9 +733,12 @@ def _execute_rehearsal(  # noqa: C901 - a nested function for each phase, one af
                     lint_command,
                     doctor_command,
                 ],
-                "portable_sha256": digests["restored"],
-                "doctor_report": os.fspath(doctor_reports["restored"]),
+                "portable_sha256": digests[name],
+                "doctor_report": os.fspath(doctor_reports[name]),
             }
+
+        def restore() -> dict[str, object]:
+            return restore_and_check(restored, name="restored", category="restore")
 
         def upgrade_noop() -> dict[str, object]:
             upgrade_backups.mkdir()
@@ -790,80 +779,7 @@ def _execute_rehearsal(  # noqa: C901 - a nested function for each phase, one af
             }
 
         def rollback_phase() -> dict[str, object]:
-            restore_command = _record_command(
-                evidence,
-                [
-                    os.fspath(entrypoints["bundlewalker"]),
-                    "workspace",
-                    "restore",
-                    os.fspath(archive),
-                    os.fspath(rollback),
-                ],
-                cwd=config.run_root,
-                run_root=config.run_root,
-            )
-            require_success(restore_command, category="rollback")
-            if (
-                parse_reported_sha256(_stdout(restore_command, category="rollback"))
-                != archive_identity["sha256"]
-            ):
-                raise RehearsalFailure(
-                    "archive_identity", "rollback archive digest does not match backup"
-                )
-            digests["rollback"] = portable_tree_sha256(rollback)
-            if digests["rollback"] != digests["original"]:
-                raise RehearsalFailure(
-                    "workspace_identity", "rollback portable identity does not match original"
-                )
-            status_command = _record_command(
-                evidence,
-                [
-                    os.fspath(entrypoints["bundlewalker"]),
-                    "workspace",
-                    "status",
-                    os.fspath(rollback),
-                ],
-                cwd=config.run_root,
-                run_root=config.run_root,
-            )
-            _require_status(status_command, category="rollback")
-            lint_command = _record_command(
-                evidence,
-                [os.fspath(entrypoints["bundlewalker"]), "lint"],
-                cwd=rollback,
-                run_root=config.run_root,
-            )
-            require_success(lint_command, category="rollback")
-            raw_report = raw_doctor / "rollback.json"
-            doctor_command = _record_command(
-                evidence,
-                [
-                    os.fspath(entrypoints["bundlewalker"]),
-                    "doctor",
-                    os.fspath(rollback),
-                    "--report",
-                    os.fspath(raw_report),
-                ],
-                cwd=config.run_root,
-                run_root=config.run_root,
-            )
-            require_success(doctor_command, category="rollback")
-            _preserve_doctor_report(
-                raw_report,
-                doctor_reports["rollback"],
-                run_root=config.run_root,
-                category="rollback",
-            )
-            return {
-                "commands": [
-                    restore_command,
-                    status_command,
-                    lint_command,
-                    doctor_command,
-                ],
-                "portable_sha256": digests["rollback"],
-                "doctor_report": os.fspath(doctor_reports["rollback"]),
-            }
+            return restore_and_check(rollback, name="rollback", category="rollback")
 
         def mcp() -> dict[str, object]:
             command = _record_command(

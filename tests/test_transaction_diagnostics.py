@@ -9,7 +9,6 @@ import json
 import os
 import shutil
 import socket
-import stat
 import subprocess
 import sys
 import tempfile
@@ -40,6 +39,7 @@ from bundlewalker.transactions import (
 )
 from bundlewalker.workflows.ask import AnsweredQuestion, prepare_synthesis
 from bundlewalker.workspace import Workspace, initialize_workspace
+from tests.trees import tree_snapshot
 
 NOW = datetime(2026, 7, 19, 8, 0, tzinfo=UTC)
 
@@ -75,21 +75,6 @@ def _workspace_with_review(tmp_path: Path) -> Workspace:
     return workspace
 
 
-def _tree_snapshot(root: Path) -> dict[str, tuple[str, int, bytes | str]]:
-    snapshot: dict[str, tuple[str, int, bytes | str]] = {}
-    for path in sorted(root.rglob("*")):
-        relative = path.relative_to(root).as_posix()
-        metadata = path.lstat()
-        mode = stat.S_IMODE(metadata.st_mode)
-        if path.is_symlink():
-            snapshot[relative] = ("symlink", mode, os.readlink(path))
-        elif path.is_dir():
-            snapshot[relative] = ("directory", mode, b"")
-        else:
-            snapshot[relative] = ("file", mode, path.read_bytes())
-    return snapshot
-
-
 def _transaction_dir(workspace: Workspace) -> Path:
     return next((workspace.root / ".bundlewalker/transactions").iterdir())
 
@@ -100,13 +85,13 @@ def _assert_damaged_pending_review_is_inert_and_stale(
 ) -> None:
     """A damaged proposal blocks nothing: recovery leaves it alone and it can only go."""
     recover_transactions(workspace)
-    assert _tree_snapshot(workspace.root) == before
+    assert tree_snapshot(workspace.root) == before
     review = get_pending_review(workspace)
     assert review is not None
     assert review.status is ReviewStatus.STALE
     with pytest.raises(ReviewStaleError):
         apply_pending_review(workspace, review.review_id)
-    assert _tree_snapshot(workspace.root) == before
+    assert tree_snapshot(workspace.root) == before
 
 
 def _manifest_values(transaction_dir: Path) -> dict[str, object]:
@@ -174,12 +159,12 @@ def test_transaction_diagnostics_clean_workspace_creates_no_private_state(
     tmp_path: Path,
 ) -> None:
     workspace = initialize_workspace(tmp_path / "knowledge", occurred_at=NOW)
-    before = _tree_snapshot(workspace.root)
+    before = tree_snapshot(workspace.root)
 
     result = inspect_transaction_state(workspace)
 
     assert result is TransactionDiagnosticStatus.CLEAN
-    assert _tree_snapshot(workspace.root) == before
+    assert tree_snapshot(workspace.root) == before
     assert not (workspace.root / ".bundlewalker").exists()
 
 
@@ -195,7 +180,7 @@ def test_transaction_diagnostics_pending_review_reads_only_manifest_and_identity
     assert (transaction_dir / "review.json").read_bytes()
     assert next((transaction_dir / "prospective-wiki").rglob("*.md")).read_bytes()
     assert next(workspace.wiki_dir.rglob("*.md")).read_bytes()
-    before = _tree_snapshot(workspace.root)
+    before = tree_snapshot(workspace.root)
     original_open = os.open
     original_read = os.read
     manifest_descriptor: int | None = None
@@ -252,7 +237,7 @@ def test_transaction_diagnostics_pending_review_reads_only_manifest_and_identity
     assert result is TransactionDiagnosticStatus.PENDING
     assert manifest_descriptor is not None
     assert identity_descriptor is not None
-    assert _tree_snapshot(workspace.root) == before
+    assert tree_snapshot(workspace.root) == before
 
 
 @pytest.mark.parametrize("phase", ["accepted", "raw-persisted", "swapping", "new-live"])
@@ -262,10 +247,10 @@ def test_transaction_diagnostics_classifies_interrupted_phases_without_mutation(
 ) -> None:
     workspace = _workspace_with_review(tmp_path)
     _materialize_phase_topology(workspace, phase)
-    before = _tree_snapshot(workspace.root)
+    before = tree_snapshot(workspace.root)
 
     assert inspect_transaction_state(workspace) is TransactionDiagnosticStatus.INTERRUPTED
-    assert _tree_snapshot(workspace.root) == before
+    assert tree_snapshot(workspace.root) == before
 
 
 @pytest.mark.parametrize(
@@ -292,10 +277,10 @@ def test_diagnostics_and_recovery_require_manifest_digest_identity(
     else:
         manifest[field] = None
     _write_manifest_values(transaction_dir, manifest)
-    before = _tree_snapshot(workspace.root)
+    before = tree_snapshot(workspace.root)
 
     assert inspect_transaction_state(workspace) is TransactionDiagnosticStatus.MALFORMED
-    assert _tree_snapshot(workspace.root) == before
+    assert tree_snapshot(workspace.root) == before
 
     if (schema_version, phase) == (2, "prepared"):
         _assert_damaged_pending_review_is_inert_and_stale(workspace, before)
@@ -305,7 +290,7 @@ def test_diagnostics_and_recovery_require_manifest_digest_identity(
         match=r"manifest identities do not match transaction(?: review)? identity",
     ):
         recover_transactions(workspace)
-    assert _tree_snapshot(workspace.root) == before
+    assert tree_snapshot(workspace.root) == before
 
 
 @pytest.mark.parametrize("field", ["base_wiki_digest", "prospective_digest"])
@@ -322,10 +307,10 @@ def test_transaction_diagnostics_authenticates_identity_against_manifest(
         json.dumps(identity, indent=2, sort_keys=True) + "\n",
         encoding="utf-8",
     )
-    before = _tree_snapshot(workspace.root)
+    before = tree_snapshot(workspace.root)
 
     assert inspect_transaction_state(workspace) is TransactionDiagnosticStatus.MALFORMED
-    assert _tree_snapshot(workspace.root) == before
+    assert tree_snapshot(workspace.root) == before
     _assert_damaged_pending_review_is_inert_and_stale(workspace, before)
 
 
@@ -363,16 +348,16 @@ def test_transaction_diagnostics_enforces_schema_identity_rules_in_every_phase(
         json.dumps(identity, indent=2, sort_keys=True) + "\n",
         encoding="utf-8",
     )
-    before = _tree_snapshot(workspace.root)
+    before = tree_snapshot(workspace.root)
 
     assert inspect_transaction_state(workspace) is TransactionDiagnosticStatus.MALFORMED
-    assert _tree_snapshot(workspace.root) == before
+    assert tree_snapshot(workspace.root) == before
     if (schema_version, phase) == (2, "prepared"):
         _assert_damaged_pending_review_is_inert_and_stale(workspace, before)
         return
     with pytest.raises(TransactionError):
         recover_transactions(workspace)
-    assert _tree_snapshot(workspace.root) == before
+    assert tree_snapshot(workspace.root) == before
 
 
 @pytest.mark.parametrize(
@@ -398,16 +383,16 @@ def test_schema_v2_identity_requires_a_non_null_sha256_review_digest_in_every_ph
         json.dumps(identity, indent=2, sort_keys=True) + "\n",
         encoding="utf-8",
     )
-    before = _tree_snapshot(workspace.root)
+    before = tree_snapshot(workspace.root)
 
     assert inspect_transaction_state(workspace) is TransactionDiagnosticStatus.MALFORMED, mutation
-    assert _tree_snapshot(workspace.root) == before
+    assert tree_snapshot(workspace.root) == before
     if phase == "prepared":
         _assert_damaged_pending_review_is_inert_and_stale(workspace, before)
         return
     with pytest.raises(TransactionError):
         recover_transactions(workspace)
-    assert _tree_snapshot(workspace.root) == before
+    assert tree_snapshot(workspace.root) == before
 
 
 @pytest.mark.parametrize(
@@ -427,10 +412,10 @@ def test_transaction_diagnostics_rejects_malformed_identity_metadata(
     workspace = _workspace_with_review(tmp_path)
     identity_path = _transaction_dir(workspace) / "identity.json"
     identity_path.write_bytes(content)
-    before = _tree_snapshot(workspace.root)
+    before = tree_snapshot(workspace.root)
 
     assert inspect_transaction_state(workspace) is TransactionDiagnosticStatus.MALFORMED
-    assert _tree_snapshot(workspace.root) == before
+    assert tree_snapshot(workspace.root) == before
 
 
 def test_transaction_diagnostics_rejects_oversized_identity_with_bounded_reads(
@@ -519,7 +504,7 @@ def test_transaction_diagnostics_allows_recoverable_missing_live_wiki_after_swap
 ) -> None:
     workspace = _workspace_with_review(tmp_path)
     transaction_dir = _transaction_dir(workspace)
-    old_wiki = _tree_snapshot(workspace.wiki_dir)
+    old_wiki = tree_snapshot(workspace.wiki_dir)
     _set_phase(workspace, phase)
     workspace.wiki_dir.rename(transaction_dir / "backup-wiki")
     if phase == "new-live":
@@ -531,7 +516,7 @@ def test_transaction_diagnostics_allows_recoverable_missing_live_wiki_after_swap
     assert inspect_transaction_state(workspace) is TransactionDiagnosticStatus.INTERRUPTED
 
     recover_transactions(workspace)
-    assert _tree_snapshot(workspace.wiki_dir) == old_wiki
+    assert tree_snapshot(workspace.wiki_dir) == old_wiki
 
 
 @pytest.mark.parametrize(
@@ -602,10 +587,10 @@ def test_transaction_diagnostics_classifies_legacy_prepared_as_interrupted(
         encoding="utf-8",
     )
     (transaction_dir / "review.json").unlink()
-    before = _tree_snapshot(workspace.root)
+    before = tree_snapshot(workspace.root)
 
     assert inspect_transaction_state(workspace) is TransactionDiagnosticStatus.INTERRUPTED
-    assert _tree_snapshot(workspace.root) == before
+    assert tree_snapshot(workspace.root) == before
 
 
 def test_transaction_diagnostics_rejects_legacy_manifest_with_review_artifact(
@@ -616,10 +601,10 @@ def test_transaction_diagnostics_rejects_legacy_manifest_with_review_artifact(
     manifest = _manifest_values(transaction_dir)
     manifest["schema_version"] = 1
     _write_manifest_values(transaction_dir, manifest)
-    before = _tree_snapshot(workspace.root)
+    before = tree_snapshot(workspace.root)
 
     assert inspect_transaction_state(workspace) is TransactionDiagnosticStatus.MALFORMED
-    assert _tree_snapshot(workspace.root) == before
+    assert tree_snapshot(workspace.root) == before
 
 
 @pytest.mark.parametrize(
@@ -674,10 +659,10 @@ def test_transaction_diagnostics_rejects_invalid_legacy_prepared_fixed_nodes(
         else:
             target.write_bytes(b"outside fixed-node content\n")
         path.symlink_to(target, target_is_directory=node_name == "prospective-wiki")
-    before = _tree_snapshot(tmp_path)
+    before = tree_snapshot(tmp_path)
 
     assert inspect_transaction_state(workspace) is TransactionDiagnosticStatus.MALFORMED
-    assert _tree_snapshot(tmp_path) == before
+    assert tree_snapshot(tmp_path) == before
 
 
 def test_transaction_diagnostics_accepts_legacy_prepared_regular_raw_payload(
@@ -697,10 +682,10 @@ def test_transaction_diagnostics_accepts_legacy_prepared_regular_raw_payload(
         encoding="utf-8",
     )
     (transaction_dir / "review.json").unlink()
-    before = _tree_snapshot(workspace.root)
+    before = tree_snapshot(workspace.root)
 
     assert inspect_transaction_state(workspace) is TransactionDiagnosticStatus.INTERRUPTED
-    assert _tree_snapshot(workspace.root) == before
+    assert tree_snapshot(workspace.root) == before
 
 
 def test_transaction_diagnostics_rejects_missing_declared_legacy_raw_payload(
@@ -785,10 +770,10 @@ def test_transaction_diagnostics_rejects_missing_required_schema_v2_nodes(
         shutil.rmtree(path)
     else:
         path.unlink()
-    before = _tree_snapshot(workspace.root)
+    before = tree_snapshot(workspace.root)
 
     assert inspect_transaction_state(workspace) is TransactionDiagnosticStatus.MALFORMED
-    assert _tree_snapshot(workspace.root) == before
+    assert tree_snapshot(workspace.root) == before
 
 
 @pytest.mark.parametrize("replacement_kind", ["wrong-kind", "symlink"])
@@ -829,10 +814,10 @@ def test_transaction_diagnostics_rejects_unsafe_required_schema_v2_nodes(
         else:
             target.write_bytes(b"outside fixed-node content\n")
         path.symlink_to(target, target_is_directory=expected_directory)
-    before = _tree_snapshot(tmp_path)
+    before = tree_snapshot(tmp_path)
 
     assert inspect_transaction_state(workspace) is TransactionDiagnosticStatus.MALFORMED
-    assert _tree_snapshot(tmp_path) == before
+    assert tree_snapshot(tmp_path) == before
 
 
 def test_transaction_diagnostics_rejects_new_live_with_pre_swap_topology(
@@ -840,10 +825,10 @@ def test_transaction_diagnostics_rejects_new_live_with_pre_swap_topology(
 ) -> None:
     workspace = _workspace_with_review(tmp_path)
     _set_phase(workspace, "new-live")
-    before = _tree_snapshot(workspace.root)
+    before = tree_snapshot(workspace.root)
 
     assert inspect_transaction_state(workspace) is TransactionDiagnosticStatus.MALFORMED
-    assert _tree_snapshot(workspace.root) == before
+    assert tree_snapshot(workspace.root) == before
 
 
 def test_transaction_diagnostics_new_live_reads_only_manifest_and_identity_metadata(
@@ -861,7 +846,7 @@ def test_transaction_diagnostics_new_live_reads_only_manifest_and_identity_metad
     assert (transaction_dir / "raw-source").read_bytes()
     assert (transaction_dir / "identity.json").read_bytes()
     assert (transaction_dir / "review.json").read_bytes()
-    before = _tree_snapshot(workspace.root)
+    before = tree_snapshot(workspace.root)
     original_open = os.open
     original_read = os.read
     manifest_descriptor: int | None = None
@@ -918,7 +903,7 @@ def test_transaction_diagnostics_new_live_reads_only_manifest_and_identity_metad
     assert result is TransactionDiagnosticStatus.INTERRUPTED
     assert manifest_descriptor is not None
     assert identity_descriptor is not None
-    assert _tree_snapshot(workspace.root) == before
+    assert tree_snapshot(workspace.root) == before
 
 
 def test_transaction_diagnostics_rejects_symlinked_transaction_storage(
@@ -930,10 +915,10 @@ def test_transaction_diagnostics_rejects_symlinked_transaction_storage(
     outside = tmp_path / "outside"
     outside.mkdir()
     (private / "transactions").symlink_to(outside, target_is_directory=True)
-    before = _tree_snapshot(tmp_path)
+    before = tree_snapshot(tmp_path)
 
     assert inspect_transaction_state(workspace) is TransactionDiagnosticStatus.MALFORMED
-    assert _tree_snapshot(tmp_path) == before
+    assert tree_snapshot(tmp_path) == before
 
 
 def test_transaction_diagnostics_contains_private_root_permission_errors(
@@ -972,7 +957,7 @@ def test_transaction_diagnostics_contains_snapshot_permission_errors(
 ) -> None:
     workspace = _workspace_with_review(tmp_path)
     transaction_dir = _transaction_dir(workspace)
-    before = _tree_snapshot(workspace.root)
+    before = tree_snapshot(workspace.root)
     original_open = os.open
     original_scandir = os.scandir
     transactions_descriptor: int | None = None
@@ -1012,7 +997,7 @@ def test_transaction_diagnostics_contains_snapshot_permission_errors(
         result = inspect_transaction_state(workspace)
 
     assert result is TransactionDiagnosticStatus.MALFORMED
-    assert _tree_snapshot(workspace.root) == before
+    assert tree_snapshot(workspace.root) == before
 
 
 def test_transaction_diagnostics_rejects_multiple_pending_reviews(
@@ -1031,10 +1016,10 @@ def test_transaction_diagnostics_rejects_multiple_pending_reviews(
     manifest_path.write_text(
         json.dumps(manifest, indent=2, sort_keys=True) + "\n", encoding="utf-8"
     )
-    before = _tree_snapshot(workspace.root)
+    before = tree_snapshot(workspace.root)
 
     assert inspect_transaction_state(workspace) is TransactionDiagnosticStatus.MALFORMED
-    assert _tree_snapshot(workspace.root) == before
+    assert tree_snapshot(workspace.root) == before
 
 
 def test_transaction_diagnostics_rejects_excess_transaction_entries_before_opening_them(
@@ -1097,10 +1082,10 @@ def test_transaction_diagnostics_rejects_mixed_pending_and_interrupted_entries(
     manifest["backup_path"] = f".bundlewalker/transactions/{'f' * 32}/backup-wiki"
     manifest["phase"] = "accepted"
     _write_manifest_values(duplicate, manifest)
-    before = _tree_snapshot(workspace.root)
+    before = tree_snapshot(workspace.root)
 
     assert inspect_transaction_state(workspace) is TransactionDiagnosticStatus.MALFORMED
-    assert _tree_snapshot(workspace.root) == before
+    assert tree_snapshot(workspace.root) == before
 
 
 @pytest.mark.parametrize(
@@ -1121,10 +1106,10 @@ def test_transaction_diagnostics_validates_manifest_transaction_relationships(
     manifest = _manifest_values(transaction_dir)
     manifest[field] = value
     _write_manifest_values(transaction_dir, manifest)
-    before = _tree_snapshot(workspace.root)
+    before = tree_snapshot(workspace.root)
 
     assert inspect_transaction_state(workspace) is TransactionDiagnosticStatus.MALFORMED
-    assert _tree_snapshot(workspace.root) == before
+    assert tree_snapshot(workspace.root) == before
 
 
 def test_transaction_diagnostics_rejects_oversized_manifest_without_parsing(
@@ -1134,7 +1119,7 @@ def test_transaction_diagnostics_rejects_oversized_manifest_without_parsing(
     workspace = _workspace_with_review(tmp_path)
     manifest_path = next((workspace.root / ".bundlewalker/transactions").glob("*/manifest.json"))
     manifest_path.write_bytes(b"{" + b"x" * 1_048_576 + b"}")
-    before = _tree_snapshot(workspace.root)
+    before = tree_snapshot(workspace.root)
 
     def unexpected_parse(*_args: object, **_kwargs: object) -> object:
         pytest.fail("oversized manifest was parsed")
@@ -1144,7 +1129,7 @@ def test_transaction_diagnostics_rejects_oversized_manifest_without_parsing(
         result = inspect_transaction_state(workspace)
 
     assert result is TransactionDiagnosticStatus.MALFORMED
-    assert _tree_snapshot(workspace.root) == before
+    assert tree_snapshot(workspace.root) == before
 
 
 def test_transaction_diagnostics_rejects_fifo_manifest_without_blocking(
@@ -1206,17 +1191,17 @@ def test_legacy_recovery_takes_a_manifest_with_an_oversized_integer_for_none(
     )
     assert len(content) < 1_048_576
     manifest_path.write_bytes(content)
-    before = _tree_snapshot(workspace.root)
-    live_wiki = _tree_snapshot(workspace.wiki_dir)
+    before = tree_snapshot(workspace.root)
+    live_wiki = tree_snapshot(workspace.wiki_dir)
 
     assert inspect_transaction_state(workspace) is TransactionDiagnosticStatus.MALFORMED
-    assert _tree_snapshot(workspace.root) == before
+    assert tree_snapshot(workspace.root) == before
 
     # The digests in the identity say that nothing was moved, so the entry is done with.
     recover_transactions(workspace)
 
     assert not any((workspace.root / ".bundlewalker/transactions").iterdir())
-    assert _tree_snapshot(workspace.wiki_dir) == live_wiki
+    assert tree_snapshot(workspace.wiki_dir) == live_wiki
 
 
 def test_transaction_diagnostics_accepts_manifest_at_exact_size_limit(
@@ -1227,10 +1212,10 @@ def test_transaction_diagnostics_accepts_manifest_at_exact_size_limit(
     content = manifest_path.read_bytes()
     assert len(content) < 1_048_576
     manifest_path.write_bytes(content + b" " * (1_048_576 - len(content)))
-    before = _tree_snapshot(workspace.root)
+    before = tree_snapshot(workspace.root)
 
     assert inspect_transaction_state(workspace) is TransactionDiagnosticStatus.PENDING
-    assert _tree_snapshot(workspace.root) == before
+    assert tree_snapshot(workspace.root) == before
 
 
 def test_transaction_diagnostics_reads_only_the_opened_manifest_descriptor(
@@ -1299,10 +1284,10 @@ def test_transaction_diagnostics_reports_existing_busy_lock_without_mutation(
     descriptor = os.open(lock_path, os.O_RDONLY)
     try:
         fcntl.flock(descriptor, fcntl.LOCK_EX | fcntl.LOCK_NB)
-        before = _tree_snapshot(workspace.root)
+        before = tree_snapshot(workspace.root)
 
         assert inspect_transaction_state(workspace) is TransactionDiagnosticStatus.BUSY
-        assert _tree_snapshot(workspace.root) == before
+        assert tree_snapshot(workspace.root) == before
     finally:
         fcntl.flock(descriptor, fcntl.LOCK_UN)
         os.close(descriptor)
@@ -1322,10 +1307,10 @@ def test_transaction_diagnostics_rejects_unsafe_lock_nodes_without_mutation(
         outside = tmp_path / "outside-lock"
         outside.write_bytes(b"")
         lock_path.symlink_to(outside)
-    before = _tree_snapshot(tmp_path)
+    before = tree_snapshot(tmp_path)
 
     assert inspect_transaction_state(workspace) is TransactionDiagnosticStatus.MALFORMED
-    assert _tree_snapshot(tmp_path) == before
+    assert tree_snapshot(tmp_path) == before
 
 
 def test_transaction_diagnostics_never_enters_recovery_or_mutation_paths(

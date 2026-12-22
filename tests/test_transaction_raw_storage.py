@@ -41,23 +41,13 @@ from bundlewalker.transactions import (
     recover_transactions,
 )
 from bundlewalker.workspace import RawSource, Workspace, initialize_workspace, load_raw_source
+from tests.interruptions import SimulatedCrash
+from tests.trees import tree_bytes
 
 NOW = datetime(2026, 7, 21, 9, 0, tzinfo=UTC)
 # What the systems answer when a volume has no hard links: exFAT on macOS, FAT and exFAT on
 # Linux, some file systems in user space.
 NO_HARD_LINKS = [errno.ENOTSUP, errno.EPERM, errno.ENOSYS]
-
-
-class _SimulatedCrash(BaseException):
-    """Stands in for a process death; deliberately not an Exception."""
-
-
-def _tree_bytes(root: Path) -> dict[str, bytes]:
-    return {
-        path.relative_to(root).as_posix(): path.read_bytes()
-        for path in sorted(root.rglob("*"))
-        if path.is_file()
-    }
 
 
 def _prepare(tmp_path: Path) -> tuple[PreparedTransaction, RawSource]:
@@ -98,7 +88,7 @@ def _refuse_hard_links(monkeypatch: pytest.MonkeyPatch, error_number: int) -> No
 
 
 def _raw_files(workspace: Workspace) -> dict[str, bytes]:
-    return _tree_bytes(workspace.raw_dir)
+    return tree_bytes(workspace.raw_dir)
 
 
 def _phase(prepared: PreparedTransaction) -> str:
@@ -114,13 +104,13 @@ def test_a_raw_source_is_stored_on_a_volume_without_hard_links(
 ) -> None:
     prepared, source = _prepare(tmp_path)
     workspace = prepared.workspace
-    new_wiki = _tree_bytes(prepared.prospective_wiki)
+    new_wiki = tree_bytes(prepared.prospective_wiki)
     _refuse_hard_links(monkeypatch, error_number)
 
     apply_pending_review(workspace, prepared.transaction_id)
 
     assert _raw_files(workspace) == {source.stored_relative_path.name: source.content}
-    assert _tree_bytes(workspace.wiki_dir) == new_wiki
+    assert tree_bytes(workspace.wiki_dir) == new_wiki
     assert not has_errors(lint_bundle(workspace.wiki_dir, workspace))
     assert get_pending_review(workspace) is None
     assert not prepared.transaction_dir.exists()
@@ -145,12 +135,12 @@ def test_a_review_is_applied_on_a_volume_that_cannot_flush_a_directory(
     monkeypatch.setattr(os, "fsync", fsync)
     prepared, source = _prepare(tmp_path)
     workspace = prepared.workspace
-    new_wiki = _tree_bytes(prepared.prospective_wiki)
+    new_wiki = tree_bytes(prepared.prospective_wiki)
 
     apply_pending_review(workspace, prepared.transaction_id)
 
     assert _raw_files(workspace) == {source.stored_relative_path.name: source.content}
-    assert _tree_bytes(workspace.wiki_dir) == new_wiki
+    assert tree_bytes(workspace.wiki_dir) == new_wiki
     assert not prepared.transaction_dir.exists()
 
 
@@ -163,7 +153,7 @@ def test_an_interruption_never_leaves_a_part_of_a_copied_raw_source(
     for step in steps:
         prepared, source = _prepare(tmp_path / step)
         workspace = prepared.workspace
-        new_wiki = _tree_bytes(prepared.prospective_wiki)
+        new_wiki = tree_bytes(prepared.prospective_wiki)
         original = getattr(os, step)
 
         def die_once_links_are_refused(
@@ -171,7 +161,7 @@ def test_an_interruption_never_leaves_a_part_of_a_copied_raw_source(
             _original: Any = original,
             **options: Any,
         ) -> Any:
-            raise _SimulatedCrash
+            raise SimulatedCrash
 
         def refuse_links_and_arm(
             *_arguments: Any,
@@ -184,7 +174,7 @@ def test_an_interruption_never_leaves_a_part_of_a_copied_raw_source(
 
         with monkeypatch.context() as context:
             context.setattr(os, "link", refuse_links_and_arm)
-            with pytest.raises(_SimulatedCrash):
+            with pytest.raises(SimulatedCrash):
                 apply_pending_review(workspace, prepared.transaction_id)
             monkeypatch.setattr(os, step, original)
         assert _raw_files(workspace) == {}, step
@@ -194,15 +184,15 @@ def test_an_interruption_never_leaves_a_part_of_a_copied_raw_source(
         monkeypatch.undo()
 
         assert _raw_files(workspace) == {source.stored_relative_path.name: source.content}, step
-        assert _tree_bytes(workspace.wiki_dir) == new_wiki, step
+        assert tree_bytes(workspace.wiki_dir) == new_wiki, step
         assert not prepared.transaction_dir.exists(), step
 
 
 def test_a_review_whose_raw_source_cannot_be_stored_stays_pending(tmp_path: Path) -> None:
     prepared, source = _prepare(tmp_path)
     workspace = prepared.workspace
-    live_wiki = _tree_bytes(workspace.wiki_dir)
-    new_wiki = _tree_bytes(prepared.prospective_wiki)
+    live_wiki = tree_bytes(workspace.wiki_dir)
+    new_wiki = tree_bytes(prepared.prospective_wiki)
     workspace.raw_dir.chmod(0o500)
     try:
         for _attempt in range(2):
@@ -216,14 +206,14 @@ def test_a_review_whose_raw_source_cannot_be_stored_stays_pending(tmp_path: Path
             review = get_pending_review(workspace)
             assert review is not None
             assert review.status is ReviewStatus.PENDING
-            assert _tree_bytes(workspace.wiki_dir) == live_wiki
+            assert tree_bytes(workspace.wiki_dir) == live_wiki
             assert _raw_files(workspace) == {}
     finally:
         workspace.raw_dir.chmod(0o700)
 
     apply_pending_review(workspace, prepared.transaction_id)
 
-    assert _tree_bytes(workspace.wiki_dir) == new_wiki
+    assert tree_bytes(workspace.wiki_dir) == new_wiki
     assert _raw_files(workspace) == {source.stored_relative_path.name: source.content}
 
 
@@ -235,7 +225,7 @@ def test_a_full_or_failing_disk_leaves_the_review_to_be_discarded(
 ) -> None:
     prepared, _source = _prepare(tmp_path)
     workspace = prepared.workspace
-    live_wiki = _tree_bytes(workspace.wiki_dir)
+    live_wiki = tree_bytes(workspace.wiki_dir)
     _refuse_hard_links(monkeypatch, error_number)
 
     with pytest.raises(TransactionError, match=os.strerror(error_number)):
@@ -243,14 +233,14 @@ def test_a_full_or_failing_disk_leaves_the_review_to_be_discarded(
     discard_pending_review(workspace, prepared.transaction_id)
 
     assert get_pending_review(workspace) is None
-    assert _tree_bytes(workspace.wiki_dir) == live_wiki
+    assert tree_bytes(workspace.wiki_dir) == live_wiki
 
 
 def test_recovery_gives_back_a_review_whose_raw_source_cannot_be_stored(tmp_path: Path) -> None:
     """An apply was killed right after the review was accepted, and the next command only reads."""
     prepared, _source = _prepare(tmp_path)
     workspace = prepared.workspace
-    live_wiki = _tree_bytes(workspace.wiki_dir)
+    live_wiki = tree_bytes(workspace.wiki_dir)
     manifest_path = prepared.transaction_dir / "manifest.json"
     manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
     manifest["phase"] = "accepted"
@@ -265,4 +255,4 @@ def test_recovery_gives_back_a_review_whose_raw_source_cannot_be_stored(tmp_path
     assert _phase(prepared) == "prepared"
     assert review is not None
     assert review.status is ReviewStatus.PENDING
-    assert _tree_bytes(workspace.wiki_dir) == live_wiki
+    assert tree_bytes(workspace.wiki_dir) == live_wiki

@@ -56,7 +56,7 @@ from bundlewalker.okf.bundle import read_bundle_info
 from bundlewalker.okf.computations import computation_state
 from bundlewalker.okf.current import current_target
 from bundlewalker.okf.graph import edges_for
-from bundlewalker.okf.lint import verified_line_counts
+from bundlewalker.okf.lint_evidence import verified_line_counts
 from bundlewalker.okf.provenance import format_timestamp
 from bundlewalker.okf.references import Inventory
 from bundlewalker.okf.repository import ConceptSummary, OkfRepository, SkippedDocument

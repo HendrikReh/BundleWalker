@@ -26,43 +26,38 @@ from bundlewalker.workspace import Workspace, load_inline_source
 
 
 class Maintenance(BaseModel):
+    """A request to change one page. The web interface has the same fields in its request."""
+
     model_config = ConfigDict(frozen=True, extra="forbid")
-    revision: Revision
+    id: str
     digest: str
+    action: Literal["edit", "verify", "lifecycle", "version"]
+    actor: str = ""
     title: str = ""
     body: str = ""
+    status: str = ""
+    deadline: str | None = None
+    successor: str = ""
     source_name: str = ""
     content: str = ""
 
-
-def make_request(
-    key: str,
-    action: Literal["edit", "verify", "lifecycle", "version"],
-    actor: str,
-    status: str,
-    deadline: str | None,
-    successor: str,
-    digest: str,
-    title: str,
-    body: str,
-    source_name: str,
-    content: str,
-) -> Maintenance:
-    return Maintenance(
-        revision=Revision(key, action, actor, status, deadline, successor),
-        digest=digest,
-        title=title,
-        body=body,
-        source_name=source_name,
-        content=content,
-    )
+    @property
+    def revision(self) -> Revision:
+        return Revision(
+            self.id,
+            self.action,
+            actor=self.actor,
+            status=self.status,
+            deadline=self.deadline,
+            successor=self.successor,
+        )
 
 
 def source_versions(workspace: Workspace, request: Maintenance) -> tuple[list[str], list[str]]:
     """Return the lines of the accepted source and of the one to replace it with."""
-    if request.revision.action != "version" or not request.content.strip():
+    if request.action != "version" or not request.content.strip():
         raise invalid("Select a replacement text source.")
-    old, _ = original(workspace, request.revision.key, request.digest)
+    old, _ = original(workspace, request.id, request.digest)
     if old == request.content:
         raise invalid("The selected bytes are already current.")
     # Bound very long diffs and preserve the distinction between line endings.

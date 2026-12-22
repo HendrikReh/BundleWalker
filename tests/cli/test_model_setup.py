@@ -16,20 +16,13 @@ from bundlewalker.domain import OkfMetadata
 from bundlewalker.okf.derived import regenerate_indexes
 from bundlewalker.okf.documents import render_document
 from bundlewalker.workspace import initialize_workspace
+from tests.trees import tree_bytes
 
 NOW = datetime(2026, 7, 15, 12, tzinfo=UTC)
 SYNTHESIS_ID = "syntheses/current-agent-framework"
 MISSING_KEY = "the agent model needs the OPENAI_API_KEY environment variable"
 UNKNOWN_MODEL = "the agent model name is not known; check --model or BUNDLEWALKER_MODEL"
 runner = CliRunner()
-
-
-def _tree_bytes(root: Path) -> dict[str, bytes]:
-    return {
-        path.relative_to(root).as_posix(): path.read_bytes()
-        for path in sorted(root.rglob("*"))
-        if path.is_file() and not path.is_symlink()
-    }
 
 
 @pytest.fixture
@@ -94,7 +87,7 @@ def test_a_model_that_cannot_be_set_up_is_a_configuration_error(
     model: str,
     message: str,
 ) -> None:
-    before = _tree_bytes(workspace_root)
+    before = tree_bytes(workspace_root)
 
     result = runner.invoke(app, [*command, "--model", model])
 
@@ -102,7 +95,7 @@ def test_a_model_that_cannot_be_set_up_is_a_configuration_error(
     assert isinstance(result.exception, SystemExit)
     assert f"Error: {message}" in result.output.splitlines()
     assert "Traceback" not in result.output
-    assert _tree_bytes(workspace_root) == before
+    assert tree_bytes(workspace_root) == before
 
 
 def test_the_model_from_the_environment_is_reported_the_same_way(

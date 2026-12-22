@@ -16,12 +16,19 @@ from pathlib import Path
 from typing import Literal, cast
 
 from bundlewalker.conventions import ConventionsStyle, load_conventions
+from bundlewalker.domain import CATEGORY_BY_TYPE
 from bundlewalker.errors import BundleWalkerError, ConfigurationError, UsageError, WorkspaceError
 from bundlewalker.files import path_exists, path_is_dir, path_is_file, path_is_symlink
 from bundlewalker.okf.derived import BUNDLE_METADATA_SEED, prepend_log_entry, regenerate_indexes
 from bundlewalker.okf.lint import has_errors, lint_bundle
 from bundlewalker.okf.repository import OkfRepository
-from bundlewalker.paths import normalize_workspace_config_path, paths_overlap, relative_parts
+from bundlewalker.paths import (
+    SLUG_PATTERN,
+    normalize_workspace_config_path,
+    paths_overlap,
+    relative_parts,
+    slugify,
+)
 
 CONFIG_FILENAME = "bundlewalker.toml"
 # What BundleWalker keeps for itself in a workspace: pending reviews, its lock, leftovers.
@@ -35,9 +42,8 @@ DEFAULT_CONFIG_TEXT = (
     "max_source_characters = 100000\n"
 )
 
-_SOURCE_CATEGORIES = ("sources", "topics", "entities", "syntheses")
 _SHA256 = re.compile(r"^[0-9a-f]{64}$")
-_SLUG = re.compile(r"^[a-z0-9]+(?:-[a-z0-9]+)*$")
+_SLUG = re.compile(f"^{SLUG_PATTERN}$")
 _MINIMUM_DIGEST_PREFIX = 12
 _INLINE_SOURCE_NAME_MAX = 255
 _MAX_BYTES_OF_A_CHARACTER = 4
@@ -129,7 +135,7 @@ def find_workspace_config(start: Path | None = None) -> Path:
 
 
 def _populate_wiki(wiki_dir: Path, seed: Path | None, occurred_at: datetime | None) -> None:
-    for category in _SOURCE_CATEGORIES:
+    for category in CATEGORY_BY_TYPE.values():
         (wiki_dir / category).mkdir()
 
     if seed is None:
@@ -311,7 +317,7 @@ def _raw_source_from_content(
         raise _source_too_long(workspace)
 
     digest = hashlib.sha256(content).hexdigest()
-    slug = _slugify(input_path.stem)
+    slug = slugify(input_path.stem, fallback="source")
     stored_path, concept_id = stable_source_paths(
         workspace,
         digest,
@@ -422,12 +428,6 @@ def load_workspace_config(path: Path) -> WorkspaceConfig:
     except UnicodeDecodeError as exc:
         raise ConfigurationError(f"could not read workspace configuration: {path}") from exc
     return parse_workspace_config(text, source=str(path))
-
-
-def _slugify(value: str) -> str:
-    normalized = unicodedata.normalize("NFKD", value).encode("ascii", "ignore").decode()
-    slug = re.sub(r"[^a-z0-9]+", "-", normalized.casefold()).strip("-")
-    return slug or "source"
 
 
 def _source_identities(workspace: Workspace) -> dict[str, tuple[Path, str]]:

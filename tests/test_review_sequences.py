@@ -40,8 +40,9 @@ from bundlewalker.transactions import (
     repair_transactions,
 )
 from bundlewalker.workspace import initialize_workspace
-from tests.interruptions import Interruptions, private_entries, source_change, tree_bytes
+from tests.interruptions import Interruptions, private_entries, source_change
 from tests.test_transaction_interruptions import NOW
+from tests.trees import tree_bytes
 
 type Fault = tuple[str, int] | None
 """A "crash" or an "error", and the step of an operation that it comes at, if it does."""
