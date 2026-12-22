@@ -4,7 +4,6 @@
 """Authenticated Ask and lint API coverage."""
 
 from collections.abc import Awaitable, Callable
-from typing import Protocol
 
 import pytest
 from httpx2 import Response
@@ -29,12 +28,7 @@ from bundlewalker.domain import (
 from bundlewalker.errors import AgentFailure, AgentRunError
 from bundlewalker.okf.documents import render_document
 from bundlewalker.workflows.ask import AnsweredQuestion, prepare_synthesis
-
-
-class AuthenticatedWebClient(Protocol):
-    def get(self, path: str) -> Response: ...
-
-    def post_json(self, path: str, body: object) -> Response: ...
+from tests.interfaces.web.conftest import AuthenticatedWebClient
 
 
 def _prepare_pending_review(application: WorkspaceApplication) -> str:

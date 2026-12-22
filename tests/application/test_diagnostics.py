@@ -4,7 +4,6 @@
 from __future__ import annotations
 
 import os
-import stat
 import tomllib
 from collections.abc import Iterator
 from dataclasses import replace
@@ -27,6 +26,7 @@ from bundlewalker.application import (
 from bundlewalker.compatibility import CompatibilityStatus, MigrationStep
 from bundlewalker.transactions import QuiescentWorkspace, TransactionDiagnosticStatus
 from bundlewalker.workspace import MAX_WORKSPACE_CONFIG_BYTES, Workspace, initialize_workspace
+from tests.trees import tree_snapshot
 
 NOW = datetime(2026, 7, 19, 8, 0, tzinfo=UTC)
 ONE_GIB = 1024**3
@@ -57,21 +57,6 @@ def _dependencies() -> DiagnosticsDependencies:
 
 def _by_code(result: DiagnosticResult) -> dict[str, DiagnosticCheck]:
     return {check.code: check for check in result.checks}
-
-
-def _tree_snapshot(root: Path) -> dict[str, tuple[str, int, bytes | str]]:
-    snapshot: dict[str, tuple[str, int, bytes | str]] = {}
-    for path in sorted(root.rglob("*")):
-        relative = path.relative_to(root).as_posix()
-        metadata = path.lstat()
-        mode = stat.S_IMODE(metadata.st_mode)
-        if path.is_symlink():
-            snapshot[relative] = ("symlink", mode, os.readlink(path))
-        elif path.is_dir():
-            snapshot[relative] = ("directory", mode, b"")
-        else:
-            snapshot[relative] = ("file", mode, path.read_bytes())
-    return snapshot
 
 
 def test_diagnostics_run_returns_full_catalog_and_redacts_environment_values(
@@ -1210,7 +1195,7 @@ def test_diagnostics_broken_structure_gates_permissions_and_transactions(
     workspace = initialize_workspace(tmp_path / "knowledge", occurred_at=NOW)
     workspace.raw_dir.rmdir()
     workspace.raw_dir.write_bytes(b"wrong node kind\n")
-    before = _tree_snapshot(workspace.root)
+    before = tree_snapshot(workspace.root)
     transaction_calls = 0
 
     def count_transaction(_workspace: Workspace) -> TransactionDiagnosticStatus:
@@ -1227,7 +1212,7 @@ def test_diagnostics_broken_structure_gates_permissions_and_transactions(
     assert checks["workspace.permissions"].severity is DiagnosticSeverity.WARNING
     assert checks["transactions.state"].severity is DiagnosticSeverity.WARNING
     assert transaction_calls == 0
-    assert _tree_snapshot(workspace.root) == before
+    assert tree_snapshot(workspace.root) == before
 
 
 def test_diagnostics_write_permission_denial_is_failure_without_probe_file(
@@ -1276,13 +1261,13 @@ def test_diagnostics_run_preserves_bytes_modes_node_kinds_and_symlink_targets(
     marker = workspace.root / "diagnostic-link"
     marker.symlink_to("raw")
     workspace.conventions_file.chmod(0o640)
-    before = _tree_snapshot(workspace.root)
+    before = tree_snapshot(workspace.root)
 
     DiagnosticsApplication(_dependencies()).run(workspace.root)
 
     link_kind, _link_mode, link_target = before["diagnostic-link"]
     assert (link_kind, link_target) == ("symlink", "raw")
-    assert _tree_snapshot(workspace.root) == before
+    assert tree_snapshot(workspace.root) == before
 
 
 @pytest.mark.parametrize(

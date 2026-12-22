@@ -43,12 +43,8 @@ from bundlewalker.application import (
 )
 from bundlewalker.domain import (
     MAX_CONCEPT_ID_CHARACTERS,
-    ChangeOperation,
     ChangeSet,
-    Citation,
     CitedAnswer,
-    ConceptType,
-    DraftConcept,
     FindingOrigin,
     LintFinding,
     OkfDocument,
@@ -75,6 +71,13 @@ from bundlewalker.okf.documents import render_document
 from bundlewalker.workflows.ask import AnsweredQuestion, prepare_synthesis
 from bundlewalker.workspace import RawSource, Workspace, initialize_workspace, load_inline_source
 from tests.locks import workspace_held_elsewhere
+from tests.runners import (
+    agents_answer,
+    current_refresh_runner,
+    ingestion_runner,
+    write_refresh_target,
+)
+from tests.trees import tree_bytes
 
 NOW = datetime(2026, 7, 17, 12, tzinfo=UTC)
 
@@ -100,14 +103,6 @@ def _workspace(tmp_path: Path) -> Workspace:
     return workspace
 
 
-def _answer() -> CitedAnswer:
-    return CitedAnswer(
-        title="Agent tools",
-        body="# Answer\n\nAgents can use tools [1].\n",
-        citations=[Citation(number=1, concept_id="topics/agents")],
-    )
-
-
 async def _query_runner(
     model: QueryAgentModel,
     dependencies: AgentDependencies,
@@ -120,90 +115,7 @@ async def _query_runner(
         "topics/agents",
     )
     assert "error" not in result
-    return _answer(), frozenset({"topics/agents"})
-
-
-def _ingestion_change_set(source: RawSource) -> ChangeSet:
-    return ChangeSet(
-        summary="Integrated notes.",
-        source_sha256=source.sha256,
-        drafts=[
-            DraftConcept(
-                operation=ChangeOperation.CREATE,
-                path=source.concept_id,
-                type=ConceptType.SOURCE,
-                title="Notes",
-                description="Notes from the incoming source.",
-                tags=["notes"],
-                body="# Notes\n\nThe source contains evidence [1].\n",
-                citations=[
-                    Citation(
-                        number=1,
-                        concept_id=source.concept_id,
-                        start_line=1,
-                        end_line=1,
-                    )
-                ],
-            )
-        ],
-    )
-
-
-async def _ingestion_runner(
-    model: QueryAgentModel,
-    _dependencies: AgentDependencies,
-    source: RawSource,
-) -> tuple[ChangeSet, frozenset[str]]:
-    assert model == "test:model"
-    return _ingestion_change_set(source), frozenset()
-
-
-def _write_refresh_target(workspace: Workspace) -> None:
-    path = workspace.wiki_dir / "syntheses" / "current-agent-framework.md"
-    path.parent.mkdir(parents=True, exist_ok=True)
-    path.write_text(
-        render_document(
-            OkfMetadata(
-                type="Synthesis",
-                title="Current Agent Framework",
-                description="A maintained decision framework.",
-                tags=["agents"],
-                timestamp=NOW,
-            ),
-            "# Current answer\n\nAgents can use tools [1].\n\n"
-            "# Citations\n\n[1] [Agents](/topics/agents.md)\n",
-        ),
-        encoding="utf-8",
-    )
-    regenerate_indexes(workspace.wiki_dir)
-
-
-async def _current_refresh_runner(
-    model: QueryAgentModel,
-    dependencies: AgentDependencies,
-    instruction: str,
-    target: OkfDocument,
-) -> tuple[CitedAnswer, frozenset[str]]:
-    assert model == "test:model"
-    assert instruction == "Refresh this answer"
-    assert target.concept_id == "syntheses/current-agent-framework"
-    dependencies.read_ids.add("topics/agents")
-    return (
-        CitedAnswer(
-            title="Current Agent Framework",
-            body="# Current answer\n\nAgents can use tools [1].\n",
-            citations=[Citation(number=1, concept_id="topics/agents")],
-        ),
-        frozenset({"topics/agents"}),
-    )
-
-
-def _tree_bytes(root: Path) -> dict[str, bytes]:
-    return {
-        path.relative_to(root).as_posix(): path.read_bytes()
-        for path in sorted(root.rglob("*"))
-        if path.is_file() and not path.is_symlink()
-    }
+    return agents_answer(), frozenset({"topics/agents"})
 
 
 async def _cancel_request(session: Any, request_id: int | str) -> None:
@@ -251,7 +163,7 @@ def application(tmp_path: Path) -> WorkspaceApplication:
         _workspace(tmp_path),
         ApplicationDependencies(
             environment={},
-            ingestion_runner=_ingestion_runner,
+            ingestion_runner=ingestion_runner,
             query_runner=_query_runner,
             semantic_lint_runner=_semantic_lint_runner,
         ),
@@ -263,7 +175,7 @@ def application_with_pending_review(tmp_path: Path) -> WorkspaceApplication:
     workspace = _workspace(tmp_path)
     prepare_synthesis(
         workspace,
-        AnsweredQuestion(answer=_answer(), read_ids=frozenset({"topics/agents"})),
+        AnsweredQuestion(answer=agents_answer(), read_ids=frozenset({"topics/agents"})),
         occurred_at=NOW,
     )
     return WorkspaceApplication(workspace)
@@ -533,7 +445,7 @@ async def test_ask_tool_uses_fake_runner_and_returns_rendered_citations(
     assert result.isError is False
     assert result.structuredContent is not None
     validated = AnswerResult.model_validate(result.structuredContent)
-    assert validated.answer == _answer()
+    assert validated.answer == agents_answer()
     assert "[Agents](/topics/agents.md)" in validated.markdown
     assert isinstance(result.content[0], types.TextContent)
     assert result.content[0].text == validated.markdown
@@ -613,7 +525,7 @@ async def test_prepare_then_apply_uses_two_explicit_tool_calls(
         validated = IngestionResult.model_validate(prepared.structuredContent)
         assert validated.review is not None
         review_id = validated.review.review_id
-        assert _tree_bytes(application.workspace.raw_dir) == {}
+        assert tree_bytes(application.workspace.raw_dir) == {}
         applied = await session.call_tool("apply_review", {"review_id": review_id})
 
     assert prepared.isError is False
@@ -629,7 +541,7 @@ async def test_prepare_then_apply_uses_two_explicit_tool_calls(
         review_id=review_id,
         status="applied",
     )
-    assert _tree_bytes(application.workspace.raw_dir)
+    assert tree_bytes(application.workspace.raw_dir)
 
 
 async def test_a_source_that_is_present_already_makes_no_review(
@@ -844,7 +756,7 @@ async def test_prepare_synthesis_uses_exactly_one_model_call(tmp_path: Path) -> 
     assert result.structuredContent is not None
     validated = SynthesisResult.model_validate(result.structuredContent)
     assert calls == 1
-    assert validated.answer.answer == _answer()
+    assert validated.answer.answer == agents_answer()
     assert isinstance(result.content[0], types.TextContent)
     assert validated.review.review_id in result.content[0].text
     assert validated.review.summary in result.content[0].text
@@ -854,12 +766,12 @@ async def test_prepare_synthesis_uses_exactly_one_model_call(tmp_path: Path) -> 
 
 async def test_prepare_refresh_reports_unchanged_without_a_review(tmp_path: Path) -> None:
     workspace = _workspace(tmp_path)
-    _write_refresh_target(workspace)
+    write_refresh_target(workspace)
     application = WorkspaceApplication(
         workspace,
         ApplicationDependencies(
             environment={},
-            refresh_runner=_current_refresh_runner,
+            refresh_runner=current_refresh_runner,
             clock=lambda: NOW,
         ),
     )
@@ -891,10 +803,10 @@ async def test_prepare_refresh_shows_the_review_of_a_changed_answer(tmp_path: Pa
         _target: OkfDocument,
     ) -> tuple[CitedAnswer, frozenset[str]]:
         dependencies.read_ids.add("topics/agents")
-        return _answer(), frozenset({"topics/agents"})
+        return agents_answer(), frozenset({"topics/agents"})
 
     workspace = _workspace(tmp_path)
-    _write_refresh_target(workspace)
+    write_refresh_target(workspace)
     application = WorkspaceApplication(
         workspace,
         ApplicationDependencies(environment={}, refresh_runner=runner, clock=lambda: NOW),
@@ -1244,7 +1156,7 @@ async def test_cancellation_before_persistence_leaves_no_review(tmp_path: Path) 
         await asyncio.wait_for(cancelled.wait(), timeout=1)
 
     assert await application.get_pending_review() is None
-    assert _tree_bytes(application.workspace.raw_dir) == {}
+    assert tree_bytes(application.workspace.raw_dir) == {}
 
 
 async def test_cancellation_immediately_after_persistence_leaves_review_discoverable(
@@ -1440,7 +1352,7 @@ async def test_a_model_that_cannot_be_set_up_is_a_bounded_configuration_error(
     for name in ("OPENAI_API_KEY", "OPENAI_BASE_URL"):
         monkeypatch.delenv(name, raising=False)
     workspace = _workspace(tmp_path)
-    _write_refresh_target(workspace)
+    write_refresh_target(workspace)
     application = WorkspaceApplication(workspace, ApplicationDependencies(environment={}))
     server = create_mcp_server(application)
 

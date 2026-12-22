@@ -45,6 +45,8 @@ from bundlewalker.workflows.ask import (
     prepare_synthesis_refresh,
 )
 from bundlewalker.workspace import Workspace, initialize_workspace
+from tests.runners import refreshed_answer
+from tests.trees import tree_bytes
 
 NOW = datetime(2026, 7, 15, 12, tzinfo=UTC)
 REFRESHED_AT = datetime(2026, 7, 16, 14, 30, tzinfo=UTC)
@@ -52,14 +54,6 @@ REFRESHED_PROVENANCE = {
     "generated": {"by": f"bundlewalker/{__version__}", "at": "2026-07-16T14:30:00Z"},
     "sources": [{"id": "bw-816d57a1c386e484", "resource": "/topics/agents.md", "title": "Agents"}],
 }
-
-
-def _tree_bytes(root: Path) -> dict[str, bytes]:
-    return {
-        path.relative_to(root).as_posix(): path.read_bytes()
-        for path in sorted(root.rglob("*"))
-        if path.is_file() and not path.is_symlink()
-    }
 
 
 def _workspace(tmp_path: Path) -> Workspace:
@@ -125,14 +119,6 @@ def _write_refresh_target(
     return OkfRepository(workspace.wiki_dir).get(concept_id)
 
 
-def _refreshed_answer() -> CitedAnswer:
-    return CitedAnswer(
-        title="Updated Agent Framework",
-        body="# Updated answer\n\nCurrent evidence supports tool use [1].\n",
-        citations=[Citation(number=1, concept_id="topics/agents")],
-    )
-
-
 def _set_swapping_after_old(prepared: PreparedTransaction) -> None:
     manifest_path = prepared.transaction_dir / "manifest.json"
     manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
@@ -146,7 +132,7 @@ def _set_swapping_after_old(prepared: PreparedTransaction) -> None:
 
 async def test_plain_answer_without_pending_transaction_is_read_only(tmp_path: Path) -> None:
     workspace = _workspace(tmp_path)
-    before = _tree_bytes(workspace.root)
+    before = tree_bytes(workspace.root)
     calls = 0
 
     async def runner(
@@ -175,7 +161,7 @@ async def test_plain_answer_without_pending_transaction_is_read_only(tmp_path: P
         read_ids=frozenset({"topics/agents"}),
     )
     assert calls == 1
-    assert _tree_bytes(workspace.root) == before
+    assert tree_bytes(workspace.root) == before
 
 
 async def test_answer_recovers_authenticated_swap_before_query_runner(tmp_path: Path) -> None:
@@ -188,7 +174,7 @@ async def test_answer_recovers_authenticated_swap_before_query_runner(tmp_path: 
         ),
         occurred_at=NOW,
     )
-    expected_wiki = _tree_bytes(workspace.wiki_dir)
+    expected_wiki = tree_bytes(workspace.wiki_dir)
     _set_swapping_after_old(prepared)
     assert not workspace.wiki_dir.exists()
     assert prepared.backup_wiki.is_dir()
@@ -213,7 +199,7 @@ async def test_answer_recovers_authenticated_swap_before_query_runner(tmp_path: 
 
     assert result.answer == _answer()
     assert result.read_ids == frozenset({"topics/agents"})
-    assert _tree_bytes(workspace.wiki_dir) == expected_wiki
+    assert tree_bytes(workspace.wiki_dir) == expected_wiki
     assert not prepared.transaction_dir.exists()
 
 
@@ -230,7 +216,7 @@ async def test_refresh_recovers_authenticated_swap_before_target_validation_and_
         ),
         occurred_at=NOW,
     )
-    expected_wiki = _tree_bytes(workspace.wiki_dir)
+    expected_wiki = tree_bytes(workspace.wiki_dir)
     _set_swapping_after_old(prepared)
     assert not workspace.wiki_dir.exists()
     assert prepared.backup_wiki.is_dir()
@@ -246,7 +232,7 @@ async def test_refresh_recovers_authenticated_swap_before_target_validation_and_
         assert received_target == target
         assert dependencies.repository.get(target.concept_id) == target
         dependencies.read_ids.add("topics/agents")
-        return _refreshed_answer(), frozenset({"topics/agents"})
+        return refreshed_answer(), frozenset({"topics/agents"})
 
     result = await answer_synthesis_refresh(
         workspace,
@@ -258,8 +244,8 @@ async def test_refresh_recovers_authenticated_swap_before_target_validation_and_
     )
 
     assert result.target == target
-    assert result.answer == _refreshed_answer()
-    assert _tree_bytes(workspace.wiki_dir) == expected_wiki
+    assert result.answer == refreshed_answer()
+    assert tree_bytes(workspace.wiki_dir) == expected_wiki
     assert not prepared.transaction_dir.exists()
 
 
@@ -422,13 +408,13 @@ def test_synthesis_slug_avoids_case_folded_filesystem_collisions(
 
 def test_invalid_synthesis_answer_does_not_leave_a_staged_transaction(tmp_path: Path) -> None:
     workspace = _workspace(tmp_path)
-    before = _tree_bytes(workspace.root)
+    before = tree_bytes(workspace.root)
     answered = AnsweredQuestion(answer=_answer(), read_ids=frozenset())
 
     with pytest.raises(AgentRunError, match="not read"):
         prepare_synthesis(workspace, answered, occurred_at=NOW)
 
-    assert _tree_bytes(workspace.root) == before
+    assert tree_bytes(workspace.root) == before
 
 
 def test_prepare_synthesis_rechecks_a_pending_review_before_transaction_preparation(
@@ -641,7 +627,7 @@ async def test_refresh_rejects_noncanonical_target_before_model_resolution(
     concept_id: str,
 ) -> None:
     workspace = _workspace(tmp_path)
-    before = _tree_bytes(workspace.root)
+    before = tree_bytes(workspace.root)
     calls = 0
 
     async def runner(
@@ -652,7 +638,7 @@ async def test_refresh_rejects_noncanonical_target_before_model_resolution(
     ) -> tuple[CitedAnswer, frozenset[str]]:
         nonlocal calls
         calls += 1
-        return _refreshed_answer(), frozenset({"topics/agents"})
+        return refreshed_answer(), frozenset({"topics/agents"})
 
     with pytest.raises(UsageError, match="canonical Synthesis concept ID"):
         await answer_synthesis_refresh(
@@ -665,13 +651,13 @@ async def test_refresh_rejects_noncanonical_target_before_model_resolution(
         )
 
     assert calls == 0
-    assert _tree_bytes(workspace.root) == before
+    assert tree_bytes(workspace.root) == before
     assert not (workspace.root / ".bundlewalker").exists()
 
 
 async def test_refresh_rejects_missing_target_before_model_resolution(tmp_path: Path) -> None:
     workspace = _workspace(tmp_path)
-    before = _tree_bytes(workspace.root)
+    before = tree_bytes(workspace.root)
     calls = 0
 
     async def runner(
@@ -682,7 +668,7 @@ async def test_refresh_rejects_missing_target_before_model_resolution(tmp_path: 
     ) -> tuple[CitedAnswer, frozenset[str]]:
         nonlocal calls
         calls += 1
-        return _refreshed_answer(), frozenset({"topics/agents"})
+        return refreshed_answer(), frozenset({"topics/agents"})
 
     with pytest.raises(UsageError, match="does not exist"):
         await answer_synthesis_refresh(
@@ -695,7 +681,7 @@ async def test_refresh_rejects_missing_target_before_model_resolution(tmp_path: 
         )
 
     assert calls == 0
-    assert _tree_bytes(workspace.root) == before
+    assert tree_bytes(workspace.root) == before
     assert not (workspace.root / ".bundlewalker").exists()
 
 
@@ -705,7 +691,7 @@ async def test_refresh_rejects_non_synthesis_target_before_model_resolution(
     workspace = _workspace(tmp_path)
     target_id = "syntheses/not-a-synthesis"
     _write_refresh_target(workspace, concept_id=target_id, concept_type="Topic")
-    before = _tree_bytes(workspace.root)
+    before = tree_bytes(workspace.root)
     calls = 0
 
     async def runner(
@@ -716,7 +702,7 @@ async def test_refresh_rejects_non_synthesis_target_before_model_resolution(
     ) -> tuple[CitedAnswer, frozenset[str]]:
         nonlocal calls
         calls += 1
-        return _refreshed_answer(), frozenset({"topics/agents"})
+        return refreshed_answer(), frozenset({"topics/agents"})
 
     with pytest.raises(UsageError, match="not a Synthesis"):
         await answer_synthesis_refresh(
@@ -729,7 +715,7 @@ async def test_refresh_rejects_non_synthesis_target_before_model_resolution(
         )
 
     assert calls == 0
-    assert _tree_bytes(workspace.root) == before
+    assert tree_bytes(workspace.root) == before
     assert not (workspace.root / ".bundlewalker").exists()
 
 
@@ -764,7 +750,7 @@ async def test_refresh_rejects_preserved_metadata_outside_producer_limits_before
         description=description,
         tags=tags,
     )
-    before = _tree_bytes(workspace.root)
+    before = tree_bytes(workspace.root)
     calls = 0
 
     async def runner(
@@ -775,7 +761,7 @@ async def test_refresh_rejects_preserved_metadata_outside_producer_limits_before
     ) -> tuple[CitedAnswer, frozenset[str]]:
         nonlocal calls
         calls += 1
-        return _refreshed_answer(), frozenset({"topics/agents"})
+        return refreshed_answer(), frozenset({"topics/agents"})
 
     with pytest.raises(UsageError, match="metadata exceeds supported producer limits") as caught:
         await answer_synthesis_refresh(
@@ -789,7 +775,7 @@ async def test_refresh_rejects_preserved_metadata_outside_producer_limits_before
 
     assert caught.value.__cause__ is None
     assert calls == 0
-    assert _tree_bytes(workspace.root) == before
+    assert tree_bytes(workspace.root) == before
     assert not (workspace.root / ".bundlewalker").exists()
 
 
@@ -807,7 +793,7 @@ async def test_refresh_prevalidation_allows_oversized_historical_title(
     ) -> tuple[CitedAnswer, frozenset[str]]:
         assert received_target == target
         dependencies.read_ids.add("topics/agents")
-        return _refreshed_answer(), frozenset({"topics/agents"})
+        return refreshed_answer(), frozenset({"topics/agents"})
 
     result = await answer_synthesis_refresh(
         workspace,
@@ -838,7 +824,7 @@ async def test_answer_refresh_passes_exact_target_and_verifies_actual_reads(
         assert question == "Refresh using current evidence."
         received_targets.append(target)
         dependencies.read_ids.add("topics/agents")
-        return _refreshed_answer(), frozenset({"topics/agents"})
+        return refreshed_answer(), frozenset({"topics/agents"})
 
     result = await answer_synthesis_refresh(
         workspace,
@@ -851,7 +837,7 @@ async def test_answer_refresh_passes_exact_target_and_verifies_actual_reads(
 
     assert received_targets == [expected_target]
     assert result == AnsweredSynthesisRefresh(
-        answer=_refreshed_answer(),
+        answer=refreshed_answer(),
         read_ids=frozenset({"topics/agents"}),
         target=received_targets[0],
     )
@@ -878,7 +864,7 @@ async def test_answer_refresh_uses_default_refresh_query_runner(
         assert question == "Use the default refresh route."
         assert received_target == target
         dependencies.read_ids.add("topics/agents")
-        return _refreshed_answer(), frozenset({"topics/agents"})
+        return refreshed_answer(), frozenset({"topics/agents"})
 
     monkeypatch.setattr(ask_workflow, "run_refresh_query_agent", default_runner)
 
@@ -893,7 +879,7 @@ async def test_answer_refresh_uses_default_refresh_query_runner(
 
     assert calls == 1
     assert result == AnsweredSynthesisRefresh(
-        answer=_refreshed_answer(),
+        answer=refreshed_answer(),
         read_ids=frozenset({"topics/agents"}),
         target=target,
     )
@@ -910,7 +896,7 @@ async def test_answer_refresh_rejects_runner_read_history_mismatch(tmp_path: Pat
         _target: OkfDocument,
     ) -> tuple[CitedAnswer, frozenset[str]]:
         dependencies.read_ids.add("topics/agents")
-        return _refreshed_answer(), frozenset()
+        return refreshed_answer(), frozenset()
 
     with pytest.raises(AgentRunError, match="read history"):
         await answer_synthesis_refresh(
@@ -1039,7 +1025,7 @@ async def test_prepare_refresh_builds_one_digest_protected_replace_without_secon
         calls += 1
         assert received_target == target
         dependencies.read_ids.add("topics/agents")
-        return _refreshed_answer(), frozenset({"topics/agents"})
+        return refreshed_answer(), frozenset({"topics/agents"})
 
     answered = await answer_synthesis_refresh(
         workspace,
@@ -1065,8 +1051,8 @@ async def test_prepare_refresh_builds_one_digest_protected_replace_without_secon
     assert draft.title == "Updated Agent Framework"
     assert draft.description == "A maintained decision framework."
     assert draft.tags == ["agents", "decision-framework"]
-    assert draft.body == _refreshed_answer().body
-    assert draft.citations == _refreshed_answer().citations
+    assert draft.body == refreshed_answer().body
+    assert draft.citations == refreshed_answer().citations
     assert draft.base_digest == target.digest
     rendered = (
         transaction.prospective_wiki / "syntheses" / "current-agent-framework.md"
@@ -1092,7 +1078,7 @@ def test_prepare_refresh_uses_default_description_when_target_omits_it(
     target = _write_refresh_target(workspace, description=None)
     assert target.metadata.description is None
     answered = AnsweredSynthesisRefresh(
-        answer=_refreshed_answer(),
+        answer=refreshed_answer(),
         read_ids=frozenset({"topics/agents"}),
         target=target,
     )
@@ -1115,7 +1101,7 @@ def test_prepare_refresh_uses_occurred_at_when_target_omits_timestamp(
     target = _write_refresh_target(workspace, timestamp=None)
     assert target.metadata.timestamp is None
     answered = AnsweredSynthesisRefresh(
-        answer=_refreshed_answer(),
+        answer=refreshed_answer(),
         read_ids=frozenset({"topics/agents"}),
         target=target,
     )
@@ -1135,7 +1121,7 @@ def test_prepare_refresh_rejects_target_changed_since_answer_without_staging(
     workspace = _workspace(tmp_path)
     target = _write_refresh_target(workspace)
     answered = AnsweredSynthesisRefresh(
-        answer=_refreshed_answer(),
+        answer=refreshed_answer(),
         read_ids=frozenset({"topics/agents"}),
         target=target,
     )
@@ -1148,12 +1134,12 @@ def test_prepare_refresh_rejects_target_changed_since_answer_without_staging(
         encoding="utf-8",
     )
     regenerate_indexes(workspace.wiki_dir)
-    before = _tree_bytes(workspace.root)
+    before = tree_bytes(workspace.root)
 
     with pytest.raises(ChangeSetError, match="stale base digest"):
         prepare_synthesis_refresh(workspace, answered, occurred_at=NOW)
 
-    assert _tree_bytes(workspace.root) == before
+    assert tree_bytes(workspace.root) == before
     assert not (workspace.root / ".bundlewalker").exists()
 
 
@@ -1169,12 +1155,12 @@ def test_prepare_equivalent_refresh_is_canonical_no_op(tmp_path: Path) -> None:
         read_ids=frozenset({"topics/agents"}),
         target=target,
     )
-    before = _tree_bytes(workspace.root)
+    before = tree_bytes(workspace.root)
 
     result = prepare_synthesis_refresh(workspace, answered, occurred_at=NOW)
 
     assert result == SynthesisAlreadyCurrent(target.concept_id)
-    assert _tree_bytes(workspace.root) == before
+    assert tree_bytes(workspace.root) == before
     assert not (workspace.root / ".bundlewalker").exists()
 
 
@@ -1182,7 +1168,7 @@ def _accept_refresh(workspace: Workspace, target: OkfDocument) -> OkfDocument:
     transaction = prepare_synthesis_refresh(
         workspace,
         AnsweredSynthesisRefresh(
-            answer=_refreshed_answer(),
+            answer=refreshed_answer(),
             read_ids=frozenset({"topics/agents"}),
             target=target,
         ),
@@ -1200,16 +1186,16 @@ def test_prepare_equivalent_refresh_of_a_page_with_okf_provenance_is_canonical_n
     accepted = _accept_refresh(workspace, _write_refresh_target(workspace))
     assert accepted.metadata.model_extra == {**REFRESHED_PROVENANCE, "owner": "hendrik"}
     answered = AnsweredSynthesisRefresh(
-        answer=_refreshed_answer(),
+        answer=refreshed_answer(),
         read_ids=frozenset({"topics/agents"}),
         target=accepted,
     )
-    before = _tree_bytes(workspace.root)
+    before = tree_bytes(workspace.root)
 
     result = prepare_synthesis_refresh(workspace, answered, occurred_at=NOW)
 
     assert result == SynthesisAlreadyCurrent(accepted.concept_id)
-    assert _tree_bytes(workspace.root) == before
+    assert tree_bytes(workspace.root) == before
 
 
 def test_prepare_equivalent_refresh_keeps_a_page_generated_by_another_release_current(
@@ -1226,16 +1212,16 @@ def test_prepare_equivalent_refresh_keeps_a_page_generated_by_another_release_cu
     )
     earlier_release = OkfRepository(workspace.wiki_dir).get(accepted.concept_id)
     answered = AnsweredSynthesisRefresh(
-        answer=_refreshed_answer(),
+        answer=refreshed_answer(),
         read_ids=frozenset({"topics/agents"}),
         target=earlier_release,
     )
-    before = _tree_bytes(workspace.root)
+    before = tree_bytes(workspace.root)
 
     result = prepare_synthesis_refresh(workspace, answered, occurred_at=NOW)
 
     assert result == SynthesisAlreadyCurrent(accepted.concept_id)
-    assert _tree_bytes(workspace.root) == before
+    assert tree_bytes(workspace.root) == before
 
 
 def test_prepare_refresh_rewrites_a_malformed_generation_record(tmp_path: Path) -> None:
@@ -1250,7 +1236,7 @@ def test_prepare_refresh_rewrites_a_malformed_generation_record(tmp_path: Path) 
     )
     malformed = OkfRepository(workspace.wiki_dir).get(accepted.concept_id)
     answered = AnsweredSynthesisRefresh(
-        answer=_refreshed_answer(),
+        answer=refreshed_answer(),
         read_ids=frozenset({"topics/agents"}),
         target=malformed,
     )
@@ -1334,7 +1320,7 @@ async def test_staging_rechecks_current_citations(tmp_path: Path, refresh: bool)
     ) -> tuple[CitedAnswer, frozenset[str]]:
         assert dependencies.current_only
         dependencies.read_ids.add("topics/agents")
-        return _refreshed_answer(), frozenset({"topics/agents"})
+        return refreshed_answer(), frozenset({"topics/agents"})
 
     def retire() -> None:
         page = workspace.wiki_dir / "topics/agents.md"

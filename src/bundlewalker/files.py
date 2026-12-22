@@ -43,28 +43,29 @@ def path_exists(path: Path, *, follow_symlinks: bool = True) -> bool:
     file in a directory that may not be entered would then pass for a missing one. These
     four answer no only where nothing is, on every supported Python version.
     """
-    return _mode(path, follow_symlinks=follow_symlinks) is not None
+    return path_mode(path, follow_symlinks=follow_symlinks) is not None
 
 
 def path_is_file(path: Path, *, follow_symlinks: bool = True) -> bool:
     """Return whether a path is a regular file, and fail if the system will not say."""
-    mode = _mode(path, follow_symlinks=follow_symlinks)
+    mode = path_mode(path, follow_symlinks=follow_symlinks)
     return mode is not None and stat.S_ISREG(mode)
 
 
 def path_is_dir(path: Path, *, follow_symlinks: bool = True) -> bool:
     """Return whether a path is a directory, and fail if the system will not say."""
-    mode = _mode(path, follow_symlinks=follow_symlinks)
+    mode = path_mode(path, follow_symlinks=follow_symlinks)
     return mode is not None and stat.S_ISDIR(mode)
 
 
 def path_is_symlink(path: Path) -> bool:
     """Return whether a path is a symbolic link, and fail if the system will not say."""
-    mode = _mode(path, follow_symlinks=False)
+    mode = path_mode(path, follow_symlinks=False)
     return mode is not None and stat.S_ISLNK(mode)
 
 
-def _mode(path: Path, *, follow_symlinks: bool) -> int | None:
+def path_mode(path: Path, *, follow_symlinks: bool) -> int | None:
+    """Return the mode of a path, or ``None`` where nothing is. Fail as the others do."""
     try:
         return path.stat(follow_symlinks=follow_symlinks).st_mode
     except OSError as exc:

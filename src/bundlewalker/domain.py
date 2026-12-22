@@ -2,9 +2,11 @@
 # SPDX-License-Identifier: LicenseRef-BundleWalker-NC-1.0
 
 import unicodedata
+from collections.abc import Mapping
 from datetime import datetime
 from enum import StrEnum
 from pathlib import Path
+from types import MappingProxyType
 from typing import Annotated, Self
 
 from pydantic import BaseModel, ConfigDict, Field, model_validator
@@ -62,6 +64,17 @@ class ConceptType(StrEnum):
     TOPIC = "Topic"
     ENTITY = "Entity"
     SYNTHESIS = "Synthesis"
+
+
+# The directory of a bundle that BundleWalker keeps the concepts of each type in.
+CATEGORY_BY_TYPE: Mapping[ConceptType, str] = MappingProxyType(
+    {
+        ConceptType.SOURCE: "sources",
+        ConceptType.TOPIC: "topics",
+        ConceptType.ENTITY: "entities",
+        ConceptType.SYNTHESIS: "syntheses",
+    }
+)
 
 
 class ChangeOperation(StrEnum):

@@ -16,6 +16,7 @@ rule again.
 """
 
 import os
+import re
 import unicodedata
 from pathlib import PurePosixPath
 
@@ -32,6 +33,9 @@ _OS_METADATA_NAMES = frozenset(
     }
 )
 _APPLEDOUBLE_PREFIX = "._"
+
+# The name of a page or raw source that BundleWalker writes, as a part of a regular expression.
+SLUG_PATTERN = "[a-z0-9]+(?:-[a-z0-9]+)*"
 
 
 def is_os_metadata_name(name: str) -> bool:
@@ -123,3 +127,9 @@ def paths_overlap(first: str, second: str) -> bool:
     )
     shorter = min(len(one), len(other))
     return one[:shorter] == other[:shorter]
+
+
+def slugify(text: str, *, fallback: str) -> str:
+    """Return the slug for a title or file name, or the fallback if no letter of it remains."""
+    ascii_text = unicodedata.normalize("NFKD", text).encode("ascii", "ignore").decode()
+    return re.sub(r"[^a-z0-9]+", "-", ascii_text.casefold()).strip("-") or fallback

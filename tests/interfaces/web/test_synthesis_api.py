@@ -4,10 +4,8 @@
 """Authenticated synthesis and refresh preparation API coverage."""
 
 from datetime import UTC, datetime
-from typing import Protocol
 
 import pytest
-from httpx2 import Response
 
 from bundlewalker.agents.common import AgentDependencies
 from bundlewalker.agents.query import AgentModel
@@ -16,40 +14,13 @@ from bundlewalker.application import (
     ApplicationDependencies,
     WorkspaceApplication,
 )
-from bundlewalker.domain import Citation, CitedAnswer, OkfDocument, OkfMetadata
+from bundlewalker.domain import CitedAnswer, OkfDocument, OkfMetadata
 from bundlewalker.okf.derived import regenerate_indexes
 from bundlewalker.okf.documents import render_document
+from tests.interfaces.web.conftest import AuthenticatedWebClient
+from tests.runners import agents_answer, query_runner
 
 NOW = datetime(2026, 7, 25, 12, tzinfo=UTC)
-
-
-class AuthenticatedWebClient(Protocol):
-    def get(self, path: str) -> Response: ...
-
-    def post_json(self, path: str, body: object) -> Response: ...
-
-
-def _answer(
-    *,
-    title: str = "Agent tools",
-    body: str = "# Answer\n\nAgents can use tools [1].\n",
-) -> CitedAnswer:
-    return CitedAnswer(
-        title=title,
-        body=body,
-        citations=[Citation(number=1, concept_id="topics/agents")],
-    )
-
-
-async def _query_runner(
-    model: AgentModel,
-    dependencies: AgentDependencies,
-    question: str,
-) -> tuple[CitedAnswer, frozenset[str]]:
-    assert model == "test:model"
-    assert question == "What do agents use?"
-    dependencies.read_ids.add("topics/agents")
-    return _answer(), frozenset({"topics/agents"})
 
 
 def _write_refresh_target(
@@ -88,7 +59,7 @@ async def _current_refresh_runner(
     assert target.concept_id == "syntheses/agent-framework"
     dependencies.read_ids.add("topics/agents")
     return (
-        _answer(
+        agents_answer(
             title="Agent framework",
             body="# Agent framework\n\nAgents can use tools [1].\n",
         ),
@@ -107,7 +78,7 @@ async def _pending_refresh_runner(
     assert target.concept_id == "syntheses/agent-framework"
     dependencies.read_ids.add("topics/agents")
     return (
-        _answer(
+        agents_answer(
             title="Updated agent framework",
             body="# Updated framework\n\nCurrent evidence still supports tool use [1].\n",
         ),
@@ -127,7 +98,7 @@ async def test_synthesis_is_a_separate_model_call_with_a_mandatory_review(
         question: str,
     ) -> tuple[CitedAnswer, frozenset[str]]:
         calls.append(question)
-        return await _query_runner(model, dependencies, question)
+        return await query_runner(model, dependencies, question)
 
     application.dependencies = ApplicationDependencies(
         environment={},
@@ -171,7 +142,7 @@ async def test_synthesis_pending_conflict_precedes_provider_work(
     ) -> tuple[CitedAnswer, frozenset[str]]:
         nonlocal calls
         calls += 1
-        return await _query_runner(model, dependencies, question)
+        return await query_runner(model, dependencies, question)
 
     application.dependencies = ApplicationDependencies(
         environment={},
@@ -355,7 +326,7 @@ async def test_refresh_pending_conflict_precedes_provider_work_for_valid_target(
     _write_refresh_target(application)
     application.dependencies = ApplicationDependencies(
         environment={},
-        query_runner=_query_runner,
+        query_runner=query_runner,
         clock=lambda: NOW,
     )
     prepared = authenticated_client.post_json(

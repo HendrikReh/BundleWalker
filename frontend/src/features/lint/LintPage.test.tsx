@@ -8,6 +8,7 @@ import { MemoryRouter } from "react-router";
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
 
 import { AppRoutes } from "../../app/routes";
+import { jsonResponse } from "../../test/responses";
 
 const workspace = {
   display_name: "knowledge",
@@ -41,13 +42,6 @@ const lintResult = {
     },
   ],
 };
-
-function jsonResponse(body: unknown, status = 200): Response {
-  return new Response(JSON.stringify(body), {
-    status,
-    headers: { "Content-Type": "application/json" },
-  });
-}
 
 function renderLint() {
   const queryClient = new QueryClient({

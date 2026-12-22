@@ -10,40 +10,20 @@ import pytest
 from bundlewalker.errors import UsageError
 from bundlewalker.okf.repository import OkfRepository
 from bundlewalker.retrieval import LexicalRetriever
-
-
-def _write_concept(
-    root: Path,
-    concept_id: str,
-    *,
-    concept_type: str = "Topic",
-    title: str,
-    description: str,
-    tags: tuple[str, ...] = (),
-    body: str = "# Notes\n",
-) -> None:
-    path = root / f"{concept_id}.md"
-    path.parent.mkdir(parents=True, exist_ok=True)
-    tag_lines = "".join(f"  - {tag}\n" for tag in tags)
-    tags_field = f"tags:\n{tag_lines}" if tags else "tags: []\n"
-    path.write_text(
-        f"---\ntype: {concept_type}\ntitle: {title}\n"
-        f"description: {description}\n{tags_field}---\n\n{body}",
-        encoding="utf-8",
-    )
+from tests.concepts import write_concept
 
 
 @pytest.fixture
 def repository(tmp_path: Path) -> OkfRepository:
     root = tmp_path / "wiki"
-    _write_concept(
+    write_concept(
         root,
         "topics/typed-agents",
         title="Typed Agents",
         description="Patterns for checked agent workflows.",
         tags=("agents", "typing"),
     )
-    _write_concept(
+    write_concept(
         root,
         "topics/python",
         title="Python",
@@ -51,7 +31,7 @@ def repository(tmp_path: Path) -> OkfRepository:
         tags=("language",),
         body="# Python\n\nTyped agents share a stable signal.\n",
     )
-    _write_concept(
+    write_concept(
         root,
         "topics/nested/tools",
         concept_type="Entity",
@@ -86,7 +66,7 @@ def test_equal_scores_use_concept_id_order(repository: OkfRepository) -> None:
 
 def test_search_normalizes_unicode_case_and_whitespace(tmp_path: Path) -> None:
     root = tmp_path / "wiki"
-    _write_concept(
+    write_concept(
         root,
         "topics/strasse",
         title="Straße Agents",
@@ -101,13 +81,13 @@ def test_search_normalizes_unicode_case_and_whitespace(tmp_path: Path) -> None:
 
 def test_exact_phrase_outranks_separated_title_tokens(tmp_path: Path) -> None:
     root = tmp_path / "wiki"
-    _write_concept(
+    write_concept(
         root,
         "topics/exact",
         title="Typed Agents",
         description="Exact phrase.",
     )
-    _write_concept(
+    write_concept(
         root,
         "topics/tokens",
         title="Typed Reliable Agents",

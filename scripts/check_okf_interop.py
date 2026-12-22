@@ -194,16 +194,14 @@ def controls(acme: Path, tmp: Path, script: Path, milestone: int) -> None:
 
 def exercise(tmp: Path, script: Path, milestone: int) -> None:
     sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+    from tests.runners import refreshed_answer
     from tests.test_changes import (
         NOW,
         _draft,  # pyright: ignore[reportPrivateUsage]
         _ingest_context,  # pyright: ignore[reportPrivateUsage]
         _valid_ingest,  # pyright: ignore[reportPrivateUsage]
     )
-    from tests.workflows.test_ask import (
-        _answer,  # pyright: ignore[reportPrivateUsage]
-        _refreshed_answer,  # pyright: ignore[reportPrivateUsage]
-    )
+    from tests.workflows.test_ask import _answer  # pyright: ignore[reportPrivateUsage]
 
     acme = tmp / SAMPLE
     check_sample(acme)
@@ -256,7 +254,7 @@ def exercise(tmp: Path, script: Path, milestone: int) -> None:
             saved.path.write_text(saved.path.read_text().replace("---\n", "---\n" + note, 1))
             saved = OkfRepository(root).get(saved.concept_id)
         revised = prepare_synthesis_refresh(
-            ws, AnsweredSynthesisRefresh(_refreshed_answer(), ids, saved), occurred_at=NOW
+            ws, AnsweredSynthesisRefresh(refreshed_answer(), ids, saved), occurred_at=NOW
         )
         if not isinstance(revised, PreparedTransaction):
             raise ValueError("missing refresh")

@@ -8,6 +8,7 @@ import { MemoryRouter } from "react-router";
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
 
 import { AppRoutes } from "../../app/routes";
+import { jsonResponse } from "../../test/responses";
 
 const workspace = {
   display_name: "knowledge",
@@ -24,13 +25,6 @@ const answer = {
     "# Answer\n\nAgents can use tools [1].\n\n# Citations\n\n[1] [Agents](/topics/agents.md)\n",
   citations: [{ number: 1, concept_id: "topics/agents" }],
 };
-
-function jsonResponse(body: unknown, status = 200): Response {
-  return new Response(JSON.stringify(body), {
-    status,
-    headers: { "Content-Type": "application/json" },
-  });
-}
 
 function renderAsk() {
   const queryClient = new QueryClient({

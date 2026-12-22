@@ -10,9 +10,8 @@ from pathlib import Path
 from urllib.parse import unquote, urlsplit
 
 from bundlewalker.errors import OkfError
-from bundlewalker.files import path_is_dir, path_is_file, path_is_symlink
 from bundlewalker.okf.bundle import BundleInfo
-from bundlewalker.okf.tree import bundle_entries
+from bundlewalker.okf.tree import BundleTree
 from bundlewalker.paths import belongs_to_another_program
 
 
@@ -30,15 +29,17 @@ class Inventory:
 
     @classmethod
     def scan(cls, root: Path, concepts: Iterable[str]) -> "Inventory":
+        return cls.of(BundleTree.read(root), concepts)
+
+    @classmethod
+    def of(cls, tree: BundleTree, concepts: Iterable[str]) -> "Inventory":
         entries = {"": "directory"}
-        for path in bundle_entries(root):
-            if path_is_symlink(path):
-                continue
-            name = path.relative_to(root).as_posix()
-            if path_is_dir(path):
-                entries[name] = "directory"
-            elif path_is_file(path):
-                entries[name] = "markdown" if name.endswith(".md") else "asset"
+        for entry in tree.entries:
+            if entry.is_directory:
+                entries[entry.relative] = "directory"
+            elif entry.is_file:
+                markdown = entry.relative.endswith(".md")
+                entries[entry.relative] = "markdown" if markdown else "asset"
         for name in concepts:
             if name in entries:
                 entries[name] = "concept"

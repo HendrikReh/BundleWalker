@@ -27,17 +27,11 @@ from bundlewalker.okf.repository import OkfRepository
 from bundlewalker.transactions import get_pending_review
 from bundlewalker.workflows.ask import AnsweredQuestion, prepare_synthesis
 from bundlewalker.workspace import discover_workspace, initialize_workspace
+from tests.runners import refreshed_answer
+from tests.trees import tree_bytes
 
 runner = CliRunner()
 NOW = datetime(2026, 7, 16, 12, tzinfo=UTC)
-
-
-def _tree_bytes(root: Path) -> dict[str, bytes]:
-    return {
-        path.relative_to(root).as_posix(): path.read_bytes()
-        for path in sorted(root.rglob("*"))
-        if path.is_file() and not path.is_symlink()
-    }
 
 
 def test_ask_help_does_not_require_a_workspace() -> None:
@@ -110,14 +104,6 @@ def _write_refresh_target(
     return OkfRepository(root / "wiki").get(concept_id)
 
 
-def _refreshed_answer() -> CitedAnswer:
-    return CitedAnswer(
-        title="Updated Agent Framework",
-        body="# Updated answer\n\nCurrent evidence supports tool use [1].\n",
-        citations=[Citation(number=1, concept_id="topics/agents")],
-    )
-
-
 def _install_refresh_runner(
     monkeypatch: pytest.MonkeyPatch,
     calls: list[str],
@@ -134,7 +120,7 @@ def _install_refresh_runner(
         assert model == "test:model"
         assert target.concept_id == "syntheses/current-agent-framework"
         dependencies.read_ids.add("topics/agents")
-        return answer or _refreshed_answer(), frozenset({"topics/agents"})
+        return answer or refreshed_answer(), frozenset({"topics/agents"})
 
     monkeypatch.setattr(ask_workflow, "run_refresh_query_agent", fake_runner)
 
@@ -159,7 +145,7 @@ def test_plain_ask_prints_answer_and_citations_without_writing(
 ) -> None:
     calls: list[str] = []
     _install_runner(monkeypatch, calls)
-    before = _tree_bytes(cli_workspace)
+    before = tree_bytes(cli_workspace)
 
     result = runner.invoke(
         app,
@@ -172,7 +158,7 @@ def test_plain_ask_prints_answer_and_citations_without_writing(
     assert "[1] [Agents](/topics/agents.md)" in result.output
     assert "Apply these changes?" not in result.output
     assert calls == ["How do agents use tools?"]
-    assert _tree_bytes(cli_workspace) == before
+    assert tree_bytes(cli_workspace) == before
 
 
 @pytest.mark.parametrize(
@@ -206,7 +192,7 @@ def test_a_failed_model_call_names_its_kind_and_exits_one(
         raise AgentRunError("query agent could not produce an answer (Failure)", reason=reason)
 
     monkeypatch.setattr(ask_workflow, "run_query_agent", failing_runner)
-    before = _tree_bytes(cli_workspace)
+    before = tree_bytes(cli_workspace)
 
     result = runner.invoke(app, ["ask", "How do agents use tools?", "--model", "test:model"])
 
@@ -215,7 +201,7 @@ def test_a_failed_model_call_names_its_kind_and_exits_one(
         f"Error: {message}",
         "Detail: query agent could not produce an answer (Failure)",
     ]
-    assert _tree_bytes(cli_workspace) == before
+    assert tree_bytes(cli_workspace) == before
 
 
 @pytest.mark.parametrize("confirmation", ["n\n", ""])
@@ -226,7 +212,7 @@ def test_ask_save_decline_discards_review_without_second_model_call(
 ) -> None:
     calls: list[str] = []
     _install_runner(monkeypatch, calls)
-    before_wiki = _tree_bytes(cli_workspace / "wiki")
+    before_wiki = tree_bytes(cli_workspace / "wiki")
 
     result = runner.invoke(
         app,
@@ -240,7 +226,7 @@ def test_ask_save_decline_discards_review_without_second_model_call(
     assert "--- wiki/" in result.output and "+++ wiki/" in result.output
     assert "No changes applied." in result.output
     assert calls == ["How do agents use tools?"]
-    assert _tree_bytes(cli_workspace / "wiki") == before_wiki
+    assert tree_bytes(cli_workspace / "wiki") == before_wiki
     assert not list((cli_workspace / ".bundlewalker" / "transactions").glob("*"))
 
 
@@ -312,7 +298,7 @@ def test_ask_save_and_refresh_are_mutually_exclusive_before_model_or_staging(
 
     _install_refresh_runner(monkeypatch, calls)
     monkeypatch.setattr(workflow_context, "resolve_model", unexpected_model_resolution)
-    before = _tree_bytes(cli_workspace)
+    before = tree_bytes(cli_workspace)
 
     result = runner.invoke(
         app,
@@ -331,7 +317,7 @@ def test_ask_save_and_refresh_are_mutually_exclusive_before_model_or_staging(
     assert "mutually exclusive" in result.output
     assert calls == []
     assert model_resolutions == []
-    assert _tree_bytes(cli_workspace) == before
+    assert tree_bytes(cli_workspace) == before
     assert not (cli_workspace / ".bundlewalker").exists()
 
 
@@ -368,7 +354,7 @@ def test_ask_refresh_rejects_invalid_target_before_model_or_staging(
 
     _install_refresh_runner(monkeypatch, calls)
     monkeypatch.setattr(workflow_context, "resolve_model", unexpected_model_resolution)
-    before = _tree_bytes(cli_workspace)
+    before = tree_bytes(cli_workspace)
 
     result = runner.invoke(
         app,
@@ -386,7 +372,7 @@ def test_ask_refresh_rejects_invalid_target_before_model_or_staging(
     assert expected in result.output
     assert calls == []
     assert model_resolutions == []
-    assert _tree_bytes(cli_workspace) == before
+    assert tree_bytes(cli_workspace) == before
     assert not (cli_workspace / ".bundlewalker").exists()
 
 
@@ -399,7 +385,7 @@ def test_ask_refresh_decline_or_interruption_discards_replacement(
     target = _write_refresh_target(cli_workspace)
     calls: list[str] = []
     _install_refresh_runner(monkeypatch, calls)
-    before_wiki = _tree_bytes(cli_workspace / "wiki")
+    before_wiki = tree_bytes(cli_workspace / "wiki")
 
     result = runner.invoke(
         app,
@@ -421,7 +407,7 @@ def test_ask_refresh_decline_or_interruption_discards_replacement(
     assert "+++ wiki/syntheses/current-agent-framework.md" in result.output
     assert "No changes applied." in result.output
     assert calls == ["Refresh this synthesis."]
-    assert _tree_bytes(cli_workspace / "wiki") == before_wiki
+    assert tree_bytes(cli_workspace / "wiki") == before_wiki
     assert not list((cli_workspace / ".bundlewalker" / "transactions").glob("*"))
 
 
@@ -492,7 +478,7 @@ def test_ask_equivalent_refresh_reports_no_op_without_prompt_or_staging(
         return original_render(answered, documents)
 
     monkeypatch.setattr(ask_workflow, "render_cited_answer", tracking_render)
-    before = _tree_bytes(cli_workspace)
+    before = tree_bytes(cli_workspace)
 
     result = runner.invoke(
         app,
@@ -511,7 +497,7 @@ def test_ask_equivalent_refresh_reports_no_op_without_prompt_or_staging(
     assert "Apply these changes?" not in result.output
     assert calls == ["Refresh this synthesis."]
     assert render_calls == [answer]
-    assert _tree_bytes(cli_workspace) == before
+    assert tree_bytes(cli_workspace) == before
     assert not (cli_workspace / ".bundlewalker").exists()
 
 

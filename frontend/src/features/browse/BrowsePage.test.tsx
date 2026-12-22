@@ -10,6 +10,7 @@ import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
 import { AppRoutes } from "../../app/routes";
 import { queryKeys } from "../../api/queries";
 import { MarkdownContent } from "../../components/MarkdownContent";
+import { jsonResponse } from "../../test/responses";
 
 const workspaceWithoutReview = {
   display_name: "knowledge",
@@ -56,13 +57,6 @@ const tools = {
   description: "Tools support agent workflows.",
   tags: ["tools"],
 };
-
-function jsonResponse(body: unknown, status = 200): Response {
-  return new Response(JSON.stringify(body), {
-    status,
-    headers: { "Content-Type": "application/json" },
-  });
-}
 
 function renderRoutes(initialEntry = "/browse") {
   const queryClient = new QueryClient({

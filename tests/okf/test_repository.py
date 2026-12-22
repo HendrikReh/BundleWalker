@@ -16,41 +16,21 @@ from bundlewalker.domain import OkfDocument
 from bundlewalker.errors import InvalidDocumentError, OkfError
 from bundlewalker.okf import repository as repository_module
 from bundlewalker.okf.repository import OkfRepository, SkippedDocument
+from tests.concepts import write_concept
 from tests.other_programs import add_files_of_other_programs
-
-
-def _write_concept(
-    root: Path,
-    concept_id: str,
-    *,
-    concept_type: str = "Topic",
-    title: str,
-    description: str,
-    tags: tuple[str, ...] = (),
-    body: str = "# Notes\n",
-) -> None:
-    path = root / f"{concept_id}.md"
-    path.parent.mkdir(parents=True, exist_ok=True)
-    tag_lines = "".join(f"  - {tag}\n" for tag in tags)
-    tags_field = f"tags:\n{tag_lines}" if tags else "tags: []\n"
-    path.write_text(
-        f"---\ntype: {concept_type}\ntitle: {title}\n"
-        f"description: {description}\n{tags_field}---\n\n{body}",
-        encoding="utf-8",
-    )
 
 
 @pytest.fixture
 def wiki_root(tmp_path: Path) -> Path:
     root = tmp_path / "wiki"
-    _write_concept(
+    write_concept(
         root,
         "topics/typed-agents",
         title="Typed Agents",
         description="Patterns for checked agent workflows.",
         tags=("agents", "typing"),
     )
-    _write_concept(
+    write_concept(
         root,
         "topics/python",
         title="Python",
@@ -58,7 +38,7 @@ def wiki_root(tmp_path: Path) -> Path:
         tags=("language",),
         body="# Python\n\nTyped agents share a stable signal.\n",
     )
-    _write_concept(
+    write_concept(
         root,
         "topics/nested/tools",
         concept_type="Entity",
@@ -136,9 +116,9 @@ def test_children_lists_directories_and_concepts_from_one_scan(
 
 def test_children_names_only_the_next_directory_level(tmp_path: Path) -> None:
     root = tmp_path / "wiki"
-    _write_concept(root, "a/b/c/deep", title="Deep", description="Three levels down.")
-    _write_concept(root, "a/b2/other", title="Other", description="A sibling branch.")
-    _write_concept(root, "ab/near", title="Near", description="A name that starts alike.")
+    write_concept(root, "a/b/c/deep", title="Deep", description="Three levels down.")
+    write_concept(root, "a/b2/other", title="Other", description="A sibling branch.")
+    write_concept(root, "ab/near", title="Near", description="A name that starts alike.")
     repository = OkfRepository(root)
 
     assert repository.children().directories == ("a", "ab")
@@ -171,13 +151,13 @@ def test_scan_rejects_case_folded_path_collisions(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     root = tmp_path / "wiki"
-    _write_concept(
+    write_concept(
         root,
         "topics/first",
         title="Street",
         description="First spelling.",
     )
-    _write_concept(
+    write_concept(
         root,
         "topics/second",
         title="Street duplicate",
@@ -245,8 +225,8 @@ def test_scan_readable_keeps_one_of_two_colliding_documents(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     root = tmp_path / "wiki"
-    _write_concept(root, "topics/first", title="Street", description="First spelling.")
-    _write_concept(root, "topics/second", title="Street duplicate", description="Second.")
+    write_concept(root, "topics/first", title="Street", description="First spelling.")
+    write_concept(root, "topics/second", title="Street duplicate", description="Second.")
     real_parse_document = repository_module.parse_document
 
     def parse_with_colliding_identity(path: Path, bundle_root: Path) -> OkfDocument:
@@ -348,8 +328,8 @@ def parsed_paths(monkeypatch: pytest.MonkeyPatch) -> list[Path]:
 
 def _write_case_twins(root: Path, first: str, second: str) -> None:
     """Write two concepts whose IDs differ only by case, or skip where that cannot be done."""
-    _write_concept(root, first, title="Street", description="First spelling.")
-    _write_concept(root, second, title="Street duplicate", description="Second spelling.")
+    write_concept(root, first, title="Street", description="First spelling.")
+    write_concept(root, second, title="Street duplicate", description="Second spelling.")
     if len(list(root.rglob("*.md"))) != 2:
         pytest.skip("this file system keeps one of two names that differ only by case")
 
@@ -577,8 +557,8 @@ def test_find_readable_agrees_with_a_whole_scan(
 ) -> None:
     (wiki_root / "topics" / "no-front-matter.md").write_text("# Notes\n", encoding="utf-8")
     (wiki_root / "binary.md").write_bytes(b"---\ntype: Topic\n---\n\xff")
-    _write_concept(wiki_root, first, title="Street", description="First spelling.")
-    _write_concept(wiki_root, second, title="Street duplicate", description="Second.")
+    write_concept(wiki_root, first, title="Street", description="First spelling.")
+    write_concept(wiki_root, second, title="Street duplicate", description="Second.")
     repository = OkfRepository(wiki_root)
     readable = repository.scan_readable()
     skipped = {entry.concept_id: entry for entry in readable.skipped}

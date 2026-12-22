@@ -3,15 +3,19 @@
 
 """Substantive refresh comparison. Authentication always uses the original bytes."""
 
+import re
 from dataclasses import dataclass
 
 from bundlewalker.domain import OkfDocument
+from bundlewalker.errors import ChangeSetError
 from bundlewalker.okf.attribution import read_attribution
 from bundlewalker.okf.bundle import BundleInfo
 from bundlewalker.okf.citations import Reference, parse_references, read_citations
 from bundlewalker.okf.editing import mapping, source_key
 from bundlewalker.okf.fields import items, parse_okf_instant
+from bundlewalker.okf.provenance import RAW_LINES_FIELD
 from bundlewalker.okf.references import Inventory
+from bundlewalker.okf.writer import render_attribution
 
 
 @dataclass(frozen=True)
@@ -83,11 +87,6 @@ def equivalent_content(
 def _matches_native(
     before: OkfDocument, candidate: OkfDocument, bundle: BundleInfo, inventory: Inventory | None
 ) -> bool:
-    import re
-
-    from bundlewalker.errors import ChangeSetError
-    from bundlewalker.okf.writer import render_attribution
-
     a, b = before.metadata, candidate.metadata
     if (a.title, a.tags, a.description) != (b.title, b.tags, b.description):
         return False
@@ -99,7 +98,7 @@ def _matches_native(
     for ref in refs:
         entry: dict[str, object] = {"resource": ref.target, "title": "Source"}
         if ref.start_line is not None:
-            entry["x-bundlewalker-raw-lines"] = {"start": ref.start_line, "end": ref.end_line}
+            entry[RAW_LINES_FIELD] = {"start": ref.start_line, "end": ref.end_line}
         entries.append(entry)
     try:
         native, _ = render_attribution(candidate.body, entries, before, bundle, inventory)

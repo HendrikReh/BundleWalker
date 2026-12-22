@@ -42,8 +42,9 @@ from bundlewalker.workspace import (
     discover_workspace,
     initialize_workspace,
 )
-from tests.interruptions import STEPS, Interruptions, private_entries, source_change, tree_bytes
+from tests.interruptions import STEPS, Interruptions, private_entries, source_change
 from tests.other_programs import add_files_of_other_programs
+from tests.trees import tree_bytes
 
 PROJECT_ROOT = Path(__file__).resolve().parents[1]
 NOW = datetime(2026, 7, 18, 12, 0, tzinfo=UTC)

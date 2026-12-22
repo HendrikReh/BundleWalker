@@ -3,23 +3,17 @@
 
 """What the web API answers when the selected model cannot be set up."""
 
-from typing import Protocol
-
 import pytest
-from httpx2 import Response
 
 from bundlewalker.application import ApplicationDependencies, WorkspaceApplication
 from bundlewalker.domain import OkfMetadata
 from bundlewalker.okf.derived import regenerate_indexes
 from bundlewalker.okf.documents import render_document
+from tests.interfaces.web.conftest import AuthenticatedWebClient
 
 SYNTHESIS_ID = "syntheses/current-agent-framework"
 MISSING_KEY = "the agent model needs the OPENAI_API_KEY environment variable"
 UNKNOWN_MODEL = "the agent model name is not known; check --model or BUNDLEWALKER_MODEL"
-
-
-class AuthenticatedWebClient(Protocol):
-    def post_json(self, path: str, body: object) -> Response: ...
 
 
 @pytest.fixture(autouse=True)

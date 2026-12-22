@@ -19,6 +19,7 @@ from collections.abc import Callable, Generator, Sequence
 from contextlib import contextmanager
 from dataclasses import dataclass
 from datetime import UTC, datetime
+from functools import partial
 from pathlib import Path
 from typing import Literal
 
@@ -524,44 +525,34 @@ def _run_bounded_worker(
     except OSError as error:
         raise BenchmarkRunError("benchmark worker could not be launched") from error
 
+    validate_residue = partial(
+        _validate_failed_worker_residue,
+        observation_directory,
+        observation_path,
+        measured_workspace,
+        expected_workspace,
+        workspace_limits,
+    )
     try:
         try:
             stdout, stderr = _capture_worker_output(process, timeout_seconds)
         except _WorkerOutputExceeded as error:
             if not _terminate_worker_tree(process):
                 raise BenchmarkRunError("benchmark worker output cleanup did not finish") from error
-            _validate_failed_worker_residue(
-                observation_directory,
-                observation_path,
-                measured_workspace,
-                expected_workspace,
-                workspace_limits,
-            )
+            validate_residue()
             raise BenchmarkRunError("benchmark worker exceeded the bounded stdio limit") from error
         except _WorkerTimedOut:
             if not _terminate_worker_tree(process):
                 raise BenchmarkRunError(
                     "timed-out benchmark worker tree did not terminate"
                 ) from None
-            _validate_failed_worker_residue(
-                observation_directory,
-                observation_path,
-                measured_workspace,
-                expected_workspace,
-                workspace_limits,
-            )
+            validate_residue()
             raise
 
         if _worker_tree_exists(process):
             if not _terminate_worker_tree(process):
                 raise BenchmarkRunError("benchmark worker descendant tree did not terminate")
-            _validate_failed_worker_residue(
-                observation_directory,
-                observation_path,
-                measured_workspace,
-                expected_workspace,
-                workspace_limits,
-            )
+            validate_residue()
             raise BenchmarkRunError("benchmark worker left a descendant process")
         return _WorkerResult(process.returncode, stdout, stderr)
     except BaseException:

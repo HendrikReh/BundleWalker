@@ -16,16 +16,9 @@ from bundlewalker.cli import app
 from bundlewalker.domain import ChangeOperation, ChangeSet, Citation, ConceptType, DraftConcept
 from bundlewalker.okf.lint import has_errors, lint_bundle
 from bundlewalker.workspace import RawSource, discover_workspace, initialize_workspace
+from tests.trees import tree_bytes
 
 runner = CliRunner()
-
-
-def _tree_bytes(root: Path) -> dict[str, bytes]:
-    return {
-        path.relative_to(root).as_posix(): path.read_bytes()
-        for path in sorted(root.rglob("*"))
-        if path.is_file() and not path.is_symlink()
-    }
 
 
 def test_ingest_help_does_not_require_a_workspace() -> None:
@@ -104,8 +97,8 @@ def test_ingest_decline_or_framework_abort_discards_review_and_exits_zero(
     confirmation: str,
 ) -> None:
     root, source = cli_workspace
-    before_wiki = _tree_bytes(root / "wiki")
-    before_raw = _tree_bytes(root / "raw")
+    before_wiki = tree_bytes(root / "wiki")
+    before_raw = tree_bytes(root / "raw")
 
     result = runner.invoke(
         app,
@@ -119,8 +112,8 @@ def test_ingest_decline_or_framework_abort_discards_review_and_exits_zero(
     assert "Review ID:" not in result.output
     assert "No changes applied." in result.output
     assert "Aborted" not in result.output
-    assert _tree_bytes(root / "wiki") == before_wiki
-    assert _tree_bytes(root / "raw") == before_raw
+    assert tree_bytes(root / "wiki") == before_wiki
+    assert tree_bytes(root / "raw") == before_raw
     assert not list((root / ".bundlewalker" / "transactions").glob("*"))
 
 
@@ -154,8 +147,8 @@ def test_invalid_ingest_output_exits_one_without_live_changes(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     root, source = cli_workspace
-    before_wiki = _tree_bytes(root / "wiki")
-    before_raw = _tree_bytes(root / "raw")
+    before_wiki = tree_bytes(root / "wiki")
+    before_raw = tree_bytes(root / "raw")
 
     async def invalid_runner(
         model: AgentModel,
@@ -176,8 +169,8 @@ def test_invalid_ingest_output_exits_one_without_live_changes(
     assert result.exit_code == 1
     assert "source_sha256" in result.output
     assert "Apply these changes?" not in result.output
-    assert _tree_bytes(root / "wiki") == before_wiki
-    assert _tree_bytes(root / "raw") == before_raw
+    assert tree_bytes(root / "wiki") == before_wiki
+    assert tree_bytes(root / "raw") == before_raw
 
 
 def test_a_failure_names_its_cause_on_the_local_command_line(

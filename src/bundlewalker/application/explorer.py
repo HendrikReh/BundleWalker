@@ -25,6 +25,7 @@ from bundlewalker.okf.documents import RESERVED_NAMES, parse_document
 from bundlewalker.okf.fields import normalize_fields, text
 from bundlewalker.okf.graph import edges_for
 from bundlewalker.okf.lint import lint_bundle
+from bundlewalker.okf.provenance import SOURCE_RESOURCE_PREFIX
 from bundlewalker.okf.references import Inventory
 from bundlewalker.okf.signals import document_signals
 from bundlewalker.paths import belongs_to_another_program
@@ -287,7 +288,7 @@ def original(workspace: Workspace, key: str, digest: str) -> tuple[str, str]:
         checksum = sha256(data).hexdigest()
         if (doc.metadata.model_extra or {}).get(
             "source_sha256"
-        ) != checksum or doc.metadata.resource != "urn:bundlewalker:source:sha256:" + checksum:
+        ) != checksum or doc.metadata.resource != SOURCE_RESOURCE_PREFIX + checksum:
             raise error
         return data.decode("utf-8"), checksum
     except (OSError, ValueError, OkfError) as exc:

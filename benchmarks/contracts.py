@@ -154,7 +154,7 @@ class CapacityStop(BaseModel):
 
 
 _PROFILE_ORDER = ("smoke", "small", "medium", "large", "probe")
-_READ_ONLY_SCENARIOS = frozenset(
+READ_ONLY_SCENARIOS = frozenset(
     {
         ScenarioName.INITIALIZE,
         ScenarioName.STATUS,
@@ -234,7 +234,7 @@ class EvidenceRecord(BaseModel):
         for scenario in self.scenarios:
             expected_samples = (
                 self.read_only_repetitions
-                if scenario.scenario in _READ_ONLY_SCENARIOS
+                if scenario.scenario in READ_ONLY_SCENARIOS
                 else self.mutation_repetitions
             )
             if len(scenario.samples_ns) != expected_samples:

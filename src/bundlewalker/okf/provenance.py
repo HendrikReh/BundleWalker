@@ -16,6 +16,7 @@ OKF_VERSION = "0.3"
 GENERATED_FIELD = "generated"
 SOURCES_FIELD = "sources"
 RAW_LINES_FIELD = "x-bundlewalker-raw-lines"
+SOURCE_RESOURCE_PREFIX = "urn:bundlewalker:source:sha256:"
 
 # Frontmatter that BundleWalker rewrites on every accepted write of a concept. A replacement
 # must not carry these keys over from the page it replaces: they describe content that is gone.

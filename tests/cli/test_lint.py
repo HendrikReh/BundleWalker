@@ -33,17 +33,10 @@ from bundlewalker.okf.documents import render_document
 from bundlewalker.okf.lint import BundleWorkspace
 from bundlewalker.workflows.ask import AnsweredQuestion, prepare_synthesis
 from bundlewalker.workspace import discover_workspace, initialize_workspace
+from tests.trees import tree_bytes
 
 NOW = datetime(2026, 7, 15, 12, tzinfo=UTC)
 runner = CliRunner()
-
-
-def _tree_bytes(root: Path) -> dict[str, bytes]:
-    return {
-        path.relative_to(root).as_posix(): path.read_bytes()
-        for path in sorted(root.rglob("*"))
-        if path.is_file() and not path.is_symlink()
-    }
 
 
 def _workspace(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, *, regenerate: bool) -> Path:
@@ -105,14 +98,14 @@ def test_plain_lint_reports_sorted_findings_and_exits_on_deterministic_errors(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     root = _workspace(tmp_path, monkeypatch, regenerate=False)
-    before = _tree_bytes(root)
+    before = tree_bytes(root)
 
     result = runner.invoke(app, ["lint"])
 
     assert result.exit_code == 1, result.output
     assert result.output.index("INDEX001") < result.output.index("ORPHAN001")
     assert "deterministic" in result.output
-    assert _tree_bytes(root) == before
+    assert tree_bytes(root) == before
 
 
 def test_lint_cli_recovers_authenticated_swap_before_reporting(
@@ -133,7 +126,7 @@ def test_lint_cli_recovers_authenticated_swap_before_reporting(
         ),
         occurred_at=NOW,
     )
-    expected_wiki = _tree_bytes(discovered.wiki_dir)
+    expected_wiki = tree_bytes(discovered.wiki_dir)
     manifest_path = prepared.transaction_dir / "manifest.json"
     manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
     manifest["phase"] = "swapping"
@@ -146,7 +139,7 @@ def test_lint_cli_recovers_authenticated_swap_before_reporting(
 
     assert result.exit_code == 0, result.output
     assert discovered.wiki_dir.is_dir()
-    assert _tree_bytes(discovered.wiki_dir) == expected_wiki
+    assert tree_bytes(discovered.wiki_dir) == expected_wiki
     assert not prepared.transaction_dir.exists()
 
 
@@ -166,7 +159,7 @@ def test_semantic_findings_are_printed_but_do_not_control_exit_status(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     root = _workspace(tmp_path, monkeypatch, regenerate=True)
-    before = _tree_bytes(root)
+    before = tree_bytes(root)
 
     async def fake_runner(
         _model: AgentModel,
@@ -200,4 +193,4 @@ def test_semantic_findings_are_printed_but_do_not_control_exit_status(
     assert "SEM-UNSUPPORTED" in result.output
     assert "semantic" in result.output
     assert "ORPHAN001" in result.output
-    assert _tree_bytes(root) == before
+    assert tree_bytes(root) == before

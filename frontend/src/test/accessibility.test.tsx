@@ -9,6 +9,7 @@ import { MemoryRouter } from "react-router";
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
 
 import { AppRoutes } from "../app/routes";
+import { jsonResponse } from "./responses";
 
 const workspace = {
   display_name: "knowledge",
@@ -18,13 +19,6 @@ const workspace = {
   invalid_documents: 0,
   csrf_token: "csrf-token",
 };
-
-function jsonResponse(body: unknown): Response {
-  return new Response(JSON.stringify(body), {
-    status: 200,
-    headers: { "Content-Type": "application/json" },
-  });
-}
 
 function renderRoutes(initialEntry = "/browse") {
   const queryClient = new QueryClient({

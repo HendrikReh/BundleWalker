@@ -9,6 +9,7 @@ import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
 
 import { queryKeys } from "../../api/queries";
 import { AppRoutes } from "../../app/routes";
+import { jsonResponse } from "../../test/responses";
 
 const reviewId = "a".repeat(32);
 const replacementId = "b".repeat(32);
@@ -39,13 +40,6 @@ const workspace = {
   invalid_documents: 0,
   csrf_token: "csrf-token",
 };
-
-function jsonResponse(body: unknown, status = 200): Response {
-  return new Response(JSON.stringify(body), {
-    status,
-    headers: { "Content-Type": "application/json" },
-  });
-}
 
 function LocationProbe() {
   return <output data-testid="location">{useLocation().pathname}</output>;

@@ -17,6 +17,7 @@ from bundlewalker.agents.semantic_lint import (
 from bundlewalker.coordination import off_event_loop
 from bundlewalker.domain import LintFinding, OkfDocument, Severity
 from bundlewalker.errors import AgentRunError, OkfError
+from bundlewalker.okf.findings import finding_order
 from bundlewalker.okf.lint import has_errors, lint_bundle
 from bundlewalker.okf.repository import OkfRepository
 from bundlewalker.transactions import recover_transactions
@@ -31,12 +32,6 @@ type SemanticLintRunner = Callable[
     [AgentModel, AgentDependencies, tuple[LintFinding, ...]],
     Awaitable[tuple[list[LintFinding], frozenset[str]]],
 ]
-
-_SEVERITY_ORDER = {
-    Severity.ERROR: 0,
-    Severity.WARNING: 1,
-    Severity.INFO: 2,
-}
 
 
 @dataclass(frozen=True, slots=True)
@@ -155,17 +150,7 @@ def _lint_run(
     findings: tuple[LintFinding, ...],
     deterministic_has_errors: bool,
 ) -> LintRun:
-    ordered = sorted(
-        findings,
-        key=lambda finding: (
-            _SEVERITY_ORDER[finding.severity],
-            finding.code,
-            finding.path or "",
-            finding.message,
-            finding.origin.value,
-        ),
-    )
     return LintRun(
-        findings=tuple(ordered),
+        findings=tuple(sorted(findings, key=finding_order)),
         deterministic_has_errors=deterministic_has_errors,
     )
