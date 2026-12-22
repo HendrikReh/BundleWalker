@@ -5,13 +5,13 @@ the [trusted MCP reader](user-guide.md#trusted-agent-access).
 The skill teaches the agent how to check and cite a claim. The local server
 decides which revisions it can read.
 
-## Install BundleWalker 0.9.0
+## Install BundleWalker 0.10.0
 
 Use macOS or Linux with Python 3.13 or 3.14 and [uv](https://docs.astral.sh/uv/).
 Install the server and locate the executable your client will launch.
 
 ```bash
-uv tool install "bundlewalker==0.9.0"
+uv tool install "bundlewalker==0.10.0"
 bundlewalker-mcp --version
 command -v bundlewalker-mcp
 ```
@@ -25,13 +25,13 @@ covers citations, deadlines and verification.
 The Python package installs the reader. Install the skill separately in
 each project where your agent should use it. A Git checkout of BundleWalker
 already has both discovery paths. For another project, review the
-[versioned skill](https://github.com/HendrikReh/BundleWalker/blob/v0.9.0/.agents/skills/bundlewalker/SKILL.md)
+[versioned skill](https://github.com/HendrikReh/BundleWalker/blob/v0.10.0/.agents/skills/bundlewalker/SKILL.md)
 and run these commands from that project's root.
 
 ```bash
 mkdir -p .agents/skills &&
   mkdir .agents/skills/bundlewalker &&
-  curl -fsSL "https://raw.githubusercontent.com/HendrikReh/BundleWalker/v0.9.0/.agents/skills/bundlewalker/SKILL.md" \
+  curl -fsSL "https://raw.githubusercontent.com/HendrikReh/BundleWalker/v0.10.0/.agents/skills/bundlewalker/SKILL.md" \
     -o .agents/skills/bundlewalker/SKILL.md
 ```
 
