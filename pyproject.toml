@@ -79,7 +79,7 @@ exclude = ["benchmarks/**"]
 packages = ["src/bundlewalker"]
 
 [tool.hatch.build.targets.sdist]
-exclude = [".superpowers/**", "benchmarks/**"]
+exclude = [".beads/**", ".superpowers/**", "benchmarks/**"]
 
 [tool.hatch.build.targets.sdist.force-include]
 "src/bundlewalker/interfaces/web/static" = "src/bundlewalker/interfaces/web/static"

@@ -7,6 +7,8 @@ from pathlib import Path
 from typing import Any
 from zipfile import ZipFile
 
+import pytest
+
 from bundlewalker.application.bookmarks import WorkspaceManager
 from tests.interfaces.web.conftest import AuthenticatedWebClient
 
@@ -81,6 +83,28 @@ def test_cross_search_puts_exact_matches_before_the_limit(
     assert [hit["id"] for hit in result["hits"][:2]] == ["topics/zeta", "topics/page-00"]
     (hit,) = search("topics/zeta")["hits"]
     assert hit["id"] == "topics/zeta"
+
+
+@pytest.mark.parametrize("before", ["\u00df" * 400, "\u0130" * 400, "\ufb03" * 400, "a" * 400])
+@pytest.mark.parametrize(
+    "query,match", [("xyzzy", "Xyzzy"), ("STRASSE", "Stra\u00dfe"), ("stra\u00dfe", "STRASSE")]
+)
+def test_an_excerpt_shows_the_match_after_letters_that_grow_when_folded(
+    authenticated_client: AuthenticatedWebClient,
+    tmp_path: Path,
+    before: str,
+    query: str,
+    match: str,
+) -> None:
+    page = tmp_path / "knowledge" / "wiki" / "topics" / "page.md"
+    page.write_text(f"---\ntype: Topic\ntitle: Page\n---\n{before} {match} is here.\n")
+    item = WorkspaceManager().add(tmp_path / "knowledge")
+
+    payload = {"ids": [item.id], "query": query}
+    result = authenticated_client.post_json("/api/v1/bookmarks/search", payload).json()
+
+    (hit,) = result["hits"]
+    assert hit["excerpt"] == f"{before[:69]} {match} is here."
 
 
 def test_create_checked_copy_is_separate_and_rejects_drift(

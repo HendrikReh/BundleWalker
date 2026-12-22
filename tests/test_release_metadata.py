@@ -951,27 +951,34 @@ def test_release_procedure_and_publishing_workflows_name_the_package_version() -
     assert f're.fullmatch(r"{re.escape(version)}(?:rc[1-9][0-9]*)?", value)' in publish
 
 
+def _copy_tracked_files(destination: Path) -> None:
+    """Copy the project as it is in the working tree, without what Git does not track.
+
+    Other programs may write to untracked files, such as the issue database, during the copy.
+    """
+    listing = subprocess.run(
+        ["git", "ls-files", "-z"], cwd=PROJECT_ROOT, check=True, capture_output=True, text=True
+    )
+    for name in filter(None, listing.stdout.split("\0")):
+        source, target = PROJECT_ROOT / name, destination / name
+        if source.is_symlink() or source.exists():
+            target.parent.mkdir(parents=True, exist_ok=True)
+            shutil.copy2(source, target, follow_symlinks=False)
+
+
 def test_source_distribution_excludes_untracked_state_of_coding_agents(
     tmp_path: Path,
 ) -> None:
     source = tmp_path / "source"
     artifacts = tmp_path / "dist"
-    shutil.copytree(
-        PROJECT_ROOT,
-        source,
-        ignore=shutil.ignore_patterns(
-            ".git",
-            ".pytest_cache",
-            ".ruff_cache",
-            ".superpowers",
-            ".venv",
-            "__pycache__",
-            "dist",
-        ),
-    )
+    _copy_tracked_files(source)
     worker_state = source / ".superpowers/sdd/sentinel.txt"
-    worker_state.parent.mkdir(parents=True)
+    worker_state.parent.mkdir(parents=True, exist_ok=True)
     worker_state.write_text("must not be packaged\n", encoding="utf-8")
+    # Git finds the ignore file inside .beads, which Hatch does not read.
+    issue_backup = source / ".beads/backup/sentinel.darc"
+    issue_backup.parent.mkdir(parents=True, exist_ok=True)
+    issue_backup.write_text("must not be packaged\n", encoding="utf-8")
     # A private ignore file of the user can hide this from Git, but Hatch reads only the project's.
     settings = source / ".claude/settings.local.json"
     settings.parent.mkdir(exist_ok=True)
@@ -994,6 +1001,7 @@ def test_source_distribution_excludes_untracked_state_of_coding_agents(
         packaged_paths = archive.getnames()
 
     assert not any("/.superpowers/" in path for path in packaged_paths)
+    assert not any("/.beads/" in path for path in packaged_paths)
     assert not any(path.endswith("/.claude/settings.local.json") for path in packaged_paths)
     assert (
         "bundlewalker-0.9.0/docs/superpowers/plans/2026-07-19-bundlewalker-0.4.0a2-release.md"
@@ -1015,26 +1023,7 @@ def test_source_distribution_contains_exact_tracked_historical_fixtures(
 
     source = tmp_path / "source"
     artifacts = tmp_path / "dist"
-    shutil.copytree(
-        PROJECT_ROOT,
-        source,
-        ignore=shutil.ignore_patterns(
-            ".direnv",
-            ".env",
-            ".env.*",
-            ".git",
-            ".mypy_cache",
-            ".nox",
-            ".pytest_cache",
-            ".ruff_cache",
-            ".superpowers",
-            ".tox",
-            ".venv",
-            "__pycache__",
-            "dist",
-            "venv",
-        ),
-    )
+    _copy_tracked_files(source)
     sentinel = (
         source
         / "tests/fixtures/historical/v1-schema1-swapping/.bundlewalker/untracked-sentinel.txt"
