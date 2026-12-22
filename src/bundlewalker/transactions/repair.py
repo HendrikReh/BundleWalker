@@ -8,16 +8,16 @@ from __future__ import annotations
 import os
 from dataclasses import dataclass
 from datetime import UTC, datetime
-from pathlib import Path, PurePosixPath
+from pathlib import Path
 
 from bundlewalker.coordination import workspace_lock
 from bundlewalker.errors import TransactionError
 from bundlewalker.files import path_exists, path_is_dir, path_is_symlink
 from bundlewalker.transactions import disk, journal, live_wiki, recovery, storage
-from bundlewalker.workspace import PRIVATE_DIRECTORY, Workspace
+from bundlewalker.workspace import Workspace
 
 # Quarantine storage keeps what an explicit repair set aside. BundleWalker never deletes it.
-_QUARANTINE_PATH = PurePosixPath(PRIVATE_DIRECTORY, "quarantine")
+_QUARANTINE_NAME = "quarantine"
 
 
 @dataclass(frozen=True, slots=True)
@@ -68,7 +68,7 @@ def repair_transactions(
             live_wiki.rename_workspace_entry(workspace, displaced, workspace.wiki_dir)
             disk.sync_tree(workspace.wiki_dir)
             restored_wiki_from = displaced.parent.name
-        quarantine_root = _ensure_quarantine_root(workspace)
+        quarantine_root = storage.ensure_private_directory(workspace, _QUARANTINE_NAME)
         stamp = occurred_at.astimezone(UTC).strftime("%Y%m%dT%H%M%SZ")
         return TransactionRepair(
             quarantined=tuple(
@@ -132,22 +132,6 @@ def _displaced_wiki(unrecoverable: list[tuple[Path, str]]) -> Path:
             "restore the wiki directory before repairing"
         )
     return candidates[0]
-
-
-def _ensure_quarantine_root(workspace: Workspace) -> Path:
-    private_root = workspace.root / PRIVATE_DIRECTORY
-    quarantine_root = workspace.root.joinpath(*_QUARANTINE_PATH.parts)
-    if path_is_symlink(quarantine_root):
-        raise TransactionError(f"transaction quarantine path is a symlink: {quarantine_root}")
-    try:
-        if not path_exists(quarantine_root):
-            quarantine_root.mkdir(mode=0o700)
-            disk.sync_directory(private_root)
-        elif not path_is_dir(quarantine_root):
-            raise TransactionError("transaction quarantine storage is not a regular directory")
-    except OSError as exc:
-        raise TransactionError("could not create transaction quarantine storage") from exc
-    return quarantine_root
 
 
 def _quarantine_entry(

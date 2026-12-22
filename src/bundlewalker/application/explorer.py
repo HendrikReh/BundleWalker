@@ -17,7 +17,7 @@ from pydantic import BaseModel
 from bundlewalker.application.errors import ApplicationError, ApplicationErrorCode
 from bundlewalker.domain import OkfDocument, is_concept_id
 from bundlewalker.errors import OkfError
-from bundlewalker.files import path_is_dir, path_is_file, path_is_symlink
+from bundlewalker.files import DIRECTORY_FLAGS, path_is_dir, path_is_file, path_is_symlink
 from bundlewalker.okf.attribution import Binding, read_attribution
 from bundlewalker.okf.bundle import BundleInfo, read_bundle_info, split_bundle_metadata
 from bundlewalker.okf.citations import parse_references, read_citations
@@ -279,7 +279,7 @@ def original(workspace: Workspace, key: str, digest: str) -> tuple[str, str]:
             or source.resolve(strict=True) != source
         ):
             raise error
-        fd = os.open(source.parent, os.O_DIRECTORY | os.O_NOFOLLOW)
+        fd = os.open(source.parent, DIRECTORY_FLAGS)
         try:
             data = _regular_bytes(fd, source.name, 4_000_000)
         finally:

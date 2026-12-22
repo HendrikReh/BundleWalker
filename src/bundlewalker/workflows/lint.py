@@ -3,14 +3,13 @@
 
 from __future__ import annotations
 
-import os
 from collections.abc import Awaitable, Callable, Mapping
 from dataclasses import dataclass
 from functools import partial
 from pathlib import Path
 from typing import Literal
 
-from bundlewalker.agents.common import AgentDependencies, AgentModel, resolve_model
+from bundlewalker.agents.common import AgentDependencies, AgentModel
 from bundlewalker.agents.semantic_lint import (
     run_semantic_lint_agent,
     validate_semantic_findings,
@@ -20,9 +19,12 @@ from bundlewalker.domain import LintFinding, OkfDocument, Severity
 from bundlewalker.errors import AgentRunError, OkfError
 from bundlewalker.okf.lint import has_errors, lint_bundle
 from bundlewalker.okf.repository import OkfRepository
-from bundlewalker.retrieval import LexicalRetriever
 from bundlewalker.transactions import recover_transactions
-from bundlewalker.workflows.context import read_context, root_context, validate_repository_path
+from bundlewalker.workflows.context import (
+    agent_dependencies,
+    chosen_model,
+    validate_repository_path,
+)
 from bundlewalker.workspace import Workspace
 
 type SemanticLintRunner = Callable[
@@ -111,10 +113,7 @@ def _deterministic_lint(
     if not semantic:
         return _lint_run(deterministic_findings, deterministic_has_errors)
 
-    model = resolve_model(
-        explicit_model,
-        environment if environment is not None else os.environ,
-    )
+    model = chosen_model(explicit_model, environment)
     if _deterministic_parsing_is_unusable(deterministic_findings):
         return _lint_run(deterministic_findings, deterministic_has_errors)
 
@@ -125,23 +124,11 @@ def _deterministic_lint(
     except OkfError:
         return _lint_run(deterministic_findings, deterministic_has_errors)
 
-    conventions = read_context(
-        workspace,
-        workspace.config.conventions_file,
-        "workspace conventions",
-    )
-    root_index = root_context(workspace)
-    dependencies = AgentDependencies(
-        repository=repository,
-        retriever=LexicalRetriever(repository),
-        conventions=conventions,
-        root_index=root_index,
-    )
     return _SemanticPass(
         findings=deterministic_findings,
         has_errors=deterministic_has_errors,
         model=model,
-        dependencies=dependencies,
+        dependencies=agent_dependencies(workspace, repository),
         audited_reads=audited_reads,
     )
 

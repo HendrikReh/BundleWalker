@@ -14,7 +14,7 @@ import os
 import secrets
 import stat
 from contextlib import suppress
-from pathlib import Path, PurePosixPath
+from pathlib import Path
 
 from bundlewalker.errors import TransactionError
 from bundlewalker.files import path_exists, path_is_dir, path_is_symlink, remove_tree
@@ -24,7 +24,7 @@ from bundlewalker.workspace import PRIVATE_DIRECTORY, Workspace
 
 # Scratch storage holds only disposable work: a review that is still being staged and
 # finished transactions on their way to deletion. Nothing in it is ever authoritative.
-_SCRATCH_PATH = PurePosixPath(PRIVATE_DIRECTORY, "scratch")
+_SCRATCH_NAME = "scratch"
 STAGING_PREFIX = "staging-"
 _RETIRED_PREFIX = "retired-"
 RETIRED_BACKUP_PREFIX = ".retired-backup-"
@@ -138,19 +138,24 @@ def publish_staged_transaction(staging_dir: Path, transaction_dir: Path) -> None
 
 
 def ensure_scratch_root(workspace: Workspace) -> Path:
+    return ensure_private_directory(workspace, _SCRATCH_NAME)
+
+
+def ensure_private_directory(workspace: Workspace, name: str) -> Path:
+    """Return a directory next to the journal, created for its owner alone if it is missing."""
     private_root = workspace.root / PRIVATE_DIRECTORY
-    scratch_root = workspace.root.joinpath(*_SCRATCH_PATH.parts)
-    if path_is_symlink(scratch_root):
-        raise TransactionError(f"transaction scratch path is a symlink: {scratch_root}")
+    directory = private_root / name
+    if path_is_symlink(directory):
+        raise TransactionError(f"transaction {name} path is a symlink: {directory}")
     try:
-        if not path_exists(scratch_root):
-            scratch_root.mkdir(mode=0o700)
+        if not path_exists(directory):
+            directory.mkdir(mode=0o700)
             disk.sync_directory(private_root)
-        elif not path_is_dir(scratch_root):
-            raise TransactionError("transaction scratch storage is not a regular directory")
+        elif not path_is_dir(directory):
+            raise TransactionError(f"transaction {name} storage is not a regular directory")
     except OSError as exc:
-        raise TransactionError("could not create transaction scratch storage") from exc
-    return scratch_root
+        raise TransactionError(f"could not create transaction {name} storage") from exc
+    return directory
 
 
 def sweep_scratch(workspace: Workspace) -> None:
@@ -159,7 +164,7 @@ def sweep_scratch(workspace: Workspace) -> None:
     Every writer creates and removes its scratch entries while it holds the workspace lock,
     so whatever the current lock holder finds here belongs to a process that no longer runs.
     """
-    scratch_root = workspace.root.joinpath(*_SCRATCH_PATH.parts)
+    scratch_root = workspace.root / PRIVATE_DIRECTORY / _SCRATCH_NAME
     if path_is_symlink(scratch_root) or not path_is_dir(scratch_root):
         return
     with suppress(OSError):

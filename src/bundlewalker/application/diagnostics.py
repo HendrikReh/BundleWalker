@@ -37,7 +37,7 @@ from bundlewalker.compatibility import (
     workspace_format_version,
 )
 from bundlewalker.errors import BundleWalkerError
-from bundlewalker.files import path_is_file, path_is_symlink
+from bundlewalker.files import DIRECTORY_FLAGS, path_is_file, path_is_symlink
 from bundlewalker.transactions import (
     TransactionDiagnosticStatus,
     inspect_transaction_state,
@@ -496,13 +496,7 @@ def _inspect_selected_workspace_config(
 
 
 def _read_selected_workspace_config(config_path: Path) -> _WorkspaceConfigSnapshot:
-    directory_flags = (
-        os.O_RDONLY
-        | getattr(os, "O_DIRECTORY", 0)
-        | getattr(os, "O_NOFOLLOW", 0)
-        | getattr(os, "O_NONBLOCK", 0)
-    )
-    root_descriptor = os.open(config_path.parent, directory_flags)
+    root_descriptor = os.open(config_path.parent, DIRECTORY_FLAGS)
     try:
         root_metadata = os.fstat(root_descriptor)
         if not stat.S_ISDIR(root_metadata.st_mode):

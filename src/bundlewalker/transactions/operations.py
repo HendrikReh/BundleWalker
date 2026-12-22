@@ -19,11 +19,10 @@ from bundlewalker.errors import (
     ReviewNotFoundError,
     ReviewPendingError,
     ReviewStaleError,
-    TransactionError,
 )
 from bundlewalker.files import path_exists, path_is_symlink
 from bundlewalker.transactions import commit, journal, prepare, recovery, reviews, storage
-from bundlewalker.transactions.journal import IncompleteManifestError, Manifest
+from bundlewalker.transactions.journal import Manifest
 from bundlewalker.transactions.prepare import PreparedTransaction
 from bundlewalker.transactions.reviews import TransactionReview
 from bundlewalker.workspace import RawSource, Workspace
@@ -135,18 +134,7 @@ def _require_pending_manifest_locked(
         raise ReviewNotFoundError("workspace has no pending review")
     recovery.recover_transactions_locked(workspace, transactions_root)
 
-    found: tuple[Path, Manifest] | None = None
-    for transaction_dir in storage.transaction_directories(transactions_root):
-        try:
-            manifest = journal.load_manifest(workspace, transaction_dir)
-        except IncompleteManifestError as exc:
-            raise TransactionError("pending transaction manifest is unavailable") from exc
-        if manifest.schema_version != journal.SCHEMA_VERSION or manifest.phase != "prepared":
-            continue
-        if found is not None:
-            raise TransactionError("workspace contains more than one pending review")
-        found = transaction_dir, manifest
-
+    found = reviews.pending_manifest_locked(workspace, transactions_root)
     if found is None:
         raise ReviewNotFoundError("workspace has no pending review")
     transaction_dir, manifest = found

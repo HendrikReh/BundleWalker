@@ -17,7 +17,7 @@ import yaml
 from bundlewalker.domain import OkfDocument
 from bundlewalker.errors import ChangeSetError
 from bundlewalker.okf.cache import BoundedCache
-from bundlewalker.okf.editing import authenticated_text
+from bundlewalker.okf.editing import authenticated_text, page_parts
 from bundlewalker.okf.fields import FieldView, items, normalize_fields, parse_okf_instant, text
 from bundlewalker.okf.frontmatter import CoreDumper, parse_frontmatter
 from bundlewalker.okf.markdown import text_key
@@ -46,9 +46,7 @@ def _current_content_digest(document: OkfDocument) -> str:
     digest = _CONTENT_DIGESTS.get(key)
     if digest is None:
         # Hash the original metadata, including fields normalized away by the reader.
-        lines = text.splitlines(keepends=True)
-        end = next(i for i, line in enumerate(lines[1:], 1) if line.rstrip("\r\n") == "---")
-        values = parse_frontmatter("".join(lines[1:end])).mapping
+        values = parse_frontmatter(page_parts(text).frontmatter).mapping
         digest = content_digest(document.concept_id, values, document.body)
         _CONTENT_DIGESTS.put(key, digest, 512 + len(document.concept_id))
     return digest

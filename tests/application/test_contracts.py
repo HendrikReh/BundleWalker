@@ -36,6 +36,7 @@ from bundlewalker.application.contracts import (
 from bundlewalker.application.errors import (
     ApplicationError,
     ApplicationErrorCode,
+    public_errors,
     translate_error,
 )
 from bundlewalker.compatibility import CompatibilityStatus
@@ -1048,3 +1049,27 @@ def test_translate_migration_failure_retains_only_verified_backup_identity() -> 
     assert mapped.backup_archive_path == "pre-upgrade.zip"
     assert mapped.backup_archive_sha256 == "a" * 64
     assert "private-cause" not in mapped.safe_message
+
+
+def test_public_errors_translates_core_failures_and_keeps_public_ones() -> None:
+    failure = WorkspaceError("could not read /tmp/private-source.md")
+    with pytest.raises(ApplicationError) as translated, public_errors():
+        raise failure
+    assert translated.value == translate_error(failure)
+    assert translated.value.__cause__ is failure
+
+    own = ApplicationError(ApplicationErrorCode.CONCEPT_NOT_FOUND, "concept unavailable")
+    with pytest.raises(ApplicationError) as kept, public_errors("cannot read"):
+        raise own
+    assert kept.value is own
+
+
+def test_public_errors_reports_a_file_system_error_only_with_a_message_for_it() -> None:
+    failure = PermissionError("/tmp/private-source.md")
+    with pytest.raises(PermissionError), public_errors():
+        raise failure
+    with pytest.raises(ApplicationError) as reported, public_errors("cannot read"):
+        raise failure
+    assert reported.value == ApplicationError(ApplicationErrorCode.OKF_ERROR, "cannot read")
+    with pytest.raises(ValueError, match="bug"), public_errors("cannot read"):
+        raise ValueError("bug")

@@ -13,6 +13,7 @@ from pathlib import PurePosixPath
 
 from bundlewalker.coordination import LOCK_NAME
 from bundlewalker.errors import TransactionError
+from bundlewalker.files import DIRECTORY_FLAGS
 from bundlewalker.paths import is_os_metadata_name
 from bundlewalker.transactions import journal, storage
 from bundlewalker.transactions.journal import IncompleteManifestError, Manifest
@@ -42,19 +43,13 @@ def inspect_transaction_state(workspace: Workspace) -> TransactionDiagnosticStat
 
 
 def _inspect_transaction_state(workspace: Workspace) -> TransactionDiagnosticStatus:
-    directory_flags = (
-        os.O_RDONLY
-        | getattr(os, "O_DIRECTORY", 0)
-        | getattr(os, "O_NOFOLLOW", 0)
-        | getattr(os, "O_NONBLOCK", 0)
-    )
-    root_descriptor = os.open(workspace.root, directory_flags)
+    root_descriptor = os.open(workspace.root, DIRECTORY_FLAGS)
     try:
         if not stat.S_ISDIR(os.fstat(root_descriptor).st_mode):
             return TransactionDiagnosticStatus.MALFORMED
         private_descriptor = _open_optional_diagnostic_node(
             PRIVATE_DIRECTORY,
-            directory_flags,
+            DIRECTORY_FLAGS,
             dir_fd=root_descriptor,
         )
         if private_descriptor is None:
@@ -131,15 +126,9 @@ def _inspect_transaction_entries(
     private_descriptor: int,
 ) -> TransactionDiagnosticStatus:
     """Inspect transaction entries while any existing shared lock is held."""
-    directory_flags = (
-        os.O_RDONLY
-        | getattr(os, "O_DIRECTORY", 0)
-        | getattr(os, "O_NOFOLLOW", 0)
-        | getattr(os, "O_NONBLOCK", 0)
-    )
     transactions_descriptor = _open_optional_diagnostic_node(
         "transactions",
-        directory_flags,
+        DIRECTORY_FLAGS,
         dir_fd=private_descriptor,
     )
     if transactions_descriptor is None:
@@ -162,7 +151,7 @@ def _inspect_transaction_entries(
                 continue
             transaction_descriptor = os.open(
                 transaction_name,
-                directory_flags,
+                DIRECTORY_FLAGS,
                 dir_fd=transactions_descriptor,
             )
             try:
@@ -246,12 +235,6 @@ def _diagnostic_workspace_node_kind(
 ) -> str:
     if not parts or any(not part or part in {".", ".."} or "/" in part for part in parts):
         return "unsafe"
-    directory_flags = (
-        os.O_RDONLY
-        | getattr(os, "O_DIRECTORY", 0)
-        | getattr(os, "O_NOFOLLOW", 0)
-        | getattr(os, "O_NONBLOCK", 0)
-    )
     current_descriptor = root_descriptor
     opened_descriptors: list[int] = []
     try:
@@ -259,7 +242,7 @@ def _diagnostic_workspace_node_kind(
             try:
                 current_descriptor = os.open(
                     part,
-                    directory_flags,
+                    DIRECTORY_FLAGS,
                     dir_fd=current_descriptor,
                 )
             except FileNotFoundError:

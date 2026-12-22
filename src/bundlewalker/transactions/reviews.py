@@ -41,11 +41,12 @@ class TransactionReview:
     created_at: datetime
 
 
-def get_pending_review_locked(
+def pending_manifest_locked(
     workspace: Workspace,
     transactions_root: Path,
-) -> TransactionReview | None:
-    pending: TransactionReview | None = None
+) -> tuple[Path, Manifest] | None:
+    """Find the one prepared entry of a recovered journal, and fail if there are more."""
+    pending: tuple[Path, Manifest] | None = None
     for transaction_dir in storage.transaction_directories(transactions_root):
         try:
             manifest = journal.load_manifest(workspace, transaction_dir)
@@ -53,11 +54,18 @@ def get_pending_review_locked(
             raise TransactionError("pending transaction manifest is unavailable") from exc
         if manifest.schema_version != journal.SCHEMA_VERSION or manifest.phase != "prepared":
             continue
-        loaded = pending_review_from_manifest(workspace, transaction_dir, manifest)
         if pending is not None:
             raise TransactionError("workspace contains more than one pending review")
-        pending = loaded
+        pending = transaction_dir, manifest
     return pending
+
+
+def get_pending_review_locked(
+    workspace: Workspace,
+    transactions_root: Path,
+) -> TransactionReview | None:
+    pending = pending_manifest_locked(workspace, transactions_root)
+    return None if pending is None else pending_review_from_manifest(workspace, *pending)
 
 
 def pending_review_from_manifest(

@@ -5,9 +5,13 @@
 
 import logging
 import unicodedata
-from typing import Any, cast
+from collections.abc import Awaitable, Callable, Mapping
+from dataclasses import dataclass
+from typing import Any
 
 import jsonschema
+from jsonschema.protocols import Validator
+from jsonschema.validators import validator_for
 from mcp import types
 from mcp.server.lowlevel.server import Server
 from pydantic import BaseModel, ValidationError
@@ -33,6 +37,7 @@ from bundlewalker.interfaces.mcp_schemas import (
     TOOL_SPECS,
     AgentSearchInput,
     AskInput,
+    EmptyInput,
     EvidenceInput,
     LintInput,
     PrepareIngestionInput,
@@ -47,7 +52,69 @@ from bundlewalker.interfaces.mcp_schemas import (
 logger = logging.getLogger(__name__)
 
 _MAX_TEXT_LINE_CHARACTERS = 1_024
-_TOOL_SPECS_BY_NAME = {spec.name: spec for spec in TOOL_SPECS}
+
+
+@dataclass(frozen=True, slots=True)
+class _Handler[TargetT]:
+    """What answers a tool, and the input that it takes."""
+
+    input_model: type[BaseModel]
+    call: Callable[[TargetT, BaseModel], Awaitable[types.CallToolResult]]
+
+
+def _handler[TargetT, InputT: BaseModel](
+    input_model: type[InputT],
+    answer: Callable[[TargetT, InputT], Awaitable[types.CallToolResult]],
+) -> _Handler[TargetT]:
+    """Pair a handler with its input model, so that a type checker can compare the two."""
+
+    async def call(target: TargetT, tool_input: BaseModel) -> types.CallToolResult:
+        if not isinstance(tool_input, input_model):
+            raise TypeError(f"expected {input_model.__name__}")
+        return await answer(target, tool_input)
+
+    return _Handler(input_model, call)
+
+
+@dataclass(frozen=True, slots=True)
+class _Tool[TargetT]:
+    """One tool with everything that does not change between calls."""
+
+    definition: types.Tool
+    validator: Validator
+    handler: _Handler[TargetT]
+
+    def validated(self, arguments: dict[str, Any]) -> BaseModel:
+        """Check arguments against the advertised schema, and then parse them."""
+        self.validator.validate(arguments)
+        return self.handler.input_model.model_validate(arguments)
+
+
+def _tools[TargetT](
+    specs: tuple[ToolSpec, ...], handlers: Mapping[str, _Handler[TargetT]]
+) -> dict[str, _Tool[TargetT]]:
+    """Build each schema once, and refuse a tool without a handler for its input."""
+    tools: dict[str, _Tool[TargetT]] = {}
+    for spec in specs:
+        handler = handlers[spec.name]
+        if handler.input_model is not spec.input_model:
+            raise TypeError(f"the handler of {spec.name} takes another input")
+        schema = spec.input_model.model_json_schema()
+        validator = validator_for(schema)
+        validator.check_schema(schema)
+        tools[spec.name] = _Tool(
+            definition=types.Tool(
+                name=spec.name,
+                title=spec.title,
+                description=spec.description,
+                inputSchema=schema,
+                outputSchema=spec.output_model.model_json_schema(),
+                annotations=spec.annotations,
+            ),
+            validator=validator(schema),
+            handler=handler,
+        )
+    return tools
 
 
 def register_mcp_tools(
@@ -57,28 +124,17 @@ def register_mcp_tools(
 ) -> None:
     """Register static definitions and the workspace-bound tool dispatcher."""
 
-    specs = READER_TOOL_SPECS if reader else TOOL_SPECS
-    by_name = {spec.name: spec for spec in specs}
+    tools = _APPLICATION_TOOLS if reader is None else _READER_TOOLS
 
     async def _list_tools() -> list[types.Tool]:
-        return [
-            types.Tool(
-                name=spec.name,
-                title=spec.title,
-                description=spec.description,
-                inputSchema=spec.input_model.model_json_schema(),
-                outputSchema=spec.output_model.model_json_schema(),
-                annotations=spec.annotations,
-            )
-            for spec in specs
-        ]
+        return [tool.definition for tool in tools.values()]
 
     async def _call_tool(
         name: str,
         arguments: dict[str, Any],
     ) -> types.CallToolResult:
         if reader is not None:
-            return await _dispatch_reader(reader, by_name.get(name), arguments)
+            return await _dispatch_reader(reader, _READER_TOOLS.get(name), arguments)
         return await _dispatch_tool(server, application, name, arguments)
 
     server.list_tools()(_list_tools)
@@ -129,32 +185,18 @@ async def report_progress(
 
 
 async def _dispatch_reader(
-    reader: AgentReader, spec: ToolSpec | None, arguments: dict[str, Any]
+    reader: AgentReader, tool: _Tool[AgentReader] | None, arguments: dict[str, Any]
 ) -> types.CallToolResult:
-    if spec is None:
+    if tool is None:
         return _unknown_tool_result()
     try:
         try:
-            request = _validated_input(spec, arguments)
+            request = tool.validated(arguments)
         except (jsonschema.ValidationError, ValidationError):
             return error_result(
                 ApplicationError(ApplicationErrorCode.INVALID_INPUT, "invalid tool input")
             )
-        if isinstance(request, AgentSearchInput):
-            result = await reader.search(
-                request.query,
-                request.concept_type,
-                request.limit,
-                current_only=request.current_only,
-                verified_only=request.verified_only,
-            )
-        elif isinstance(request, ReadConceptInput):
-            result = await reader.read(request.concept_id)
-        elif isinstance(request, EvidenceInput):
-            result = await reader.evidence(request.concept_ids)
-        else:
-            return _unknown_tool_result()
-        return success_result(result, result.model_dump_json())
+        return await tool.handler.call(reader, request)
     except ApplicationError as error:
         return error_result(error)
     except Exception:
@@ -170,11 +212,12 @@ async def _dispatch_tool(
     name: str,
     arguments: dict[str, Any],
 ) -> types.CallToolResult:
+    tool = _APPLICATION_TOOLS.get(name)
+    if tool is None:
+        return _unknown_tool_result()
     try:
         try:
-            tool_input = _validate_tool_input(name, arguments)
-        except _UnknownToolError:
-            return _unknown_tool_result()
+            tool_input = tool.validated(arguments)
         except (jsonschema.ValidationError, ValidationError):
             return error_result(
                 ApplicationError(
@@ -188,7 +231,7 @@ async def _dispatch_tool(
         if progress_messages is not None:
             await report_progress(server, progress_token, 0.0, progress_messages[0])
 
-        result = await _call_application_tool(application, name, tool_input)
+        result = await tool.handler.call(application, tool_input)
 
         if progress_messages is not None:
             try:
@@ -211,85 +254,146 @@ async def _dispatch_tool(
         )
 
 
-async def _call_application_tool(
-    application: WorkspaceApplication,
-    name: str,
-    tool_input: BaseModel,
+async def _workspace_status(
+    application: WorkspaceApplication, _: EmptyInput
 ) -> types.CallToolResult:
-    if name == "workspace_status":
-        status = await application.status()
-        return success_result(status, _render_workspace_status(status))
+    status = await application.status()
+    return success_result(status, _render_workspace_status(status))
 
-    if name == "concept_evidence":
-        evidence = await application.evidence(tuple(cast(EvidenceInput, tool_input).concept_ids))
-        return success_result(evidence, evidence.model_dump_json())
 
-    if name == "search_concepts":
-        search = cast(SearchInput, tool_input)
-        result = await application.search_concepts(
-            search.query,
-            concept_type=search.concept_type,
-            limit=search.limit,
-            current_only=search.current_only,
-        )
-        return success_result(result, _render_search_results(result))
+async def _concept_evidence(
+    application: WorkspaceApplication, request: EvidenceInput
+) -> types.CallToolResult:
+    evidence = await application.evidence(tuple(request.concept_ids))
+    return success_result(evidence, evidence.model_dump_json())
 
-    if name == "ask":
-        request = cast(AskInput, tool_input)
-        answer = await application.ask(
-            request.question,
-            current_only=request.current_only,
-            explicit_model=request.model,
-        )
-        return success_result(answer, answer.markdown)
 
-    if name == "lint":
-        request = cast(LintInput, tool_input)
-        lint = await application.lint(
-            semantic=request.semantic,
-            explicit_model=request.model,
-        )
-        return success_result(lint, _render_lint(lint))
+async def _search_concepts(
+    application: WorkspaceApplication, request: SearchInput
+) -> types.CallToolResult:
+    result = await application.search_concepts(
+        request.query,
+        concept_type=request.concept_type,
+        limit=request.limit,
+        current_only=request.current_only,
+    )
+    return success_result(result, _render_search_results(result))
 
-    if name == "prepare_ingestion":
-        request = cast(PrepareIngestionInput, tool_input)
-        ingestion = await application.prepare_ingestion(
-            InlineSource(source_name=request.source_name, content=request.content),
-            explicit_model=request.model,
-        )
-        return success_result(ingestion, _render_ingestion(ingestion))
 
-    if name == "prepare_synthesis":
-        request = cast(PrepareSynthesisInput, tool_input)
-        synthesis = await application.prepare_synthesis(
-            request.question,
-            current_only=request.current_only,
-            explicit_model=request.model,
-        )
-        return success_result(synthesis, _render_synthesis(synthesis))
+async def _ask(application: WorkspaceApplication, request: AskInput) -> types.CallToolResult:
+    answer = await application.ask(
+        request.question,
+        current_only=request.current_only,
+        explicit_model=request.model,
+    )
+    return success_result(answer, answer.markdown)
 
-    if name == "prepare_refresh":
-        request = cast(PrepareRefreshInput, tool_input)
-        refresh = await application.prepare_refresh(
-            request.instruction,
-            request.concept_id,
-            current_only=request.current_only,
-            explicit_model=request.model,
-        )
-        return success_result(refresh, _render_refresh(refresh))
 
-    if name == "get_pending_review":
-        pending = PendingReviewResult(review=await application.get_pending_review())
-        return success_result(pending, _render_pending_review(pending))
+async def _lint(application: WorkspaceApplication, request: LintInput) -> types.CallToolResult:
+    lint = await application.lint(semantic=request.semantic, explicit_model=request.model)
+    return success_result(lint, _render_lint(lint))
 
-    request = cast(ReviewIdInput, tool_input)
-    if name == "apply_review":
-        mutation = await application.apply_review(request.review_id)
-        return success_result(mutation, _render_mutation(mutation))
-    if name == "discard_review":
-        mutation = await application.discard_review(request.review_id)
-        return success_result(mutation, _render_mutation(mutation))
-    return _unknown_tool_result()
+
+async def _prepare_ingestion(
+    application: WorkspaceApplication, request: PrepareIngestionInput
+) -> types.CallToolResult:
+    ingestion = await application.prepare_ingestion(
+        InlineSource(source_name=request.source_name, content=request.content),
+        explicit_model=request.model,
+    )
+    return success_result(ingestion, _render_ingestion(ingestion))
+
+
+async def _prepare_synthesis(
+    application: WorkspaceApplication, request: PrepareSynthesisInput
+) -> types.CallToolResult:
+    synthesis = await application.prepare_synthesis(
+        request.question,
+        current_only=request.current_only,
+        explicit_model=request.model,
+    )
+    return success_result(synthesis, _render_synthesis(synthesis))
+
+
+async def _prepare_refresh(
+    application: WorkspaceApplication, request: PrepareRefreshInput
+) -> types.CallToolResult:
+    refresh = await application.prepare_refresh(
+        request.instruction,
+        request.concept_id,
+        current_only=request.current_only,
+        explicit_model=request.model,
+    )
+    return success_result(refresh, _render_refresh(refresh))
+
+
+async def _get_pending_review(
+    application: WorkspaceApplication, _: EmptyInput
+) -> types.CallToolResult:
+    review = await application.get_pending_review()
+    text = "No pending review." if review is None else render_pending_review(review)
+    return success_result(PendingReviewResult(review=review), text)
+
+
+async def _apply_review(
+    application: WorkspaceApplication, request: ReviewIdInput
+) -> types.CallToolResult:
+    mutation = await application.apply_review(request.review_id)
+    return success_result(mutation, _render_mutation(mutation))
+
+
+async def _discard_review(
+    application: WorkspaceApplication, request: ReviewIdInput
+) -> types.CallToolResult:
+    mutation = await application.discard_review(request.review_id)
+    return success_result(mutation, _render_mutation(mutation))
+
+
+async def _read_search(reader: AgentReader, request: AgentSearchInput) -> types.CallToolResult:
+    result = await reader.search(
+        request.query,
+        request.concept_type,
+        request.limit,
+        current_only=request.current_only,
+        verified_only=request.verified_only,
+    )
+    return success_result(result, result.model_dump_json())
+
+
+async def _read_concept(reader: AgentReader, request: ReadConceptInput) -> types.CallToolResult:
+    result = await reader.read(request.concept_id)
+    return success_result(result, result.model_dump_json())
+
+
+async def _read_evidence(reader: AgentReader, request: EvidenceInput) -> types.CallToolResult:
+    result = await reader.evidence(request.concept_ids)
+    return success_result(result, result.model_dump_json())
+
+
+_APPLICATION_TOOLS = _tools(
+    TOOL_SPECS,
+    {
+        "workspace_status": _handler(EmptyInput, _workspace_status),
+        "search_concepts": _handler(SearchInput, _search_concepts),
+        "concept_evidence": _handler(EvidenceInput, _concept_evidence),
+        "ask": _handler(AskInput, _ask),
+        "lint": _handler(LintInput, _lint),
+        "prepare_ingestion": _handler(PrepareIngestionInput, _prepare_ingestion),
+        "prepare_synthesis": _handler(PrepareSynthesisInput, _prepare_synthesis),
+        "prepare_refresh": _handler(PrepareRefreshInput, _prepare_refresh),
+        "get_pending_review": _handler(EmptyInput, _get_pending_review),
+        "apply_review": _handler(ReviewIdInput, _apply_review),
+        "discard_review": _handler(ReviewIdInput, _discard_review),
+    },
+)
+_READER_TOOLS = _tools(
+    READER_TOOL_SPECS,
+    {
+        "search_concepts": _handler(AgentSearchInput, _read_search),
+        "read_concept": _handler(ReadConceptInput, _read_concept),
+        "concept_evidence": _handler(EvidenceInput, _read_evidence),
+    },
+)
 
 
 def _request_progress_token(server: Server[None]) -> str | int | None:
@@ -306,7 +410,7 @@ def _progress_messages(name: str, tool_input: BaseModel) -> tuple[str, str] | No
         "prepare_synthesis": ("Preparing synthesis review", "Prepared synthesis review"),
         "prepare_refresh": ("Preparing refresh review", "Prepared refresh review"),
     }
-    if name == "lint" and cast(LintInput, tool_input).semantic:
+    if isinstance(tool_input, LintInput) and tool_input.semantic:
         return ("Running semantic lint", "Completed semantic lint")
     return messages.get(name)
 
@@ -339,25 +443,6 @@ def _render_prepared_review(title: str, review: ReviewResult) -> str:
 
 def _render_mutation(result: MutationResult) -> str:
     return _bounded_line(f"Review {result.review_id} was {result.status}.")
-
-
-def _validate_tool_input(name: str, arguments: dict[str, Any]) -> BaseModel:
-    spec = _TOOL_SPECS_BY_NAME.get(name)
-    if spec is None:
-        raise _UnknownToolError
-    return _validated_input(spec, arguments)
-
-
-def _validated_input(spec: ToolSpec, arguments: dict[str, Any]) -> BaseModel:
-    jsonschema.validate(
-        instance=arguments,
-        schema=spec.input_model.model_json_schema(),
-    )
-    return spec.input_model.model_validate(arguments)
-
-
-class _UnknownToolError(Exception):
-    """Internal signal for an unadvertised or not-yet-dispatched tool."""
 
 
 def _unknown_tool_result() -> types.CallToolResult:
@@ -412,10 +497,8 @@ def _render_lint(result: LintResult) -> str:
     )
 
 
-def _render_pending_review(result: PendingReviewResult) -> str:
-    review = result.review
-    if review is None:
-        return "No pending review."
+def render_pending_review(review: ReviewResult) -> str:
+    """Render the pending review, the same for the tool and for the resource."""
     return (
         "# Pending Review\n\n"
         f"- Review ID: `{review.review_id}`\n"

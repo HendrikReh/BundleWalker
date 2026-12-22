@@ -1,7 +1,10 @@
 # Copyright (C) 2026 Hendrik Reh
 # SPDX-License-Identifier: LicenseRef-BundleWalker-NC-1.0
 
-"""Read the YAML of front matter: with libyaml, wherever the result is the same."""
+"""Find the front matter of a page and read its YAML.
+
+libyaml reads it, wherever the result is the same.
+"""
 
 from __future__ import annotations
 
@@ -46,6 +49,45 @@ def _read_alike(text: str) -> bool:
         # PyYAML's own parser refuses a question mark within brackets, as in [why?].
         return False
     return _READ_DIFFERENTLY.search(text) is None
+
+
+_FENCE = "---"
+
+
+@dataclass(frozen=True, slots=True)
+class PageParts:
+    """A page cut at its front matter. The four parts in order are the exact page."""
+
+    opening: str
+    frontmatter: str
+    closing: str
+    body: str
+
+    @property
+    def newline(self) -> str:
+        """The line ending of the first line."""
+        return self.opening.removeprefix(_FENCE)
+
+
+def opens_with_fence(text: str) -> bool:
+    """Tell whether a page begins with front matter, closed or not."""
+    return text.startswith((f"{_FENCE}\n", f"{_FENCE}\r")) or text == _FENCE
+
+
+def split_page(text: str) -> PageParts | None:
+    """Cut a page at its front matter, or return ``None`` if either fence is missing."""
+    if not opens_with_fence(text):
+        return None
+    lines = text.splitlines(keepends=True)
+    for index, line in enumerate(lines[1:], start=1):
+        if line.rstrip("\r\n") == _FENCE:
+            return PageParts(
+                opening=lines[0],
+                frontmatter="".join(lines[1:index]),
+                closing=line,
+                body="".join(lines[index + 1 :]),
+            )
+    return None
 
 
 @dataclass(frozen=True)

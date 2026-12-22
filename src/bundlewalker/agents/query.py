@@ -3,15 +3,17 @@
 
 from __future__ import annotations
 
-from importlib import resources
 from typing import TYPE_CHECKING, Any
 
 from bundlewalker.agents.common import (
     AgentDependencies,
     AgentModel,
+    counted,
     frame_untrusted_data,
     import_model_library,
     metadata_for_agent,
+    read_prompt,
+    workspace_context,
 )
 from bundlewalker.domain import (
     MAX_ANSWER_BODY_CHARACTERS,
@@ -47,9 +49,9 @@ def create_query_agent(
     """Create the provider-neutral query agent with read-only knowledge tools."""
     from bundlewalker.agents.runtime import create_agent
 
-    instructions = _read_prompt("query.md")
+    instructions = read_prompt("query.md")
     if refresh:
-        instructions += "\n\n" + _read_prompt("query-refresh.md")
+        instructions += "\n\n" + read_prompt("query-refresh.md")
     return create_agent(model, CitedAnswer, instructions)
 
 
@@ -116,9 +118,8 @@ def _framed_prompt(
 ) -> str:
     """Frame the context of a run."""
     payload: dict[str, Any] = {
-        "workspace_conventions": _counted(dependencies.conventions),
-        "root_index": _counted(dependencies.root_index),
-        "question": _counted(question),
+        **workspace_context(dependencies),
+        "question": counted(question),
     }
     if refresh_target is None:
         return frame_untrusted_data(payload)
@@ -126,20 +127,12 @@ def _framed_prompt(
         payload["refresh_target"] = {
             "concept_id": refresh_target.concept_id,
             "metadata": metadata_for_agent(refresh_target.metadata),
-            "body": _counted(refresh_target.body),
+            "body": counted(refresh_target.body),
         }
         return frame_untrusted_data(payload)
     except (TypeError, ValueError, RecursionError):
         error = AgentRunError(f"concept could not be serialized: {refresh_target.concept_id}")
     raise error
-
-
-def _counted(text: str) -> dict[str, int | str]:
-    return {"character_count": len(text), "content": text}
-
-
-def _read_prompt(name: str) -> str:
-    return resources.files("bundlewalker.agents.prompts").joinpath(name).read_text(encoding="utf-8")
 
 
 def validate_cited_answer(
@@ -149,22 +142,23 @@ def validate_cited_answer(
     *,
     refreshed: str | None = None,
     current_only: bool = False,
-) -> None:
+) -> dict[str, OkfDocument]:
     """Reject an answer whose citations are malformed, lead nowhere or were not read.
 
     ``refreshed`` is the synthesis that the answer revises. It cannot be a source of itself.
+
+    Returns the documents that the answer was checked against, for a caller that goes on from
+    the same reading of the wiki.
     """
     try:
         _require_supported_size(answer)
         _require_matching_markers(answer)
-        _require_read_targets(answer, repository, read_ids, refreshed, current_only)
+        return _require_read_targets(answer, repository, read_ids, refreshed, current_only)
     except AgentRunError as exc:
         error = AgentRunError(str(exc), reason=AgentFailure.OUTPUT_REJECTED)
     except (AttributeError, TypeError):
         # The model library checks the form of an answer. A runner of another kind may not.
         error = AgentRunError("query citations could not be checked")
-    else:
-        return
     raise error
 
 
@@ -203,7 +197,7 @@ def _require_read_targets(
     read_ids: frozenset[str],
     refreshed: str | None,
     current_only: bool,
-) -> None:
+) -> dict[str, OkfDocument]:
     documents = repository.scan()
     for citation in answer.citations:
         if citation.concept_id == refreshed:
@@ -218,6 +212,7 @@ def _require_read_targets(
             raise AgentRunError("query citation is not current")
         if citation.concept_id not in read_ids:
             raise AgentRunError(f"query citation target was not read: {citation.concept_id}")
+    return documents
 
 
 def _marker_numbers(answer: CitedAnswer) -> set[int]:

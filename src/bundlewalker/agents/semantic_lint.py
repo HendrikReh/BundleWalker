@@ -3,7 +3,6 @@
 
 from __future__ import annotations
 
-from importlib import resources
 from typing import TYPE_CHECKING, Annotated, Any, TypeAlias, cast
 
 from pydantic import Field
@@ -13,6 +12,8 @@ from bundlewalker.agents.common import (
     AgentModel,
     frame_untrusted_data,
     import_model_library,
+    read_prompt,
+    workspace_context,
 )
 from bundlewalker.domain import MAX_SEMANTIC_FINDINGS, FindingOrigin, LintFinding
 from bundlewalker.errors import AgentFailure, AgentRunError
@@ -44,11 +45,7 @@ def create_semantic_lint_agent(
     """Create the provider-neutral semantic reviewer with read-only knowledge tools."""
     from bundlewalker.agents.runtime import create_agent
 
-    instructions = (
-        resources.files("bundlewalker.agents.prompts")
-        .joinpath("semantic-lint.md")
-        .read_text(encoding="utf-8")
-    )
+    instructions = read_prompt("semantic-lint.md")
     return create_agent(model, cast("type[SemanticFindings]", SemanticFindings), instructions)
 
 
@@ -63,14 +60,7 @@ async def run_semantic_lint_agent(
 
     previous_reads = frozenset(dependencies.read_ids)
     payload: dict[str, Any] = {
-        "workspace_conventions": {
-            "character_count": len(dependencies.conventions),
-            "content": dependencies.conventions,
-        },
-        "root_index": {
-            "character_count": len(dependencies.root_index),
-            "content": dependencies.root_index,
-        },
+        **workspace_context(dependencies),
         "deterministic_lint_signals": {
             "count": len(deterministic_findings),
             "content": [finding.model_dump(mode="json") for finding in deterministic_findings],

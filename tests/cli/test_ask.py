@@ -12,6 +12,7 @@ from click import unstyle
 from typer.testing import CliRunner
 
 import bundlewalker.workflows.ask as ask_workflow
+import bundlewalker.workflows.context as workflow_context
 from bundlewalker import __version__
 from bundlewalker.agents.common import AgentDependencies
 from bundlewalker.agents.query import AgentModel
@@ -310,7 +311,7 @@ def test_ask_save_and_refresh_are_mutually_exclusive_before_model_or_staging(
         raise AssertionError("model resolution must not run")
 
     _install_refresh_runner(monkeypatch, calls)
-    monkeypatch.setattr(ask_workflow, "resolve_model", unexpected_model_resolution)
+    monkeypatch.setattr(workflow_context, "resolve_model", unexpected_model_resolution)
     before = _tree_bytes(cli_workspace)
 
     result = runner.invoke(
@@ -366,7 +367,7 @@ def test_ask_refresh_rejects_invalid_target_before_model_or_staging(
         raise AssertionError("model resolution must not run")
 
     _install_refresh_runner(monkeypatch, calls)
-    monkeypatch.setattr(ask_workflow, "resolve_model", unexpected_model_resolution)
+    monkeypatch.setattr(workflow_context, "resolve_model", unexpected_model_resolution)
     before = _tree_bytes(cli_workspace)
 
     result = runner.invoke(
@@ -486,9 +487,9 @@ def test_ask_equivalent_refresh_reports_no_op_without_prompt_or_staging(
     render_calls: list[CitedAnswer] = []
     original_render = ask_workflow.render_cited_answer
 
-    def tracking_render(answered: CitedAnswer, repository: OkfRepository) -> str:
+    def tracking_render(answered: CitedAnswer, documents: Mapping[str, OkfDocument]) -> str:
         render_calls.append(answered)
-        return original_render(answered, repository)
+        return original_render(answered, documents)
 
     monkeypatch.setattr(ask_workflow, "render_cited_answer", tracking_render)
     before = _tree_bytes(cli_workspace)
@@ -572,7 +573,7 @@ def test_ask_refresh_validation_precedes_pending_review_through_cli(
         raise AssertionError("invalid refresh resolved a model")
 
     _install_refresh_runner(monkeypatch, runner_calls)
-    monkeypatch.setattr(ask_workflow, "resolve_model", unexpected_model_resolution)
+    monkeypatch.setattr(workflow_context, "resolve_model", unexpected_model_resolution)
 
     result = runner.invoke(
         app,

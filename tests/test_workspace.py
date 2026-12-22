@@ -4,11 +4,14 @@
 from __future__ import annotations
 
 import hashlib
+import tracemalloc
+from collections.abc import Callable
 from pathlib import Path
 
 import pytest
 
 import bundlewalker.workspace as workspace_module
+from bundlewalker.compatibility import read_workspace_format_version
 from bundlewalker.conventions import ConventionsStyle, load_conventions
 from bundlewalker.errors import ConfigurationError, UsageError, WorkspaceError
 from bundlewalker.okf.derived import regenerate_indexes
@@ -680,3 +683,22 @@ def test_configured_paths_that_keep_apart_are_loaded(
     config = discover_workspace(workspace.root).config
 
     assert {key: getattr(config, key) for key in paths} == paths
+
+
+@pytest.mark.parametrize("read", [load_workspace_config, read_workspace_format_version])
+def test_a_huge_configuration_is_refused_without_reading_all_of_it(
+    tmp_path: Path, read: Callable[[Path], object]
+) -> None:
+    config = tmp_path / "bundlewalker.toml"
+    with config.open("wb") as file:
+        file.truncate(64 * workspace_module.MAX_WORKSPACE_CONFIG_BYTES)
+
+    tracemalloc.start()
+    try:
+        with pytest.raises(ConfigurationError, match="supported size"):
+            read(config)
+        _, peak = tracemalloc.get_traced_memory()
+    finally:
+        tracemalloc.stop()
+
+    assert peak < 4 * workspace_module.MAX_WORKSPACE_CONFIG_BYTES
