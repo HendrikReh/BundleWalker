@@ -6,9 +6,10 @@ import { useEffect, useEffectEvent, useState } from "react";
 import { useNavigate, useOutletContext } from "react-router";
 
 import { ApiError } from "../../api/client";
+import { confirmReview, refreshReview } from "../../api/pendingReview";
 import { apiClient, queryKeys } from "../../api/queries";
 import type { WebMutationResponse } from "../../api/contracts";
-import { readSourceFile, refreshReview } from "./source";
+import { readSourceFile } from "./source";
 
 type Decision = "Imported" | "Discarded";
 type Result =
@@ -105,10 +106,7 @@ export function useImportQueueController(
         return;
       }
       const id = result.review.review_id;
-      const verified = await refreshReview(client).then(
-        (currentId) => currentId === id,
-        () => false,
-      );
+      const verified = await confirmReview(client, id);
       setItems((items) =>
         replace(items, sending, {
           file,

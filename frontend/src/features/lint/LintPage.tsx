@@ -10,10 +10,10 @@ import type {
   Severity,
   WebLintFinding,
 } from "../../api/contracts";
+import { ModelField } from "../../components/ModelField";
 import { OperationProgress } from "../../components/OperationProgress";
 import { RequestError } from "../../components/RequestError";
 
-const MAX_MODEL_CHARACTERS = 255;
 const SEVERITY_GROUPS: readonly {
   readonly severity: Severity;
   readonly title: string;
@@ -78,23 +78,12 @@ export function LintPage() {
             nothing.
           </span>
         </div>
-        <div className="field field--compact">
-          <label htmlFor="lint-model">Model (optional)</label>
-          <input
-            id="lint-model"
-            value={model}
-            disabled={!semantic}
-            maxLength={MAX_MODEL_CHARACTERS}
-            aria-describedby="lint-model-help"
-            onChange={(event) => {
-              setModel(event.currentTarget.value);
-            }}
-          />
-          <span className="field-hint" id="lint-model-help">
-            Only used by the semantic pass. Leave empty to use{" "}
-            <code>BUNDLEWALKER_MODEL</code>.
-          </span>
-        </div>
+        <ModelField
+          value={model}
+          onChange={setModel}
+          disabled={!semantic}
+          note="Only used by the semantic pass."
+        />
         <div className="form-actions">
           <button
             className="button--primary"

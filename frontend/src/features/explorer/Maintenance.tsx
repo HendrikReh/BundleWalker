@@ -5,9 +5,10 @@ import { useState } from "react";
 import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { Link, useNavigate } from "react-router";
 import type { BundlePage, WebEditRequest } from "../../api/contracts";
+import { refreshReview } from "../../api/pendingReview";
 import { apiClient, useWorkspace } from "../../api/queries";
 import { RequestError } from "../../components/RequestError";
-import { readSourceFile, refreshReview } from "../ingestion/source";
+import { readSourceFile } from "../ingestion/source";
 import { encodeConceptRoute } from "../../routing/conceptRoute";
 
 type Action = WebEditRequest["action"];

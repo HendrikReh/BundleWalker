@@ -7,12 +7,12 @@ import type { FormEvent } from "react";
 
 import { useAsk } from "../../api/queries";
 import { MarkdownContent } from "../../components/MarkdownContent";
+import { ModelField } from "../../components/ModelField";
 import { OperationProgress } from "../../components/OperationProgress";
 import { RequestError } from "../../components/RequestError";
 import { SynthesisAction } from "./SynthesisAction";
 
 const MAX_QUESTION_CHARACTERS = 20_000;
-const MAX_MODEL_CHARACTERS = 255;
 
 export function AskPage() {
   const [question, setQuestion] = useState("");
@@ -67,21 +67,7 @@ export function AskPage() {
             }}
           />
         </div>
-        <div className="field field--compact">
-          <label htmlFor="ask-model">Model (optional)</label>
-          <input
-            id="ask-model"
-            value={model}
-            maxLength={MAX_MODEL_CHARACTERS}
-            aria-describedby="ask-model-help"
-            onChange={(event) => {
-              setModel(event.currentTarget.value);
-            }}
-          />
-          <span className="field-hint" id="ask-model-help">
-            Leave empty to use <code>BUNDLEWALKER_MODEL</code>.
-          </span>
-        </div>
+        <ModelField value={model} onChange={setModel} />
         <p className="field-hint">
           Asking only reads. Preparing a synthesis also drafts a Synthesis page
           from the answer and opens it for review.

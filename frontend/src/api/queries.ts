@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: LicenseRef-BundleWalker-NC-1.0
 
 import {
+  queryOptions,
   useInfiniteQuery,
   useMutation,
   useQueries,
@@ -25,12 +26,21 @@ export const queryKeys = {
   review: ["review"] as const,
 };
 
+export const workspaceQuery = queryOptions({
+  queryKey: queryKeys.workspace,
+  queryFn: () => apiClient.workspace(),
+});
+
+export const reviewQuery = queryOptions({
+  queryKey: queryKeys.review,
+  queryFn: () => apiClient.review(),
+});
+
 export function useWorkspace(
   options: { readonly refetchOnMount: boolean } = { refetchOnMount: true },
 ) {
   return useQuery({
-    queryKey: queryKeys.workspace,
-    queryFn: () => apiClient.workspace(),
+    ...workspaceQuery,
     refetchOnMount: options.refetchOnMount,
   });
 }
@@ -136,10 +146,7 @@ export function usePrepareRefresh(conceptId: string) {
 }
 
 export function useReview() {
-  return useQuery({
-    queryKey: queryKeys.review,
-    queryFn: () => apiClient.review(),
-  });
+  return useQuery(reviewQuery);
 }
 
 export function useApplyReview() {

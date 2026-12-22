@@ -6,8 +6,10 @@ import { useEffect, useRef, useState } from "react";
 import type { DragEvent, FormEvent } from "react";
 import { Link, useNavigate } from "react-router";
 
+import { confirmReview } from "../../api/pendingReview";
 import { usePrepareIngestion } from "../../api/queries";
 import type { WebIngestionResponse } from "../../api/contracts";
+import { ModelField } from "../../components/ModelField";
 import { OperationProgress } from "../../components/OperationProgress";
 import { RequestError } from "../../components/RequestError";
 
@@ -15,14 +17,11 @@ import {
   MAX_SOURCE_CHARACTERS,
   MAX_SOURCE_NAME_CHARACTERS,
   readSourceFile,
-  refreshReview,
   validateSource,
 } from "./source";
 import { useImportQueue } from "./useImportQueue";
 import { Capture } from "./Capture";
 import { ImportQueuePage } from "./ImportQueuePage";
-
-const MAX_MODEL_CHARACTERS = 255;
 
 type SourceMode = "paste" | "file";
 
@@ -119,15 +118,9 @@ function IngestionForm() {
     if (result.status === "pending") {
       setPrepared(result);
       setReconciliation("loading");
-      try {
-        if ((await refreshReview(queryClient)) !== result.review.review_id) {
-          setReconciliation("failed");
-          return;
-        }
-        navigate(`/review/${result.review.review_id}`);
-      } catch {
-        setReconciliation("failed");
-      }
+      const id = result.review.review_id;
+      if (await confirmReview(queryClient, id)) navigate(`/review/${id}`);
+      else setReconciliation("failed");
     }
   }
 
@@ -301,21 +294,7 @@ function IngestionForm() {
           </div>
         )}
 
-        <div className="field field--compact">
-          <label htmlFor="ingestion-model">Model (optional)</label>
-          <input
-            id="ingestion-model"
-            value={model}
-            maxLength={MAX_MODEL_CHARACTERS}
-            aria-describedby="ingestion-model-help"
-            onChange={(event) => {
-              setModel(event.currentTarget.value);
-            }}
-          />
-          <span className="field-hint" id="ingestion-model-help">
-            Leave empty to use <code>BUNDLEWALKER_MODEL</code>.
-          </span>
-        </div>
+        <ModelField value={model} onChange={setModel} />
         <p className="field-hint">
           {multiple
             ? "Each new file may use your model. Review each proposal before the next file starts. Keep this tab open to retain the queue."
