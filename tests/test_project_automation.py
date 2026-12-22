@@ -308,7 +308,9 @@ def test_pages_uses_the_latest_release_for_every_pin_and_tagged_link(tmp_path: P
         "import-several-files-in-the-browser",
     ):
         assert f"/blob/v2.10.3/docs/user-guide.md#{section}" in html
-    assert "Open OKF bundle" in html
+    assert "Read a folder" in html
+    assert "Open OKF bundle" not in html
+    assert "OKF Explorer" not in html
     assert "New workspace" in html
     assert (site / "assets/okf-graph.png").is_file()
     assert "/blob/v2.10.3/LICENSE-SCOPE.md" in html
