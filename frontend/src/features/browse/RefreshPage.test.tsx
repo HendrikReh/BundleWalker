@@ -96,7 +96,7 @@ test("offers refresh only for eligible generated synthesis concepts", async () =
   renderRoute("/browse/syntheses/agent-framework");
 
   const refreshLink = await screen.findByRole("link", {
-    name: "Prepare refresh",
+    name: "Refresh",
   });
   expect(refreshLink.getAttribute("href")).toBe(
     "/refresh/syntheses/agent-framework",
@@ -116,7 +116,7 @@ test("does not offer refresh for a non-synthesis concept", async () => {
   renderRoute("/browse/topics/agent-framework");
 
   await screen.findByRole("heading", { name: "Agent framework", level: 1 });
-  expect(screen.queryByRole("link", { name: "Prepare refresh" })).toBeNull();
+  expect(screen.queryByRole("link", { name: "Refresh" })).toBeNull();
 });
 
 test("announces an already-current refresh without creating a review", async () => {
@@ -135,10 +135,10 @@ test("announces an already-current refresh without creating a review", async () 
   renderRoute("/refresh/syntheses/agent-framework");
 
   const instruction = await screen.findByRole("textbox", {
-    name: "Refresh instruction",
+    name: "What should change?",
   });
   await user.type(instruction, "Add current evidence");
-  await user.click(screen.getByRole("button", { name: "Prepare refresh" }));
+  await user.click(screen.getByRole("button", { name: "Prepare proposal" }));
 
   expect(
     await screen.findByRole("heading", {
@@ -147,7 +147,7 @@ test("announces an already-current refresh without creating a review", async () 
     }),
   ).toBeTruthy();
   expect(
-    screen.getByText("Synthesis is already current; no review was created"),
+    screen.getByText("The page is already current; no proposal was created"),
   ).toHaveProperty("role", "status");
   expect(screen.getByTestId("location").textContent).toBe(
     "/refresh/syntheses/agent-framework",
@@ -198,10 +198,10 @@ test("navigates a pending refresh to the exact review after invalidation", async
   renderRoute("/refresh/syntheses/agent-framework");
 
   await user.type(
-    await screen.findByRole("textbox", { name: "Refresh instruction" }),
+    await screen.findByRole("textbox", { name: "What should change?" }),
     "Add current evidence",
   );
-  await user.click(screen.getByRole("button", { name: "Prepare refresh" }));
+  await user.click(screen.getByRole("button", { name: "Prepare proposal" }));
 
   await waitFor(() => {
     expect(screen.getByTestId("location").textContent).toBe(
@@ -236,12 +236,12 @@ test("preserves refresh input and model after a bounded failure", async () => {
   renderRoute("/refresh/syntheses/agent-framework");
 
   const instruction = await screen.findByRole("textbox", {
-    name: "Refresh instruction",
+    name: "What should change?",
   });
   const model = screen.getByRole("textbox", { name: "Model (optional)" });
   await user.type(instruction, "Add current evidence");
   await user.type(model, "missing:model");
-  await user.click(screen.getByRole("button", { name: "Prepare refresh" }));
+  await user.click(screen.getByRole("button", { name: "Prepare proposal" }));
 
   await screen.findByText("model configuration is unavailable");
   expect((instruction as HTMLTextAreaElement).value).toBe(
@@ -283,10 +283,10 @@ test("retains a pending refresh when workspace reconciliation fails", async () =
   renderRoute("/refresh/syntheses/agent-framework");
 
   await user.type(
-    await screen.findByRole("textbox", { name: "Refresh instruction" }),
+    await screen.findByRole("textbox", { name: "What should change?" }),
     "Add current evidence",
   );
-  await user.click(screen.getByRole("button", { name: "Prepare refresh" }));
+  await user.click(screen.getByRole("button", { name: "Prepare proposal" }));
 
   expect(
     await screen.findByRole("heading", {
@@ -316,7 +316,7 @@ test("retains a pending refresh when workspace reconciliation fails", async () =
     vi.mocked(fetch).mock.calls.filter(([url]) => url === "/api/v1/refreshes"),
   ).toHaveLength(1);
   expect(
-    screen.getByRole("button", { name: "Prepare refresh" }),
+    screen.getByRole("button", { name: "Prepare proposal" }),
   ).toHaveProperty("disabled", true);
 });
 
@@ -371,10 +371,10 @@ test.each(["workspace", "review"] as const)(
     renderRoute("/refresh/syntheses/agent-framework");
 
     await user.type(
-      await screen.findByRole("textbox", { name: "Refresh instruction" }),
+      await screen.findByRole("textbox", { name: "What should change?" }),
       "Add current evidence",
     );
-    await user.click(screen.getByRole("button", { name: "Prepare refresh" }));
+    await user.click(screen.getByRole("button", { name: "Prepare proposal" }));
 
     expect(
       await screen.findByRole("status", {

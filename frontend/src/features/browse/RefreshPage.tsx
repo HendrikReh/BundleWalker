@@ -1,6 +1,5 @@
 // Copyright (C) 2026 Hendrik Reh
 // SPDX-License-Identifier: LicenseRef-BundleWalker-NC-1.0
-import { Evidence } from "../../components/Evidence";
 
 import { useQueryClient } from "@tanstack/react-query";
 import { useState } from "react";
@@ -11,8 +10,8 @@ import { confirmReview } from "../../api/pendingReview";
 import { useConcept, usePrepareRefresh } from "../../api/queries";
 import type { WebRefreshResponse } from "../../api/contracts";
 import { Icon } from "../../components/Icon";
-import { MarkdownContent } from "../../components/MarkdownContent";
-import { ModelField } from "../../components/ModelField";
+import { Answer } from "../../components/Answer";
+import { RequestOptions } from "../../components/RequestOptions";
 import { OperationProgress } from "../../components/OperationProgress";
 import { PageRequestError, RequestError } from "../../components/RequestError";
 import { encodeConceptRoute } from "../../routing/conceptRoute";
@@ -76,15 +75,16 @@ export function RefreshPage() {
   if (concept.data === undefined)
     return (
       <p className="loading-state" role="status">
-        Loading concept…
+        Loading page…
       </p>
     );
   if (!isRefreshEligibleConcept(concept.data)) {
     return (
       <section className="page page--narrow">
-        <h1>Prepare refresh</h1>
+        <h1>Refresh a Synthesis</h1>
         <p className="notice notice--danger" role="alert">
-          Only generated Synthesis concepts with canonical IDs can be refreshed.
+          Only a Synthesis page that BundleWalker wrote can be refreshed. Use
+          Edit on any other page.
         </p>
       </section>
     );
@@ -95,7 +95,7 @@ export function RefreshPage() {
     : refresh.isError
       ? "Refresh preparation failed"
       : prepared?.status === "current"
-        ? "Synthesis is already current; no review was created"
+        ? "The page is already current; no proposal was created"
         : prepared?.status === "pending"
           ? reconciliation === "loading"
             ? "Refresh proposal ready; refreshing workspace status…"
@@ -108,33 +108,27 @@ export function RefreshPage() {
       : "";
 
   return (
-    <section className="page page--narrow knowledge-workbench">
+    <section className="page page--narrow">
       <Link
         className="back-link"
         to={`/browse/${encodeConceptRoute(concept.data.concept_id)}`}
       >
         <Icon name="back" />
-        Back to the concept
+        Back to the page
       </Link>
       <div className="page-header">
-        <h1>Prepare refresh</h1>
+        <h1>Refresh a Synthesis</h1>
         <p className="page-lead">
-          Update <strong>{concept.data.title}</strong> using current knowledge.
+          A model rewrites <strong>{concept.data.title}</strong> from what the
+          wiki says now. You review the result before it is saved.
         </p>
       </div>
       <form className="form card" onSubmit={submit}>
-        <label>
-          <input
-            type="checkbox"
-            checked={currentOnly}
-            onChange={(event) => setCurrentOnly(event.target.checked)}
-          />{" "}
-          Current sources only (follow replacements)
-        </label>
         <div className="field">
-          <label htmlFor="refresh-instruction">Refresh instruction</label>
+          <label htmlFor="refresh-instruction">What should change?</label>
           <textarea
             id="refresh-instruction"
+            aria-describedby="refresh-instruction-hint"
             required
             maxLength={MAX_INSTRUCTION_CHARACTERS}
             value={instruction}
@@ -142,15 +136,24 @@ export function RefreshPage() {
               setInstruction(event.currentTarget.value);
             }}
           />
+          <span className="field-hint" id="refresh-instruction-hint">
+            For example: add what the newest sources say about costs.
+          </span>
         </div>
-        <ModelField value={model} onChange={setModel} />
+        <RequestOptions
+          model={model}
+          onModel={setModel}
+          currentOnly={currentOnly}
+          onCurrentOnly={setCurrentOnly}
+          error={refresh.error}
+        />
         <div className="form-actions">
           <button
             className="button--primary"
             type="submit"
             disabled={refresh.isPending || prepared !== null}
           >
-            Prepare refresh
+            Prepare proposal
           </button>
         </div>
       </form>
@@ -168,13 +171,7 @@ export function RefreshPage() {
       ) : null}
       {refresh.error ? <RequestError error={refresh.error} /> : null}
       {prepared ? (
-        <article className="answer" aria-labelledby="refresh-answer-title">
-          <h2 id="refresh-answer-title">{prepared.answer.title}</h2>
-          <Evidence ids={prepared.answer.citations.map((c) => c.concept_id)} />
-          <MarkdownContent
-            markdown={prepared.answer.markdown}
-            repeatedTitle={prepared.answer.title}
-          />
+        <Answer answer={prepared.answer}>
           {prepared.status === "pending" ? (
             <p>
               <Link
@@ -185,7 +182,7 @@ export function RefreshPage() {
               </Link>
             </p>
           ) : null}
-        </article>
+        </Answer>
       ) : null}
     </section>
   );

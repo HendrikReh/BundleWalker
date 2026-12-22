@@ -48,7 +48,7 @@ test("renders the authenticated local review cockpit shell", async () => {
     </QueryClientProvider>,
   );
 
-  await screen.findByRole("heading", { name: "Browse concepts" });
+  await screen.findByRole("heading", { name: "Library" });
   expect(
     screen.getByRole("banner", { name: "Workspace" }).textContent,
   ).toContain("knowledge");
@@ -94,26 +94,23 @@ function renderShell(invalidDocuments: number) {
 test("says nothing about invalid documents when every wiki file is valid", async () => {
   renderShell(0);
 
-  await screen.findByRole("heading", { name: "Browse concepts" });
-  expect(screen.queryByText(/not a valid OKF document/)).toBeNull();
-  expect(screen.queryByText(/not valid OKF documents/)).toBeNull();
+  await screen.findByRole("heading", { name: "Library" });
+  expect(screen.queryByText(/cannot be read as/)).toBeNull();
 });
 
 test.each([
-  [1, "1 wiki file is not a valid OKF document and is left out.", "it"],
-  [3, "3 wiki files are not valid OKF documents and are left out.", "them"],
+  [1, "1 wiki file cannot be read as a page and is left out."],
+  [3, "3 wiki files cannot be read as pages and are left out."],
 ])(
-  "points to lint when %i wiki files are left out",
-  async (count, sentence, pronoun) => {
+  "points to Health when %i wiki files are left out",
+  async (count, sentence) => {
     renderShell(count);
 
-    await screen.findByRole("heading", { name: "Browse concepts" });
+    await screen.findByRole("heading", { name: "Library" });
     const workspace = screen.getByRole("banner", { name: "Workspace" });
     expect(workspace.textContent).toContain(sentence);
-    const link = screen.getByRole("link", {
-      name: `Run lint to find ${pronoun}.`,
-    });
-    expect(link.getAttribute("href")).toBe("/lint");
+    const link = screen.getByRole("link", { name: /in Health/u });
+    expect(link.getAttribute("href")).toBe("/health");
   },
 );
 

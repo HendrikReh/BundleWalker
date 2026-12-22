@@ -4,6 +4,7 @@
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
+import type { UserEvent } from "@testing-library/user-event";
 import { MemoryRouter, useLocation } from "react-router";
 import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
 
@@ -98,12 +99,24 @@ beforeEach(() => {
       dispatchEvent: vi.fn(),
     }),
   );
-  vi.stubGlobal("confirm", vi.fn().mockReturnValue(true));
 });
 
 afterEach(() => {
   vi.unstubAllGlobals();
 });
+
+function sentDecisions(): readonly string[] {
+  return vi
+    .mocked(fetch)
+    .mock.calls.map(([path]) => String(path))
+    .filter((path) => path.includes("/reviews/"));
+}
+
+async function confirmWith(user: UserEvent, verb: "Apply" | "Discard") {
+  await user.click(
+    within(screen.getByRole("dialog")).getByRole("button", { name: verb }),
+  );
+}
 
 test("shows what is proposed and only whole-proposal resolution controls", async () => {
   vi.mocked(fetch)
@@ -114,8 +127,8 @@ test("shows what is proposed and only whole-proposal resolution controls", async
   expect(
     await screen.findByRole("heading", { name: "Review proposal" }),
   ).toBeTruthy();
-  expect(screen.getByText(/Lint found no errors/).textContent).toMatch(
-    /^Ingestion, prepared .+\. Lint found no errors\.$/,
+  expect(screen.getByText(/checks found no errors/).textContent).toMatch(
+    /^Ingestion, prepared .+\. The checks found no errors\.$/,
   );
   expect(screen.getByText("Integrate browser notes")).toBeTruthy();
   expect(screen.getByText("wiki/sources/browser-notes.md")).toBeTruthy();
@@ -128,11 +141,17 @@ test("shows what is proposed and only whole-proposal resolution controls", async
 });
 
 test.each([
-  ["Apply proposal", "apply", "applied"],
-  ["Discard proposal", "discard", "discarded"],
+  ["Apply proposal", "Apply", "apply", "applied", "Read the result"],
+  [
+    "Discard proposal",
+    "Discard",
+    "discard",
+    "discarded",
+    "The wiki did not change.",
+  ],
 ])(
   "confirms and resolves the complete proposal through %s",
-  async (buttonName, action, status) => {
+  async (buttonName, verb, action, status, consequence) => {
     vi.mocked(fetch).mockImplementation((input) => {
       const path = String(input);
       if (path === "/api/v1/workspace")
@@ -149,19 +168,22 @@ test.each([
     await screen.findByRole("heading", { name: "Review proposal" });
 
     await user.click(screen.getByRole("button", { name: buttonName }));
+    const dialog = screen.getByRole("dialog", {
+      name: `${verb} this proposal?`,
+    });
+    expect(dialog.textContent).toContain("Integrate browser notes");
+    expect(dialog.textContent).toContain("The entire proposal");
+    expect(sentDecisions()).toHaveLength(0);
+    await user.click(within(dialog).getByRole("button", { name: verb }));
 
-    expect(confirm).toHaveBeenCalledWith(
-      expect.stringContaining("entire proposal"),
-    );
     await waitFor(() => {
       expect(screen.getByTestId("location").textContent).toBe("/browse");
     });
-    const mutationCalls = vi
-      .mocked(fetch)
-      .mock.calls.filter(([path]) =>
-        String(path).includes(`/reviews/${reviewId}/${action}`),
-      );
-    expect(mutationCalls).toHaveLength(1);
+    expect(sentDecisions()).toEqual([`/api/v1/reviews/${reviewId}/${action}`]);
+    const notice = await screen.findByText(consequence, { exact: false });
+    expect(notice.closest("[role=status]")?.textContent).toContain(
+      "Integrate browser notes",
+    );
   },
 );
 
@@ -193,6 +215,7 @@ test("keeps both controls disabled through mutation and query reconciliation", a
   const discard = screen.getByRole("button", { name: "Discard proposal" });
 
   await user.click(apply);
+  await confirmWith(user, "Apply");
   expect((apply as HTMLButtonElement).disabled).toBe(true);
   expect((discard as HTMLButtonElement).disabled).toBe(true);
   resolveMutation(jsonResponse({ review_id: reviewId, status: "applied" }));
@@ -233,6 +256,7 @@ test("invalidates exact authoritative queries before navigating after success", 
   await user.click(
     await screen.findByRole("button", { name: "Apply proposal" }),
   );
+  await confirmWith(user, "Apply");
 
   await waitFor(() => expect(invalidate).toHaveBeenCalledTimes(9));
   expect(screen.getByTestId("location").textContent).toBe(
@@ -301,6 +325,7 @@ test("reloads and announces the current proposal after a resolution conflict wit
   await user.click(
     await screen.findByRole("button", { name: "Apply proposal" }),
   );
+  await confirmWith(user, "Apply");
 
   expect(
     (
@@ -347,6 +372,7 @@ test("keeps resolution blocked and does not navigate when success reconciliation
   await user.click(
     await screen.findByRole("button", { name: "Apply proposal" }),
   );
+  await confirmWith(user, "Apply");
 
   expect(
     await screen.findByRole("status", {
@@ -401,6 +427,7 @@ test("does not reuse stale cached review or retry when conflict reconciliation f
   await user.click(
     await screen.findByRole("button", { name: "Apply proposal" }),
   );
+  await confirmWith(user, "Apply");
 
   expect(
     await screen.findByRole("status", {
@@ -458,6 +485,7 @@ test("keeps the no-longer-pending conflict announcement in the live region", asy
   await user.click(
     await screen.findByRole("button", { name: "Discard proposal" }),
   );
+  await confirmWith(user, "Discard");
 
   expect(
     (
@@ -467,7 +495,7 @@ test("keeps the no-longer-pending conflict announcement in the live region", asy
     ).textContent,
   ).toContain("The proposal is no longer pending.");
   expect(
-    screen.getByRole("heading", { name: "No pending review" }),
+    screen.getByRole("heading", { name: "Nothing to review" }),
   ).toBeTruthy();
 });
 
@@ -475,7 +503,6 @@ test("does not mutate when confirmation is declined", async () => {
   vi.mocked(fetch)
     .mockResolvedValueOnce(jsonResponse(workspace))
     .mockResolvedValueOnce(jsonResponse(review));
-  vi.mocked(confirm).mockReturnValue(false);
   const user = userEvent.setup();
   renderReview();
 
@@ -483,11 +510,12 @@ test("does not mutate when confirmation is declined", async () => {
     await screen.findByRole("button", { name: "Discard proposal" }),
   );
 
-  expect(
-    vi
-      .mocked(fetch)
-      .mock.calls.filter(([path]) => String(path).includes("/reviews/")),
-  ).toHaveLength(0);
+  await user.click(
+    within(screen.getByRole("dialog")).getByRole("button", { name: "Cancel" }),
+  );
+
+  expect(screen.queryByRole("dialog")).toBeNull();
+  expect(sentDecisions()).toHaveLength(0);
 });
 
 describe("the proposal", () => {

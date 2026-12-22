@@ -74,4 +74,22 @@ test.afterEach(async ({ page }) => {
   );
 });
 
+/** Decide on the whole proposal, and confirm it in the question that follows. */
+export async function decide(page: Page, decision: "Apply" | "Discard") {
+  await page
+    .getByRole("button", { name: `${decision} proposal`, exact: true })
+    .click();
+  await page
+    .getByRole("dialog", { name: `${decision} this proposal?` })
+    .getByRole("button", { name: decision, exact: true })
+    .click();
+}
+
+/** Name the model of one request, which stands among the options. */
+export async function chooseModel(page: Page, model = "test:model") {
+  const field = page.getByRole("textbox", { name: "Model (optional)" });
+  if (!(await field.isVisible())) await page.getByText("Options").click();
+  await field.fill(model);
+}
+
 export { expect } from "@playwright/test";

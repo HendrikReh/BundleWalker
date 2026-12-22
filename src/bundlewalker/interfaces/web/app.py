@@ -100,11 +100,13 @@ def create_web_app(
 
     cockpit_pages = [
         Route("/", spa_shell, methods=["GET"]),
+        # The browser leads /explore and /lint, which earlier releases had, to their new pages.
         Route("/explore", spa_shell, methods=["GET"]),
         Route("/browse", spa_shell, methods=["GET"]),
         Route("/browse/{concept_id:path}", spa_shell, methods=["GET"]),
         Route("/ask", spa_shell, methods=["GET"]),
         Route("/lint", spa_shell, methods=["GET"]),
+        Route("/health", spa_shell, methods=["GET"]),
         Route("/ingest", spa_shell, methods=["GET"]),
         Route("/review/{review_id}", spa_shell, methods=["GET"]),
         Route("/refresh/{concept_id:path}", spa_shell, methods=["GET"]),

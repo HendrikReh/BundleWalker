@@ -67,7 +67,7 @@ export default function WorkspaceManager() {
   if (exploring)
     return (
       <main>
-        <Suspense fallback={<p role="status">Loading explorer…</p>}>
+        <Suspense fallback={<p role="status">Loading the reader…</p>}>
           <Explorer onClose={() => setExploring(false)} />
         </Suspense>
       </main>
@@ -91,7 +91,7 @@ export default function WorkspaceManager() {
                 disabled={!bookmarks.data}
                 onClick={() => setExploring(true)}
               >
-                Open OKF bundle
+                Read a folder
               </button>
               <button
                 disabled={!bookmarks.data}
@@ -108,7 +108,10 @@ export default function WorkspaceManager() {
               </button>
             </div>
           </div>
-          {items.length > 0 && <WorkspaceSearch items={items} />}
+          <p className="page-lead">
+            Each workspace is a folder on this computer with its own wiki. Read
+            a folder to look into an OKF bundle without adding it.
+          </p>
           <div className="manager-search">
             <svg
               aria-hidden="true"
@@ -213,6 +216,7 @@ export default function WorkspaceManager() {
                 </section>
               ),
           )}
+          {items.length > 0 && <WorkspaceSearch items={items} />}
           {editor && (
             <WorkspaceEditor
               editor={editor}

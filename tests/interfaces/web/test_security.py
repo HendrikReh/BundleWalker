@@ -399,5 +399,9 @@ def test_only_recognized_spa_routes_serve_the_shell(
 ) -> None:
     assert authenticated_client.get("/browse/topics/agents").status_code == 200
     assert authenticated_client.get("/ask").status_code == 200
+    assert authenticated_client.get("/health").status_code == 200
+    # Addresses of earlier releases. The browser leads each of them to its new page.
+    for released in ("/explore", "/lint"):
+        assert authenticated_client.get(released).status_code == 200
     assert authenticated_client.get(f"/review/{'a' * 32}").status_code == 200
     assert authenticated_client.get("/unknown").status_code == 404

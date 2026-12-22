@@ -33,7 +33,7 @@ function validateFileBeforeRead(file: File): string | null {
   const nameError = validateSourceName(file.name);
   if (nameError !== null) return nameError;
   if (file.size > MAX_SOURCE_BYTES) {
-    return "The selected file exceeds the 4,000,000-byte limit.";
+    return "The selected file is larger than 4,000,000 bytes.";
   }
   return null;
 }
@@ -44,12 +44,12 @@ export function validateSource(
 ): string | null {
   const nameError = validateSourceName(sourceName);
   if (nameError !== null) return nameError;
-  if (content.trim().length === 0) return "Source content must not be blank.";
+  if (content.trim().length === 0) return "The text is empty.";
   if (content.length > MAX_SOURCE_CHARACTERS) {
-    return "Source content exceeds the 1,000,000-character limit.";
+    return "The text is longer than 1,000,000 characters.";
   }
   if (new TextEncoder().encode(content).byteLength > MAX_SOURCE_BYTES) {
-    return "Source content exceeds the 4,000,000-byte limit.";
+    return "The text is larger than 4,000,000 bytes.";
   }
   return null;
 }
@@ -65,16 +65,16 @@ function validateSourceName(sourceName: string): string | null {
     sourceName.includes(":") ||
     /[\u0000-\u001f\u007f-\u009f]/u.test(sourceName)
   ) {
-    return "Use one safe source filename.";
+    return "Use a simple file name without slashes or colons.";
   }
   const suffix = sourceName.endsWith(".md")
     ? ".md"
     : sourceName.endsWith(".txt")
       ? ".txt"
       : null;
-  if (suffix === null) return "Source filename must end in .md or .txt.";
+  if (suffix === null) return "The file name must end in .md or .txt.";
   if (sourceName.slice(0, -suffix.length).trim().length === 0) {
-    return "Source filename must contain a usable name before its suffix.";
+    return "The file name needs a name before its ending.";
   }
   return null;
 }

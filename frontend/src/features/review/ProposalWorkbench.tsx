@@ -78,8 +78,8 @@ export function ProposalWorkbench({
             <h1>Review proposal</h1>
             <p>
               {review.kind.charAt(0).toUpperCase() + review.kind.slice(1)},
-              prepared <CreatedAt value={review.created_at} />. Lint found no
-              errors.
+              prepared <CreatedAt value={review.created_at} />. The checks found
+              no errors.
             </p>
           </div>
           <p className="proposal-title">{review.summary}</p>

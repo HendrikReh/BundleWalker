@@ -41,8 +41,7 @@ export function Capture({
       file.size > 3_000_000 ||
       file.size === 0);
   return (
-    <details className="capture">
-      <summary>Import PDF or web page</summary>
+    <div className="capture">
       <form
         className="form"
         onSubmit={(e) => {
@@ -51,7 +50,7 @@ export function Capture({
         }}
       >
         <fieldset disabled={disabled || preview.isPending}>
-          <legend>Preview up to 3 MB as editable text</legend>
+          <legend className="visually-hidden">Where is it?</legend>
           <label>
             <input
               type="radio"
@@ -61,8 +60,8 @@ export function Capture({
                 setWeb(false);
                 preview.reset();
               }}
-            />{" "}
-            Local PDF or HTML
+            />
+            A PDF or HTML file
           </label>
           <label>
             <input
@@ -73,12 +72,12 @@ export function Capture({
                 setWeb(true);
                 preview.reset();
               }}
-            />{" "}
-            Public web page
+            />
+            A public web page
           </label>
           {web ? (
             <div className="field">
-              <label htmlFor="capture-url">HTTPS address</label>
+              <label htmlFor="capture-url">Web address</label>
               <input
                 id="capture-url"
                 type="url"
@@ -92,14 +91,14 @@ export function Capture({
                 }}
               />
               <p className="field-hint">
-                Preview contacts this site directly and includes the URL in the
-                text. Avoid secret links. Redirects and sign-in pages are
-                unsupported.
+                BundleWalker opens this HTTPS address itself and writes it into
+                the text, so do not use a secret link. Pages that redirect or
+                need a sign-in do not work.
               </p>
             </div>
           ) : (
             <div className="field">
-              <label htmlFor="capture-file">PDF or HTML file</label>
+              <label htmlFor="capture-file">File</label>
               <input
                 type="file"
                 id="capture-file"
@@ -111,8 +110,8 @@ export function Capture({
                 }}
               />
               <p className="field-hint">
-                Choose a PDF with selectable text (up to 200 pages) or saved
-                UTF-8 HTML. No OCR.
+                Up to 3 MB. A PDF needs text that you can select, since scans
+                are not read, and at most 200 pages. HTML must be UTF-8.
               </p>
               {invalid && (
                 <p role="alert">
@@ -122,7 +121,7 @@ export function Capture({
             </div>
           )}
           <button type="submit" disabled={web ? !url.trim() : !file || invalid}>
-            {preview.isPending ? "Extracting…" : "Preview text"}
+            {preview.isPending ? "Extracting…" : "Extract text"}
           </button>
         </fieldset>
       </form>
@@ -137,8 +136,8 @@ export function Capture({
             rows={8}
           />
           <p>
-            Check for missing text, private details and unwanted instructions.
-            Only the text you accept becomes a source.
+            Check it for missing text, private details and unwanted
+            instructions. No model has read it yet.
           </p>
           <button
             type="button"
@@ -152,10 +151,10 @@ export function Capture({
               preview.reset();
             }}
           >
-            Use in ingestion
+            Use this text
           </button>
         </>
       )}
-    </details>
+    </div>
   );
 }

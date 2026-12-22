@@ -3,188 +3,161 @@
 
 import type { BundlePage, WebBundleResponse } from "../../api/contracts";
 import { MarkdownContent } from "../../components/MarkdownContent";
-import { Connections, Original } from "./Connections";
-import { Maintenance } from "./Maintenance";
+import { PageState } from "../../components/PageState";
+import { Evidence, Graph } from "./Connections";
+import { neighborsOf } from "./neighbors";
+import { Verification } from "./Verification";
 
 export type Citation = { id: string; label: string };
-type Shared = {
-  data: WebBundleResponse;
-  page: BundlePage;
-  pages: ReadonlyMap<string, BundlePage>;
-  managed: boolean;
-  follow: (id: string) => void;
-  accepts: (p: BundlePage) => boolean;
-};
-type Traced = {
-  citation: Citation | undefined;
-  trace: (citation?: Citation) => void;
-};
+export type PageView = "Read" | "Connections" | "Evidence";
 
-/** One concept, seen as its text, its evidence or its place in the graph. */
+/** One page of a folder, seen as its text, its place between others, or its evidence. */
 export function Reader({
   data,
   page,
   pages,
-  managed,
-  mode,
+  view,
   follow,
   focus,
   accepts,
-  ...traced
-}: Shared &
-  Traced & {
-    mode: "Reader" | "Graph" | "Evidence";
-    focus: (id: string) => void;
-  }) {
+  citation,
+  trace,
+}: {
+  data: WebBundleResponse;
+  page: BundlePage;
+  pages: ReadonlyMap<string, BundlePage>;
+  view: PageView;
+  follow: (id: string) => void;
+  focus: (id: string) => void;
+  accepts: (p: BundlePage) => boolean;
+  citation: Citation | undefined;
+  trace: (citation?: Citation) => void;
+}) {
+  const successor = page.links.find((l) => l.field === "superseded_by")?.target;
   return (
-    <article>
-      <div className="x-meta">
-        {page.type} · {page.id}.md
-      </div>
-      <h2>{page.title}</h2>
-      <div className="x-flags">
-        {[page.trust, page.freshness, page.status].map((s, i) => (
-          <span key={i} data-tone={s}>
-            {s}
-          </span>
-        ))}
-      </div>
-      {page.links
-        .filter((l) => l.field === "superseded_by")
-        .map((l) => (
-          <p key={l.target}>
-            Replaced by{" "}
-            <button className="link-button" onClick={() => follow(l.target)}>
-              {pages.get(l.target)?.title ?? l.target}
-            </button>
-          </p>
-        ))}
-      {managed && mode === "Reader" && (
-        <Maintenance page={page} pages={data.pages} follow={follow} />
-      )}
-      {mode === "Reader" && (
-        <Text
-          {...{ data, page, pages, managed, follow, accepts }}
-          {...traced}
+    <article className="reader-text">
+      <header className="concept-header">
+        <p className="concept-kind">
+          {page.type} · {page.id}.md
+        </p>
+        <h2 className="concept-title">{page.title}</h2>
+        <PageState
+          {...page}
+          replacement={
+            successor ? (
+              <button className="link-button" onClick={() => follow(successor)}>
+                {pages.get(successor)?.title ?? successor}
+              </button>
+            ) : null
+          }
         />
+      </header>
+      {view === "Read" ? (
+        <>
+          <Text {...{ page, pages, follow, citation, trace }} />
+          <Neighbors page={page} pages={pages} follow={follow} />
+          <details className="page-metadata">
+            <summary>Metadata</summary>
+            <pre>{page.metadata}</pre>
+          </details>
+        </>
+      ) : view === "Connections" ? (
+        <Graph page={page} pages={pages} focus={focus} accepts={accepts} />
+      ) : (
+        <div className="evidence-view">
+          <Verification
+            page={page}
+            managed={false}
+            issues={data.issues.filter((i) => i.path === `${page.id}.md`)}
+          />
+          <Evidence page={page} pages={pages} managed={false} follow={follow} />
+        </div>
       )}
-      {mode === "Evidence" && <Verification page={page} managed={managed} />}
-      <Connections
-        page={page}
-        pages={pages}
-        managed={managed}
-        mode={mode}
-        follow={follow}
-        focus={focus}
-        accepts={accepts}
-      />
     </article>
   );
 }
 
 function Text({
-  data,
   page,
   pages,
-  managed,
   follow,
-  accepts,
   citation,
   trace,
-}: Shared & Traced) {
+}: {
+  page: BundlePage;
+  pages: ReadonlyMap<string, BundlePage>;
+  follow: (id: string) => void;
+  citation: Citation | undefined;
+  trace: (citation?: Citation) => void;
+}) {
+  const traced = citation?.id === page.id ? citation : undefined;
   return (
-    <>
-      <div className={citation?.id === page.id ? "x-trace" : ""}>
-        <MarkdownContent
-          markdown={page.body}
-          cited={page.links
-            .filter((l) => l.field === "citation" && l.label)
-            .map((l) => Number(l.label))}
-          onCitation={(label) => trace({ id: page.id, label })}
-          repeatedTitle={page.title}
-          onFollow={follow}
-          targets={new Map(page.links.map((e) => [e.href, e.target]))}
-        />
-        {citation?.id === page.id && (
-          <aside key={citation.label} className="card">
-            <button className="link-button" onClick={() => trace(undefined)}>
-              Close evidence
-            </button>
-            <h3>Citation {citation.label}</h3>
-            <Connections
-              mode="Evidence"
-              page={{
-                ...page,
-                links: page.links.filter(
-                  (l) =>
-                    l.label?.toLowerCase() === citation.label.toLowerCase(),
-                ),
-              }}
-              pages={pages}
-              managed={managed}
-              follow={follow}
-              focus={follow}
-              accepts={accepts}
-            />
-          </aside>
-        )}
-      </div>
-      <details>
-        <summary>Metadata</summary>
-        <pre>{page.metadata}</pre>
-      </details>
-      {data.issues
-        .filter((i) => i.path === page.id + ".md")
-        .map((i, n) => (
-          <p key={n} className="notice notice--warning">
-            {i.code} · {i.message}
-          </p>
-        ))}
-    </>
+    <div className={traced ? "x-trace" : ""}>
+      <MarkdownContent
+        markdown={page.body}
+        cited={page.links
+          .filter((l) => l.field === "citation" && l.label)
+          .map((l) => Number(l.label))}
+        onCitation={(label) => trace({ id: page.id, label })}
+        repeatedTitle={page.title}
+        onFollow={follow}
+        targets={new Map(page.links.map((e) => [e.href, e.target]))}
+      />
+      {traced ? (
+        <aside key={traced.label} className="card">
+          <button className="link-button" onClick={() => trace(undefined)}>
+            Close evidence
+          </button>
+          <h3>Citation {traced.label}</h3>
+          <Evidence
+            page={{
+              ...page,
+              links: page.links.filter(
+                (l) => l.label?.toLowerCase() === traced.label.toLowerCase(),
+              ),
+            }}
+            pages={pages}
+            managed={false}
+            follow={follow}
+          />
+        </aside>
+      ) : null}
+    </div>
   );
 }
 
-function Verification({
+function Neighbors({
   page,
-  managed,
+  pages,
+  follow,
 }: {
   page: BundlePage;
-  managed: boolean;
+  pages: ReadonlyMap<string, BundlePage>;
+  follow: (id: string) => void;
 }) {
+  const { incoming, outgoing } = neighborsOf(page, pages);
   return (
-    <>
-      <h3>Verification history</h3>
-      {page.bound ? (
-        <p>The verification digest matches this revision.</p>
-      ) : page.current > 0 ? (
-        <p className="notice notice--warning">
-          Timestamp only. Verify this revision to bind the check to its content.
-        </p>
-      ) : page.historical > 0 ? (
-        <p className="notice notice--warning">
-          No current check covers this revision. Review the content again.
-        </p>
-      ) : null}
-      <p>
-        {page.current} current · {page.historical} past{" "}
-        {page.deadline && " · Review by " + page.deadline}
-      </p>
-      <ul>
-        {page.verifications.map((v, i) => (
-          <li key={i}>{v}</li>
-        ))}
-      </ul>
-      {page.sources.length > 0 && (
-        <details>
-          <summary>Source references</summary>
-          <ul>
-            {page.sources.map((v, i) => (
-              <li key={i}>{v}</li>
-            ))}
-          </ul>
-        </details>
-      )}
-      {managed && page.type === "Source" && <Original page={page} start={1} />}
-    </>
+    <div className="x-related">
+      {(
+        [
+          ["Linked from", incoming],
+          ["Links to", outgoing],
+        ] as const
+      ).map(([label, list]) => (
+        <section key={label}>
+          <h3>{label}</h3>
+          {list.length === 0 ? <p>No page</p> : null}
+          {list.map((p) => (
+            <button
+              className="link-button"
+              key={p.id}
+              onClick={() => follow(p.id)}
+            >
+              {p.title}
+            </button>
+          ))}
+        </section>
+      ))}
+    </div>
   );
 }

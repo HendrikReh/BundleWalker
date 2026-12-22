@@ -6,9 +6,9 @@ import { join } from "node:path";
 
 import AxeBuilder from "@axe-core/playwright";
 
-import { expect, smokeState, test } from "./fixtures";
+import { chooseModel, expect, smokeState, test } from "./fixtures";
 
-test("exchanges the bootstrap secret and opens a clean Browse workbench", async ({
+test("exchanges the bootstrap secret and opens the Library", async ({
   authenticatedBrowser,
   page,
 }) => {
@@ -16,7 +16,7 @@ test("exchanges the bootstrap secret and opens a clean Browse workbench", async 
   expect(redirected.pathname).toBe("/browse");
   expect(redirected.search).toBe("");
   await expect(
-    page.getByRole("heading", { name: "Browse concepts", level: 1 }),
+    page.getByRole("heading", { name: "Library", level: 1 }),
   ).toBeFocused();
   await expect(page.getByRole("link", { name: "Agents" })).toBeVisible();
 
@@ -51,14 +51,14 @@ test("focuses and titles a route-level error", async ({ page }) => {
 
   // A failure is shown at once: with silent retries this took seven seconds.
   await expect(
-    page.getByRole("heading", { name: "Concept unavailable", level: 1 }),
+    page.getByRole("heading", { name: "Page unavailable", level: 1 }),
   ).toBeFocused();
-  await expect(page).toHaveTitle("Concept unavailable · BundleWalker");
+  await expect(page).toHaveTitle("Page unavailable · BundleWalker");
   await expect(page.getByRole("alert")).toContainText("concept does not exist");
 });
 
 test("searches and reads one hierarchical concept", async ({ page }) => {
-  await page.getByRole("searchbox", { name: "Search concepts" }).fill("agents");
+  await page.getByRole("searchbox", { name: "Search pages" }).fill("agents");
   await page.getByRole("button", { name: "Search" }).click();
   await page.getByRole("link", { name: "Agents" }).click();
 
@@ -90,7 +90,7 @@ test("reads a concept beside the list and follows a claim to its citation", asyn
     page.getByRole("heading", { name: "Agent Framework", level: 1 }),
   ).toBeFocused();
 
-  const list = page.getByRole("navigation", { name: "Concepts" });
+  const list = page.getByRole("navigation", { name: "Pages" });
   await expect(
     list.getByRole("link", { name: "Agent Framework", exact: true }),
   ).toHaveAttribute("aria-current", "page");
@@ -113,7 +113,7 @@ test("reads a concept beside the list and follows a claim to its citation", asyn
 
 test("shows the list or the concept in a narrow viewport", async ({ page }) => {
   await page.setViewportSize({ width: 390, height: 844 });
-  const list = page.getByRole("navigation", { name: "Concepts" });
+  const list = page.getByRole("navigation", { name: "Pages" });
   await list.getByRole("link", { name: "Agents" }).click();
 
   await expect(
@@ -126,10 +126,8 @@ test("shows the list or the concept in a narrow viewport", async ({ page }) => {
     ),
   ).toBe(true);
 
-  await page.getByRole("link", { name: "All concepts" }).click();
-  await expect(
-    page.getByRole("heading", { name: "Browse concepts" }),
-  ).toBeFocused();
+  await page.getByRole("link", { name: "All pages" }).click();
+  await expect(page.getByRole("heading", { name: "Library" })).toBeFocused();
   await expect(list.getByRole("link", { name: "Agents" })).toBeVisible();
 });
 
@@ -145,36 +143,41 @@ test("keeps reading when the browser reports that the network is gone", async ({
   await expect(page.getByText("Agents can use tools.")).toBeVisible();
 });
 
-test("runs deterministic Ask and lint without provider credentials", async ({
+test("asks and checks the wiki without provider credentials", async ({
   page,
 }) => {
-  await page.getByRole("link", { name: "Ask" }).click();
+  await page.getByRole("link", { name: "Ask", exact: true }).click();
   await page
     .getByRole("textbox", { name: "Question" })
     .fill("What do agents use?");
-  await page
-    .getByRole("textbox", { name: "Model (optional)" })
-    .fill("test:model");
+  await chooseModel(page);
   await page.getByRole("button", { name: "Ask", exact: true }).click();
   await expect(page.getByRole("status")).toContainText("Answer ready");
   await expect(page.getByText("Agents can use tools")).toBeVisible();
 
-  await page.getByRole("link", { name: "Lint" }).click();
-  await page.getByRole("button", { name: "Run lint" }).click();
-  await expect(page.getByRole("status")).toContainText("Lint complete");
-  await expect(page.getByText(/Severity:/)).toBeVisible();
+  await page.getByRole("link", { name: "Health", exact: true }).click();
+  await expect(
+    page.getByText("Warning", { exact: true }).first(),
+  ).toBeVisible();
+  await expect(page.getByText(/pages are checked by a person/)).toBeVisible();
+  const scan = await new AxeBuilder({ page }).analyze();
+  expect(
+    scan.violations.filter(
+      ({ impact }) => impact === "serious" || impact === "critical",
+    ),
+  ).toEqual([]);
 });
 
-test("keeps browsing and points to lint when a wiki file is invalid", async ({
+test("keeps browsing and points to Health when a wiki file is invalid", async ({
   page,
 }) => {
   const broken = join(smokeState.workspace, "wiki", "topics", "broken.md");
   writeFileSync(broken, "---\ntype: [\n---\n", "utf8");
   try {
     await page.reload();
-    const explorer = page.getByRole("banner", { name: "Workspace" });
-    await expect(explorer.getByRole("status")).toContainText(
-      "1 wiki file is not a valid OKF document and is left out.",
+    const header = page.getByRole("banner", { name: "Workspace" });
+    await expect(header.getByRole("status")).toContainText(
+      "1 wiki file cannot be read as a page and is left out.",
     );
     await expect(page.getByRole("link", { name: "Agents" })).toBeVisible();
 
@@ -185,8 +188,7 @@ test("keeps browsing and points to lint when a wiki file is invalid", async ({
       ),
     ).toEqual([]);
 
-    await explorer.getByRole("link", { name: "Run lint to find it." }).click();
-    await page.getByRole("button", { name: "Run lint" }).click();
+    await header.getByRole("link", { name: "See it in Health" }).click();
     await expect(page.getByText("topics/broken.md").first()).toBeVisible();
   } finally {
     rmSync(broken, { force: true });
@@ -209,8 +211,10 @@ test("follows a relative link and shows the current successor", async ({
     await expect(
       page.locator(".markdown-content").getByRole("link", { name: "Related" }),
     ).toHaveAttribute("href", "/browse/entities/tools#api");
-    await page.getByRole("button", { name: "Show evidence" }).click();
-    await page.getByRole("link", { name: "Replacement topics/agents" }).click();
+    await page
+      .getByRole("list", { name: "State of this page" })
+      .getByRole("link", { name: "topics/agents" })
+      .click();
     await expect(
       page.getByRole("heading", { name: "Agents", level: 1 }),
     ).toBeVisible();
@@ -224,6 +228,7 @@ test("hides evidence for a newer revision until the page is reloaded", async ({
   page,
 }) => {
   const path = join(smokeState.workspace, "wiki", "topics", "newer.md");
+  const recordedCheck = page.getByText(/check with a time only/);
   try {
     writeFileSync(
       path,
@@ -237,18 +242,51 @@ test("hides evidence for a newer revision until the page is reloaded", async ({
       path,
       "---\ntype: Topic\ntitle: Later revision\nverified: {by: 'human:reader', at: 2026-01-02T00:00:00Z}\n---\nNew text\n",
     );
-    await page.getByRole("button", { name: "Show evidence" }).click();
+    await page.getByRole("link", { name: "Evidence", exact: true }).click();
     await expect(
-      page.getByText("This concept changed. Reload to see its evidence."),
+      page.getByText(
+        "This page has changed since you opened it. Reload to continue.",
+      ),
     ).toBeVisible();
-    await expect(page.getByText(/past verifications/)).toHaveCount(0);
+    await expect(recordedCheck).toHaveCount(0);
     await page.reload();
     await expect(
       page.getByRole("heading", { name: "Later revision" }),
     ).toBeVisible();
-    await page.getByRole("button", { name: "Show evidence" }).click();
-    await expect(page.getByText(/past verifications/)).toBeVisible();
+    await expect(recordedCheck).toBeVisible();
   } finally {
     rmSync(path, { force: true });
   }
+});
+
+test("narrows the list by type and by state, and goes back to all pages", async ({
+  page,
+}) => {
+  const list = page.getByRole("navigation", { name: "Pages" });
+  await expect(list.getByRole("link", { name: "Agents" })).toBeVisible();
+  await list.getByRole("combobox", { name: "Type" }).selectOption("Synthesis");
+  await expect(list.getByRole("link", { name: "Agents" })).toHaveCount(0);
+  await expect(
+    list.getByRole("link", { name: "Agent Framework", exact: true }),
+  ).toBeVisible();
+
+  await list.getByRole("button", { name: "More filters" }).click();
+  await list
+    .getByRole("combobox", { name: "Checked" })
+    .selectOption({ label: "Checked by a person" });
+  await expect(list.getByText("No pages match these filters.")).toBeVisible();
+  await list.getByRole("button", { name: "Show all pages" }).click();
+  await expect(list.getByRole("link", { name: "Agents" })).toBeVisible();
+});
+
+test("keeps the addresses of earlier versions working", async ({ page }) => {
+  await page.goto("/lint");
+  await expect(page).toHaveURL("/health");
+  await page.goto("/explore");
+  await expect(page).toHaveURL("/browse");
+  await page.goto("/explore?concept=topics%2Fagents&mode=evidence");
+  await expect(page).toHaveURL("/browse/topics/agents?view=evidence");
+  await expect(
+    page.getByRole("heading", { name: "What this page rests on" }),
+  ).toBeVisible();
 });

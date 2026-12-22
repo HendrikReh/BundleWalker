@@ -28,7 +28,7 @@ export function useConceptFilter(
   const deferred = useDeferredValue(typed);
   const term = typed && deferred;
   const results = useMemo(() => {
-    const matches = rows.find((m) => m.label === metric);
+    const matches = rows.find((m) => m.key === metric);
     return data.pages.filter(
       (p) =>
         (!matches || matches.ids.has(p.id)) &&
@@ -45,7 +45,8 @@ export function useConceptFilter(
     filters,
     setFilter: (field: Filter, value: string) =>
       setFilters({ ...filters, [field]: value }),
-    metric,
+    /** What the chosen metric is called, if one is chosen. */
+    metricLabel: rows.find((m) => m.key === metric)?.label,
     setMetric,
     limit,
     setLimit,

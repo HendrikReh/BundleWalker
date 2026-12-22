@@ -7,7 +7,8 @@ import { Link, Outlet, useLocation } from "react-router";
 import { useWorkspace } from "../api/queries";
 import { useImportQueueController } from "../features/ingestion/useImportQueue";
 import { WorkspaceSwitcher } from "../features/workspaces/WorkspaceSwitcher";
-import { BrandMark } from "../components/Icon";
+import { BrandMark, Icon } from "../components/Icon";
+import { DecisionNotice } from "../features/review/DecisionNotice";
 import { PageRequestError, RequestError } from "../components/RequestError";
 
 function InvalidDocumentsNotice({ count }: { readonly count: number }) {
@@ -16,9 +17,9 @@ function InvalidDocumentsNotice({ count }: { readonly count: number }) {
   return (
     <p className="workspace-notice" role="status">
       {one
-        ? "1 wiki file is not a valid OKF document and is left out."
-        : `${count} wiki files are not valid OKF documents and are left out.`}{" "}
-      <Link to="/lint">Run lint to find {one ? "it" : "them"}.</Link>
+        ? "1 wiki file cannot be read as a page and is left out."
+        : `${count} wiki files cannot be read as pages and are left out.`}{" "}
+      <Link to="/health">See {one ? "it" : "them"} in Health</Link>
     </p>
   );
 }
@@ -63,7 +64,6 @@ export function App() {
   const pendingReview = workspace.data?.pending_review;
   const location = useLocation();
   const mainRef = useRef<HTMLElement>(null);
-  const onExplore = isSection(location.pathname, "/explore");
   const onImportPage = isSection(location.pathname, "/ingest");
   const imports = useImportQueueController(
     onImportPage,
@@ -115,29 +115,28 @@ export function App() {
       </a>
       <div className="app-shell">
         <header className="app-header" aria-label="Workspace">
-          <div className="brand">
+          <Link className="brand" to="/browse">
             <BrandMark />
             <strong>BundleWalker</strong>
-          </div>
-          <nav className="app-nav" aria-label="Explorer">
+          </Link>
+          <nav className="app-nav" aria-label="Cockpit">
             <NavItem
               to="/browse"
-              label="Browse"
+              label="Library"
               active={
                 isSection(location.pathname, "/browse") ||
                 isSection(location.pathname, "/refresh")
               }
             />
-            <NavItem to="/explore" label="Explore" active={onExplore} />
             <NavItem
               to="/ask"
               label="Ask"
               active={isSection(location.pathname, "/ask")}
             />
             <NavItem
-              to="/lint"
-              label="Lint"
-              active={isSection(location.pathname, "/lint")}
+              to="/health"
+              label="Health"
+              active={isSection(location.pathname, "/health")}
             />
             <NavItem
               to={
@@ -149,12 +148,15 @@ export function App() {
               waiting={Boolean(pendingReview)}
               active={isSection(location.pathname, "/review")}
             />
-            <NavItem
-              to="/ingest"
-              label="New ingestion"
-              active={isSection(location.pathname, "/ingest")}
-            />
           </nav>
+          <Link
+            className="button nav-add"
+            to="/ingest"
+            aria-current={onImportPage ? "page" : undefined}
+          >
+            <Icon name="plus" />
+            <span className="nav-add-label">Add source</span>
+          </Link>
           {workspace.data ? (
             <WorkspaceSwitcher name={workspace.data.display_name} />
           ) : null}
@@ -166,6 +168,7 @@ export function App() {
           ) : null}
         </header>
         <main id="main-content" ref={mainRef} tabIndex={-1}>
+          <DecisionNotice />
           {pendingReview && preparesChange && !queueShowsReview ? (
             <div className="review-banner">
               <p>

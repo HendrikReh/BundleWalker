@@ -20,7 +20,7 @@ export function WorkspaceSearch({ items }: { items: readonly WebBookmark[] }) {
   const error = launch.error ?? search.error;
   return (
     <details className="workspace-lookup">
-      <summary>Search across workspaces</summary>
+      <summary>Search the pages of several workspaces</summary>
       <form
         onSubmit={(e) => {
           e.preventDefault();
@@ -56,8 +56,8 @@ export function WorkspaceSearch({ items }: { items: readonly WebBookmark[] }) {
         <div className="workspace-actions">
           <input
             type="search"
-            aria-label="Search concept text"
-            placeholder="Title, ID, type or body"
+            aria-label="Search pages in the chosen workspaces"
+            placeholder="Title, path, type or text"
             disabled={search.isPending}
             value={query}
             maxLength={256}
@@ -69,7 +69,7 @@ export function WorkspaceSearch({ items }: { items: readonly WebBookmark[] }) {
           <button
             disabled={!selected.length || !query.trim() || search.isPending}
           >
-            {search.isPending ? "Searching…" : "Search knowledge"}
+            {search.isPending ? "Searching…" : "Search pages"}
           </button>
         </div>
       </form>
@@ -77,7 +77,8 @@ export function WorkspaceSearch({ items }: { items: readonly WebBookmark[] }) {
       {result && (
         <>
           <p role="status">
-            {result.hits.length} matches
+            {result.hits.length}{" "}
+            {result.hits.length === 1 ? "match" : "matches"}
             {result.truncated && " · first 50 per workspace shown"}
             {result.unavailable.length > 0 &&
               " · " + result.unavailable.length + " unavailable"}

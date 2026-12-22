@@ -1,41 +1,162 @@
 // Copyright (C) 2026 Hendrik Reh
 // SPDX-License-Identifier: LicenseRef-BundleWalker-NC-1.0
-import { Evidence } from "../../components/Evidence";
 
 import { useMemo } from "react";
-import { Link, useParams } from "react-router";
+import { Link, useNavigate, useParams, useSearchParams } from "react-router";
 
 import { useQuery } from "@tanstack/react-query";
 import { encodeConceptRoute } from "../../routing/conceptRoute";
-import { apiClient, useConcept } from "../../api/queries";
+import {
+  apiClient,
+  evidenceQuery,
+  useBundle,
+  useConcept,
+} from "../../api/queries";
+import type { WebConceptResponse } from "../../api/contracts";
 import type { Citation } from "../../components/citations";
 import { citationId, readCitations } from "../../components/citations";
 import { Icon } from "../../components/Icon";
 import { MarkdownContent, SafeLink } from "../../components/MarkdownContent";
 import type { ConceptLink } from "../../components/markdownLinks";
 import { conceptLinks } from "../../components/markdownLinks";
+import { PageState } from "../../components/PageState";
 import { PageRequestError } from "../../components/RequestError";
+import { Evidence, Graph } from "../explorer/Connections";
+import { Verification } from "../explorer/Verification";
 import { splitFrontmatter } from "./frontmatter";
-import { isRefreshEligibleConcept, refreshPathForConcept } from "./refresh";
+import { PageActions } from "./PageActions";
 import { metadataTimestamp } from "./timestamp";
+import { WithSnapshot } from "./WithSnapshot";
 
 const UPDATED_FORMAT = new Intl.DateTimeFormat(undefined, {
   dateStyle: "medium",
 });
 
+const VIEWS = [
+  ["", "Read"],
+  ["connections", "Connections"],
+  ["evidence", "Evidence"],
+] as const;
+
 export function ConceptPage() {
   const conceptId = useParams()["*"] ?? "";
+  const [params] = useSearchParams();
+  const view = params.get("view") ?? "";
   const concept = useConcept(conceptId);
-  const markdown = concept.data?.markdown ?? "";
+
+  if (concept.error)
+    return (
+      <div className="reader-text">
+        <AllPagesLink />
+        <PageRequestError title="Page unavailable" error={concept.error} />
+      </div>
+    );
+  if (concept.data === undefined)
+    return (
+      <p className="loading-state" role="status">
+        Loading page…
+      </p>
+    );
+  if (view === "connections" || view === "evidence")
+    return (
+      <article className="reader-wide">
+        <PageHeader concept={concept.data} view={view} />
+        {view === "connections" ? (
+          <ConnectionsView concept={concept.data} />
+        ) : (
+          <EvidenceView concept={concept.data} />
+        )}
+      </article>
+    );
+  return <ReadView concept={concept.data} />;
+}
+
+function PageHeader({
+  concept,
+  view,
+}: {
+  readonly concept: WebConceptResponse;
+  readonly view: string;
+}) {
+  const { concept_id, description, digest, title, type } = concept;
+  const updated = useMemo(
+    () => metadataTimestamp(splitFrontmatter(concept.markdown).metadata),
+    [concept.markdown],
+  );
+  const address = `/browse/${encodeConceptRoute(concept_id)}`;
+  return (
+    <header className="concept-header">
+      <AllPagesLink />
+      <p className="concept-kind">
+        {type}
+        {updated ? (
+          <>
+            , updated{" "}
+            <time dateTime={updated.toISOString()}>
+              {UPDATED_FORMAT.format(updated)}
+            </time>
+          </>
+        ) : null}
+      </p>
+      <h1>{title}</h1>
+      {description ? <p className="page-lead">{description}</p> : null}
+      <CurrentState id={concept_id} digest={digest} />
+      <PageActions key={concept_id} concept={concept} />
+      <nav className="view-tabs" aria-label="Views of this page">
+        {VIEWS.map(([value, label]) => (
+          <Link
+            key={value}
+            to={value === "" ? address : `${address}?view=${value}`}
+            aria-current={value === view ? "page" : undefined}
+          >
+            {label}
+          </Link>
+        ))}
+      </nav>
+    </header>
+  );
+}
+
+function CurrentState({
+  id,
+  digest,
+}: {
+  readonly id: string;
+  readonly digest: string;
+}) {
+  const evidence = useQuery(evidenceQuery([id], digest));
+  const state = evidence.data?.items[0];
+  if (state === undefined) return null;
+  if (state.digest !== digest)
+    return evidence.isFetching ? null : (
+      <p role="status">
+        This page has changed since you opened it. Reload to see its state.
+      </p>
+    );
+  return (
+    <PageState
+      {...state}
+      replacement={
+        state.successor ? (
+          <Link to={`/browse/${encodeConceptRoute(state.successor)}`}>
+            {state.successor}
+          </Link>
+        ) : null
+      }
+    />
+  );
+}
+
+function ReadView({ concept }: { readonly concept: WebConceptResponse }) {
+  const { concept_id: conceptId, digest, markdown, tags, title } = concept;
   const relationships = useQuery({
-    queryKey: ["relationships", conceptId, concept.data?.digest],
+    queryKey: ["relationships", conceptId, digest],
     queryFn: () => apiClient.relationships(conceptId),
-    enabled: !!concept.data,
     retry: false,
   });
   const related =
-    relationships.data?.digest === concept.data?.digest
-      ? relationships.data?.items
+    relationships.data?.digest === digest
+      ? relationships.data.items
       : undefined;
   const { metadata, text, citations, links, targets } = useMemo(() => {
     const targets = relationships.data ? new Map<string, string>() : undefined;
@@ -58,86 +179,43 @@ export function ConceptPage() {
       targets,
     };
   }, [markdown, relationships.data, related]);
-
-  if (concept.error)
-    return (
-      <div className="reader-text">
-        <AllConceptsLink />
-        <PageRequestError title="Concept unavailable" error={concept.error} />
-      </div>
-    );
-  if (concept.data === undefined)
-    return (
-      <p className="loading-state" role="status">
-        Loading concept…
-      </p>
-    );
-
-  const { concept_id, description, tags, title, type } = concept.data;
-  const updated = metadataTimestamp(metadata);
+  const footnotes = (related ?? []).filter((edge) => edge.label);
 
   return (
     <>
       <article className="reader-text">
-        <AllConceptsLink />
-        <header className="concept-header">
-          <p className="concept-kind">
-            {type}
-            {updated ? (
-              <>
-                , updated{" "}
-                <time dateTime={updated.toISOString()}>
-                  {UPDATED_FORMAT.format(updated)}
-                </time>
-              </>
-            ) : null}
-          </p>
-          <h1>{title}</h1>
-          <Evidence ids={[concept_id]} expectedDigest={concept.data.digest} />
-          <Link to={"/explore?concept=" + encodeURIComponent(concept_id)}>
-            Explore graph and evidence
-          </Link>
-          {description ? <p className="page-lead">{description}</p> : null}
-        </header>
+        <PageHeader concept={concept} view="" />
         <MarkdownContent
           markdown={text}
           {...(targets ? { targets } : {})}
           repeatedTitle={title}
           cited={citations.map(({ number }) => number)}
         />
-        {isRefreshEligibleConcept(concept.data) ? (
-          <Link
-            className="button button--strong"
-            to={refreshPathForConcept(concept_id)}
-          >
-            Prepare refresh
-          </Link>
-        ) : null}
       </article>
       <aside className="reader-margin" aria-label="About this page">
         <Citations citations={citations} />
-        {related?.some((edge) => edge.label) ? (
+        {footnotes.length === 0 ? null : (
           <section>
             <h2>Sources</h2>
             <ul className="citation-list">
-              {related
-                .filter((edge) => edge.label)
-                .map((edge) => (
-                  <li key={edge.label}>
-                    <span>{edge.label}</span>
+              {footnotes.map((edge) => (
+                <li key={edge.label}>
+                  <span>{edge.label}</span>
+                  <span>
                     <Link to={"/browse/" + encodeConceptRoute(edge.target)}>
                       {edge.title}
                     </Link>
-                    {edge.start !== null ? (
-                      <span>
+                    {edge.start === null ? null : (
+                      <span className="citation-lines">
                         raw lines {edge.start}–{edge.end}
                       </span>
-                    ) : null}
-                  </li>
-                ))}
+                    )}
+                  </span>
+                </li>
+              ))}
             </ul>
           </section>
-        ) : null}
+        )}
         <LinksOnThisPage links={links} />
         {tags.length === 0 ? null : (
           <section>
@@ -149,24 +227,77 @@ export function ConceptPage() {
             </ul>
           </section>
         )}
-        <p className="concept-id">{concept_id}</p>
-        {metadata === null ? null : (
-          <details key={concept_id} className="page-metadata">
-            <summary>Metadata</summary>
-            <pre>{metadata}</pre>
-          </details>
-        )}
+        <section>
+          <h2>File</h2>
+          <p className="concept-id">{conceptId}</p>
+          {metadata === null ? null : (
+            <details key={conceptId} className="page-metadata">
+              <summary>Metadata</summary>
+              <pre>{metadata}</pre>
+            </details>
+          )}
+        </section>
       </aside>
     </>
   );
 }
 
+function ConnectionsView({
+  concept: { concept_id, digest },
+}: {
+  readonly concept: WebConceptResponse;
+}) {
+  const navigate = useNavigate();
+  return (
+    <WithSnapshot id={concept_id} digest={digest}>
+      {(page, pages) => (
+        <Graph
+          key={page.id}
+          page={page}
+          pages={pages}
+          focus={(id) =>
+            navigate(`/browse/${encodeConceptRoute(id)}?view=connections`)
+          }
+        />
+      )}
+    </WithSnapshot>
+  );
+}
+
+function EvidenceView({
+  concept: { concept_id, digest },
+}: {
+  readonly concept: WebConceptResponse;
+}) {
+  const navigate = useNavigate();
+  const issues = useBundle().data?.issues ?? [];
+  return (
+    <WithSnapshot id={concept_id} digest={digest}>
+      {(page, pages) => (
+        <div className="evidence-view" key={page.id}>
+          <Verification
+            page={page}
+            managed
+            issues={issues.filter(({ path }) => path === `${page.id}.md`)}
+          />
+          <Evidence
+            page={page}
+            pages={pages}
+            managed
+            follow={(id) => navigate(`/browse/${encodeConceptRoute(id)}`)}
+          />
+        </div>
+      )}
+    </WithSnapshot>
+  );
+}
+
 /** The way back to the list where the screen has no room for both. */
-function AllConceptsLink() {
+function AllPagesLink() {
   return (
     <Link className="back-link back-link--narrow" to="/browse">
       <Icon name="back" />
-      All concepts
+      All pages
     </Link>
   );
 }

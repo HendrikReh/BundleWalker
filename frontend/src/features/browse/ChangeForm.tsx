@@ -3,20 +3,20 @@
 
 import { useState } from "react";
 import { useMutation, useQueryClient } from "@tanstack/react-query";
-import { Link, useNavigate } from "react-router";
+import { useNavigate } from "react-router";
 import type { BundlePage, WebEditRequest } from "../../api/contracts";
 import { refreshReview } from "../../api/pendingReview";
-import { apiClient, useWorkspace } from "../../api/queries";
+import { apiClient } from "../../api/queries";
 import { RequestError } from "../../components/RequestError";
 import { readSourceFile } from "../ingestion/source";
-import { encodeConceptRoute } from "../../routing/conceptRoute";
+import { STATE_WORDS } from "../../components/stateWords";
 
 type Action = WebEditRequest["action"];
-const labels: Record<Action, string> = {
-  edit: "Edit page",
-  verify: "Verify concept",
-  lifecycle: "Lifecycle",
-  version: "Update source",
+const TITLES: Record<Action, string> = {
+  edit: "Edit this page",
+  verify: "Verify this page",
+  lifecycle: "Status and review date",
+  version: "Add a new version of this source",
 };
 type Props = {
   page: BundlePage;
@@ -24,47 +24,11 @@ type Props = {
   follow: (id: string) => void;
 };
 
-export function Maintenance({ page, pages, follow }: Props) {
-  const { data } = useWorkspace({ refetchOnMount: false });
-  const [active, setActive] = useState<Action>();
-  if (!["Source", "Topic", "Entity", "Synthesis"].includes(page.type))
-    return null;
-  if (data?.pending_review)
-    return (
-      <Link to={"/review/" + data.pending_review.review_id}>
-        Review the pending proposal
-      </Link>
-    );
-  if (active)
-    return (
-      <Editor
-        action={active}
-        page={page}
-        pages={pages}
-        close={() => setActive(undefined)}
-        follow={follow}
-      />
-    );
-  return (
-    <div className="x-actions x-maintenance">
-      {(Object.keys(labels) as Action[]).map((action) =>
-        action === "version" &&
-        (page.type !== "Source" || page.status === "deprecated") ? null : (
-          <button key={action} onClick={() => setActive(action)}>
-            {labels[action]}
-          </button>
-        ),
-      )}
-      {page.type === "Synthesis" && (
-        <Link to={"/refresh/" + encodeConceptRoute(page.id)}>
-          Prepare refresh
-        </Link>
-      )}
-    </div>
-  );
-}
+/** Who edited or verified last in this tab, so that it is typed only once. */
+let lastActor = "";
 
-function Editor({
+/** The form of one action. It prepares a proposal and leaves the page as it is. */
+export function ChangeForm({
   page,
   pages,
   action,
@@ -73,7 +37,7 @@ function Editor({
 }: Props & { action: Action; close: () => void }) {
   const client = useQueryClient();
   const navigate = useNavigate();
-  const [actor, setActor] = useState("");
+  const [actor, setActor] = useState(lastActor);
   const [body, setBody] = useState(page.body);
   const [title, setTitle] = useState(page.title);
   const [status, setStatus] = useState(page.status);
@@ -125,13 +89,14 @@ function Editor({
   const error = prepare.error ?? compare.error;
   return (
     <form
-      className="form card x-maintenance"
+      className="form card change-form"
+      aria-label={TITLES[action]}
       onSubmit={(e) => {
         e.preventDefault();
         prepare.mutate();
       }}
     >
-      <h3>{labels[action]}</h3>
+      <h2>{TITLES[action]}</h2>
       {action === "edit" && (
         <>
           <label className="field">
@@ -154,29 +119,32 @@ function Editor({
             />
           </label>
           <p className="field-hint">
-            Keep the citation markers and references. Earlier verifications will
-            remain as history.
+            Keep the markers such as [1] and the lines they lead to. Earlier
+            checks of this page become history.
           </p>
         </>
       )}
       {(action === "verify" || action === "edit") && (
         <label className="field">
-          {action === "verify" ? "Reviewer ID" : "Author ID"}
+          {action === "verify" ? "Your reviewer ID" : "Your author ID"}
           <input
             required
             maxLength={128}
             placeholder="alex"
             value={actor}
-            onChange={(e) => setActor(e.target.value)}
+            onChange={(e) => {
+              setActor(e.target.value);
+              lastActor = e.target.value;
+            }}
           />
         </label>
       )}
       {action === "verify" && (
         <p>
-          Confirm that you checked this revision against its sources. Your ID,
-          time and a digest of the page will be saved after approval. Set the
-          review deadline first. Changes to content or metadata require another
-          check.
+          You confirm that you compared this page with its sources. Your ID and
+          the time are saved with it once you apply the proposal. Any later
+          change of the page, also of its review date, needs a new check. So set
+          the review date first.
         </p>
       )}
       {action === "lifecycle" && (
@@ -185,13 +153,15 @@ function Editor({
             Status
             <select value={status} onChange={(e) => setStatus(e.target.value)}>
               {["stable", "draft", "deprecated"].map((v) => (
-                <option key={v}>{v}</option>
+                <option key={v} value={v}>
+                  {STATE_WORDS.status.get(v)}
+                </option>
               ))}
             </select>
           </label>
           {status === "deprecated" && (
             <label className="field">
-              Replacement
+              Replaced by
               <select
                 value={successor}
                 onChange={(e) => setSuccessor(e.target.value)}
@@ -208,27 +178,32 @@ function Editor({
             </label>
           )}
           <label className="field">
-            Review deadline
+            Review again by
             <input
-              placeholder="YYYY-MM-DD or RFC 3339"
+              // A deadline may also name a time, which a date field cannot show.
+              type={
+                /^(?:\d{4}-\d{2}-\d{2})?$/u.test(page.deadline)
+                  ? "date"
+                  : "text"
+              }
               value={deadline}
               onChange={(e) => setDeadline(e.target.value)}
             />
           </label>
           <p className="field-hint">
-            A date alone expires at midnight UTC. Leave blank for no deadline.
+            From this day on (midnight UTC) the page counts as overdue. Leave it
+            empty for no review date.
           </p>
         </>
       )}
       {action === "version" && (
         <>
           <p>
-            Keep this original, create a new Source and direct current-only
-            searches to the new version. Related pages stay unchanged until you
-            review them.
+            The old source stays as it is and points to the new one. Pages that
+            cite the old source do not change until you edit them.
           </p>
           <label className="field">
-            New version
+            Markdown or text file
             <input
               type="file"
               accept=".md,.txt"
@@ -245,7 +220,7 @@ function Editor({
           {compare.isPending && <p role="status">Comparing versions…</p>}
           {compare.data && (
             <>
-              <h4>Original text changes</h4>
+              <h3>What changed in the text</h3>
               <pre>{compare.data.preview.diff}</pre>
               <Impact page={page} pages={pages} follow={follow} />
             </>
@@ -253,7 +228,7 @@ function Editor({
         </>
       )}
       {error && <RequestError error={error} />}
-      <div className="x-actions">
+      <div className="form-actions">
         <button type="button" disabled={prepare.isPending} onClick={close}>
           Cancel
         </button>
@@ -264,7 +239,7 @@ function Editor({
             prepare.isPending || (action === "version" && !compare.data)
           }
         >
-          Prepare review
+          Prepare proposal
         </button>
       </div>
     </form>
@@ -286,10 +261,10 @@ function Impact({ page, pages, follow }: Props) {
   affected.delete(page);
   return (
     <>
-      <h4>Potentially affected pages · {affected.size}</h4>
+      <h3>Pages that may be affected · {affected.size}</h3>
       <p>
-        Check these pages for outdated claims and conflicting evidence. Follow a
-        link to inspect the page before choosing the file again.
+        They rest on this source, directly or through another page. Check them
+        for claims that no longer hold.
       </p>
       <ul>
         {[...affected].map((p) => {

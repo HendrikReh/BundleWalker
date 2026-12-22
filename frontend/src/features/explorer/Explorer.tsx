@@ -3,20 +3,19 @@
 
 import { useMemo, useState } from "react";
 import { useMutation, useQuery } from "@tanstack/react-query";
-import { useSearchParams } from "react-router";
 import type { WebBundleResponse } from "../../api/contracts";
 import { apiClient } from "../../api/queries";
 import { RequestError } from "../../components/RequestError";
 import { ConceptFilters, ConceptList } from "./ConceptList";
 import { CopyBundle } from "./CopyBundle";
-import { Export } from "./Export";
 import { Health } from "./Health";
 import { metrics } from "./metrics";
-import { Reader, type Citation } from "./Reader";
+import { Reader, type Citation, type PageView } from "./Reader";
 import { useConceptFilter } from "./useConceptFilter";
 import "./explorer.css";
 
-export default function Explorer({ onClose }: { onClose?: () => void }) {
+/** Read a folder that is no workspace. The folder stays as it is. */
+export default function Explorer({ onClose }: { onClose: () => void }) {
   const [folder, setFolder] = useState("");
   const [path, setPath] = useState<string>();
   const picker = useMutation({
@@ -25,29 +24,26 @@ export default function Explorer({ onClose }: { onClose?: () => void }) {
       if (path) setFolder(path);
     },
   });
-  const managed = onClose === undefined;
   const query = useQuery({
-    queryKey: ["explorer", managed, path],
+    queryKey: ["folder", path],
     queryFn: () => apiClient.explore(path),
-    enabled: managed || !!path,
+    enabled: !!path,
     refetchOnWindowFocus: false,
     retry: false,
     gcTime: 0,
   });
   return (
     <section className="explorer">
-      {onClose && (
-        <div className="x-actions">
-          <button className="link-button" onClick={onClose}>
-            ← Workspaces
-          </button>
-          {path && query.data && <CopyBundle key={path} path={path} />}
-          {path && (
-            <button onClick={() => setPath(undefined)}>Change folder</button>
-          )}
-        </div>
-      )}
-      {!managed && !query.data && (
+      <div className="x-actions x-toolbar">
+        <button className="link-button" onClick={onClose}>
+          ← Workspaces
+        </button>
+        {path && query.data && <CopyBundle key={path} path={path} />}
+        {path && (
+          <button onClick={() => setPath(undefined)}>Change folder</button>
+        )}
+      </div>
+      {!query.data && (
         <form
           className="page page--narrow form card"
           onSubmit={(e) => {
@@ -56,10 +52,10 @@ export default function Explorer({ onClose }: { onClose?: () => void }) {
             else setPath(folder);
           }}
         >
-          <h1>Open OKF bundle</h1>
+          <h1>Read a folder</h1>
           <p>
-            Browse a local folder without creating a workspace. The folder stays
-            read-only and no model is used.
+            Look into an OKF bundle on this computer without making it a
+            workspace. Nothing in the folder changes, and no model is used.
           </p>
           <label className="field">
             Bundle folder
@@ -82,7 +78,7 @@ export default function Explorer({ onClose }: { onClose?: () => void }) {
               className="button--primary"
               disabled={!folder || query.isFetching || picker.isPending}
             >
-              Explore folder
+              Read folder
             </button>
           </div>
           {picker.error && <RequestError error={picker.error} />}
@@ -91,34 +87,25 @@ export default function Explorer({ onClose }: { onClose?: () => void }) {
       {query.error && <RequestError error={query.error} />}
       {query.isFetching && <p role="status">Reading and validating bundle…</p>}
       {query.data && (
-        <View
-          data={query.data}
-          managed={managed}
-          reload={() => void query.refetch()}
-        />
+        <View data={query.data} reload={() => void query.refetch()} />
       )}
     </section>
   );
 }
 
-const modes = ["Reader", "Graph", "Evidence", "Health"] as const;
-type Mode = (typeof modes)[number];
+const modes = ["Read", "Connections", "Evidence", "Health"] as const;
+type Mode = PageView | "Health";
 
 function View({
   data,
-  managed,
   reload,
 }: {
   data: WebBundleResponse;
-  managed: boolean;
   reload: () => void;
 }) {
-  const [params] = useSearchParams();
-  const [mode, setMode] = useState<Mode>(
-    params.get("mode") === "evidence" ? "Evidence" : "Reader",
-  );
+  const [mode, setMode] = useState<Mode>("Read");
   const [citation, trace] = useState<Citation>();
-  const [selected, select] = useState(params.get("concept") ?? "");
+  const [selected, select] = useState("");
   const pages = useMemo(
     () => new Map(data.pages.map((p) => [p.id, p])),
     [data],
@@ -137,11 +124,11 @@ function View({
   }
   function follow(id: string) {
     focus(id);
-    setMode("Reader");
+    setMode("Read");
   }
-  function choose(label: string) {
+  function choose(key: string) {
     follow("");
-    filter.setMetric(label);
+    filter.setMetric(key);
   }
   function show(next: Mode) {
     if (current) select(current.id);
@@ -156,15 +143,13 @@ function View({
       <header className="x-heading">
         <div>
           <div className="x-meta">
-            OKF {data.version ?? "· version undeclared"} ·{" "}
-            {managed ? "Workspace" : "Read-only"}
+            OKF {data.version ?? "· version undeclared"} · Read-only folder
             {data.license && " · " + data.license}
           </div>
           <h1>{data.title}</h1>
           {data.description && <p>{data.description}</p>}
         </div>
         <div className="x-actions">
-          {managed && <Export />}
           <button onClick={reload}>Reload</button>
         </div>
       </header>
@@ -175,10 +160,10 @@ function View({
           </button>
         ))}
         <span className="x-meta">
-          {data.pages.length} {data.pages.length === 1 ? "concept" : "concepts"}{" "}
-          · {errors} {errors === 1 ? "error" : "errors"} ·{" "}
+          {data.pages.length} {data.pages.length === 1 ? "page" : "pages"} ·{" "}
+          {errors} {errors === 1 ? "error" : "errors"} ·{" "}
           {data.issues.length - errors}{" "}
-          {data.issues.length - errors === 1 ? "advisory" : "advisories"}
+          {data.issues.length - errors === 1 ? "warning" : "warnings"}
         </span>
       </div>
       {mode === "Health" ? (
@@ -200,8 +185,7 @@ function View({
                 data={data}
                 page={current}
                 pages={pages}
-                managed={managed}
-                mode={mode}
+                view={mode}
                 citation={citation}
                 trace={trace}
                 follow={follow}
@@ -210,8 +194,11 @@ function View({
               />
             ) : (
               <div>
-                <h2>No matching concepts</h2>
-                <p>Clear the filters or check Health for unreadable files.</p>
+                <h2>No matching pages</h2>
+                <p>
+                  Choose Show all pages, or look in Health for files that cannot
+                  be read.
+                </p>
               </div>
             )}
           </div>

@@ -842,14 +842,13 @@ server described below remains available, including review decisions.
 
 #### Prepare a trusted page
 
-1. In the workspace Explorer, open the Source. Use **Show original** and check
-   the evidence. Set **Lifecycle** to stable with a future review deadline.
-   Inspect and apply the proposal.
-2. Select **Verify concept**, enter your reviewer ID, inspect the change and
-   apply it. Repeat for the pages citing this Source. Verify after editing
-   the page or changing the deadline.
-3. In **Evidence**, check that the verification digest matches. A legacy
-   timestamp-only check remains visible but cannot satisfy a bound check.
+1. In the Library, open the Source. In its **Evidence** view, use **Show original** and
+   check the evidence. Under **Status and review date**, choose **In use** with a review
+   date in the future. Inspect and apply the proposal.
+2. Select **Verify**, enter your reviewer ID, inspect the change and apply it. Repeat
+   for the pages citing this Source. Verify after editing the page or changing the date.
+3. In **Evidence**, check that the last check covers exactly this text. A check with a
+   time only stays visible but cannot satisfy a bound check.
 4. Ask the host to search, then read the result. Check the returned revision
    and source path before relying on it. If the result has changed, use the
    latest read and reevaluate the answer.
@@ -1077,68 +1076,87 @@ with `bundlewalker-web --workspace PATH`.
 
 ### Browse, ask, lint, and prepare work
 
-The header names the bound workspace and leads to the workbenches. The cockpit opens Review first
-when a proposal is pending; otherwise it opens Browse. While a proposal is pending, Review says
-`1 waiting` on every page. The workbenches provide:
+The header leads to the four parts of the cockpit, to **Add source** and to the menu of
+the open workspace. The cockpit opens Review first when a proposal is pending; otherwise it
+opens the Library. While a proposal is pending, Review says `1 waiting` on every page.
 
-- **Browse:** page through concepts or run bounded lexical search in the list, and read safe
-  rendered Markdown beside it. The list and a search stay while you open one concept after
-  another. The margin of a concept has its citations, the links in its text, its tags, and its
-  concept ID; a marker such as `[1]` leads to its citation there. **Metadata** opens all of the
-  frontmatter as it is in the file. A `# Citations` section with anything but citations in it
-  stays in the text. A narrow screen shows either the list or the concept.
-- [**Explore**](#explore-an-okf-bundle) opens the reader,
-  graph, evidence and health views.
-- **Ask:** request a cited, read-only answer without creating a review.
-- **Lint:** run deterministic checks or an explicit model-backed semantic advisory pass.
-- **New ingestion** accepts pasted text or UTF-8 `.md` and `.txt` files.
-  You can [queue several files](#import-several-files-in-the-browser) or
-  [preview text from a PDF or web page](#preview-a-pdf-or-web-page).
+- [**Library**](#read-pages-in-the-library) lists the pages of the wiki and shows one of them
+  beside the list, with its connections and its evidence.
+- **Ask** answers a question from the wiki and cites the pages the answer rests on. **Ask** only
+  reads. **Ask and draft a page** is a separate request to the model: it returns an answer and
+  a Synthesis as a proposal that you review.
+- [**Health**](#check-the-health-of-the-wiki) shows problems and upkeep.
+- [**Review**](#inspect-and-resolve-the-exact-proposal) shows the one pending proposal.
+- **Add source** takes pasted text or UTF-8 `.md` and `.txt` files. You can
+  [queue several files](#import-several-files-in-the-browser) or
+  [extract the text of a PDF or web page](#preview-a-pdf-or-web-page).
   Each ingestion sends a filename and text to the local process.
-- **Prepare synthesis:** run a separate model-backed preparation from the question. It is distinct
-  from read-only Ask and returns an answer plus a pending review.
-- **Prepare refresh:** revise an eligible Synthesis from an explicit instruction. An already
-  current result creates no review; a changed result creates the exact pending proposal.
+
+A model from `BUNDLEWALKER_MODEL` is used unless you name another one under **Options**.
 
 Long-running model operations use one ordinary request. Their forms prevent duplicate submission
 and show progress, but closing the tab does not promise provider cancellation. Reopen the cockpit
 to reload authoritative workspace and pending-review state.
 
-If a wiki file is not a valid OKF document, the header says how many files are left out and
-links to Lint, which names them. Browse and search keep working with the valid documents.
+If a wiki file cannot be read as a page, the header says how many files are left out and
+links to Health, which names them. Reading and search keep working with the valid pages.
 
 The cockpit loads the current state when it opens, after each change it makes, and when its
 browser tab becomes visible again; a page also loads its own content when you open it. Work done
 meanwhile through the CLI or an MCP host shows up then, and reloading the page shows it at once.
 A request that fails is reported immediately. Only a busy workspace is asked for once more before
 `workspace is busy; try again` appears. The cockpit talks only to the BundleWalker process on the
-same machine. Browsing, deterministic lint and review work offline. Model-backed operations
-contact the provider. Public web preview contacts the site you specify.
+same machine. Reading, the checks in Health and review work offline. Model-backed operations
+contact the provider. The preview of a public web page contacts the site you specify.
+
+Bookmarks to the earlier **Lint** and **Explore** pages open Health and the Library.
+
+#### Read pages in the Library
+
+Search looks for words in the title, ID, metadata and text of a page. It shows the ten best
+matches; **Show every match** lists the others. Choose a type to see only its pages. **More
+filters** narrows the list by check, review date and status. **Use current sources only** leaves
+out pages that rest on outdated knowledge. A narrow screen shows either the list or the page.
+
+Under the title of a page you see whether a person or a tool checked it, whether its review
+is due, and whether it is a draft or retired. A retired page links to its replacement.
+Each page has three views:
+
+- **Read** shows the text. The margin has its citations, the links in its text, its tags and
+  its concept ID; a marker such as `[1]` leads to its citation there. **Metadata** opens all of
+  the frontmatter as it is in the file. A `# Citations` section with anything but citations in
+  it stays in the text.
+- **Connections** puts the page between the pages that link to it and the pages it links to.
+  Select a neighbor to move to it. The labels tell body links, citations and other
+  relationships apart.
+- **Evidence** says who checked the page and whether the check covers its current text. It
+  traces a Synthesis through a Topic to its sources. **Show original** compares a managed
+  Source and its original with their recorded SHA-256 before it returns numbered lines. A cited
+  range includes nearby context. An answer links here with **Trace evidence**.
+
+#### Check the health of the wiki
+
+Health runs the deterministic checks of `bundlewalker lint` when you open it. **Check again**
+repeats them.
+
+- **Problems** groups the findings by kind, errors first. Each one links to its page. Fix
+  malformed files outside BundleWalker.
+- **Upkeep** counts the pages that a person has checked and lists what needs care, such as
+  pages past their review date or without a citation. Each line opens those pages in the
+  Library.
+- **Ask a model for suggestions** looks for contradictions, gaps and outdated claims. It reads
+  the wiki, changes nothing and may incur a charge.
 
 ### Explore an OKF bundle
 
-In **Workspaces**, choose **Open OKF bundle**, select the directory containing
-`index.md` and choose **Explore folder**. In a workspace, choose **Explore** to
-inspect its current wiki. Both views work offline without model credentials.
+You can read an OKF folder without making it a workspace. In **Workspaces**, choose **Read a
+folder**, select the directory containing `index.md` and choose **Read folder**. This works
+offline without model credentials and leaves the folder unchanged.
 
-- **Reader** shows readable concepts, including unfamiliar types and nested folders.
-  Search titles, paths, metadata and body text. Narrow the results by type, trust,
-  freshness or lifecycle status. Select **Metadata** for the frontmatter.
-  Links to other concepts stay inside the bundle. Computations are never run.
-- **Graph** puts the selected concept between its backlinks and outgoing links.
-  Select a neighbor to center it, then **Read concept** to return to its text.
-  The connection labels distinguish body links, citations and other relationships.
-- **Evidence** displays current and past verification counts, recorded reviewers,
-  deadlines and source chains. Expand a chain to trace a Synthesis through a Topic to
-  its sources. Select a bound citation in Reader to see its evidence beside the text.
-  Use **Trace evidence** from the evidence list of an answer to open the corresponding
-  concept. **Show original** checks the managed Source revision and SHA-256 of its
-  original before returning numbered lines. A cited range includes nearby context.
-  A standalone folder cannot authorize access to private workspace originals.
-- **Health** lists clickable counts, maintenance priorities and validation findings.
-  Inspect errors first, then check pages citing stale or deprecated knowledge.
-  Select a path to inspect the concept. Fix malformed files outside BundleWalker and
-  choose **Reload**. The stricter workspace checks are available under **Lint**.
+The folder opens with the same **Read**, **Connections**, **Evidence** and **Health** views,
+including unfamiliar types and nested folders. Links to other pages stay inside the bundle.
+Computations are never run. A standalone folder cannot authorize access to private workspace
+originals. For the stricter checks, make a workspace copy and open **Health** there.
 
 The reader takes a snapshot. It skips hidden entries and refuses symbolic links,
 special files, workspace roots and trees deeper than 64 directories or larger than
@@ -1156,65 +1174,68 @@ preserves custom indexes. **Open copy** opens the new bookmark. The original fol
 stays unchanged. Resolve validation errors first. A bundle that requires missing
 private originals may fail workspace validation.
 
-In a managed Explorer, **Download ZIP** exports the current visible wiki files with
-their relative paths, including assets, logs and source summaries. Extract the ZIP
-and open the resulting folder with **Open OKF bundle**. Inspect the content before
-sharing it. Use the CLI backup command to preserve private originals, configuration
-and other workspace data.
+To export a workspace, choose **Download the wiki** on the start page of its Library. The ZIP
+has the current visible wiki files with their relative paths, including assets, logs and
+source summaries. Extract it and open the resulting folder with **Read a folder**. Inspect
+the content before sharing it. Use the CLI backup command to preserve private originals,
+configuration and other workspace data.
 
 #### Maintain a concept
 
-Choose a Source, Topic, Entity or Synthesis in a managed Reader. Each action below
-prepares a single proposal. Inspect the diff, then apply or discard it in Review.
+Open a Source, Topic, Entity or Synthesis in the Library. The actions stand under its title.
+Each one prepares a single proposal. Inspect the diff, then apply or discard it in Review.
 The CLI and MCP host see the same pending proposal. A changed base page requires a reload.
+While a proposal is waiting, the page links to it instead of offering the actions.
 
-- **Edit page** changes the title and Markdown body. Provide an author ID. Keep
-  numbered citations and native footnote bindings intact. A new revision moves
-  earlier verification into history.
-- **Verify concept** records an explicit human check of this revision with your
+- **Verify** records an explicit human check of this revision with your
   reviewer ID and the current time. Use an identifier such as `alex`. It appears
   in the wiki as `human:alex`. This is a self-declared attribution. Applying an
   ingestion proposal alone never verifies it. BundleWalker
   [binds new checks to the content](#prepare-a-trusted-page).
-- **Lifecycle** sets draft, stable or deprecated status and a review deadline.
-  A deprecated page may point to a different stable replacement.
-- **Update source** compares a new text or Markdown file with the checked original.
-  Inspect direct citations, indirect dependencies and Syntheses for claims that need
+- **Edit** changes the title and Markdown body. Provide an author ID. Keep
+  numbered citations and native footnote bindings intact. A new revision moves
+  earlier verification into history.
+- **Status and review date** marks a page as in use (`stable`), draft or retired
+  (`deprecated`) and sets a review deadline. A retired page may point to a different
+  replacement that is in use.
+- **Add new version** of a Source compares a new text or Markdown file with the checked
+  original. Inspect direct citations, indirect dependencies and Syntheses for claims that need
   review. The relationships identify candidates. You decide whether the evidence
   conflicts. Applying creates a new Source and original, deprecates the previous
   Source and points it at its successor. Existing citations keep their old targets.
-  Follow up with a separate edit or **Prepare refresh** for an eligible Synthesis.
+  Follow up with a separate edit or a refresh of an eligible Synthesis.
+- **Refresh** revises an eligible Synthesis with a model from your instruction. An already
+  current result creates no proposal.
 
 #### Search across workspaces
 
-In **Workspaces**, expand **Search across workspaces**. Select up to 16 bookmarks
-and enter a word or phrase. **Search knowledge** searches title, concept ID, type
+In **Workspaces**, expand **Search the pages of several workspaces**. Select up to 16
+bookmarks and enter a word or phrase. **Search pages** searches title, concept ID, type
 and body text locally. Results are grouped by workspace with up to 50 hits in each.
 A page whose title or concept ID is the search text comes first.
-Unavailable entries are reported. Select a hit to open that concept in its own cockpit.
+Unavailable entries are reported. Select a hit to open that page in its own cockpit.
 
 ### Preview a PDF or web page
 
-Go to **New ingestion** and expand
-**Import PDF or web page**. Select one unlocked PDF with selectable text (up to
-200 pages), a saved UTF-8 HTML file or **Public web page**. Input is limited to
+Go to **Add source** and choose **PDF or web page**. Select one unlocked PDF with
+selectable text (up to 200 pages), a saved UTF-8 HTML file or **A public web page**. Input is limited to
 3 MB and the extracted result to 1,000,000 characters. OCR is unavailable.
 
-Choose **Preview text**. A public URL makes one explicit HTTPS request from the local
+Choose **Extract text**. A public URL makes one explicit HTTPS request from the local
 process to the named site. Use a direct UTF-8 HTML or text address on port 443.
 Redirects, private addresses and sign-in flows are unsupported. Avoid secret URLs.
 The address appears in the preview. Extraction does not execute page scripts or
 download linked resources. Use a saved HTML file for offline capture.
 
 Review the result for missing sections, formatting errors, unwanted instructions
-and sensitive information. Choose **Use in ingestion**, edit the filename and text
-if needed, then prepare the ingestion. Only that text goes through normal duplicate,
+and sensitive information. Choose **Use this text**, edit the file name and text
+if needed, then choose **Prepare proposal**. Only that text goes through normal duplicate,
 workspace size and model checks. The accepted text becomes the original for future
 citations. Keep the PDF or web archive separately if needed.
 
 ### Import several files in the browser
 
-1. Open **New ingestion** and select **Choose files**. Use **Add files** or drop UTF-8
+1. Open **Add source** and select **Choose files**. Use **Add files** or drop UTF-8
    `.md` and `.txt` files in the box. You can append more or choose **Remove** beside
    any file. Check the order before you start.
 2. With two or more files selected, choose **Start import**. The browser reads one file
@@ -1224,7 +1245,7 @@ citations. Keep the PDF or web archive separately if needed.
 3. Inspect the proposal and choose **Apply proposal** or **Discard proposal**. After
    you confirm that decision, the queue continues with the next file. Choosing
    **Discard proposal** leaves the source unaccepted.
-4. Choose **Import queue** during review or return to **New ingestion** to see progress.
+4. Choose **Import queue** during review or return to **Add source** to see progress.
    Once finished, choose **Clear queue** to return to the form.
 
 **Pause** stops the next file until you choose **Resume**. **Cancel remaining** stops
@@ -1677,7 +1698,7 @@ A Markdown file under `wiki/` without valid front matter, for example one that w
 or copied in, is not a concept. Run `bundlewalker lint`; finding `OKF001` names the file and the
 problem. Fix the front matter, or move the file out of `wiki/`.
 
-Until then, reading still works: resource listings, search, and the web cockpit's Browse leave
+Until then, reading still works: resource listings, search, and the web cockpit's Library leave
 the file out, and the workspace status counts it. `ask`, `ingest`, saved answers, and refreshes
 stop before they call a model with `a wiki file is not a valid OKF document; run lint to find
 it`, because they cite or rewrite the wiki as a whole. On the command line the `Detail:` line

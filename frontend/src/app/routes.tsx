@@ -2,19 +2,20 @@
 // SPDX-License-Identifier: LicenseRef-BundleWalker-NC-1.0
 
 import { lazy, Suspense } from "react";
-import { Navigate, Route, Routes } from "react-router";
+import { Navigate, Route, Routes, useSearchParams } from "react-router";
 
 import { PageRequestError } from "../components/RequestError";
 import { AskPage } from "../features/ask/AskPage";
-import { BrowsePage, NoOpenConcept } from "../features/browse/BrowsePage";
+import { BrowsePage } from "../features/browse/BrowsePage";
 import { ConceptPage } from "../features/browse/ConceptPage";
+import { LibraryHome } from "../features/browse/LibraryHome";
 import { RefreshPage } from "../features/browse/RefreshPage";
-import { LintPage } from "../features/lint/LintPage";
+import { HealthPage } from "../features/health/HealthPage";
 import { ReviewPage } from "../features/review/ReviewPage";
 import { useWorkspace } from "../api/queries";
+import { encodeConceptRoute } from "../routing/conceptRoute";
 import { App } from "./App";
 
-const Explorer = lazy(() => import("../features/explorer/Explorer"));
 const IngestionPage = lazy(() => import("../features/ingestion/IngestionPage"));
 const WorkspaceManager = lazy(
   () => import("../features/workspaces/WorkspaceManager"),
@@ -40,27 +41,19 @@ export function AppRoutes() {
       <Route element={<App />}>
         <Route index element={<DefaultRoute />} />
         <Route path="browse" element={<BrowsePage />}>
-          <Route index element={<NoOpenConcept />} />
+          <Route index element={<LibraryHome />} />
           <Route path="*" element={<ConceptPage />} />
         </Route>
         <Route path="refresh/*" element={<RefreshPage />} />
-        <Route
-          path="explore"
-          element={
-            <Suspense fallback={<p role="status">Reading bundle…</p>}>
-              <Explorer />
-            </Suspense>
-          }
-        />
         <Route path="ask" element={<AskPage />} />
-        <Route path="lint" element={<LintPage />} />
+        <Route path="health" element={<HealthPage />} />
         <Route
           path="ingest"
           element={
             <Suspense
               fallback={
                 <p className="loading-state" role="status">
-                  Loading ingestion…
+                  Loading form…
                 </p>
               }
             >
@@ -69,8 +62,23 @@ export function AppRoutes() {
           }
         />
         <Route path="review/:reviewId" element={<ReviewPage />} />
+        <Route path="lint" element={<Navigate replace to="/health" />} />
+        <Route path="explore" element={<FromExplorer />} />
       </Route>
     </Routes>
+  );
+}
+
+/** Lead an address of the former Explorer to the same page of the Library. */
+function FromExplorer() {
+  const [params] = useSearchParams();
+  const concept = params.get("concept");
+  const view = params.get("mode") === "evidence" ? "?view=evidence" : "";
+  return (
+    <Navigate
+      replace
+      to={concept ? `/browse/${encodeConceptRoute(concept)}${view}` : "/browse"}
+    />
   );
 }
 

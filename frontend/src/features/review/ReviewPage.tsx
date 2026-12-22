@@ -17,8 +17,10 @@ import type {
   WebReviewResponse,
   WebWorkspaceResponse,
 } from "../../api/contracts";
+import { ConfirmDialog } from "../../components/ConfirmDialog";
 import { Icon } from "../../components/Icon";
 import { PageRequestError, RequestError } from "../../components/RequestError";
+import type { Decision } from "./DecisionNotice";
 import { ProposalWorkbench } from "./ProposalWorkbench";
 import { useImportQueue } from "../ingestion/useImportQueue";
 import { QueueControls } from "../ingestion/QueueControls";
@@ -38,6 +40,11 @@ export function ReviewPage() {
   const discard = useDiscardReview();
   const queryClient = useQueryClient();
   const navigate = useNavigate();
+  // The question belongs to one proposal. Another one that takes its place is not decided by it.
+  const [asking, setAsking] = useState<{
+    readonly resolution: Resolution;
+    readonly reviewId: string;
+  } | null>(null);
   const [reconciling, setReconciling] = useState(false);
   const [returnToQueue, setReturnToQueue] = useState(false);
   const [announcement, setAnnouncement] = useState<string | null>(null);
@@ -70,11 +77,6 @@ export function ReviewPage() {
     ) {
       return;
     }
-    const confirmed = window.confirm(
-      `${resolution === "apply" ? "Apply" : "Discard"} the entire proposal?`,
-    );
-    if (!confirmed) return;
-
     const mutation = resolution === "apply" ? apply : discard;
     let decision;
     try {
@@ -137,7 +139,12 @@ export function ReviewPage() {
         imports.recordDecision(decision, "complete");
         setReturnToQueue(true);
       } else {
-        navigate("/browse");
+        const made: Decision = {
+          status: decision.status,
+          summary: review.summary,
+          pages: review.changed_paths,
+        };
+        navigate("/browse", { state: { decision: made } });
       }
     } catch (error) {
       if (queued) imports.recordDecision(decision, "uncertain");
@@ -187,30 +194,30 @@ export function ReviewPage() {
   if (review === undefined)
     return (
       <p className="loading-state" role="status">
-        Loading review…
+        Loading proposal…
       </p>
     );
   if (review === null) {
     return (
       <section className="page page--narrow">
-        <h1>No pending review</h1>
+        <h1>Nothing to review</h1>
         <ReviewStateNotices
           announcement={announcement}
           reconciliationError={reconciliationError}
         />
         <div className="empty-state">
           <Icon name="inbox" />
-          <p>The workspace does not currently have a proposal to resolve.</p>
+          <p>No proposal is waiting for a decision.</p>
           <p>
-            Proposals appear here after you add a source, draft a synthesis, or
-            refresh one.
+            A proposal appears here when you add a source, draft a page from an
+            answer, or change a page.
           </p>
           <div className="empty-state-actions">
             <Link className="button" to="/ingest">
               {imports.current ? "Return to import queue" : "Add a source"}
             </Link>
             <Link className="button" to="/ask">
-              Draft a synthesis
+              Ask a question
             </Link>
           </div>
         </div>
@@ -225,6 +232,17 @@ export function ReviewPage() {
     reconciling ||
     reconciliationError !== null;
   const mutationError = apply.error ?? discard.error;
+  const progress = apply.isPending
+    ? "Applying the proposal…"
+    : discard.isPending
+      ? "Discarding the proposal…"
+      : reconciling
+        ? "Updating the workspace…"
+        : null;
+  const { review_id } = review;
+  const pageCount = review.changed_paths.length;
+  const everyPage =
+    pageCount === 1 ? "its page" : `all ${pageCount} of its pages`;
 
   return (
     <ProposalWorkbench
@@ -239,7 +257,9 @@ export function ReviewPage() {
           <button
             type="button"
             disabled={busy}
-            onClick={() => void resolve("discard")}
+            onClick={() =>
+              setAsking({ resolution: "discard", reviewId: review_id })
+            }
           >
             Discard proposal
           </button>
@@ -247,10 +267,36 @@ export function ReviewPage() {
             className="button--primary"
             type="button"
             disabled={busy}
-            onClick={() => void resolve("apply")}
+            onClick={() =>
+              setAsking({ resolution: "apply", reviewId: review_id })
+            }
           >
             Apply proposal
           </button>
+          {asking?.reviewId === review_id ? (
+            <ConfirmDialog
+              title={
+                asking.resolution === "apply"
+                  ? "Apply this proposal?"
+                  : "Discard this proposal?"
+              }
+              confirmLabel={asking.resolution === "apply" ? "Apply" : "Discard"}
+              onCancel={() => setAsking(null)}
+              onConfirm={() => {
+                setAsking(null);
+                void resolve(asking.resolution);
+              }}
+            >
+              <p>
+                <strong>{review.summary}</strong>
+              </p>
+              <p>
+                {asking.resolution === "apply"
+                  ? `The entire proposal goes into the wiki, with ${everyPage}.`
+                  : `The entire proposal is deleted, with ${everyPage}. The wiki stays as it is. You cannot bring the proposal back.`}
+              </p>
+            </ConfirmDialog>
+          ) : null}
         </div>
       }
       notices={
@@ -269,11 +315,11 @@ export function ReviewPage() {
             announcement={announcement}
             reconciliationError={reconciliationError}
           />
-          {busy ? (
+          {progress === null ? null : (
             <p className="loading-state" role="status">
-              Reconciling authoritative workspace state…
+              {progress}
             </p>
-          ) : null}
+          )}
           {mutationError ? <RequestError error={mutationError} /> : null}
         </div>
       }
@@ -306,8 +352,9 @@ function ReviewStateNotices({
             role="status"
             aria-label="Review reconciliation failed"
           >
-            Authoritative reconciliation failed. Resolution controls remain
-            unavailable.
+            The state of the workspace could not be read again, so nothing can
+            be decided here. Reload the page to see whether a proposal is still
+            waiting.
           </p>
           <RequestError error={reconciliationError} />
         </>
