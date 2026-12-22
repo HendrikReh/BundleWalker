@@ -111,13 +111,13 @@ fields.
 
 ## Production-installed rehearsal boundary
 
-The production-installed lifecycle rehearsal is manually dispatched for an exact `0.4.0rcN`
-candidate on Ubuntu 24.04 and macOS 15 with Python 3.13 and Python 3.14. Windows is not supported
-and is not part of this certification matrix. For current format `1`, the rehearsal
-proves that upgrade is a byte-preserving no-op: it leaves the portable workspace tree unchanged
-and creates no upgrade backup. It is not a real migration rehearsal. The first production format
-transition must separately prove backup-before-mutation, migration, failure recovery, and rollback
-from an installed artifact.
+The production-installed lifecycle rehearsal is manually dispatched for an exact published release,
+`X.Y.Z`, or release candidate, `X.Y.ZrcN`, on Ubuntu 24.04 and macOS 15 with Python 3.13 and
+Python 3.14. Windows is not supported and is not part of this certification matrix. For current
+format `1`, the rehearsal proves that upgrade is a byte-preserving no-op: it leaves the portable
+workspace tree unchanged and creates no upgrade backup. It is not a real migration rehearsal. The
+first production format transition must separately prove backup-before-mutation, migration, failure
+recovery, and rollback from an installed artifact.
 
 ## Backup scope and privacy
 

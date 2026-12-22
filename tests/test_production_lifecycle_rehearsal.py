@@ -8,10 +8,14 @@ import json
 import os
 import shutil
 import sys
+from collections.abc import Callable
 from pathlib import Path
 from types import ModuleType
+from typing import Any
 
 import pytest
+
+from tests.historical_fixtures import HistoricalFixtures
 
 PROJECT_ROOT = Path(__file__).resolve().parents[1]
 SCRIPT = PROJECT_ROOT / "scripts/rehearse_production_lifecycle.py"
@@ -30,7 +34,7 @@ def _load_harness() -> ModuleType:
 HARNESS = _load_harness()
 
 
-EXPECTED_TOOLS = {
+TOOLS_OF_0_4_0 = {
     "apply_review",
     "ask",
     "discard_review",
@@ -42,7 +46,10 @@ EXPECTED_TOOLS = {
     "search_concepts",
     "workspace_status",
 }
-REHEARSAL_VERSION = "0.4.0rc3"
+TOOLS_OF_0_6_0 = TOOLS_OF_0_4_0 | {"concept_evidence"}
+# This checkout must offer the tools of the newest row in the harness. A change of the tools
+# therefore needs a new row before the release that contains it.
+REHEARSAL_VERSION = ".".join(str(part) for part in HARNESS.TOOLS_SINCE[-1][0])
 
 
 def _rehearsal_distribution_version(_: str) -> str:
@@ -59,28 +66,92 @@ def _portable_workspace(root: Path) -> Path:
     return root
 
 
-@pytest.mark.parametrize("value", ["0.4.0rc1", "0.4.0rc2", "0.4.0rc19"])
-def test_release_candidate_validation_accepts_exact_values(value: str) -> None:
-    assert HARNESS.validate_release_candidate(value) == value
+def _entrypoint(name: str) -> str:
+    entrypoint = shutil.which(name)
+    assert entrypoint is not None
+    return entrypoint
+
+
+@pytest.fixture
+def rehearse(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> Callable[..., tuple[int, dict[str, Any]]]:
+    """Run the harness against this checkout as if it were the newest known release."""
+    monkeypatch.setattr(HARNESS, "distribution_version", _rehearsal_distribution_version)
+
+    def run(*extra: str, cli: str = "bundlewalker") -> tuple[int, dict[str, Any]]:
+        run_root = tmp_path / "run"
+        exit_code = HARNESS.main(
+            [
+                "--version",
+                REHEARSAL_VERSION,
+                "--run-root",
+                str(run_root),
+                "--evidence-dir",
+                str(run_root / "evidence"),
+                "--bundlewalker",
+                _entrypoint(cli),
+                "--bundlewalker-mcp",
+                _entrypoint("bundlewalker-mcp"),
+                *extra,
+            ]
+        )
+        evidence = json.loads((run_root / "evidence/evidence.json").read_text(encoding="utf-8"))
+        return exit_code, evidence
+
+    return run
+
+
+@pytest.mark.parametrize(
+    "value",
+    ["0.4.0rc1", "0.4.0rc19", "0.4.0", "0.4.1rc1", "0.10.0", "0.10.0rc2", "1.0.0", "12.3.45"],
+)
+def test_version_validation_accepts_releases_and_candidates(value: str) -> None:
+    assert HARNESS.validate_release_version(value) == value
 
 
 @pytest.mark.parametrize(
     "value",
     [
-        "0.4.0",
-        "0.4.0a2",
-        "0.4.0rc0",
-        "0.4.0rc01",
-        "v0.4.0rc2",
-        " 0.4.0rc2",
-        "0.4.0rc2 ",
-        "0.4.1rc1",
-        "0.4.0rc2; echo unsafe",
+        "",
+        "0.10",
+        "0.10.0.1",
+        "0.10.0a2",
+        "0.10.0rc0",
+        "0.10.0rc01",
+        "0.010.0",
+        "v0.10.0",
+        " 0.10.0",
+        "0.10.0 ",
+        "0.10.0\n",
+        "0.10.0; echo unsafe",
+        "0.10.0+local",
+        "\u0661.0.0",
     ],
 )
-def test_release_candidate_validation_rejects_every_other_shape(value: str) -> None:
-    with pytest.raises(ValueError, match=r"exact 0.4.0 release candidate"):
-        HARNESS.validate_release_candidate(value)
+def test_version_validation_rejects_every_other_shape(value: str) -> None:
+    with pytest.raises(ValueError, match="exact release or release candidate"):
+        HARNESS.validate_release_version(value)
+
+
+@pytest.mark.parametrize("value", ["0.3.9", "0.3.0rc1", "0.0.1"])
+def test_version_validation_rejects_releases_before_the_first_public_one(value: str) -> None:
+    with pytest.raises(ValueError, match=r"from 0\.4\.0 on"):
+        HARNESS.validate_release_version(value)
+
+
+@pytest.mark.parametrize(
+    ("version", "tools"),
+    [
+        ("0.4.0rc3", TOOLS_OF_0_4_0),
+        ("0.5.0", TOOLS_OF_0_4_0),
+        ("0.6.0rc1", TOOLS_OF_0_6_0),
+        ("0.6.0", TOOLS_OF_0_6_0),
+        ("0.10.0", TOOLS_OF_0_6_0),
+    ],
+)
+def test_expected_tools_follow_the_version(version: str, tools: set[str]) -> None:
+    assert HARNESS.expected_tools(version) == tools
 
 
 def test_sanitization_replaces_run_root_recursively_and_bounds_output(tmp_path: Path) -> None:
@@ -383,9 +454,11 @@ def test_entrypoint_and_tool_contracts_are_exact(tmp_path: Path) -> None:
     assert HARNESS.require_environment_entrypoint(executable, environment) == executable.resolve()
     with pytest.raises(HARNESS.RehearsalFailure, match="isolated environment"):
         HARNESS.require_environment_entrypoint(Path(os.devnull), environment)
-    assert set(HARNESS.require_exact_tools(sorted(EXPECTED_TOOLS))) == EXPECTED_TOOLS
-    with pytest.raises(HARNESS.RehearsalFailure, match="MCP tool inventory"):
-        HARNESS.require_exact_tools(sorted(EXPECTED_TOOLS - {"ask"}))
+    expected = frozenset(TOOLS_OF_0_6_0)
+    assert HARNESS.require_exact_tools(sorted(expected), expected) == sorted(expected)
+    for wrong in (expected - {"ask"}, expected | {"surprise"}, [*sorted(expected), "ask"]):
+        with pytest.raises(HARNESS.RehearsalFailure, match="MCP tool inventory"):
+            HARNESS.require_exact_tools(list(wrong), expected)
 
 
 def test_require_success_rejects_nonzero_exit_codes() -> None:
@@ -451,41 +524,17 @@ def test_unexpected_phase_failure_is_safe_and_skips_later_phases() -> None:
 
 
 def test_harness_orchestration_passes_in_development_environment(
-    tmp_path: Path,
-    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path, rehearse: Callable[..., tuple[int, dict[str, Any]]]
 ) -> None:
-    bundlewalker = shutil.which("bundlewalker")
-    bundlewalker_mcp = shutil.which("bundlewalker-mcp")
-    assert bundlewalker is not None
-    assert bundlewalker_mcp is not None
+    exit_code, evidence = rehearse()
+
     run_root = tmp_path / "run"
     evidence_dir = run_root / "evidence"
-
-    # The production harness explicitly targets 0.4.0 release candidates. Keep
-    # their contract intact and exercise this checkout with its exact inventory.
-    development_tools = EXPECTED_TOOLS | {"concept_evidence"}
-    monkeypatch.setattr(HARNESS, "EXPECTED_TOOLS", frozenset(development_tools))
-    monkeypatch.setattr(HARNESS, "distribution_version", _rehearsal_distribution_version)
-    exit_code = HARNESS.main(
-        [
-            "--version",
-            REHEARSAL_VERSION,
-            "--run-root",
-            str(run_root),
-            "--evidence-dir",
-            str(evidence_dir),
-            "--bundlewalker",
-            bundlewalker,
-            "--bundlewalker-mcp",
-            bundlewalker_mcp,
-        ]
-    )
-
     assert exit_code == 0
-    evidence = json.loads((evidence_dir / "evidence.json").read_text(encoding="utf-8"))
     assert evidence["result"] == "passed"
+    assert evidence["workspace"] == "initialized"
     assert [phase["status"] for phase in evidence["phases"]] == ["passed"] * 9
-    assert set(evidence["mcp_tools"]) == development_tools
+    assert set(evidence["mcp_tools"]) == HARNESS.expected_tools(REHEARSAL_VERSION)
     assert evidence["digests"]["original"] == evidence["digests"]["restored"]
     assert evidence["digests"]["original"] == evidence["digests"]["rollback"]
     raw_doctor_dirs = list(run_root.glob("raw-doctor-*"))
@@ -506,39 +555,55 @@ def test_harness_orchestration_passes_in_development_environment(
     }
 
 
-def test_failed_command_is_retained_in_finalized_phase_evidence(
-    tmp_path: Path,
-    monkeypatch: pytest.MonkeyPatch,
+@pytest.mark.parametrize("release", ["v1", "v2", "v3"])
+def test_harness_rehearses_a_copy_of_a_historical_workspace(
+    tmp_path: Path, rehearse: Callable[..., tuple[int, dict[str, Any]]], release: str
 ) -> None:
-    failing_cli = shutil.which("ruff")
-    bundlewalker_mcp = shutil.which("bundlewalker-mcp")
-    assert failing_cli is not None
-    assert bundlewalker_mcp is not None
-    run_root = tmp_path / "run"
-    evidence_dir = run_root / "evidence"
+    fixtures = HistoricalFixtures(PROJECT_ROOT / "tests/fixtures/historical")
+    source = fixtures.materialize(f"{release}-clean", tmp_path / release)
+    before = HARNESS.portable_tree_sha256(source)
 
-    # The production harness explicitly targets 0.4.0 release candidates. Keep
-    # their contract intact and exercise this checkout with its exact inventory.
-    development_tools = EXPECTED_TOOLS | {"concept_evidence"}
-    monkeypatch.setattr(HARNESS, "EXPECTED_TOOLS", frozenset(development_tools))
-    monkeypatch.setattr(HARNESS, "distribution_version", _rehearsal_distribution_version)
-    exit_code = HARNESS.main(
-        [
-            "--version",
-            REHEARSAL_VERSION,
-            "--run-root",
-            str(run_root),
-            "--evidence-dir",
-            str(evidence_dir),
-            "--bundlewalker",
-            failing_cli,
-            "--bundlewalker-mcp",
-            bundlewalker_mcp,
-        ]
-    )
+    exit_code, evidence = rehearse("--workspace", str(source))
+
+    assert exit_code == 0
+    assert evidence["workspace"] == "copied"
+    assert [phase["status"] for phase in evidence["phases"]] == ["passed"] * 9
+    assert set(evidence["digests"].values()) == {before}
+    assert evidence["final_invariants"]["source_workspace_unchanged"] is True
+    assert HARNESS.portable_tree_sha256(source) == before
+    assert not (source / ".bundlewalker").exists()
+    assert str(source) not in json.dumps(evidence)
+
+
+@pytest.mark.parametrize("problem", ["missing", "symlink", "contains the run root"])
+def test_harness_refuses_an_unsuitable_workspace(
+    tmp_path: Path, rehearse: Callable[..., tuple[int, dict[str, Any]]], problem: str
+) -> None:
+    source = tmp_path / "source"
+    if problem == "symlink":
+        _portable_workspace(source)
+        (source / "wiki/outside.md").symlink_to(SCRIPT)
+    elif problem == "contains the run root":
+        source = tmp_path
+        for name in ("bundlewalker.toml", "conventions.md"):
+            (source / name).write_text("", encoding="utf-8")
+        for name in ("raw", "wiki"):
+            (source / name).mkdir()
+
+    exit_code, evidence = rehearse("--workspace", str(source))
 
     assert exit_code == 1
-    evidence = json.loads((evidence_dir / "evidence.json").read_text(encoding="utf-8"))
+    assert evidence["result"] == "failed"
+    assert not (tmp_path / "run/original").exists()
+    assert str(source) not in evidence["message"]
+
+
+def test_failed_command_is_retained_in_finalized_phase_evidence(
+    rehearse: Callable[..., tuple[int, dict[str, Any]]],
+) -> None:
+    exit_code, evidence = rehearse(cli="ruff")
+
+    assert exit_code == 1
     failed = evidence["phases"][1]
     assert failed["name"] == "initialize"
     assert failed["status"] == "failed"
@@ -547,39 +612,12 @@ def test_failed_command_is_retained_in_finalized_phase_evidence(
 
 
 def test_existing_lifecycle_target_records_failure_and_skips_all_work(
-    tmp_path: Path,
-    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path, rehearse: Callable[..., tuple[int, dict[str, Any]]]
 ) -> None:
-    bundlewalker = shutil.which("bundlewalker")
-    bundlewalker_mcp = shutil.which("bundlewalker-mcp")
-    assert bundlewalker is not None
-    assert bundlewalker_mcp is not None
-    run_root = tmp_path / "run"
-    run_root.mkdir()
-    (run_root / "original").mkdir()
-    evidence_dir = run_root / "evidence"
+    (tmp_path / "run/original").mkdir(parents=True)
 
-    # The production harness explicitly targets 0.4.0 release candidates. Keep
-    # their contract intact and exercise this checkout with its exact inventory.
-    development_tools = EXPECTED_TOOLS | {"concept_evidence"}
-    monkeypatch.setattr(HARNESS, "EXPECTED_TOOLS", frozenset(development_tools))
-    monkeypatch.setattr(HARNESS, "distribution_version", _rehearsal_distribution_version)
-    exit_code = HARNESS.main(
-        [
-            "--version",
-            REHEARSAL_VERSION,
-            "--run-root",
-            str(run_root),
-            "--evidence-dir",
-            str(evidence_dir),
-            "--bundlewalker",
-            bundlewalker,
-            "--bundlewalker-mcp",
-            bundlewalker_mcp,
-        ]
-    )
+    exit_code, evidence = rehearse()
 
     assert exit_code == 1
-    evidence = json.loads((evidence_dir / "evidence.json").read_text(encoding="utf-8"))
     assert evidence["phases"][0]["status"] == "failed"
     assert [phase["status"] for phase in evidence["phases"][1:]] == ["skipped"] * 8

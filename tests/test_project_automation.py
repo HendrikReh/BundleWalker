@@ -1296,6 +1296,16 @@ def test_release_plan_reaudits_named_jobs_after_verification_rerun() -> None:
         assert assertion in post_refresh_audit
 
 
+def _rehearsal_version_pattern() -> str:
+    """Return the pattern of the harness, which the workflow has to check as well."""
+    harness = (PROJECT_ROOT / "scripts/rehearse_production_lifecycle.py").read_text(
+        encoding="utf-8"
+    )
+    pattern = re.search(r'^RELEASE_VERSION = re\.compile\(\s*r"(?P<pattern>[^"]+)"', harness, re.M)
+    assert pattern is not None
+    return pattern.group("pattern")
+
+
 def test_production_lifecycle_rehearsal_is_manual_read_only_and_supported_only() -> None:
     workflow = _yaml(".github/workflows/rehearse-production-lifecycle.yml")
 
@@ -1308,7 +1318,7 @@ def test_production_lifecycle_rehearsal_is_manual_read_only_and_supported_only()
     assert set(workflow["on"]) == {"workflow_dispatch"}
     version = workflow["on"]["workflow_dispatch"]["inputs"]["version"]
     assert version == {
-        "description": "Exact production PyPI release candidate (0.4.0rcN)",
+        "description": "Exact production PyPI release or candidate (X.Y.Z or X.Y.ZrcN)",
         "required": "true",
         "type": "string",
     }
@@ -1325,7 +1335,7 @@ def test_production_lifecycle_rehearsal_is_manual_read_only_and_supported_only()
     assert rehearse["runs-on"] == "${{ matrix.os }}"
     commands = _run_commands(workflow, "rehearse")
     for required in (
-        r"0\.4\.0rc[1-9][0-9]*",
+        _rehearsal_version_pattern(),
         "UV_NO_CONFIG=1",
         "unset PYTHONPATH UV_INDEX UV_INDEX_URL UV_EXTRA_INDEX_URL UV_FIND_LINKS UV_CONFIG_FILE",
         "--default-index https://pypi.org/simple",
@@ -1338,7 +1348,7 @@ def test_production_lifecycle_rehearsal_is_manual_read_only_and_supported_only()
     assert "dist/" not in commands
     assert "uv sync" not in commands
 
-    validate_script = _step(workflow, "rehearse", "Validate exact release candidate")["run"]
+    validate_script = _step(workflow, "rehearse", "Validate exact release version")["run"]
     artifact_version_overwrite = (
         'printf \'LIFECYCLE_ARTIFACT_VERSION=%s\\n\' "$VERSION_INPUT" >> "$GITHUB_ENV"'
     )
@@ -1363,8 +1373,8 @@ def test_production_lifecycle_rehearsal_is_manual_read_only_and_supported_only()
         "${{ matrix.os }}-py${{ matrix.python-version }}"
     )
     assert (
-        artifact_name.replace("${{ env.LIFECYCLE_ARTIFACT_VERSION }}", "0.4.0rc3")
-        == "production-lifecycle-0.4.0rc3-${{ matrix.os }}-py${{ matrix.python-version }}"
+        artifact_name.replace("${{ env.LIFECYCLE_ARTIFACT_VERSION }}", "0.10.0")
+        == "production-lifecycle-0.10.0-${{ matrix.os }}-py${{ matrix.python-version }}"
     )
     _assert_actions_are_sha_pinned(workflow)
 
@@ -1375,8 +1385,10 @@ def test_production_lifecycle_rehearsal_policy_is_published_without_premature_cl
     changelog = (PROJECT_ROOT / "CHANGELOG.md").read_text(encoding="utf-8")
 
     for required in (
-        "gh workflow run rehearse-production-lifecycle.yml --ref master -f version=0.4.0rc3",
-        "production-lifecycle-0.4.0rc3-<os>-py<python-version>",
+        "gh workflow run rehearse-production-lifecycle.yml --ref master -f version=0.10.0",
+        "production-lifecycle-0.10.0-<os>-py<python-version>",
+        "rehearse_production_lifecycle.py",
+        '--workspace "$REHEARSAL_ROOT/$release"',
         "Ubuntu 24.04",
         "macOS 15",
         "Python 3.13",
@@ -1385,8 +1397,8 @@ def test_production_lifecycle_rehearsal_policy_is_published_without_premature_cl
         "workflow implementation is not live rehearsal evidence",
     ):
         assert required in releases
-    assert "advance to the next release candidate" in releases
-    assert "rerun the same immutable release candidate" in releases
+    assert "advance to the next version" in releases
+    assert "rerun the same immutable version" in releases
     assert "current format `1`" in compatibility
     assert "real migration rehearsal" in compatibility
     assert "production-installed lifecycle rehearsal workflow" in changelog
