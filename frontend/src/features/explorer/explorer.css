@@ -3,12 +3,10 @@
 .explorer {
   max-width: 80rem;
   margin: auto;
-  padding: clamp(1rem, 3vw, 2.25rem);
   overflow-wrap: anywhere;
 }
 .x-actions,
 .x-heading,
-.x-flags,
 .x-modes {
   display: flex;
   align-items: center;
@@ -23,12 +21,19 @@
   max-width: 60ch;
   color: var(--text-muted);
 }
+.x-toolbar > :first-child {
+  margin-inline-end: auto;
+}
+.x-toolbar {
+  margin-block-end: 1rem;
+}
 .x-meta,
-.explorer small {
+.explorer small,
+.reader-wide small {
   color: var(--text-muted);
   font-size: 0.875rem;
 }
-.explorer small {
+:is(.explorer, .reader-wide) small {
   display: block;
 }
 .x-modes {
@@ -80,8 +85,7 @@
 .x-grid aside {
   min-width: 0;
 }
-.x-list,
-.x-issues {
+.x-list {
   margin: 0.5rem 0;
   padding: 0;
   list-style: none;
@@ -92,8 +96,7 @@
   padding: 0.25rem;
 }
 .x-list button,
-.x-graph button,
-.x-metrics button {
+.x-graph button {
   display: grid;
   text-align: left;
   width: 100%;
@@ -112,10 +115,6 @@
   background: var(--surface-sunken);
   box-shadow: inset 3px 0 var(--accent);
 }
-.x-grid h2 {
-  font-size: 1.7rem;
-  margin-block: 0.35rem;
-}
 .x-grid h3,
 .x-grid details {
   margin-block: 1.2rem 0.6rem;
@@ -124,33 +123,13 @@
   cursor: pointer;
   font-weight: 600;
 }
+.x-original pre,
 .explorer pre {
   white-space: pre-wrap;
   overflow-wrap: anywhere;
   background: var(--surface-sunken);
   padding: 1rem;
   margin-block: 0.5rem;
-}
-.x-flags {
-  margin: 0.75rem 0 1.4rem;
-}
-.x-flags span {
-  font-size: 0.85rem;
-  font-weight: 600;
-  padding: 0.125rem 0.5rem;
-  background: var(--surface-sunken);
-  border-radius: var(--radius);
-}
-.explorer [data-tone="stale"],
-.explorer [data-tone="deprecated"],
-.explorer [data-tone="error"] {
-  color: var(--danger);
-  background: var(--danger-soft);
-}
-.explorer [data-tone="human-reviewed"],
-.explorer [data-tone="fresh"] {
-  color: var(--success);
-  background: var(--success-soft);
 }
 .x-related {
   border-top: 1px solid var(--border);
@@ -194,8 +173,12 @@
 .x-graph button {
   margin-block: 0.45rem;
 }
+:is(.x-list, .x-graph) small {
+  font-weight: 400;
+}
 .x-node {
   display: flex;
+  justify-self: center;
   align-items: center;
   gap: 0.25rem;
   color: var(--accent);
@@ -211,6 +194,7 @@
   margin-bottom: 1rem;
 }
 .x-chain {
+  margin: 0;
   padding-left: 1rem;
   border-left: 2px solid var(--border);
   list-style: none;
@@ -220,29 +204,12 @@
   margin-block: 0.75rem;
 }
 .x-original [data-cited="true"] {
-  background: var(--mark-top);
-  color: var(--mark-text);
-}
-.x-metrics {
-  display: grid;
-  grid-template-columns: repeat(4, minmax(0, 1fr));
-  gap: 0.8rem;
-  margin-block: 1rem 2rem;
-}
-.x-metrics strong {
-  font-size: 1.7rem;
-  color: var(--link);
-}
-.x-issues li {
-  padding: 0.75rem 0;
-  border-bottom: 1px solid var(--border);
+  background: var(--waiting);
+  color: var(--waiting-text);
 }
 @media (max-width: 58rem) {
   .x-filters {
     grid-template-columns: repeat(3, minmax(0, 1fr));
-  }
-  .x-metrics {
-    grid-template-columns: repeat(2, minmax(0, 1fr));
   }
 }
 @media (max-width: 42rem) {
@@ -275,23 +242,6 @@
   }
 }
 
-.x-maintenance {
-  margin-block: 1.2rem;
-}
-.x-maintenance pre {
-  max-height: 23rem;
-  overflow: auto;
-}
-.x-maintenance .field {
-  min-width: 0;
-}
-.x-maintenance input[type="file"] {
-  max-width: 100%;
-}
-.x-maintenance textarea {
-  font-family: var(--font-mono);
-}
-
 .x-trace {
   display: grid;
   grid-template-columns: minmax(0, 3fr) minmax(0, 2fr);
@@ -303,10 +253,6 @@
   overflow: auto;
   position: sticky;
   top: 1rem;
-}
-.x-orphan {
-  display: block;
-  font-size: 0.8rem;
 }
 @media (max-width: 70rem) {
   .x-trace {

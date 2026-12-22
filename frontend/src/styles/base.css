@@ -249,8 +249,10 @@ main[tabindex="-1"]:focus {
   gap: 0.625rem;
   align-items: center;
   min-height: 2.75rem;
+  color: var(--text);
   font-family: var(--font-mono);
   font-size: 1.0625rem;
+  text-decoration: none;
 }
 
 .brand strong {
@@ -316,9 +318,17 @@ main[tabindex="-1"]:focus {
   font-weight: 500;
 }
 
+.nav-add {
+  margin-inline-start: auto;
+}
+
+.nav-add[aria-current="page"] {
+  border-color: var(--text);
+  background: var(--selected);
+}
+
 .workspace-name {
   position: relative;
-  margin-inline-start: auto;
   color: var(--text-muted);
   overflow-wrap: anywhere;
 }
@@ -369,6 +379,19 @@ main:has(> .reader, > .proposal) {
   font-size: 1.0625rem;
 }
 
+.page-header--actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.75rem 1.5rem;
+  align-items: center;
+  justify-content: space-between;
+}
+
+.page-header--actions > div {
+  display: grid;
+  gap: 0.5rem;
+}
+
 .back-link {
   display: inline-flex;
   gap: 0.375rem;
@@ -401,8 +424,33 @@ main:has(> .reader, > .proposal) {
   background: var(--waiting);
 }
 
-main:has(.page--narrow) .review-banner {
+main:has(.page--narrow) :is(.review-banner, .decision-notice) {
   max-width: 46rem;
+}
+
+.decision-notice {
+  display: grid;
+  gap: 0.25rem;
+  max-width: 60rem;
+  margin: 0 auto 1.5rem;
+  padding: 0.75rem 1rem;
+  border-radius: var(--radius);
+  background: var(--success-soft);
+  overflow-wrap: anywhere;
+}
+
+.decision-notice[data-status="discarded"] {
+  background: var(--surface-sunken);
+}
+
+/* Above the Library it is a bar, because the Library has no distance of its own. */
+main:has(> .reader) > .decision-notice {
+  width: 100%;
+  max-width: none;
+  margin: 0;
+  padding-inline: 1.5rem;
+  border-block-end: 1px solid var(--border);
+  border-radius: 0;
 }
 
 .review-banner p {
@@ -507,18 +555,6 @@ button:hover,
   background: var(--accent-hover);
 }
 
-.button--strong {
-  border-color: var(--text);
-  color: var(--bg);
-  background: var(--text);
-}
-
-.button--strong:hover {
-  border-color: var(--text-muted);
-  color: var(--bg);
-  background: var(--text-muted);
-}
-
 /* A button that stands in a sentence. */
 .link-button,
 .link-button:hover {
@@ -558,6 +594,7 @@ select {
   color: var(--text);
   background: var(--surface);
   font: inherit;
+  font-weight: 400;
 }
 
 input::placeholder,
@@ -646,6 +683,56 @@ label {
   font-weight: 600;
 }
 
+/* What most requests can leave as it is. */
+.options > summary {
+  padding-block: 0.25rem;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.options-summary {
+  margin-inline-start: 0.5rem;
+  color: var(--text-muted);
+  font-size: 0.875rem;
+  font-weight: 400;
+  overflow-wrap: anywhere;
+}
+
+.options-body {
+  display: grid;
+  gap: 1rem;
+  padding-block-start: 0.75rem;
+}
+
+.confirm-dialog {
+  width: min(30rem, calc(100% - 2rem));
+  padding: 1.5rem;
+  border: 1px solid var(--border);
+  border-radius: 0.625rem;
+  color: var(--text);
+  background: var(--surface);
+  box-shadow: 0 0.5rem 2rem rgb(0 0 0 / 14%);
+  font-size: 1rem;
+  text-align: start;
+  overflow-wrap: anywhere;
+}
+
+.confirm-dialog::backdrop {
+  background: rgb(20 16 10 / 45%);
+}
+
+.confirm-body {
+  display: grid;
+  gap: 0.75rem;
+  max-height: 50vh;
+  margin-block: 0.75rem 1.5rem;
+  overflow-y: auto;
+}
+
+.confirm-dialog .form-actions {
+  justify-content: flex-end;
+}
+
 .form-actions {
   display: flex;
   flex-wrap: wrap;
@@ -659,6 +746,7 @@ label {
 
 .segmented {
   display: inline-flex;
+  justify-self: start;
   flex-wrap: wrap;
   gap: 0.25rem;
   min-width: 0;
@@ -796,7 +884,7 @@ label {
 }
 
 /* ---------------------------------------------------------------------------
- * Browse: the list, the open concept, and its margin
+ * Library: the list, the open page, and its margin
  * ------------------------------------------------------------------------ */
 
 /* The list stays in view beside a long concept, so the header stays above it. */
@@ -839,6 +927,7 @@ html:has(.reader) {
 
 .reader-list-title {
   margin-inline: 0.75rem;
+  line-height: 1.5;
   font-size: 1.125rem;
   font-weight: 600;
   letter-spacing: 0;
@@ -857,22 +946,66 @@ html:has(.reader) {
   font-weight: 500;
 }
 
-.reader-list :is(input, select) {
-  font-weight: 400;
-}
-
 .reader-list .request-error,
 .reader-list .loading-state,
 .reader-list .load-more {
   margin: 1rem 0.75rem 0;
 }
 
-.search-actions {
+.search-field {
+  position: relative;
+}
+
+.search-field input[type="search"] {
+  padding-inline-end: 3rem;
+}
+
+.search-field button {
+  position: absolute;
+  inset-block: 0;
+  inset-inline-end: 0;
+  width: 2.75rem;
+  padding: 0;
+  border-color: transparent;
+  color: var(--text-muted);
+  background: none;
+}
+
+.search-field button:hover {
+  color: var(--text);
+}
+
+.filter-row {
   display: flex;
   gap: 0.5rem;
 }
 
+.filter-row select {
+  flex: 1;
+  min-width: 0;
+}
+
+.filter-row button {
+  flex: none;
+  padding-inline: 0.75rem;
+  font-size: 0.875rem;
+  font-weight: 500;
+}
+
+.more-filters {
+  display: grid;
+  gap: 0.5rem;
+}
+
+.more-filters label {
+  grid-template-columns: 6rem minmax(0, 1fr);
+  align-items: center;
+}
+
 .list-summary {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0 0.75rem;
   margin: 1rem 0.75rem 0;
   color: var(--text-muted);
   font-size: 0.875rem;
@@ -893,8 +1026,14 @@ html:has(.reader) {
   list-style: none;
 }
 
-.list-summary + .concept-list {
+:is(.list-summary, .list-choice) + .concept-list {
   margin-block-start: 0.5rem;
+}
+
+.reader-list .list-choice {
+  display: flex;
+  gap: 0.5rem;
+  margin: 0.5rem 0.75rem 0;
 }
 
 .concept-list li {
@@ -936,14 +1075,17 @@ html:has(.reader) {
   -webkit-line-clamp: 2;
 }
 
-.reader-hint {
-  color: var(--text-muted);
-}
-
 .reader-text {
   flex: 1 1 0;
   min-width: 0;
   max-width: 43.75rem;
+}
+
+/* Connections and Evidence need the room that the margin takes beside the text. */
+.reader-wide {
+  flex: 1;
+  min-width: 0;
+  max-width: 64rem;
 }
 
 .back-link--narrow {
@@ -954,7 +1096,7 @@ html:has(.reader) {
   margin-block-end: 2rem;
 }
 
-.concept-header h1 {
+.concept-header :is(h1, .concept-title) {
   font-size: clamp(2rem, 1.6rem + 2vw, 2.875rem);
   line-height: 1.1;
   overflow-wrap: anywhere;
@@ -970,8 +1112,206 @@ html:has(.reader) {
   color: var(--text-muted);
 }
 
-.reader-text > .button {
-  margin-block-start: 2rem;
+.page-state {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.25rem 1.25rem;
+  margin: 1rem 0 0;
+  padding: 0;
+  color: var(--text-muted);
+  font-size: 0.9375rem;
+  list-style: none;
+}
+
+.page-state li {
+  display: flex;
+  gap: 0.5rem;
+  align-items: center;
+}
+
+.page-state li::before {
+  width: 0.625rem;
+  height: 0.625rem;
+  border: 2px solid currentColor;
+  border-radius: 50%;
+  content: "";
+}
+
+.page-state li[data-tone="good"] {
+  color: var(--success);
+}
+
+.page-state li[data-tone="attention"] {
+  color: var(--warning);
+  font-weight: 500;
+}
+
+.page-state li:is([data-tone="good"], [data-tone="attention"])::before {
+  background: currentColor;
+}
+
+.page-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.5rem;
+  margin-block-start: 1rem;
+}
+
+.page-actions :is(button, .button) {
+  min-height: 2.25rem;
+  padding: 0.375rem 0.75rem;
+  font-size: 0.9375rem;
+  font-weight: 500;
+}
+
+.page-actions [aria-expanded="true"] {
+  border-color: var(--text);
+  background: var(--selected);
+}
+
+.page-actions-blocked {
+  margin-block-start: 1rem;
+  color: var(--text-muted);
+  font-size: 0.9375rem;
+}
+
+.concept-header > :is(.change-form, .notice, .request-error, .loading-state) {
+  margin-block-start: 1rem;
+}
+
+.change-form {
+  gap: 1rem;
+  overflow-wrap: anywhere;
+}
+
+.change-form textarea {
+  min-height: 20rem;
+  font-family: var(--font-mono);
+  font-size: 0.875rem;
+}
+
+.change-form pre {
+  max-height: 23rem;
+  margin: 0;
+  padding: 1rem;
+  overflow: auto;
+  border-radius: var(--radius);
+  background: var(--surface-sunken);
+  white-space: pre-wrap;
+}
+
+.view-tabs {
+  display: flex;
+  gap: 0.25rem;
+  margin-block-start: 1.25rem;
+  border-block-end: 1px solid var(--border);
+}
+
+.view-tabs a {
+  padding: 0.625rem 0.75rem;
+  color: var(--text-muted);
+  text-decoration: none;
+}
+
+.view-tabs a:hover {
+  color: var(--text);
+}
+
+.view-tabs a[aria-current="page"] {
+  box-shadow: inset 0 -3px 0 var(--accent);
+  color: var(--text);
+  font-weight: 600;
+}
+
+.evidence-view {
+  display: grid;
+  gap: 2.5rem;
+}
+
+.evidence-view > section {
+  display: grid;
+  gap: 0.75rem;
+  justify-items: start;
+}
+
+.evidence-view ul {
+  margin: 0;
+}
+
+.library-home {
+  flex: 1;
+  max-width: 43.75rem;
+}
+
+.library-home h2 {
+  margin-block-end: 0.5rem;
+  font-size: clamp(1.75rem, 1.4rem + 1.2vw, 2.25rem);
+  overflow-wrap: anywhere;
+}
+
+.type-counts {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.5rem;
+  margin: 1.5rem 0 2rem;
+  padding: 0;
+  list-style: none;
+}
+
+.type-counts button {
+  font-weight: 400;
+}
+
+.next-steps {
+  display: grid;
+  margin: 0;
+}
+
+.next-steps > div {
+  padding-block: 1rem;
+  border-block-start: 1px solid var(--border);
+}
+
+.next-steps dt {
+  font-weight: 600;
+}
+
+.next-steps dd {
+  margin: 0;
+  color: var(--text-muted);
+}
+
+.first-steps {
+  display: grid;
+  gap: 1.25rem;
+  margin: 0;
+  padding: 0;
+  counter-reset: step;
+  list-style: none;
+}
+
+.first-steps li {
+  display: grid;
+  grid-template-columns: 2rem minmax(0, 1fr);
+  gap: 0 1rem;
+  counter-increment: step;
+}
+
+.first-steps li::before {
+  grid-row: 1 / span 2;
+  width: 2rem;
+  height: 2rem;
+  border-radius: 50%;
+  color: var(--waiting-text);
+  background: var(--waiting);
+  font-weight: 600;
+  line-height: 2rem;
+  text-align: center;
+  content: counter(step);
+}
+
+.first-steps p {
+  color: var(--text-muted);
 }
 
 .reader-margin {
@@ -1039,7 +1379,6 @@ html:has(.reader) {
 }
 
 .page-metadata {
-  margin-block-start: -1.5rem;
   padding-block-start: 0.5rem;
 }
 
@@ -1190,94 +1529,125 @@ html:has(.reader) {
   background: var(--surface);
 }
 
-/* ---------------------------------------------------------------------------
- * Lint
- * ------------------------------------------------------------------------ */
-
-.lint-summary {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 0.5rem;
-  align-items: center;
+.answer-sources {
+  padding-block-start: 1rem;
+  border-block-start: 1px solid var(--border);
 }
 
-.finding-group {
+.answer-sources h3 {
+  margin-block-end: 0.5rem;
+  font-size: 1rem;
+}
+
+/* ---------------------------------------------------------------------------
+ * Health
+ * ------------------------------------------------------------------------ */
+
+.health {
+  gap: 3rem;
+}
+
+.health,
+.health > section,
+.health > section > section {
   display: grid;
+}
+
+.health > section,
+.health > section > section {
   gap: 1rem;
 }
 
-.finding-group > section {
-  display: grid;
-  gap: 0.75rem;
-}
-
-.finding-group > section > section {
-  display: grid;
-  gap: 0.5rem;
-}
-
-.finding-group h3 {
-  color: var(--text-muted);
-  font-size: 0.8125rem;
-  letter-spacing: 0.08em;
-  text-transform: uppercase;
-}
-
-.finding-group h4 {
-  font-family: var(--font-mono);
-  font-size: 0.875rem;
+.health-result {
   font-weight: 500;
+}
+
+.health-result[data-clean="true"] {
+  color: var(--success);
+}
+
+.problems {
+  display: grid;
+  gap: 1.75rem;
+}
+
+.problems:empty {
+  display: none;
+}
+
+.problem {
+  padding-inline-start: 1rem;
+  border-inline-start: 4px solid var(--border-strong);
   overflow-wrap: anywhere;
 }
 
-.lint-findings {
+.problem[data-severity="error"] {
+  border-inline-start-color: var(--danger);
+}
+
+.problem[data-severity="warning"] {
+  border-inline-start-color: var(--warning);
+}
+
+.problem[data-severity="info"] {
+  border-inline-start-color: var(--info);
+}
+
+.problem header {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.25rem 0.625rem;
+  align-items: center;
+}
+
+.problem header > code {
+  color: var(--text-muted);
+  font-size: 0.8125rem;
+}
+
+.problem ul {
+  margin: 0.25rem 0 0;
+  padding: 0;
+  list-style: none;
+}
+
+.problem li {
+  padding-block: 0.375rem;
+}
+
+.problem li p {
+  color: var(--text-muted);
+}
+
+.checked-share {
   display: grid;
   gap: 0.5rem;
+  max-width: 26rem;
+}
+
+.checked-share progress {
+  width: 100%;
+  height: 0.65rem;
+  accent-color: var(--accent);
+}
+
+.upkeep {
   margin: 0;
   padding: 0;
   list-style: none;
 }
 
-.lint-findings li {
-  display: grid;
-  grid-template-columns: minmax(0, 1fr) auto;
-  gap: 0.375rem 1rem;
-  padding: 0.875rem 1rem;
-  border: 1px solid var(--border);
-  border-inline-start: 4px solid var(--border-strong);
-  border-radius: var(--radius);
-  background: var(--surface);
+.upkeep li {
+  padding-block: 0.875rem;
+  border-block-start: 1px solid var(--border);
 }
 
-.lint-findings li[data-severity="error"] {
-  border-inline-start-color: var(--danger);
+.upkeep :is(a, button) {
+  font-weight: 600;
 }
 
-.lint-findings li[data-severity="warning"] {
-  border-inline-start-color: var(--warning);
-}
-
-.lint-findings li[data-severity="info"] {
-  border-inline-start-color: var(--info);
-}
-
-.lint-findings strong {
-  font-family: var(--font-mono);
-  font-size: 0.875rem;
-  overflow-wrap: anywhere;
-}
-
-.lint-findings li > span {
-  justify-self: end;
-}
-
-.lint-findings p {
-  grid-column: 1 / -1;
-}
-
-.lint-findings .finding-remediation {
+.upkeep p {
   color: var(--text-muted);
-  font-size: 0.9375rem;
 }
 
 /* ---------------------------------------------------------------------------
@@ -1761,15 +2131,19 @@ html:has(.reader) {
  * Narrow viewports
  * ------------------------------------------------------------------------ */
 
-/* Below this, the margin of a concept stands under its text. */
+/* Below this, the margin of a page stands under its text. */
 @media (max-width: 75rem) {
   .reader-page {
     flex-direction: column;
     gap: 2.5rem;
   }
 
-  .reader-text {
+  :is(.reader-text, .reader-wide, .library-home) {
     flex: none;
+  }
+
+  .reader-wide {
+    width: 100%;
   }
 
   .reader-margin {
@@ -1783,13 +2157,45 @@ html:has(.reader) {
     padding-inline: 1rem;
   }
 
-  .app-nav {
-    flex-wrap: wrap;
-    flex: 1 0 100%;
+  .app-header {
+    gap: 0.25rem 0.5rem;
+  }
+
+  .workspace-name {
+    margin-inline-start: auto;
+  }
+
+  /* A line of its own for the five tasks, below the name of the workspace. */
+  .app-nav,
+  .nav-add,
+  .workspace-notice {
     order: 1;
+  }
+
+  .app-header::after {
+    flex-basis: 100%;
+    content: "";
+  }
+
+  .app-nav {
+    flex: 1 1 0;
+    flex-wrap: wrap;
     justify-content: space-between;
     gap: 0;
-    margin-inline: -0.5rem;
+    margin-inline: -0.5rem 0;
+  }
+
+  .nav-add {
+    margin: 0;
+    padding-inline: 0.625rem;
+  }
+
+  .nav-add-label {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    overflow: hidden;
+    clip-path: inset(50%);
   }
 
   .nav-link {
@@ -1957,26 +2363,23 @@ html:has(.reader) {
 }
 
 .capture {
-  margin-bottom: 1rem;
-}
-.capture summary {
-  cursor: pointer;
-  font-weight: 600;
+  display: grid;
+  gap: 1rem;
 }
 .capture fieldset {
-  border: 0;
   display: grid;
   gap: 0.75rem;
+  justify-items: start;
   min-width: 0;
-  padding: 1rem 0;
+  margin: 0;
+  padding: 0;
+  border: 0;
 }
-.capture input[type="radio"] {
-  width: auto;
+.capture fieldset > label {
+  display: flex;
+  gap: 0.5rem;
+  align-items: center;
 }
-.capture input,
-.capture textarea {
-  max-width: 100%;
-}
-.capture textarea {
+.capture .field {
   width: 100%;
 }

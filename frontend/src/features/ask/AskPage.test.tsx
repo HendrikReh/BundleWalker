@@ -69,9 +69,7 @@ test("shows Ask progress and prevents a duplicate submission", async () => {
   await user.click(submit);
 
   expect((submit as HTMLButtonElement).disabled).toBe(true);
-  expect(screen.getByRole("status").textContent).toContain(
-    "Asking the knowledge base",
-  );
+  expect(screen.getByRole("status").textContent).toContain("Asking the wiki");
   await user.click(submit);
   expect(
     vi.mocked(fetch).mock.calls.filter(([url]) => url === "/api/v1/ask"),

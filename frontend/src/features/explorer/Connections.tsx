@@ -5,7 +5,10 @@ import { useState, useLayoutEffect, useRef, type ReactNode } from "react";
 import { useMutation } from "@tanstack/react-query";
 import type { BundlePage } from "../../api/contracts";
 import { apiClient } from "../../api/queries";
+import { neighborsOf, type Pages } from "./neighbors";
+import { stateSummary } from "../../components/stateWords";
 import { RequestError } from "../../components/RequestError";
+import "./explorer.css";
 
 export function Original({
   page,
@@ -40,7 +43,7 @@ export function Original({
         disabled={request.isPending}
         onClick={() => (open ? setOpen(false) : show(start))}
       >
-        {open ? "Hide original" : "Show original"}
+        {open ? "Hide original text" : "Show original text"}
         {end !== undefined && " · lines " + start + "–" + end}
       </button>
       {open && request.error && <RequestError error={request.error} />}
@@ -75,97 +78,68 @@ export function Original({
   );
 }
 
-type Props = {
-  page: BundlePage;
-  pages: ReadonlyMap<string, BundlePage>;
-  mode: string;
-  managed: boolean;
-  follow: (id: string) => void;
-  focus: (id: string) => void;
-  accepts: (p: BundlePage) => boolean;
-};
-
-export function Connections({
+/** What the claims of a page rest on, down to the lines of the original text. */
+export function Evidence({
   page,
   pages,
-  mode,
   managed,
   follow,
-  focus,
-  accepts,
-}: Props) {
-  const incoming = [...pages.values()].filter(
-    (p) => p !== page && p.links.some((l) => l.target === page.id),
-  );
-  const outgoing = [...new Set(page.links.map((e) => e.target))].flatMap(
-    (id) => {
-      const p = pages.get(id);
-      return p && p !== page ? [p] : [];
-    },
-  );
-  if (mode === "Evidence")
-    return (
-      <>
-        <h3>Evidence chain</h3>
-        <Chain
-          page={page}
-          pages={pages}
-          path={[]}
-          managed={managed}
-          follow={follow}
-        />
-      </>
-    );
-  if (mode === "Graph") {
-    const left = incoming.filter(accepts),
-      right = outgoing.filter(accepts);
-    return (
-      <>
-        <Neighborhood>
-          <Column label="Incoming" nodes={left} focus={focus} center={page} />
-          <div className="x-node">
-            <span aria-hidden="true">→</span>
-            <strong>
-              {page.title}
-              {incoming.length === 0 && (
-                <span className="x-orphan"> · no backlinks</span>
-              )}
-            </strong>
-            <span aria-hidden="true">→</span>
-          </div>
-          <Column label="Outgoing" nodes={right} focus={focus} center={page} />
-        </Neighborhood>
-        <p className="field-hint">
-          Select a neighbor to center the graph. Use the filters above to narrow
-          the connections.
-        </p>
-        <button onClick={() => follow(page.id)}>Read concept</button>
-      </>
-    );
-  }
+}: {
+  page: BundlePage;
+  pages: Pages;
+  managed: boolean;
+  follow: (id: string) => void;
+}) {
   return (
-    <div className="x-related">
-      {(
-        [
-          ["Backlinks", incoming],
-          ["Links and sources", outgoing],
-        ] as const
-      ).map(([label, list]) => (
-        <section key={String(label)}>
-          <h3>{String(label)}</h3>
-          {!list.length && <p>None</p>}
-          {list.map((p) => (
-            <button
-              className="link-button"
-              key={p.id}
-              onClick={() => follow(p.id)}
-            >
-              {p.title}
-            </button>
-          ))}
-        </section>
-      ))}
-    </div>
+    <section>
+      <h2>What this page rests on</h2>
+      <Chain
+        page={page}
+        pages={pages}
+        path={[]}
+        managed={managed}
+        follow={follow}
+      />
+    </section>
+  );
+}
+
+/** A page between the pages that link to it and those that it links to. */
+export function Graph({
+  page,
+  pages,
+  focus,
+  accepts = () => true,
+}: {
+  page: BundlePage;
+  pages: Pages;
+  focus: (id: string) => void;
+  accepts?: (p: BundlePage) => boolean;
+}) {
+  const { incoming, outgoing } = neighborsOf(page, pages);
+  return (
+    <>
+      <Neighborhood>
+        <Column
+          direction="in"
+          nodes={incoming.filter(accepts)}
+          focus={focus}
+          center={page}
+        />
+        <div className="x-node">
+          <span aria-hidden="true">→</span>
+          <strong>{page.title}</strong>
+          <span aria-hidden="true">→</span>
+        </div>
+        <Column
+          direction="out"
+          nodes={outgoing.filter(accepts)}
+          focus={focus}
+          center={page}
+        />
+      </Neighborhood>
+      <p className="field-hint">Choose a page to put it in the middle.</p>
+    </>
   );
 }
 
@@ -231,32 +205,32 @@ function Neighborhood({ children }: { children: ReactNode }) {
 }
 
 function Column({
-  label,
+  direction,
   nodes,
   focus,
   center,
 }: {
   center: BundlePage;
-  label: string;
+  direction: "in" | "out";
   nodes: BundlePage[];
   focus: (id: string) => void;
 }) {
   const [limit, setLimit] = useState(25);
   function connections(node: BundlePage) {
-    const from = label === "Incoming" ? node : center;
+    const from = direction === "in" ? node : center;
     const to = from === node ? center : node;
     return [
       ...new Set(
         from.links
           .filter((l) => l.target === to.id)
-          .map((l) => l.field.replaceAll("_", " ").replace(".resource", "")),
+          .map((l) => LINK_WORDS.get(l.field) ?? l.field),
       ),
     ].join(" · ");
   }
   return (
     <section>
       <h3>
-        {label} · {nodes.length}
+        {direction === "in" ? "Linked from" : "Links to"} · {nodes.length}
       </h3>
       {!nodes.length && <small>None</small>}
       {nodes.slice(0, limit).map((node) => (
@@ -269,9 +243,7 @@ function Column({
             {node.type} · {connections(node)}
           </small>
           {node.title}
-          <small data-tone={node.freshness === "stale" ? "stale" : node.status}>
-            {node.status} · {node.freshness}
-          </small>
+          <small>{stateSummary(node)}</small>
         </button>
       ))}
       {nodes.length > limit && (
@@ -283,19 +255,26 @@ function Column({
   );
 }
 
+const LINK_WORDS: ReadonlyMap<string, string> = new Map([
+  ["body", "link in the text"],
+  ["citation", "citation"],
+  ["sources.resource", "source"],
+  ["superseded_by", "replacement"],
+]);
+
 function Chain({
   page,
   pages,
   path,
   managed,
   follow,
-}: Pick<Props, "page" | "pages" | "managed" | "follow"> & { path: string[] }) {
+}: Parameters<typeof Evidence>[0] & { path: string[] }) {
   const [expanded, expand] = useState(path.length === 0);
   const edges = page.links.filter(
     (e) => e.field === "citation" || e.field === "sources.resource",
   );
-  if (!edges.length) return <p>No further local evidence links.</p>;
-  if (path.includes(page.id)) return <p>Already shown in this chain.</p>;
+  if (!edges.length) return <p>No further sources.</p>;
+  if (path.includes(page.id)) return <p>Already shown above.</p>;
   return (
     <>
       {path.length > 0 && (
@@ -304,7 +283,7 @@ function Chain({
           aria-expanded={expanded}
           onClick={() => expand(!expanded)}
         >
-          {expanded ? "Collapse" : "Trace sources"} ({edges.length})
+          {expanded ? "Hide its sources" : "Show its sources"} ({edges.length})
         </button>
       )}
       {expanded && (
@@ -321,7 +300,9 @@ function Chain({
                 >
                   {target.title}
                 </button>{" "}
-                · {target.trust} · {target.freshness} · {target.status}
+                <small>
+                  {target.type} · {stateSummary(target)}
+                </small>
                 {e.start && e.end && (
                   <small>
                     Lines {e.start}–{e.end}

@@ -4,6 +4,7 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 
 import { apiClient } from "../../api/queries";
+import { encodeConceptRoute } from "../../routing/conceptRoute";
 import type {
   WebBookmark,
   WebBookmarkRequest,
@@ -60,7 +61,7 @@ export function useOpenWorkspace() {
     try {
       const base = await launch.mutateAsync(await item);
       const path = concept
-        ? base + "explore?concept=" + encodeURIComponent(concept)
+        ? base + "browse/" + encodeConceptRoute(concept)
         : base;
       if (tab) tab.location.replace(path);
       else window.location.assign(path);

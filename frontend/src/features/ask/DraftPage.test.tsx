@@ -61,7 +61,7 @@ afterEach(() => {
   vi.unstubAllGlobals();
 });
 
-test("keeps Ask and Prepare synthesis distinct and submits through its own endpoint", async () => {
+test("drafting a page is a request of its own and does not ask twice", async () => {
   let workspaceCalls = 0;
   let reviewCalls = 0;
   vi.mocked(fetch).mockImplementation((input) => {
@@ -101,7 +101,9 @@ test("keeps Ask and Prepare synthesis distinct and submits through its own endpo
   await user.type(question, "What do agents use?");
   await user.type(model, "test:model");
   expect(screen.getByRole("button", { name: "Ask" })).toBeTruthy();
-  await user.click(screen.getByRole("button", { name: "Prepare synthesis" }));
+  await user.click(
+    screen.getByRole("button", { name: "Ask and draft a page" }),
+  );
 
   expect(
     await screen.findByRole("heading", {
@@ -110,7 +112,7 @@ test("keeps Ask and Prepare synthesis distinct and submits through its own endpo
     }),
   ).toBeTruthy();
   const reviewLink = await screen.findByRole("link", {
-    name: "Review the synthesis proposal",
+    name: "Review the drafted page",
   });
   expect(reviewLink.getAttribute("href")).toBe(`/review/${reviewId}`);
   const synthesisCalls = vi
@@ -154,14 +156,14 @@ test("preserves the question and model after a bounded synthesis failure", async
   const model = screen.getByRole("textbox", { name: "Model (optional)" });
   await user.type(question, "What do agents use?");
   await user.type(model, "missing:model");
-  await user.click(screen.getByRole("button", { name: "Prepare synthesis" }));
+  await user.click(
+    screen.getByRole("button", { name: "Ask and draft a page" }),
+  );
 
   await screen.findByText("an agent model is required");
   expect((question as HTMLTextAreaElement).value).toBe("What do agents use?");
   expect((model as HTMLInputElement).value).toBe("missing:model");
-  expect(screen.getByRole("status").textContent).toContain(
-    "Synthesis preparation failed",
-  );
+  expect(screen.getByRole("status").textContent).toContain("Drafting failed");
 });
 
 test("retains a successful synthesis without a review link when workspace reconciliation fails", async () => {
@@ -186,7 +188,9 @@ test("retains a successful synthesis without a review link when workspace reconc
     await screen.findByRole("textbox", { name: "Question" }),
     "What do agents use?",
   );
-  await user.click(screen.getByRole("button", { name: "Prepare synthesis" }));
+  await user.click(
+    screen.getByRole("button", { name: "Ask and draft a page" }),
+  );
 
   expect(
     await screen.findByRole("heading", {
@@ -195,25 +199,25 @@ test("retains a successful synthesis without a review link when workspace reconc
     }),
   ).toBeTruthy();
   expect(
-    screen.queryByRole("link", { name: "Review the synthesis proposal" }),
+    screen.queryByRole("link", { name: "Review the drafted page" }),
   ).toBeNull();
   expect(
     (
       await screen.findByRole("status", {
-        name: "Synthesis reconciliation warning",
+        name: "Draft status warning",
       })
     ).textContent,
-  ).toContain(
-    "Synthesis preparation succeeded, but workspace and review status could not be confirmed",
-  );
-  expect(screen.queryByText("Synthesis preparation failed")).toBeNull();
+  ).toContain("The draft was prepared, but its review could not be confirmed");
+  expect(screen.queryByText("Drafting failed")).toBeNull();
   expect(
     vi.mocked(fetch).mock.calls.filter(([url]) => url === "/api/v1/syntheses"),
   ).toHaveLength(1);
   expect(
-    screen.getByRole("button", { name: "Prepare synthesis" }),
+    screen.getByRole("button", { name: "Ask and draft a page" }),
   ).toHaveProperty("disabled", true);
-  await user.click(screen.getByRole("button", { name: "Prepare synthesis" }));
+  await user.click(
+    screen.getByRole("button", { name: "Ask and draft a page" }),
+  );
   expect(
     vi.mocked(fetch).mock.calls.filter(([url]) => url === "/api/v1/syntheses"),
   ).toHaveLength(1);
@@ -254,7 +258,9 @@ test("retains a successful synthesis without a review link when review reconcili
     await screen.findByRole("textbox", { name: "Question" }),
     "What do agents use?",
   );
-  await user.click(screen.getByRole("button", { name: "Prepare synthesis" }));
+  await user.click(
+    screen.getByRole("button", { name: "Ask and draft a page" }),
+  );
 
   expect(
     await screen.findByRole("heading", {
@@ -263,20 +269,18 @@ test("retains a successful synthesis without a review link when review reconcili
     }),
   ).toBeTruthy();
   expect(
-    screen.queryByRole("link", { name: "Review the synthesis proposal" }),
+    screen.queryByRole("link", { name: "Review the drafted page" }),
   ).toBeNull();
   expect(
     (
       await screen.findByRole("status", {
-        name: "Synthesis reconciliation warning",
+        name: "Draft status warning",
       })
     ).textContent,
-  ).toContain(
-    "Synthesis preparation succeeded, but workspace and review status could not be confirmed",
-  );
-  expect(screen.queryByText("Synthesis preparation failed")).toBeNull();
+  ).toContain("The draft was prepared, but its review could not be confirmed");
+  expect(screen.queryByText("Drafting failed")).toBeNull();
   expect(
-    screen.getByRole("button", { name: "Prepare synthesis" }),
+    screen.getByRole("button", { name: "Ask and draft a page" }),
   ).toHaveProperty("disabled", true);
 });
 
@@ -324,7 +328,9 @@ test.each(["workspace", "review"] as const)(
       await screen.findByRole("textbox", { name: "Question" }),
       "What do agents use?",
     );
-    await user.click(screen.getByRole("button", { name: "Prepare synthesis" }));
+    await user.click(
+      screen.getByRole("button", { name: "Ask and draft a page" }),
+    );
 
     expect(
       await screen.findByRole("heading", {
@@ -333,16 +339,18 @@ test.each(["workspace", "review"] as const)(
       }),
     ).toBeTruthy();
     expect(
-      screen.queryByRole("link", { name: "Review the synthesis proposal" }),
+      screen.queryByRole("link", { name: "Review the drafted page" }),
     ).toBeNull();
     await screen.findByRole("status", {
-      name: "Synthesis reconciliation warning",
+      name: "Draft status warning",
     });
-    expect(screen.queryByText("Synthesis preparation failed")).toBeNull();
+    expect(screen.queryByText("Drafting failed")).toBeNull();
     expect(
-      screen.getByRole("button", { name: "Prepare synthesis" }),
+      screen.getByRole("button", { name: "Ask and draft a page" }),
     ).toHaveProperty("disabled", true);
-    await user.click(screen.getByRole("button", { name: "Prepare synthesis" }));
+    await user.click(
+      screen.getByRole("button", { name: "Ask and draft a page" }),
+    );
     expect(
       vi
         .mocked(fetch)

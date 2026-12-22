@@ -5,21 +5,19 @@ import { execFileSync } from "node:child_process";
 
 import AxeBuilder from "@axe-core/playwright";
 
-import { expect, smokeState, test } from "./fixtures";
+import { chooseModel, decide, expect, smokeState, test } from "./fixtures";
 
 async function preparePaste(
   page: import("@playwright/test").Page,
   name: string,
 ) {
-  await page.getByRole("link", { name: "New ingestion" }).click();
-  await page.getByRole("textbox", { name: "Source filename" }).fill(name);
+  await page.getByRole("link", { name: "Add source" }).click();
+  await page.getByRole("textbox", { name: "File name" }).fill(name);
   await page
-    .getByRole("textbox", { name: "Content" })
+    .getByRole("textbox", { name: "Text" })
     .fill(`# Browser notes\n\nEvidence from ${name}.`);
-  await page
-    .getByRole("textbox", { name: "Model (optional)" })
-    .fill("test:model");
-  await page.getByRole("button", { name: "Prepare ingestion" }).click();
+  await chooseModel(page);
+  await page.getByRole("button", { name: "Prepare proposal" }).click();
   await expect(
     page.getByRole("heading", { name: "Review proposal" }),
   ).toBeVisible();
@@ -55,69 +53,66 @@ test("prepares pasted and uploaded text, then applies and discards exact diffs",
     page.getByRole("region", { name: "Complete unified diff evidence" }),
   ).toContainText("+++ wiki/log.md");
   await page.getByRole("button", { name: "Apply proposal" }).click();
+  await page.getByRole("button", { name: "Cancel" }).click();
   await expect(
-    page.getByRole("heading", { name: "Browse concepts" }),
+    page.getByRole("link", { name: "Review 1 waiting" }),
   ).toBeVisible();
+  await decide(page, "Apply");
+  await expect(page.getByRole("heading", { name: "Library" })).toBeVisible();
 
-  await page.getByRole("link", { name: "New ingestion" }).click();
+  // The next page says what became of the proposal and leads to its result.
+  const outcome = page.getByRole("status").filter({ hasText: "Applied" });
+  await outcome.getByRole("link").first().click();
+  await expect(page.getByRole("heading", { level: 1 })).toBeFocused();
+  await expect(outcome).toHaveCount(0);
+
+  await page.getByRole("link", { name: "Add source" }).click();
   await page.getByRole("radio", { name: "Choose files" }).check();
   await page.getByLabel("Add files").setInputFiles({
     name: "uploaded-smoke.txt",
     mimeType: "text/plain",
     buffer: Buffer.from("Uploaded browser evidence."),
   });
-  await page
-    .getByRole("textbox", { name: "Model (optional)" })
-    .fill("test:model");
-  await page.getByRole("button", { name: "Prepare ingestion" }).click();
+  await chooseModel(page);
+  await page.getByRole("button", { name: "Prepare proposal" }).click();
   await expect(
     page.getByRole("heading", { name: "Review proposal" }),
   ).toBeVisible();
-  await page.getByRole("button", { name: "Discard proposal" }).click();
-  await expect(
-    page.getByRole("heading", { name: "Browse concepts" }),
-  ).toBeVisible();
+  await decide(page, "Discard");
+  await expect(page.getByRole("heading", { name: "Library" })).toBeVisible();
 });
 
 test("keeps synthesis and refresh result variants distinct", async ({
   page,
 }) => {
-  await page.getByRole("link", { name: "Ask" }).click();
+  await page.getByRole("link", { name: "Ask", exact: true }).click();
   await page
     .getByRole("textbox", { name: "Question" })
     .fill("What do agents use?");
-  await page
-    .getByRole("textbox", { name: "Model (optional)" })
-    .fill("test:model");
-  await page.getByRole("button", { name: "Prepare synthesis" }).click();
-  await expect(page.getByText("Synthesis proposal ready")).toBeVisible();
-  await page
-    .getByRole("link", { name: "Review the synthesis proposal" })
-    .click();
-  await page.getByRole("button", { name: "Discard proposal" }).click();
+  await chooseModel(page);
+  await page.getByRole("button", { name: "Ask and draft a page" }).click();
+  await expect(page.getByText("Draft ready for review")).toBeVisible();
+  await page.getByRole("link", { name: "Review the drafted page" }).click();
+  await decide(page, "Discard");
 
   await page.goto("/browse/syntheses/current-agent-framework");
-  await page.getByRole("link", { name: "Prepare refresh" }).click();
+  await page.getByRole("link", { name: "Refresh", exact: true }).click();
   await page
-    .getByRole("textbox", { name: "Refresh instruction" })
+    .getByRole("textbox", { name: "What should change?" })
     .fill("Check current evidence");
-  await page
-    .getByRole("textbox", { name: "Model (optional)" })
-    .fill("test:model");
-  await page.getByRole("button", { name: "Prepare refresh" }).click();
+  await chooseModel(page);
+  await page.getByRole("button", { name: "Prepare proposal" }).click();
   await expect(page.getByRole("status")).toContainText(
-    "already current; no review was created",
+    "already current; no proposal was created",
   );
 
   await page.goto("/browse/syntheses/agent-framework");
-  await page.getByRole("link", { name: "Prepare refresh" }).click();
+  await page.getByRole("link", { name: "Refresh", exact: true }).click();
   await page
-    .getByRole("textbox", { name: "Refresh instruction" })
+    .getByRole("textbox", { name: "What should change?" })
     .fill("Add current evidence");
-  await page
-    .getByRole("textbox", { name: "Model (optional)" })
-    .fill("test:model");
-  await page.getByRole("button", { name: "Prepare refresh" }).click();
+  await chooseModel(page);
+  await page.getByRole("button", { name: "Prepare proposal" }).click();
   await expect(
     page.getByRole("heading", { name: "Review proposal" }),
   ).toBeVisible();
@@ -128,7 +123,7 @@ test("keeps synthesis and refresh result variants distinct", async ({
     proposed.getByRole("heading", { name: "Agent Framework", level: 2 }),
   ).toBeVisible();
   await expect(proposed.locator("ins").first()).toBeVisible();
-  await page.getByRole("button", { name: "Discard proposal" }).click();
+  await decide(page, "Discard");
 });
 
 test("opens a review prepared through MCP as the root default", async ({
@@ -160,7 +155,7 @@ test("opens a review prepared through MCP as the root default", async ({
   await expect(
     page.getByText("wiki/syntheses/mcp-handoff.md", { exact: true }),
   ).toBeVisible();
-  await page.getByRole("button", { name: "Discard proposal" }).click();
+  await decide(page, "Discard");
 });
 
 test("defaults exact diffs to unified mode in a narrow viewport", async ({
@@ -178,15 +173,13 @@ test("defaults exact diffs to unified mode in a narrow viewport", async ({
     "unified",
   );
   await expect(page.getByText("Added", { exact: true }).first()).toBeVisible();
-  await expect(
-    page.getByRole("navigation", { name: "Explorer" }),
-  ).toBeVisible();
+  await expect(page.getByRole("navigation", { name: "Cockpit" })).toBeVisible();
   expect(
     await page.evaluate(
       () => document.documentElement.scrollWidth <= window.innerWidth,
     ),
   ).toBe(true);
-  await page.getByRole("button", { name: "Discard proposal" }).click();
+  await decide(page, "Discard");
 });
 
 test("imports a queue one decision at a time and skips identical accepted bytes", async ({
@@ -200,7 +193,7 @@ test("imports a queue one decision at a time and skips identical accepted bytes"
       );
     }
   });
-  await page.getByRole("link", { name: "New ingestion" }).click();
+  await page.getByRole("link", { name: "Add source" }).click();
   await page.getByRole("radio", { name: "Choose files" }).check();
   const file = (name: string, text: string) => ({
     name,
@@ -216,26 +209,24 @@ test("imports a queue one decision at a time and skips identical accepted bytes"
       file("unused.txt", "Remove before starting"),
     ]);
   await page.getByRole("button", { name: "Remove unused.txt" }).click();
-  await page
-    .getByRole("textbox", { name: "Model (optional)" })
-    .fill("test:model");
+  await chooseModel(page);
   await page.setViewportSize({ width: 360, height: 740 });
   await page.getByRole("button", { name: "Start import" }).click();
   const apply = page.getByRole("button", { name: "Apply proposal" });
   await expect(apply).toBeVisible();
   expect(submitted).toEqual(["first.md"]);
   await page.getByRole("button", { name: "Pause" }).click();
-  await apply.click();
+  await decide(page, "Apply");
   await expect(page.getByText("Imported", { exact: true })).toBeVisible();
-  await page.getByRole("link", { name: "Browse", exact: true }).click();
-  await page.getByRole("link", { name: "New ingestion" }).click();
+  await page.getByRole("link", { name: "Library", exact: true }).click();
+  await page.getByRole("link", { name: "Add source" }).click();
   expect(submitted).toEqual(["first.md"]);
   await page.getByRole("button", { name: "Resume" }).click();
   await expect(
     page.getByRole("button", { name: "Discard proposal" }),
   ).toBeVisible();
   expect(submitted).toEqual(["first.md", "copy.txt", "final.md"]);
-  await page.getByRole("button", { name: "Discard proposal" }).click();
+  await decide(page, "Discard");
   await expect(page.getByText("Import complete")).toBeVisible();
   await expect(page.getByText("Duplicate", { exact: true })).toBeVisible();
   await expect(page.getByText("Discarded", { exact: true })).toBeVisible();
@@ -254,7 +245,7 @@ test("imports a queue one decision at a time and skips identical accepted bytes"
 test("continues after discard and cancels only the files behind an open review", async ({
   page,
 }) => {
-  await page.getByRole("link", { name: "New ingestion" }).click();
+  await page.getByRole("link", { name: "Add source" }).click();
   await page.getByRole("radio", { name: "Choose files" }).check();
   const picker = page.getByLabel("Add files");
   for (const name of ["spring.md", "summer.md", "autumn.md"]) {
@@ -264,17 +255,15 @@ test("continues after discard and cancels only the files behind an open review",
       buffer: Buffer.from("# " + name),
     });
   }
-  await page
-    .getByRole("textbox", { name: "Model (optional)" })
-    .fill("test:model");
+  await chooseModel(page);
   await page.getByRole("button", { name: "Start import" }).click();
   await expect(page.getByText("1 of 3", { exact: true })).toBeVisible();
   const discard = page.getByRole("button", { name: "Discard proposal" });
-  await discard.click();
+  await decide(page, "Discard");
   await expect(page.getByText("2 of 3", { exact: true })).toBeVisible();
   await page.getByRole("button", { name: "Cancel remaining" }).click();
   await expect(discard).toBeEnabled();
-  await discard.click();
+  await decide(page, "Discard");
   await expect(page.getByText("Import stopped")).toBeVisible();
   await expect(page.getByText("Discarded", { exact: true })).toHaveCount(2);
   await expect(

@@ -36,6 +36,31 @@ export const reviewQuery = queryOptions({
   queryFn: () => apiClient.review(),
 });
 
+/** The state of pages: whether they were checked, are overdue, or were replaced. */
+export function evidenceQuery(ids: readonly string[], digest?: string) {
+  return queryOptions({
+    queryKey: ["concept-evidence", ids, digest],
+    queryFn: () => apiClient.evidence(ids),
+    retry: false,
+  });
+}
+
+/**
+ * The snapshot of the whole wiki, with every text and every link in it.
+ *
+ * It can be large, so a page asks for it only if it needs more than one concept at once.
+ */
+export function useBundle(enabled = true) {
+  return useQuery({
+    queryKey: ["explorer"],
+    queryFn: () => apiClient.explore(),
+    enabled,
+    refetchOnWindowFocus: false,
+    retry: false,
+    gcTime: 60_000,
+  });
+}
+
 export function useWorkspace(
   options: { readonly refetchOnMount: boolean } = { refetchOnMount: true },
 ) {
@@ -101,13 +126,20 @@ export function useAsk() {
   });
 }
 
-export function useLint() {
+/** The checks that need no model. */
+export function useChecks() {
+  return useQuery({
+    queryKey: queryKeys.lint,
+    queryFn: () => apiClient.lint({ semantic: false, model: null }),
+    refetchOnWindowFocus: false,
+  });
+}
+
+/** The same checks and the advice of a model. */
+export function useModelCheck() {
   return useMutation({
-    mutationKey: queryKeys.lint,
-    mutationFn: (options: {
-      readonly semantic: boolean;
-      readonly model?: string | null;
-    }) => apiClient.lint(options),
+    mutationFn: (model: string | null) =>
+      apiClient.lint({ semantic: true, model }),
   });
 }
 

@@ -7,61 +7,32 @@ import userEvent from "@testing-library/user-event";
 import { MemoryRouter } from "react-router";
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
 
-import type { BundlePage, WebBundleResponse } from "../../api/contracts";
+import { apiClient } from "../../api/queries";
+import { bundleLink, bundleOf, bundlePage } from "../../test/bundle";
+import fixtures from "../../test/fixtures/contracts.json";
 import Explorer from "./Explorer";
 
-function page(id: string, values: Partial<BundlePage> = {}): BundlePage {
-  return {
-    id,
-    type: "Topic",
-    title: id.toUpperCase(),
-    body: `Text of ${id}.`,
-    metadata: "type: Topic",
-    digest: "0".repeat(64),
-    links: [],
-    status: "stable",
-    trust: "human-reviewed",
-    bound: false,
-    freshness: "fresh",
-    deadline: "",
-    verifications: [],
-    current: 1,
-    historical: 0,
-    sources: ["one"],
-    ...values,
-  };
-}
-
-function link(field: string, target: string, label: string | null = null) {
-  const href = `/${target}.md`;
-  return { field, target, href, label, start: null, end: null };
-}
-
-const bundle: WebBundleResponse = {
-  title: "Field notes",
-  version: "0.3",
-  description: null,
-  license: null,
-  pages: [
-    page("alpha", {
+const bundle = bundleOf(
+  [
+    bundlePage("alpha", {
       body: "Alpha has a [guide](/beta.md) and a claim [1].",
-      links: [link("body", "beta"), link("citation", "gamma", "1")],
+      links: [bundleLink("body", "beta"), bundleLink("citation", "gamma", "1")],
     }),
-    page("beta", {
+    bundlePage("beta", {
       status: "deprecated",
-      links: [link("citation", "beta", "1")],
+      links: [bundleLink("citation", "beta", "1")],
     }),
-    page("gamma", { freshness: "stale", type: "Entity" }),
-    page("delta", {
+    bundlePage("gamma", { freshness: "stale", type: "Entity" }),
+    bundlePage("delta", {
       type: "Synthesis",
-      links: [link("citation", "beta", "1")],
+      links: [bundleLink("citation", "beta", "1")],
     }),
-    page("epsilon", {
+    bundlePage("epsilon", {
       status: "draft",
-      links: [link("citation", "alpha", "1")],
+      links: [bundleLink("citation", "alpha", "1")],
     }),
   ],
-  issues: [
+  [
     {
       code: "LINK001",
       severity: "warning",
@@ -75,56 +46,82 @@ const bundle: WebBundleResponse = {
       message: "Not a concept.",
     },
   ],
-};
+);
 
 beforeEach(() => {
   vi.stubGlobal(
     "fetch",
-    vi.fn(() => Promise.resolve(Response.json(bundle))),
+    vi.fn((input: unknown) =>
+      Promise.resolve(
+        Response.json(
+          input === "/api/v1/bookmarks" ? fixtures.bookmarks : bundle,
+        ),
+      ),
+    ),
   );
 });
 
 afterEach(() => vi.unstubAllGlobals());
 
-async function open(address = "/") {
+async function open() {
+  const user = userEvent.setup();
+  // The workspace manager, which opens the reader, has read its list before.
+  await apiClient.bookmarks();
   render(
     <QueryClientProvider client={new QueryClient()}>
-      <MemoryRouter initialEntries={[address]}>
-        <Explorer />
+      <MemoryRouter>
+        <Explorer onClose={() => undefined} />
       </MemoryRouter>
     </QueryClientProvider>,
   );
+  await user.type(
+    screen.getByRole("textbox", { name: "Bundle folder" }),
+    "/notes",
+  );
+  await user.click(screen.getByRole("button", { name: "Read folder" }));
   await screen.findByRole("heading", { level: 1, name: "Field notes" });
-  return userEvent.setup();
+  return user;
 }
 
 const listed = () =>
-  within(screen.getByRole("complementary", { name: "Concepts" }))
+  within(screen.getByRole("complementary", { name: "Pages" }))
     .queryAllByRole("listitem")
     .map((item) => item.querySelector("strong")?.textContent);
 const heading = (name: string) =>
   screen.queryByRole("heading", { level: 2, name });
 
-test("search looks in titles and texts, and Reset shows all again", async () => {
+test("reads the chosen folder and offers no change to it", async () => {
+  await open();
+  const [address, init] = vi.mocked(fetch).mock.calls[1] ?? [];
+  expect(address).toBe("/api/v1/bookmarks/explore");
+  expect(JSON.parse(String(init?.body))).toEqual({ path: "/notes" });
+
+  expect(screen.getByText(/Read-only folder/u)).toBeTruthy();
+  for (const name of ["Verify", "Edit", "Status and review date"])
+    expect(screen.queryByRole("button", { name })).toBeNull();
+});
+
+test("search looks in titles and texts, and all pages can be shown again", async () => {
   const user = await open();
   expect(listed()).toEqual(["ALPHA", "BETA", "GAMMA", "DELTA", "EPSILON"]);
 
-  const search = screen.getByRole("searchbox", { name: "Search bundle" });
+  const search = screen.getByRole("searchbox", { name: "Search pages" });
   await user.type(search, "text of G");
   await waitFor(() => expect(listed()).toEqual(["GAMMA"]));
   expect(heading("GAMMA")).toBeTruthy();
 
   await user.type(search, "x");
   await waitFor(() => expect(listed()).toEqual([]));
-  expect(heading("No matching concepts")).toBeTruthy();
+  expect(heading("No matching pages")).toBeTruthy();
 
-  await user.click(screen.getByRole("button", { name: "Reset" }));
+  await user.click(screen.getByRole("button", { name: "Show all pages" }));
   expect(listed()).toHaveLength(5);
   expect(heading("ALPHA")).toBeTruthy();
 });
 
-test("a filter and a selected concept go together", async () => {
-  const user = await open("/?concept=delta");
+test("a filter and a selected page go together", async () => {
+  const user = await open();
+  await user.click(screen.getByRole("button", { name: /DELTA/u }));
   expect(heading("DELTA")).toBeTruthy();
 
   await user.selectOptions(screen.getByRole("combobox", { name: "Type" }), [
@@ -134,37 +131,43 @@ test("a filter and a selected concept go together", async () => {
   expect(heading("GAMMA")).toBeTruthy();
 });
 
-test("Health counts concepts that cite outdated ones and leads to them", async () => {
+test("Health counts pages that cite outdated ones and leads to them", async () => {
   const user = await open();
   await user.click(screen.getByRole("button", { name: "Health" }));
 
-  const priorities = screen
-    .getAllByRole("listitem")
-    .map((item) => item.textContent)
-    .filter((text) => text.includes(" · ") && !text.includes("OKF"));
-  expect(priorities.slice(0, 4)).toEqual([
-    "Inspect validation findings · GAMMA",
-    "Check outdated evidence · ALPHA",
-    "Check outdated evidence · DELTA · consider refreshing this Synthesis",
-    "Check draft · EPSILON",
+  // The most pressing comes first. Beta is outdated too, but citing itself does not count.
+  const upkeep = screen.getByRole("region", { name: "Upkeep" });
+  expect(
+    within(upkeep)
+      .getAllByRole("button")
+      .map((button) => button.textContent),
+  ).toEqual([
+    "2 pages cite an overdue or retired page",
+    "1 page is past its review date",
+    "1 page is a draft",
+    "1 page is retired",
   ]);
 
-  // Beta is outdated too, but citing itself does not count.
   await user.click(
-    screen.getByRole("button", { name: "Cites stale or deprecated2" }),
+    screen.getByRole("button", {
+      name: "2 pages cite an overdue or retired page",
+    }),
   );
   expect(listed()).toEqual(["ALPHA", "DELTA"]);
   expect(heading("ALPHA")).toBeTruthy();
 });
 
-test("a finding leads to its concept if there is one", async () => {
+test("a problem leads to its page if there is one", async () => {
   const user = await open();
   await user.click(screen.getByRole("button", { name: "Health" }));
+  const problems = screen.getByRole("region", { name: "Problems" });
+  expect(problems.textContent).toContain("broken.md");
   expect(screen.queryByRole("button", { name: "broken.md" })).toBeNull();
 
-  await user.click(screen.getByRole("button", { name: "gamma.md" }));
+  await user.click(within(problems).getByRole("button", { name: "GAMMA" }));
   expect(heading("GAMMA")).toBeTruthy();
-  expect(screen.getByText("LINK001 · A link leads nowhere.")).toBeTruthy();
+  await user.click(screen.getByRole("button", { name: "Evidence" }));
+  expect(screen.getByText("A link leads nowhere. (LINK001)")).toBeTruthy();
 });
 
 test("the text opens links and evidence, and Evidence shows the checks", async () => {
@@ -179,5 +182,7 @@ test("the text opens links and evidence, and Evidence shows the checks", async (
 
   await user.click(screen.getByRole("button", { name: "Evidence" }));
   expect(heading("BETA")).toBeTruthy();
-  expect(screen.getByText(/^Timestamp only\./u)).toBeTruthy();
+  expect(
+    screen.getByText(/^There is a check with a time only\./u),
+  ).toBeTruthy();
 });

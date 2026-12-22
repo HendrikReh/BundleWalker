@@ -2,10 +2,14 @@
 // SPDX-License-Identifier: LicenseRef-BundleWalker-NC-1.0
 
 import { useMutation } from "@tanstack/react-query";
+import { useState } from "react";
 import { apiClient } from "../../api/queries";
+import { ConfirmDialog } from "../../components/ConfirmDialog";
 import { RequestError } from "../../components/RequestError";
 
+/** Download the wiki, after saying what goes along and what stays. */
 export function Export() {
+  const [asking, setAsking] = useState(false);
   const download = useMutation({
     mutationFn: async () => {
       const { archive } = await apiClient.exportBundle();
@@ -24,18 +28,31 @@ export function Export() {
   return (
     <>
       <button
+        type="button"
+        className="link-button"
         disabled={download.isPending}
-        onClick={() => {
-          if (
-            window.confirm(
-              "Download all visible wiki files, including assets and source summaries? Check for sensitive content before sharing. Workspace settings and raw originals stay local.",
-            )
-          )
-            download.mutate();
-        }}
+        onClick={() => setAsking(true)}
       >
-        {download.isPending ? "Preparing ZIP…" : "Download ZIP"}
+        {download.isPending ? "Preparing the ZIP file…" : "Download the wiki"}
       </button>
+      {asking ? (
+        <ConfirmDialog
+          title="Download the wiki?"
+          confirmLabel="Download"
+          onCancel={() => setAsking(false)}
+          onConfirm={() => {
+            setAsking(false);
+            download.mutate();
+          }}
+        >
+          <p>
+            The ZIP file holds all visible files of the wiki, with its assets
+            and the summaries of your sources. The settings of the workspace and
+            the originals stay here.
+          </p>
+          <p>Look for sensitive content before you share it.</p>
+        </ConfirmDialog>
+      ) : null}
       {download.error && <RequestError error={download.error} />}
     </>
   );

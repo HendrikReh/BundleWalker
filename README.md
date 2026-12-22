@@ -216,18 +216,19 @@ lets you compare rendered changes with the exact diff.
 
 Run `bundlewalker-web` outside a workspace to open **Workspaces**.
 
-- [**Open OKF bundle**](docs/user-guide.md#explore-an-okf-bundle) reads a folder
+- [**Read a folder**](docs/user-guide.md#explore-an-okf-bundle) opens an OKF bundle
   without changing it. Search custom concept types, inspect backlinks and evidence,
   and use **Health** to find stale pages. You can make a separate workspace copy.
 - [**New workspace**](docs/user-guide.md#create-a-workspace-in-the-manager) creates a
-  wiki from a template. Under **New ingestion**, [queue several files](docs/user-guide.md#import-several-files-in-the-browser)
+  wiki from a template. Under **Add source**, [queue several files](docs/user-guide.md#import-several-files-in-the-browser)
   for individual review or [preview text from a PDF or web page](docs/user-guide.md#preview-a-pdf-or-web-page).
 - **Add workspace** and **Browse…** let you bookmark an existing workspace. You can
   [search across selected workspaces](docs/user-guide.md#search-across-workspaces).
   The [workspace commands](docs/user-guide.md#workspace) share the same bookmarks.
 
-Each workspace opens in its own tab. In **Explore**, edit and verify supported pages,
-compare source versions, or download a ZIP of the visible wiki. Use the CLI for full
+Each workspace opens in its own tab. In the **Library**, read, edit and verify
+pages, compare source versions, or download the visible wiki. **Health** shows broken links,
+overdue reviews and unchecked pages. Use the CLI for full
 backups, restores, repairs and upgrades. See the [local web cockpit guide](docs/user-guide.md#use-the-local-web-review-cockpit)
 for the browser security model and troubleshooting.
 

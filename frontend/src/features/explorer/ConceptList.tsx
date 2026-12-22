@@ -1,8 +1,16 @@
 // Copyright (C) 2026 Hendrik Reh
 // SPDX-License-Identifier: LicenseRef-BundleWalker-NC-1.0
 
+import { stateWord } from "../../components/stateWords";
 import type { BundlePage } from "../../api/contracts";
 import { FILTERS, type ConceptFilter } from "./useConceptFilter";
+
+const FILTER_NAMES = {
+  type: "Type",
+  trust: "Checked",
+  freshness: "Review date",
+  status: "Status",
+} as const;
 
 export function ConceptFilters({
   filter,
@@ -16,29 +24,31 @@ export function ConceptFilters({
   return (
     <div className="x-filters">
       <label>
-        Search bundle
+        Search pages
         <input
           type="search"
           value={filter.query}
           onChange={(e) => filter.setQuery(e.target.value)}
-          placeholder="Title, path or full text"
+          placeholder="Title, path or text"
         />
       </label>
       {FILTERS.map((field) => (
         <label key={field}>
-          {field[0]?.toUpperCase() + field.slice(1)}
+          {FILTER_NAMES[field]}
           <select
             value={filter.filters[field] ?? ""}
             onChange={(e) => filter.setFilter(field, e.target.value)}
           >
             <option value="">All</option>
             {[...new Set(pages.map((p) => p[field]))].sort().map((v) => (
-              <option key={v}>{v}</option>
+              <option key={v} value={v}>
+                {field === "type" ? v : stateWord(field, v)}
+              </option>
             ))}
           </select>
         </label>
       ))}
-      <button onClick={reset}>Reset</button>
+      <button onClick={reset}>Show all pages</button>
     </div>
   );
 }
@@ -53,9 +63,9 @@ export function ConceptList({
   select: (id: string) => void;
 }) {
   return (
-    <aside aria-label="Concepts">
+    <aside aria-label="Pages">
       <strong>
-        {filter.metric || "Concepts"} · {filter.results.length}
+        {filter.metricLabel ?? "Pages"} · {filter.results.length}
       </strong>
       <ol className="x-list">
         {filter.results.slice(0, filter.limit).map((p) => (

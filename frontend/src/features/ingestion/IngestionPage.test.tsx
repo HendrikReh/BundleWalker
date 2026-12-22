@@ -104,9 +104,9 @@ test("uploads one accepted file by reading its bytes and sending its basename as
   const first = textFile("meeting notes.md", "# Meeting\n\nEvidence.");
   await user.upload(input, first);
 
-  await user.click(screen.getByRole("button", { name: "Prepare ingestion" }));
+  await user.click(screen.getByRole("button", { name: "Prepare proposal" }));
 
-  await screen.findByText("This source is already in the knowledge base.");
+  await screen.findByText(/^This source is already in the wiki\./u);
   expect(first.arrayBuffer).toHaveBeenCalledTimes(1);
   const [, init] = ingestionRequest();
   expect(init?.headers).toBeInstanceOf(Headers);
@@ -129,7 +129,7 @@ test("rejects malformed UTF-8 file bytes without sending replacement text", asyn
   );
   const input = screen.getByLabelText("Add files");
   await user.upload(input, file);
-  await user.click(screen.getByRole("button", { name: "Prepare ingestion" }));
+  await user.click(screen.getByRole("button", { name: "Prepare proposal" }));
 
   expect((await screen.findByRole("alert")).textContent).toContain(
     "valid UTF-8",
@@ -163,9 +163,9 @@ test("preserves valid multibyte UTF-8 file content exactly", async () => {
     screen.getByLabelText("Add files"),
     byteFile("grüße.md", utf8),
   );
-  await user.click(screen.getByRole("button", { name: "Prepare ingestion" }));
+  await user.click(screen.getByRole("button", { name: "Prepare proposal" }));
 
-  await screen.findByText("This source is already in the knowledge base.");
+  await screen.findByText(/^This source is already in the wiki\./u);
   const [, init] = ingestionRequest();
   expect(JSON.parse(String(init?.body))).toMatchObject({
     source_name: "grüße.md",
@@ -180,16 +180,16 @@ test("submits only the active mode and supports dropping a single file", async (
   const user = userEvent.setup();
   renderIngestion();
 
-  const pasted = await screen.findByRole("textbox", { name: "Content" });
+  const pasted = await screen.findByRole("textbox", { name: "Text" });
   await user.type(pasted, "Pasted content that must stay inactive.");
   await user.click(screen.getByRole("radio", { name: "Choose files" }));
   const file = textFile("dropped.txt", "Dropped evidence.");
   fireEvent.drop(screen.getByTestId("file-drop-target"), {
     dataTransfer: { files: [file] },
   });
-  await user.click(screen.getByRole("button", { name: "Prepare ingestion" }));
+  await user.click(screen.getByRole("button", { name: "Prepare proposal" }));
 
-  await screen.findByText("This source is already in the knowledge base.");
+  await screen.findByText(/^This source is already in the wiki\./u);
   const [, init] = ingestionRequest();
   expect(JSON.parse(String(init?.body))).toMatchObject({
     source_name: "dropped.txt",
@@ -220,7 +220,7 @@ test.each([
     fireEvent.drop(screen.getByTestId("file-drop-target"), {
       dataTransfer: { files: [file] },
     });
-    await user.click(screen.getByRole("button", { name: "Prepare ingestion" }));
+    await user.click(screen.getByRole("button", { name: "Prepare proposal" }));
 
     expect(await screen.findByRole("alert")).toBeTruthy();
     expect(
@@ -252,13 +252,13 @@ test("preserves pasted content and source name after a bounded error", async () 
   renderIngestion();
 
   const sourceName = await screen.findByRole("textbox", {
-    name: "Source filename",
+    name: "File name",
   });
-  const content = screen.getByRole("textbox", { name: "Content" });
+  const content = screen.getByRole("textbox", { name: "Text" });
   await user.clear(sourceName);
   await user.type(sourceName, "field-notes.md");
   await user.type(content, "# Field notes\n\nEvidence.");
-  await user.click(screen.getByRole("button", { name: "Prepare ingestion" }));
+  await user.click(screen.getByRole("button", { name: "Prepare proposal" }));
 
   await screen.findByText("model request failed");
   expect((sourceName as HTMLInputElement).value).toBe("field-notes.md");
@@ -266,7 +266,7 @@ test("preserves pasted content and source name after a bounded error", async () 
     "# Field notes\n\nEvidence.",
   );
   expect(screen.getByRole("status").textContent).toContain(
-    "Ingestion preparation failed",
+    "No proposal was prepared",
   );
 });
 
@@ -278,13 +278,13 @@ test("shows a no-change result for duplicate pasted content", async () => {
   renderIngestion();
 
   await user.type(
-    await screen.findByRole("textbox", { name: "Content" }),
+    await screen.findByRole("textbox", { name: "Text" }),
     "Existing evidence.",
   );
-  await user.click(screen.getByRole("button", { name: "Prepare ingestion" }));
+  await user.click(screen.getByRole("button", { name: "Prepare proposal" }));
 
   expect(
-    await screen.findByText("This source is already in the knowledge base."),
+    await screen.findByText(/^This source is already in the wiki\./u),
   ).toBeTruthy();
   expect(screen.getByRole("status").textContent).toContain(
     "No changes prepared",
@@ -319,13 +319,13 @@ test("navigates a pending result to its opaque review route", async () => {
   renderIngestion();
 
   await user.type(
-    await screen.findByRole("textbox", { name: "Content" }),
+    await screen.findByRole("textbox", { name: "Text" }),
     "New evidence.",
   );
-  await user.click(screen.getByRole("button", { name: "Prepare ingestion" }));
+  await user.click(screen.getByRole("button", { name: "Prepare proposal" }));
 
   await waitFor(() => {
-    expect(screen.queryByRole("heading", { name: "New ingestion" })).toBeNull();
+    expect(screen.queryByRole("heading", { name: "Add source" })).toBeNull();
   });
   expect(
     await screen.findByRole("heading", { name: "Review proposal" }),
@@ -367,10 +367,10 @@ test("waits for both authoritative refetches before navigating", async () => {
   renderIngestion();
 
   await user.type(
-    await screen.findByRole("textbox", { name: "Content" }),
+    await screen.findByRole("textbox", { name: "Text" }),
     "New evidence.",
   );
-  await user.click(screen.getByRole("button", { name: "Prepare ingestion" }));
+  await user.click(screen.getByRole("button", { name: "Prepare proposal" }));
 
   await waitFor(() => {
     expect(
@@ -378,9 +378,9 @@ test("waits for both authoritative refetches before navigating", async () => {
     ).toHaveLength(1);
   });
   expect(screen.getByTestId("location").textContent).toBe("/ingest");
-  expect(screen.getByRole("heading", { name: "New ingestion" })).toBeTruthy();
+  expect(screen.getByRole("heading", { name: "Add source" })).toBeTruthy();
   expect(
-    screen.queryByRole("link", { name: "Review the ingestion proposal" }),
+    screen.queryByRole("link", { name: "Review the proposal" }),
   ).toBeNull();
 
   if (resolveReview === undefined) {
@@ -420,10 +420,10 @@ test("retains a pending ingestion when workspace reconciliation fails", async ()
   renderIngestion();
 
   await user.type(
-    await screen.findByRole("textbox", { name: "Content" }),
+    await screen.findByRole("textbox", { name: "Text" }),
     "New evidence.",
   );
-  await user.click(screen.getByRole("button", { name: "Prepare ingestion" }));
+  await user.click(screen.getByRole("button", { name: "Prepare proposal" }));
 
   expect(
     (
@@ -432,24 +432,24 @@ test("retains a pending ingestion when workspace reconciliation fails", async ()
       })
     ).textContent,
   ).toContain(
-    "Ingestion preparation succeeded, but workspace and review status could not refresh",
+    "The proposal was prepared, but its state could not be confirmed",
   );
-  expect(screen.getByRole("heading", { name: "New ingestion" })).toBeTruthy();
+  expect(screen.getByRole("heading", { name: "Add source" })).toBeTruthy();
   expect(screen.getByTestId("location").textContent).toBe("/ingest");
   expect(
     screen
-      .getByRole("link", { name: "Review the ingestion proposal" })
+      .getByRole("link", { name: "Review the proposal" })
       .getAttribute("href"),
   ).toBe(`/review/${pendingResult.review.review_id}`);
   expect(screen.getByText("Integrated browser notes")).toBeTruthy();
-  expect(screen.queryByText("Ingestion preparation failed")).toBeNull();
+  expect(screen.queryByText("No proposal was prepared")).toBeNull();
   expect(
     vi.mocked(fetch).mock.calls.filter(([url]) => url === "/api/v1/ingestions"),
   ).toHaveLength(1);
   expect(
-    screen.getByRole("button", { name: "Prepare ingestion" }),
+    screen.getByRole("button", { name: "Prepare proposal" }),
   ).toHaveProperty("disabled", true);
-  await user.click(screen.getByRole("button", { name: "Prepare ingestion" }));
+  await user.click(screen.getByRole("button", { name: "Prepare proposal" }));
   expect(
     vi.mocked(fetch).mock.calls.filter(([url]) => url === "/api/v1/ingestions"),
   ).toHaveLength(1);
@@ -487,21 +487,21 @@ test("retains a pending ingestion when review reconciliation fails", async () =>
   renderIngestion();
 
   await user.type(
-    await screen.findByRole("textbox", { name: "Content" }),
+    await screen.findByRole("textbox", { name: "Text" }),
     "New evidence.",
   );
-  await user.click(screen.getByRole("button", { name: "Prepare ingestion" }));
+  await user.click(screen.getByRole("button", { name: "Prepare proposal" }));
 
   expect(
     await screen.findByRole("status", {
       name: "Ingestion reconciliation warning",
     }),
   ).toBeTruthy();
-  expect(screen.getByRole("heading", { name: "New ingestion" })).toBeTruthy();
+  expect(screen.getByRole("heading", { name: "Add source" })).toBeTruthy();
   expect(screen.getByTestId("location").textContent).toBe("/ingest");
   expect(
     screen
-      .getByRole("link", { name: "Review the ingestion proposal" })
+      .getByRole("link", { name: "Review the proposal" })
       .getAttribute("href"),
   ).toBe(`/review/${pendingResult.review.review_id}`);
   expect(screen.getByText("Integrated browser notes")).toBeTruthy();
@@ -512,7 +512,7 @@ test("retains a pending ingestion when review reconciliation fails", async () =>
     vi.mocked(fetch).mock.calls.filter(([url]) => url === "/api/v1/ingestions"),
   ).toHaveLength(1);
   expect(
-    screen.getByRole("button", { name: "Prepare ingestion" }),
+    screen.getByRole("button", { name: "Prepare proposal" }),
   ).toHaveProperty("disabled", true);
 });
 
@@ -562,10 +562,10 @@ test.each(["workspace", "review"] as const)(
     renderIngestion();
 
     await user.type(
-      await screen.findByRole("textbox", { name: "Content" }),
+      await screen.findByRole("textbox", { name: "Text" }),
       "New evidence.",
     );
-    await user.click(screen.getByRole("button", { name: "Prepare ingestion" }));
+    await user.click(screen.getByRole("button", { name: "Prepare proposal" }));
 
     expect(
       await screen.findByRole("status", {
@@ -576,7 +576,7 @@ test.each(["workspace", "review"] as const)(
     expect(screen.getByText("Integrated browser notes")).toBeTruthy();
     expect(
       screen
-        .getByRole("link", { name: "Review the ingestion proposal" })
+        .getByRole("link", { name: "Review the proposal" })
         .getAttribute("href"),
     ).toBe(`/review/${pendingResult.review.review_id}`);
     expect(
@@ -725,7 +725,6 @@ test("does not start another file if review and workspace disagree after a decis
   let prepared = false;
   let applied = false;
   let recovered = false;
-  vi.stubGlobal("confirm", () => true);
   vi.mocked(fetch).mockImplementation(async (url) => {
     if (url === "/api/v1/workspace") {
       return jsonResponse({
@@ -756,9 +755,10 @@ test("does not start another file if review and workspace disagree after a decis
   await user.click(
     await screen.findByRole("button", { name: "Apply proposal" }),
   );
+  await user.click(screen.getByRole("button", { name: "Apply" }));
   await screen.findByRole("status", { name: "Review reconciliation failed" });
   recovered = true;
-  await user.click(screen.getByRole("link", { name: "New ingestion" }));
+  await user.click(screen.getByRole("link", { name: "Add source" }));
   await user.click(
     await screen.findByRole("button", { name: "Check review status" }),
   );
@@ -774,7 +774,6 @@ test("a late discard updates the queue while away without starting a file or red
   let prepared = false;
   let decided = false;
   let refreshed = false;
-  vi.stubGlobal("confirm", () => true);
   vi.mocked(fetch).mockImplementation(async (url) => {
     if (url === "/api/v1/workspace")
       return jsonResponse({
@@ -800,6 +799,7 @@ test("a late discard updates the queue while away without starting a file or red
   await user.click(
     await screen.findByRole("button", { name: "Discard proposal" }),
   );
+  await user.click(screen.getByRole("button", { name: "Discard" }));
   await user.click(screen.getByRole("link", { name: "Ask" }));
   decided = true;
   discard.resolve(
@@ -808,8 +808,50 @@ test("a late discard updates the queue while away without starting a file or red
   await waitFor(() => expect(refreshed).toBe(true));
   expect(screen.getByTestId("location").textContent).toBe("/ask");
   expect(second.arrayBuffer).not.toHaveBeenCalled();
-  await user.click(screen.getByRole("link", { name: "New ingestion" }));
+  await user.click(screen.getByRole("link", { name: "Add source" }));
   await screen.findByText("Import complete");
   expect(screen.getByText("Discarded")).toBeTruthy();
   expect(servedFiles()).toHaveLength(2);
+});
+
+test("asks before an extracted text takes the place of a draft", async () => {
+  vi.mocked(fetch).mockImplementation((url) =>
+    Promise.resolve(
+      jsonResponse(
+        url === "/api/v1/workspace" ? workspace : { content: "Extracted." },
+      ),
+    ),
+  );
+  const user = userEvent.setup();
+  renderIngestion();
+  await user.type(
+    await screen.findByRole("textbox", { name: "Text" }),
+    "My draft",
+  );
+
+  async function extract() {
+    await user.click(screen.getByRole("radio", { name: "PDF or web page" }));
+    await user.click(screen.getByRole("radio", { name: "A public web page" }));
+    await user.type(
+      screen.getByRole("textbox", { name: "Web address" }),
+      "https://example.org/article",
+    );
+    await user.click(screen.getByRole("button", { name: "Extract text" }));
+    await user.click(
+      await screen.findByRole("button", { name: "Use this text" }),
+    );
+  }
+  const text = () =>
+    (screen.getByRole("textbox", { name: "Text" }) as HTMLTextAreaElement)
+      .value;
+
+  await extract();
+  await user.click(screen.getByRole("button", { name: "Cancel" }));
+  await user.click(screen.getByRole("radio", { name: "Paste text" }));
+  expect(text()).toBe("My draft");
+
+  await extract();
+  await user.click(screen.getByRole("button", { name: "Replace" }));
+  expect(text()).toBe("Extracted.");
+  expect(servedFiles()).toEqual([]);
 });

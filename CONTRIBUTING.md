@@ -21,7 +21,9 @@ through the CLI's deterministic initializer. The browser's
 submits one file per request and leaves each review decision to the user.
 The [Explorer and maintenance decision](docs/superpowers/specs/2026-12-17-okf-explorer-and-maintenance.md)
 covers read-only snapshots, explicit workspace copies, reviewed human changes,
-portable exports, cross-workspace search and capture previews.
+portable exports, cross-workspace search and capture previews. The
+[cockpit clarity design](docs/superpowers/specs/2026-12-22-cockpit-clarity-design.md) names the
+parts of the cockpit and the words it uses for the state of a page.
 The [trusted agent decision](docs/superpowers/specs/2026-12-18-trusted-agent-access.md) covers the
 offline MCP reader and content-bound human checks. Keep reader discovery and
 dispatch aligned with `READER_TOOL_SPECS`, and apply the same policy to direct

@@ -6,6 +6,18 @@ All notable BundleWalker releases are recorded here.
 
 ### Changed
 
+- The cockpit has one reader and fewer places to look. **Library** replaces Browse and
+  Explore, **Health** replaces Lint and the health view of Explore, and **Add source**
+  replaces New ingestion. Addresses of the earlier pages lead to the new ones.
+- A page shows under its title whether a person has checked it, whether its review is due and
+  whether it is retired. Verify, Edit, Refresh and the other actions stand there too, and the
+  text, the connections and the evidence are three views of the same page.
+- The Library filters by type, check, review date and status, and can list every match of a
+  search instead of the best ten.
+- Health runs its checks when you open it, groups the findings by problem, and links each one
+  and each upkeep count to the pages it concerns.
+- Applying, discarding, replacing a draft and downloading the wiki ask in a dialog that says
+  what will happen. After a decision, the Library names the pages that changed.
 - Lint and prepared reviews are much faster for a wiki with many folders. The time
   no longer grows with the square of their number.
 - Reading pages with footnotes or a content-bound human verification again is faster.

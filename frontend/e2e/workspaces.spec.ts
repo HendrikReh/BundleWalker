@@ -154,13 +154,12 @@ test("manages local workspaces and keeps open tabs bound to their own knowledge"
     cockpit.getByRole("button", { name: "Workspace Field notes" }),
   ).toBeVisible();
   await expect(cockpit.getByRole("link", { name: "Agents" })).toHaveCount(0);
-  await cockpit.getByRole("link", { name: "Lint" }).click();
+  await cockpit.getByRole("link", { name: "Health" }).click();
   await cockpit.reload();
   await expect(
-    cockpit.getByRole("heading", { name: "Lint", level: 1 }),
+    cockpit.getByRole("heading", { name: "Health", level: 1 }),
   ).toBeVisible();
-  await cockpit.getByRole("button", { name: "Run lint" }).click();
-  await expect(cockpit.getByText("Lint complete")).toBeVisible();
+  await expect(cockpit.getByText("Nothing to look after.")).toBeVisible();
 
   // From a scoped tab the dropdown must still use the manager session.
   await cockpit.getByRole("button", { name: "Workspace Field notes" }).click();
@@ -178,11 +177,11 @@ test("manages local workspaces and keeps open tabs bound to their own knowledge"
     quick.getByRole("heading", { name: "Agents", level: 1 }),
   ).toBeVisible();
   const evidence = quick.waitForResponse(new URL("api/v1/evidence", base).href);
-  await quick.getByRole("button", { name: "Show evidence" }).click();
+  await quick.reload();
   expect((await evidence).ok()).toBe(true);
   await expect(
-    quick.getByRole("region", { name: "Source evidence" }),
-  ).toContainText("unverified");
+    quick.getByRole("list", { name: "State of this page" }),
+  ).toContainText("Not checked yet");
   await quick.close();
 
   await page.reload();

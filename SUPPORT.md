@@ -15,7 +15,7 @@ Support is community-based and has no guaranteed response time or service-level 
   [compatibility record](docs/mcp-compatibility.md) lists tested hosts and versions.
 - Each cockpit serves one workspace. The
   [workspace manager](docs/user-guide.md#manage-workspace-bookmarks) opens independent
-  cockpits on the same ephemeral `127.0.0.1` port. Browse, Ask, lint,
+  cockpits on the same ephemeral `127.0.0.1` port. Library, Ask, Health,
   ingestion from pasted text or local files, synthesis, refresh, exact review, Apply, and Discard
   are in scope.
 - Web sessions are local and single-user. Remote binding, accounts, daemon use and
@@ -26,7 +26,7 @@ Support is community-based and has no guaranteed response time or service-level 
   [queue files in the browser](docs/user-guide.md#import-several-files-in-the-browser)
   for individual review. It can also [preview PDF and web text](docs/user-guide.md#preview-a-pdf-or-web-page)
   before preparing one ingestion.
-- The [OKF Explorer](docs/user-guide.md#explore-an-okf-bundle) reads external
+- The [folder reader](docs/user-guide.md#explore-an-okf-bundle) reads external OKF
   bundles offline and supports separate managed copies. Review applies to edits in a workspace.
 - The reviewed local-workspace envelope is 5,000 knowledge documents, approximately 50 MiB of
   wiki content, and a 100,000-character ingestion source on four named macOS/Linux reference

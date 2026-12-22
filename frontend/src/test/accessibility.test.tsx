@@ -9,6 +9,7 @@ import { MemoryRouter } from "react-router";
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
 
 import { AppRoutes } from "../app/routes";
+import { bundleOf, bundlePage } from "./bundle";
 import { jsonResponse } from "./responses";
 
 const workspace = {
@@ -53,7 +54,7 @@ test("offers a skip link and focuses the single page heading after navigation", 
   renderRoutes();
 
   const browseHeading = await screen.findByRole("heading", {
-    name: "Browse concepts",
+    name: "Library",
     level: 1,
   });
   expect(screen.getAllByRole("heading", { level: 1 })).toHaveLength(1);
@@ -102,13 +103,13 @@ test("focuses and titles a route-level concept error", async () => {
   renderRoutes("/browse/topics/missing");
 
   const heading = await screen.findByRole("heading", {
-    name: "Concept unavailable",
+    name: "Page unavailable",
     level: 1,
   });
   expect(screen.getAllByRole("heading", { level: 1 })).toHaveLength(1);
   await waitFor(() => {
     expect(document.activeElement).toBe(heading);
-    expect(document.title).toBe("Concept unavailable · BundleWalker");
+    expect(document.title).toBe("Page unavailable · BundleWalker");
   });
   expect(screen.getByRole("alert").textContent).toContain(
     "concept does not exist",
@@ -121,54 +122,50 @@ test("moves focus to an announced validation error", async () => {
   renderRoutes("/ingest");
 
   const sourceName = await screen.findByRole("textbox", {
-    name: "Source filename",
+    name: "File name",
   });
   await user.clear(sourceName);
   await user.type(sourceName, "../notes.md");
-  await user.type(
-    screen.getByRole("textbox", { name: "Content" }),
-    "Evidence.",
-  );
-  await user.click(screen.getByRole("button", { name: "Prepare ingestion" }));
+  await user.type(screen.getByRole("textbox", { name: "Text" }), "Evidence.");
+  await user.click(screen.getByRole("button", { name: "Prepare proposal" }));
 
   const error = await screen.findByRole("alert");
-  expect(error.textContent).toContain("safe source filename");
+  expect(error.textContent).toContain("simple file name");
   expect(document.activeElement).toBe(error);
 });
 
-test("announces completed operations and exposes non-color lint state", async () => {
-  vi.mocked(fetch)
-    .mockResolvedValueOnce(jsonResponse(workspace))
-    .mockResolvedValueOnce(
-      jsonResponse({
-        findings: [
-          {
-            origin: "deterministic",
-            severity: "warning",
-            code: "missing-description",
-            message: "Description is missing.",
-            path: "topics/agents.md",
-            evidence_paths: ["topics/agents.md"],
-            remediation: "Add a description.",
-          },
-        ],
-        deterministic_has_errors: false,
-      }),
-    );
-  const user = userEvent.setup();
-  renderRoutes("/lint");
-
-  await user.click(
-    await screen.findByRole("button", {
-      name: "Run lint",
-    }),
+test("says what Health found in words, not by color alone", async () => {
+  vi.mocked(fetch).mockImplementation((input) =>
+    Promise.resolve(
+      jsonResponse(
+        input === "/api/v1/workspace"
+          ? workspace
+          : input === "/api/v1/explorer"
+            ? bundleOf([bundlePage("topics/agents", { freshness: "stale" })])
+            : {
+                findings: [
+                  {
+                    origin: "deterministic",
+                    severity: "warning",
+                    code: "missing-description",
+                    message: "Description is missing.",
+                    path: "topics/agents.md",
+                    evidence_paths: ["topics/agents.md"],
+                    remediation: "Add a description.",
+                  },
+                ],
+                deterministic_has_errors: false,
+              },
+      ),
+    ),
   );
+  const { container } = renderRoutes("/health");
 
-  expect((await screen.findByRole("status")).textContent).toContain(
-    "Lint complete",
-  );
-  expect(screen.getByText("Severity: warning")).toBeTruthy();
+  expect(await screen.findByText("1 warning")).toBeTruthy();
+  expect(screen.getByText("Warning")).toBeTruthy();
   expect(screen.getByText("Suggested action: Add a description.")).toBeTruthy();
+  await screen.findByRole("link", { name: "1 page is past its review date" });
+  expect(await blockingViolations(container)).toEqual([]);
 });
 
 test("has no serious or critical automated accessibility violations", async () => {
@@ -176,7 +173,7 @@ test("has no serious or critical automated accessibility violations", async () =
     .mockResolvedValueOnce(jsonResponse(workspace))
     .mockResolvedValueOnce(jsonResponse({ items: [], next_cursor: null }));
   const { container } = renderRoutes();
-  await screen.findByRole("heading", { name: "Browse concepts" });
+  await screen.findByRole("heading", { name: "Library" });
 
   expect(await blockingViolations(container)).toEqual([]);
 });

@@ -10,6 +10,7 @@ import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
 import { AppRoutes } from "../../app/routes";
 import { queryKeys } from "../../api/queries";
 import { MarkdownContent } from "../../components/MarkdownContent";
+import { bundleOf, bundlePage } from "../../test/bundle";
 import { jsonResponse } from "../../test/responses";
 
 const workspaceWithoutReview = {
@@ -81,6 +82,14 @@ function serve(responses: Readonly<Record<string, unknown>>) {
   });
 }
 
+/** The searches that the server was asked for, in their order. */
+function searches(): readonly string[] {
+  return vi
+    .mocked(fetch)
+    .mock.calls.map(([input]) => String(input))
+    .filter((address) => address.includes("/concepts/search"));
+}
+
 function concept(
   summary: typeof agents,
   markdown: string,
@@ -114,7 +123,7 @@ test("opens Review first when workspace status contains a pending review", async
   expect(screen.getByText("Prepared notes")).toBeTruthy();
 });
 
-test("opens Browse first when workspace has no pending review", async () => {
+test("opens the Library first when workspace has no pending review", async () => {
   vi.mocked(fetch)
     .mockResolvedValueOnce(jsonResponse(workspaceWithoutReview))
     .mockResolvedValueOnce(
@@ -123,22 +132,27 @@ test("opens Browse first when workspace has no pending review", async () => {
 
   renderRoutes("/");
 
-  await screen.findByRole("heading", { name: "Browse concepts" });
+  await screen.findByRole("heading", { name: "Library" });
 });
 
-test("Explorer exposes the first-release capabilities", async () => {
+test("the navigation leads to every task", async () => {
   vi.mocked(fetch)
     .mockResolvedValueOnce(jsonResponse(workspaceWithoutReview))
     .mockResolvedValueOnce(jsonResponse({ items: [], next_cursor: null }));
 
   renderRoutes();
 
-  const explorer = await screen.findByRole("navigation", {
-    name: "Explorer",
+  const navigation = await screen.findByRole("navigation", {
+    name: "Cockpit",
   });
-  for (const label of ["Browse", "Ask", "Lint", "Review", "New ingestion"]) {
-    expect(explorer.textContent).toContain(label);
-  }
+  expect(
+    within(navigation)
+      .getAllByRole("link")
+      .map((link) => link.getAttribute("href")),
+  ).toEqual(["/browse", "/ask", "/health", "/review/unavailable"]);
+  expect(
+    screen.getByRole("link", { name: "Add source" }).getAttribute("href"),
+  ).toBe("/ingest");
 });
 
 test("submits a lexical search exactly once", async () => {
@@ -150,7 +164,7 @@ test("submits a lexical search exactly once", async () => {
   renderRoutes();
 
   await user.type(
-    await screen.findByRole("searchbox", { name: "Search concepts" }),
+    await screen.findByRole("searchbox", { name: "Search pages" }),
     "agents",
   );
   await user.click(screen.getByRole("button", { name: "Search" }));
@@ -163,84 +177,64 @@ test("submits a lexical search exactly once", async () => {
   expect(String(searchCalls[0]?.[0])).toContain("query=agents");
 });
 
-test("submits the selected concept type only with an explicit lexical search", async () => {
-  vi.mocked(fetch)
-    .mockResolvedValueOnce(
-      jsonResponse({
-        ...workspaceWithoutReview,
-        concept_counts: { Topic: 1, Entity: 2, Synthesis: 1 },
-      }),
-    )
-    .mockResolvedValueOnce(jsonResponse({ items: [], next_cursor: null }))
-    .mockResolvedValueOnce(jsonResponse({ items: [tools] }))
-    .mockResolvedValueOnce(jsonResponse({ items: [agents] }));
+test("narrows a search to the chosen type", async () => {
+  serve({
+    "/api/v1/workspace": {
+      ...workspaceWithoutReview,
+      concept_counts: { Topic: 1, Entity: 2, Synthesis: 1 },
+    },
+    "/api/v1/concepts": { items: [], next_cursor: null },
+    "/api/v1/concepts/search?query=tools": { items: [tools, agents] },
+    "/api/v1/concepts/search?query=tools&type=Entity": { items: [tools] },
+    "/api/v1/concepts/search?query=tools&type=Topic": { items: [agents] },
+  });
   const user = userEvent.setup();
   renderRoutes();
 
-  const type = await screen.findByRole("combobox", {
-    name: "Concept type (search only)",
-  });
+  const type = await screen.findByRole("combobox", { name: "Type" });
   expect(
     [...type.querySelectorAll("option")].map((option) => option.textContent),
-  ).toEqual(["All types", "Entity (2)", "Synthesis (1)", "Topic (1)"]);
+  ).toEqual(["All types", "Entities (2)", "Syntheses (1)", "Topics (1)"]);
 
-  await user.selectOptions(type, "Entity");
+  // Nothing is searched while the words are typed.
   await user.type(
-    screen.getByRole("searchbox", { name: "Search concepts" }),
+    screen.getByRole("searchbox", { name: "Search pages" }),
     "tools",
   );
-  expect(
-    vi
-      .mocked(fetch)
-      .mock.calls.filter(([url]) => String(url).includes("/concepts/search")),
-  ).toHaveLength(0);
+  expect(searches()).toEqual([]);
 
   await user.click(screen.getByRole("button", { name: "Search" }));
-  await screen.findByRole("link", { name: "Tools" });
+  await screen.findByText("2 matches for “tools”");
+  await user.selectOptions(type, "Entity");
+  await screen.findByText("1 match for “tools” in Entities");
   await user.selectOptions(type, "Topic");
-  expect(
-    vi
-      .mocked(fetch)
-      .mock.calls.filter(([url]) => String(url).includes("/concepts/search")),
-  ).toHaveLength(1);
-
-  await user.click(screen.getByRole("button", { name: "Search" }));
-  await screen.findByRole("link", { name: "Agents" });
-  const searchCalls = vi
-    .mocked(fetch)
-    .mock.calls.filter(([url]) => String(url).includes("/concepts/search"));
-  expect(searchCalls.map(([url]) => String(url))).toEqual([
+  await screen.findByText("1 match for “tools” in Topics");
+  expect(searches()).toEqual([
+    "/api/v1/concepts/search?query=tools",
     "/api/v1/concepts/search?query=tools&type=Entity",
     "/api/v1/concepts/search?query=tools&type=Topic",
   ]);
 });
 
-test("clears a drafted type removed by authoritative workspace refresh", async () => {
-  vi.mocked(fetch)
-    .mockResolvedValueOnce(
-      jsonResponse({
-        ...workspaceWithoutReview,
-        concept_counts: { Entity: 1, Topic: 1 },
-      }),
-    )
-    .mockResolvedValueOnce(jsonResponse({ items: [], next_cursor: null }))
-    .mockResolvedValueOnce(
-      jsonResponse({
-        ...workspaceWithoutReview,
-        config_version: 2,
-        concept_counts: { Topic: 1 },
-      }),
-    )
-    .mockResolvedValueOnce(jsonResponse({ items: [] }));
+test("drops a chosen type that the workspace no longer has", async () => {
+  const answers = {
+    "/api/v1/workspace": {
+      ...workspaceWithoutReview,
+      concept_counts: { Entity: 1, Topic: 1 },
+    },
+    "/api/v1/concepts": { items: [], next_cursor: null },
+    "/api/v1/explorer": bundleOf([bundlePage("entities/tools")]),
+    "/api/v1/concepts/search?query=agents": { items: [] },
+  };
+  serve(answers);
   const user = userEvent.setup();
   const { queryClient } = renderRoutes();
 
-  const type = await screen.findByRole("combobox", {
-    name: "Concept type (search only)",
-  });
+  const type = await screen.findByRole("combobox", { name: "Type" });
   await user.selectOptions(type, "Entity");
   expect((type as HTMLSelectElement).value).toBe("Entity");
 
+  serve({ ...answers, "/api/v1/workspace": workspaceWithoutReview });
   await queryClient.refetchQueries({
     queryKey: queryKeys.workspace,
     exact: true,
@@ -251,26 +245,15 @@ test("clears a drafted type removed by authoritative workspace refresh", async (
   });
   expect(
     [...type.querySelectorAll("option")].map((option) => option.textContent),
-  ).toEqual(["All types", "Topic (1)"]);
+  ).toEqual(["All types", "Topics (1)"]);
 
   await user.type(
-    screen.getByRole("searchbox", { name: "Search concepts" }),
+    screen.getByRole("searchbox", { name: "Search pages" }),
     "agents",
   );
   await user.click(screen.getByRole("button", { name: "Search" }));
-  await screen.findByText("No concepts match your search.");
-
-  const searchCalls = vi
-    .mocked(fetch)
-    .mock.calls.filter(([url]) => String(url).includes("/concepts/search"));
-  expect(searchCalls.map(([url]) => String(url))).toEqual([
-    "/api/v1/concepts/search?query=agents",
-  ]);
-  expect(
-    vi
-      .mocked(fetch)
-      .mock.calls.filter(([url]) => String(url) === "/api/v1/workspace"),
-  ).toHaveLength(2);
+  await screen.findByText("No pages match “agents”.");
+  expect(searches()).toEqual(["/api/v1/concepts/search?query=agents"]);
 });
 
 test("announces the initial concept page while it is loading", async () => {
@@ -284,8 +267,8 @@ test("announces the initial concept page while it is loading", async () => {
 
   renderRoutes();
 
-  await screen.findByRole("heading", { name: "Browse concepts" });
-  expect(screen.getByRole("status").textContent).toContain("Loading concepts");
+  await screen.findByRole("heading", { name: "Library" });
+  expect(screen.getByRole("status").textContent).toContain("Loading pages");
 
   resolveConcepts(jsonResponse({ items: [agents], next_cursor: null }));
   await screen.findByRole("link", { name: "Agents" });
@@ -304,39 +287,49 @@ test("announces a submitted concept search while it is loading", async () => {
   renderRoutes();
 
   await user.type(
-    await screen.findByRole("searchbox", { name: "Search concepts" }),
+    await screen.findByRole("searchbox", { name: "Search pages" }),
     "missing",
   );
   await user.click(screen.getByRole("button", { name: "Search" }));
 
-  expect(screen.getByRole("status").textContent).toContain(
-    "Searching concepts",
-  );
+  expect(screen.getByRole("status").textContent).toContain("Searching pages");
   expect(screen.queryByRole("link", { name: "Agents" })).toBeNull();
 
   resolveSearch(jsonResponse({ items: [] }));
-  await screen.findByText("No concepts match your search.");
+  await screen.findByText("No pages match “missing”.");
 });
 
-test("distinguishes an empty workspace page from a search with no matches", async () => {
-  vi.mocked(fetch)
-    .mockResolvedValueOnce(jsonResponse(workspaceWithoutReview))
-    .mockResolvedValueOnce(jsonResponse({ items: [], next_cursor: null }))
-    .mockResolvedValueOnce(jsonResponse({ items: [] }));
+test("distinguishes an empty workspace from a search with no matches", async () => {
+  const empty = { ...workspaceWithoutReview, concept_counts: {} };
+  serve({
+    "/api/v1/workspace": empty,
+    "/api/v1/concepts": { items: [], next_cursor: null },
+  });
+  const { unmount } = renderRoutes();
+  await screen.findByText(/^This workspace has no pages yet\./u);
+  expect(
+    screen
+      .getByRole("link", { name: "Add the first source" })
+      .getAttribute("href"),
+  ).toBe("/ingest");
+  expect(screen.queryByRole("searchbox")).toBeNull();
+  unmount();
+
+  serve({
+    "/api/v1/workspace": workspaceWithoutReview,
+    "/api/v1/concepts": { items: [agents], next_cursor: null },
+    "/api/v1/concepts/search?query=robots": { items: [] },
+  });
   const user = userEvent.setup();
   renderRoutes();
-
-  await screen.findByText("This workspace has no concepts yet.");
-  expect(screen.queryByText("No concepts match your search.")).toBeNull();
-
   await user.type(
-    screen.getByRole("searchbox", { name: "Search concepts" }),
-    "agents",
+    await screen.findByRole("searchbox", { name: "Search pages" }),
+    "robots",
   );
   await user.click(screen.getByRole("button", { name: "Search" }));
 
-  await screen.findByText("No concepts match your search.");
-  expect(screen.queryByText("This workspace has no concepts yet.")).toBeNull();
+  await screen.findByText("No pages match “robots”.");
+  expect(screen.queryByText(/no pages yet/u)).toBeNull();
 });
 
 test("appends later concept pages without duplicate entries", async () => {
@@ -372,7 +365,7 @@ test("opens a hierarchical concept beside the list", async () => {
 
   await screen.findByRole("heading", { name: "Agents", level: 1 });
   expect(screen.getAllByRole("heading", { level: 1 })).toHaveLength(1);
-  const list = screen.getByRole("navigation", { name: "Concepts" });
+  const list = screen.getByRole("navigation", { name: "Pages" });
   const open = await within(list).findByRole("link", { name: "Agents" });
   expect(open.getAttribute("aria-current")).toBe("page");
   expect(
@@ -381,7 +374,7 @@ test("opens a hierarchical concept beside the list", async () => {
       .hasAttribute("aria-current"),
   ).toBe(false);
   expect(
-    screen.getByRole("link", { name: "All concepts" }).getAttribute("href"),
+    screen.getByRole("link", { name: "All pages" }).getAttribute("href"),
   ).toBe("/browse");
 });
 
@@ -400,7 +393,7 @@ test("groups the concepts by type in the order in which they come", async () => 
 
   renderRoutes();
 
-  const list = await screen.findByRole("navigation", { name: "Concepts" });
+  const list = await screen.findByRole("navigation", { name: "Pages" });
   await within(list).findByRole("link", { name: "Agents" });
   expect(
     within(list)
@@ -421,7 +414,7 @@ test("keeps a search and its order while its results are read", async () => {
   renderRoutes();
 
   await user.type(
-    await screen.findByRole("searchbox", { name: "Search concepts" }),
+    await screen.findByRole("searchbox", { name: "Search pages" }),
     "agent",
   );
   await user.click(screen.getByRole("button", { name: "Search" }));
@@ -432,7 +425,7 @@ test("keeps a search and its order while its results are read", async () => {
     await screen.findByRole("heading", { name: title, level: 1 });
     expect(screen.getByText("2 matches for “agent”")).toBeTruthy();
   }
-  const list = screen.getByRole("navigation", { name: "Concepts" });
+  const list = screen.getByRole("navigation", { name: "Pages" });
   expect(within(list).queryByRole("heading", { level: 2 })).toBeNull();
   expect(
     within(list)
@@ -585,7 +578,11 @@ test("leaves out what a concept does not say about itself", async () => {
   expect(screen.queryByRole("list", { name: "Tags" })).toBeNull();
   expect(container.querySelector("details")).toBeNull();
   const margin = screen.getByRole("complementary", { name: "About this page" });
-  expect(within(margin).queryByRole("heading")).toBeNull();
+  expect(
+    within(margin)
+      .getAllByRole("heading")
+      .map((heading) => heading.textContent),
+  ).toEqual(["File"]);
 });
 
 describe("MarkdownContent", () => {
