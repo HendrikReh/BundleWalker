@@ -1581,3 +1581,33 @@ async def test_concept_evidence(application: WorkspaceApplication) -> None:
         EvidenceResult.model_validate_json(json.dumps(result.structuredContent)).items[0].trust
         == "unverified"
     )
+
+
+async def test_calls_and_listings_do_not_build_schemas_again(
+    application: WorkspaceApplication, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    def unexpected_schema(*_args: object, **_kwargs: object) -> dict[str, Any]:
+        raise AssertionError("schemas are built once, when the module is imported")
+
+    server = create_mcp_server(application)
+    monkeypatch.setattr(SearchInput, "model_json_schema", unexpected_schema)
+    async with create_connected_server_and_client_session(server) as session:
+        assert len((await session.list_tools()).tools) == len(TOOL_SPECS)
+        found = await session.call_tool("search_concepts", {"query": "agents"})
+        refused = await session.call_tool("search_concepts", {"query": "agents", "limit": "1"})
+
+    assert not found.isError
+    assert refused.isError
+
+
+async def test_the_pending_review_reads_the_same_as_tool_and_as_resource(
+    application_with_pending_review: WorkspaceApplication,
+) -> None:
+    server = create_mcp_server(application_with_pending_review)
+    async with create_connected_server_and_client_session(server) as session:
+        called = await session.call_tool("get_pending_review", {})
+        read = await session.read_resource(AnyUrl("bundlewalker://review/pending"))
+
+    assert isinstance(called.content[0], types.TextContent)
+    assert isinstance(read.contents[0], types.TextResourceContents)
+    assert called.content[0].text == read.contents[0].text

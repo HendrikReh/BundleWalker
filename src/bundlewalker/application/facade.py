@@ -46,11 +46,11 @@ from bundlewalker.application.contracts import (
 from bundlewalker.application.errors import (
     ApplicationError,
     ApplicationErrorCode,
-    translate_error,
+    public_errors,
 )
 from bundlewalker.coordination import off_event_loop, workspace_lock
-from bundlewalker.domain import CitedAnswer, OkfDocument, is_concept_id
-from bundlewalker.errors import BundleWalkerError, TransactionError
+from bundlewalker.domain import OkfDocument, is_concept_id
+from bundlewalker.errors import TransactionError
 from bundlewalker.okf.attribution import read_attribution
 from bundlewalker.okf.bundle import read_bundle_info
 from bundlewalker.okf.computations import computation_state
@@ -104,6 +104,11 @@ class WorkspaceApplication:
         self.workspace = workspace
         self.dependencies = dependencies or ApplicationDependencies()
 
+    async def _run[T](self, work: Callable[[], T], *, unreadable: str | None = None) -> T:
+        """Do one piece of work off the event loop and report its failures as public errors."""
+        with public_errors(unreadable):
+            return await off_event_loop(self.workspace, work)
+
     async def status(self) -> WorkspaceStatus:
         def read() -> WorkspaceStatus:
             recover_transactions(self.workspace)
@@ -118,10 +123,7 @@ class WorkspaceApplication:
                 invalid_documents=len(bundle.skipped),
             )
 
-        try:
-            return await off_event_loop(self.workspace, read)
-        except BundleWalkerError as exc:
-            raise translate_error(exc) from exc
+        return await self._run(read)
 
     async def list_concepts(
         self,
@@ -151,10 +153,7 @@ class WorkspaceApplication:
                 next_cursor=next_cursor,
             )
 
-        try:
-            return await off_event_loop(self.workspace, read)
-        except BundleWalkerError as exc:
-            raise translate_error(exc) from exc
+        return await self._run(read)
 
     async def relationships(self, concept_id: str) -> RelationshipResult:
         validate_public_concept_id(concept_id)
@@ -207,14 +206,7 @@ class WorkspaceApplication:
                         return RelationshipResult(digest=doc.digest, items=tuple(result))
             return RelationshipResult(digest=doc.digest, items=tuple(result))
 
-        try:
-            return await off_event_loop(self.workspace, read)
-        except BundleWalkerError as exc:
-            raise translate_error(exc) from exc
-        except OSError as exc:
-            raise ApplicationError(
-                ApplicationErrorCode.OKF_ERROR, "cannot inspect relationships"
-            ) from exc
+        return await self._run(read, unreadable="cannot inspect relationships")
 
     async def evidence(self, concept_ids: tuple[str, ...]) -> EvidenceResult:
         if not 1 <= len(concept_ids) <= 100:
@@ -258,14 +250,7 @@ class WorkspaceApplication:
                 )
             return EvidenceResult(items=tuple(result))
 
-        try:
-            return await off_event_loop(self.workspace, read)
-        except BundleWalkerError as exc:
-            raise translate_error(exc) from exc
-        except OSError as exc:
-            raise ApplicationError(
-                ApplicationErrorCode.OKF_ERROR, "cannot inspect evidence"
-            ) from exc
+        return await self._run(read, unreadable="cannot inspect evidence")
 
     async def read_concept(self, concept_id: str) -> ConceptContent:
         validate_public_concept_id(concept_id)
@@ -292,17 +277,7 @@ class WorkspaceApplication:
                 digest=document.digest,
             )
 
-        try:
-            return await off_event_loop(self.workspace, read)
-        except ApplicationError:
-            raise
-        except BundleWalkerError as exc:
-            raise translate_error(exc) from exc
-        except OSError as exc:
-            raise ApplicationError(
-                ApplicationErrorCode.OKF_ERROR,
-                "concept could not be read",
-            ) from exc
+        return await self._run(read, unreadable="concept could not be read")
 
     async def search_concepts(
         self,
@@ -336,10 +311,7 @@ class WorkspaceApplication:
                 items=tuple(_concept_summary_result(item) for item in matches)
             )
 
-        try:
-            return await off_event_loop(self.workspace, search)
-        except BundleWalkerError as exc:
-            raise translate_error(exc) from exc
+        return await self._run(search)
 
     async def ask(
         self, question: str, *, explicit_model: str | None, current_only: bool = False
@@ -349,7 +321,7 @@ class WorkspaceApplication:
                 ApplicationErrorCode.INVALID_INPUT,
                 "question exceeds the supported limit",
             )
-        try:
+        with public_errors():
             occurred_at = self.dependencies.clock()
             answered = await ask_workflow.answer_question(
                 self.workspace,
@@ -360,12 +332,7 @@ class WorkspaceApplication:
                 environment=self.dependencies.environment,
                 runner=self.dependencies.query_runner,
             )
-            return await off_event_loop(
-                self.workspace,
-                partial(_answer_result, self.workspace, answered.answer),
-            )
-        except BundleWalkerError as exc:
-            raise translate_error(exc) from exc
+            return AnswerResult(answer=answered.answer, markdown=answered.markdown)
 
     async def lint(
         self,
@@ -374,7 +341,7 @@ class WorkspaceApplication:
         explicit_model: str | None,
         profile: Literal["workspace", "okf"] = "workspace",
     ) -> LintResult:
-        try:
+        with public_errors():
             result = await lint_workflow.run_lint(
                 self.workspace,
                 semantic=semantic,
@@ -387,8 +354,6 @@ class WorkspaceApplication:
                 findings=result.findings,
                 deterministic_has_errors=result.deterministic_has_errors,
             )
-        except BundleWalkerError as exc:
-            raise translate_error(exc) from exc
 
     async def inspect_bundle[T](self, read: Callable[[Workspace], T]) -> T:
         """Read a consistent managed bundle, including any associated originals."""
@@ -398,10 +363,7 @@ class WorkspaceApplication:
             with workspace_lock(self.workspace):
                 return read(self.workspace)
 
-        try:
-            return await off_event_loop(self.workspace, inspect)
-        except BundleWalkerError as exc:
-            raise translate_error(exc) from exc
+        return await self._run(inspect)
 
     async def prepare_revision(self, request: maintenance.Maintenance) -> ReviewResult:
         def stage() -> ReviewResult:
@@ -411,20 +373,11 @@ class WorkspaceApplication:
                 raise TransactionError("pending review changed")
             return result
 
-        try:
-            return await off_event_loop(self.workspace, stage)
-        except BundleWalkerError as exc:
-            raise translate_error(exc) from exc
+        return await self._run(stage)
 
     async def get_pending_review(self) -> ReviewResult | None:
-        try:
-            review = await off_event_loop(
-                self.workspace,
-                partial(get_pending_review, self.workspace),
-            )
-            return _to_review_result(review)
-        except BundleWalkerError as exc:
-            raise translate_error(exc) from exc
+        review = await self._run(partial(get_pending_review, self.workspace))
+        return _to_review_result(review)
 
     async def prepare_file_ingestion(
         self,
@@ -432,7 +385,7 @@ class WorkspaceApplication:
         *,
         explicit_model: str | None,
     ) -> IngestionResult:
-        try:
+        with public_errors():
             outcome = await ingest_workflow.prepare_ingestion(
                 self.workspace,
                 source_path,
@@ -445,8 +398,6 @@ class WorkspaceApplication:
                 self.workspace,
                 partial(_ingestion_result, self.workspace, outcome),
             )
-        except BundleWalkerError as exc:
-            raise translate_error(exc) from exc
 
     async def prepare_ingestion(
         self,
@@ -459,7 +410,7 @@ class WorkspaceApplication:
             recover_transactions(self.workspace)
             return load_inline_source(source.source_name, source.content, self.workspace)
 
-        try:
+        with public_errors():
             raw_source = await off_event_loop(self.workspace, load)
             outcome = await ingest_workflow.prepare_raw_ingestion(
                 self.workspace,
@@ -473,8 +424,6 @@ class WorkspaceApplication:
                 self.workspace,
                 partial(_ingestion_result, self.workspace, outcome),
             )
-        except BundleWalkerError as exc:
-            raise translate_error(exc) from exc
 
     async def prepare_synthesis(
         self,
@@ -483,7 +432,7 @@ class WorkspaceApplication:
         explicit_model: str | None,
         current_only: bool = False,
     ) -> SynthesisResult:
-        try:
+        with public_errors():
             occurred_at = self.dependencies.clock()
             await off_event_loop(
                 self.workspace,
@@ -503,13 +452,11 @@ class WorkspaceApplication:
                 ask_workflow.prepare_synthesis(self.workspace, answered, occurred_at=occurred_at)
                 review = _required_review_result(self.workspace)
                 return SynthesisResult(
-                    answer=_answer_result(self.workspace, answered.answer),
+                    answer=AnswerResult(answer=answered.answer, markdown=answered.markdown),
                     review=review,
                 )
 
             return await off_event_loop(self.workspace, prepare)
-        except BundleWalkerError as exc:
-            raise translate_error(exc) from exc
 
     async def prepare_refresh(
         self,
@@ -529,7 +476,7 @@ class WorkspaceApplication:
                 ApplicationErrorCode.INVALID_INPUT,
                 "refresh instruction exceeds the supported limit",
             )
-        try:
+        with public_errors():
             occurred_at = self.dependencies.clock()
             refreshed = await ask_workflow.answer_synthesis_refresh(
                 self.workspace,
@@ -543,7 +490,7 @@ class WorkspaceApplication:
             )
 
             def prepare() -> RefreshResult:
-                answer = _answer_result(self.workspace, refreshed.answer)
+                answer = AnswerResult(answer=refreshed.answer, markdown=refreshed.markdown)
                 outcome = ask_workflow.prepare_synthesis_refresh(
                     self.workspace,
                     refreshed,
@@ -564,33 +511,14 @@ class WorkspaceApplication:
                 )
 
             return await off_event_loop(self.workspace, prepare)
-        except BundleWalkerError as exc:
-            raise translate_error(exc) from exc
 
     async def apply_review(self, review_id: str) -> MutationResult:
-        try:
-            await off_event_loop(
-                self.workspace,
-                partial(apply_pending_review, self.workspace, review_id),
-            )
-            return MutationResult(review_id=review_id, status="applied")
-        except BundleWalkerError as exc:
-            raise translate_error(exc) from exc
+        await self._run(partial(apply_pending_review, self.workspace, review_id))
+        return MutationResult(review_id=review_id, status="applied")
 
     async def discard_review(self, review_id: str) -> MutationResult:
-        try:
-            await off_event_loop(
-                self.workspace,
-                partial(discard_pending_review, self.workspace, review_id),
-            )
-            return MutationResult(review_id=review_id, status="discarded")
-        except BundleWalkerError as exc:
-            raise translate_error(exc) from exc
-
-
-def _answer_result(workspace: Workspace, answer: CitedAnswer) -> AnswerResult:
-    rendered = ask_workflow.render_cited_answer(answer, OkfRepository(workspace.wiki_dir))
-    return AnswerResult(answer=answer, markdown=rendered)
+        await self._run(partial(discard_pending_review, self.workspace, review_id))
+        return MutationResult(review_id=review_id, status="discarded")
 
 
 def concept_summary(document: OkfDocument) -> ConceptSummaryResult:

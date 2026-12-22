@@ -5,12 +5,15 @@ from __future__ import annotations
 
 import shutil
 from base64 import urlsafe_b64decode, urlsafe_b64encode
+from collections import Counter
 from datetime import UTC, datetime
 from pathlib import Path
+from typing import Any
 
 import pytest
 
 import bundlewalker.workflows.ask as ask_workflow
+import bundlewalker.workflows.context as workflow_context
 from bundlewalker.agents.common import AgentDependencies
 from bundlewalker.agents.query import AgentModel
 from bundlewalker.application import (
@@ -728,7 +731,7 @@ async def test_refresh_validation_precedes_pending_review_through_facade(
         model_resolutions += 1
         raise AssertionError("invalid refresh resolved a model")
 
-    monkeypatch.setattr(ask_workflow, "resolve_model", must_not_resolve_model)
+    monkeypatch.setattr(workflow_context, "resolve_model", must_not_resolve_model)
     application = WorkspaceApplication(
         workspace,
         ApplicationDependencies(environment={}, refresh_runner=must_not_run),
@@ -836,3 +839,60 @@ async def test_review_can_be_discarded_by_exact_id(
     assert discarded.status == "discarded"
     assert discarded.review_id == pending.review_id
     assert await application_with_pending_review.get_pending_review() is None
+
+
+@pytest.fixture
+def scans(monkeypatch: pytest.MonkeyPatch) -> Counter[Path]:
+    """Count the complete reads of each wiki tree."""
+    counted: Counter[Path] = Counter()
+    original_scan = OkfRepository.scan
+
+    def counted_scan(repository: OkfRepository) -> dict[str, OkfDocument]:
+        counted[repository.root] += 1
+        return original_scan(repository)
+
+    monkeypatch.setattr(OkfRepository, "scan", counted_scan)
+    return counted
+
+
+async def test_ask_reads_the_wiki_once_before_and_once_after_the_model(
+    application: WorkspaceApplication, scans: Counter[Path]
+) -> None:
+    result = await application.ask("What do agents use?", explicit_model="test:model")
+
+    assert "[1] [Agents](/topics/agents.md)" in result.markdown
+    assert scans == {application.workspace.wiki_dir: 2}
+
+
+async def test_a_synthesis_reads_the_live_wiki_once_in_each_step(
+    application: WorkspaceApplication, scans: Counter[Path]
+) -> None:
+    result = await application.prepare_synthesis("What do agents use?", explicit_model="test:model")
+
+    assert "[1] [Agents](/topics/agents.md)" in result.answer.markdown
+    # Before the model, after it, before staging, under the lock while staging, and for the
+    # review that is shown.
+    assert scans.pop(application.workspace.wiki_dir) == 5
+    # The staged tree is read once to write its indexes.
+    assert list(scans.values()) == [1]
+
+
+async def test_the_shown_answer_is_the_one_that_was_checked(
+    application: WorkspaceApplication, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    page = application.workspace.wiki_dir / "topics" / "agents.md"
+    original = ask_workflow.answer_question
+
+    async def answer_then_edit(*args: Any, **kwargs: Any) -> AnsweredQuestion:
+        answered = await original(*args, **kwargs)
+        page.unlink()
+        return answered
+
+    monkeypatch.setattr(ask_workflow, "answer_question", answer_then_edit)
+
+    result = await application.ask("What do agents use?", explicit_model="test:model")
+    assert "[1] [Agents](/topics/agents.md)" in result.markdown
+
+    with pytest.raises(ApplicationError):
+        await application.prepare_synthesis("What do agents use?", explicit_model="test:model")
+    assert get_pending_review(application.workspace) is None

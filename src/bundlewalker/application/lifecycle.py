@@ -17,16 +17,16 @@ from bundlewalker.application.contracts import (
     RestoreResult,
     UpgradeResult,
 )
-from bundlewalker.application.errors import ApplicationError, translate_error
+from bundlewalker.application.errors import public_errors
 from bundlewalker.backups import VerifiedBackup, create_workspace_backup, restore_workspace_backup
 from bundlewalker.compatibility import (
     CURRENT_WORKSPACE_FORMAT,
     CompatibilityStatus,
     MigrationStep,
+    WorkspaceCompatibility,
     inspect_workspace,
 )
 from bundlewalker.errors import (
-    BundleWalkerError,
     MigrationUnavailableError,
     WorkspaceCompatibilityError,
 )
@@ -59,13 +59,16 @@ class LifecycleApplication:
     def __init__(self, dependencies: LifecycleDependencies | None = None) -> None:
         self.dependencies = dependencies or LifecycleDependencies()
 
+    def _inspect(self, start: Path | None) -> WorkspaceCompatibility:
+        return inspect_workspace(
+            start,
+            target_version=self.dependencies.target_version,
+            migrations=self.dependencies.migrations,
+        )
+
     def status(self, start: Path | None = None) -> CompatibilityResult:
-        try:
-            inspected = inspect_workspace(
-                start,
-                target_version=self.dependencies.target_version,
-                migrations=self.dependencies.migrations,
-            )
+        with public_errors():
+            inspected = self._inspect(start)
             return CompatibilityResult(
                 installed_version=self.dependencies.bundlewalker_version,
                 workspace_path=str(inspected.root),
@@ -75,16 +78,10 @@ class LifecycleApplication:
                 writable=inspected.writable,
                 upgrade_available=inspected.upgrade_available,
             )
-        except BundleWalkerError as exc:
-            raise translate_error(exc) from exc
 
     def backup(self, output: Path, start: Path | None = None) -> BackupResult:
-        try:
-            inspected = inspect_workspace(
-                start,
-                target_version=self.dependencies.target_version,
-                migrations=self.dependencies.migrations,
-            )
+        with public_errors():
+            inspected = self._inspect(start)
             if inspected.status is not CompatibilityStatus.CURRENT:
                 raise WorkspaceCompatibilityError(inspected.status)
             verified = create_workspace_backup(
@@ -94,11 +91,9 @@ class LifecycleApplication:
                 bundlewalker_version=self.dependencies.bundlewalker_version,
             )
             return _backup_result(verified)
-        except BundleWalkerError as exc:
-            raise translate_error(exc) from exc
 
     def restore(self, archive: Path, target: Path) -> RestoreResult:
-        try:
+        with public_errors():
             restored = restore_workspace_backup(archive, target)
             backup = restored.backup
             return RestoreResult(
@@ -108,17 +103,11 @@ class LifecycleApplication:
                 file_count=backup.file_count,
                 byte_count=backup.byte_count,
             )
-        except BundleWalkerError as exc:
-            raise translate_error(exc) from exc
 
     def repair(self, start: Path | None = None) -> RepairResult:
         """Set aside private transaction state that automatic recovery refuses to act on."""
-        try:
-            inspected = inspect_workspace(
-                start,
-                target_version=self.dependencies.target_version,
-                migrations=self.dependencies.migrations,
-            )
+        with public_errors():
+            inspected = self._inspect(start)
             if inspected.status is not CompatibilityStatus.CURRENT:
                 raise WorkspaceCompatibilityError(inspected.status)
             repair = repair_transactions(
@@ -142,8 +131,6 @@ class LifecycleApplication:
                     for entry in repair.quarantined
                 ),
             )
-        except BundleWalkerError as exc:
-            raise translate_error(exc) from exc
 
     def upgrade(
         self,
@@ -151,12 +138,8 @@ class LifecycleApplication:
         *,
         backup_dir: Path | None = None,
     ) -> UpgradeResult:
-        try:
-            inspected = inspect_workspace(
-                start,
-                target_version=self.dependencies.target_version,
-                migrations=self.dependencies.migrations,
-            )
+        with public_errors():
+            inspected = self._inspect(start)
             if inspected.status in {
                 CompatibilityStatus.TOO_NEW,
                 CompatibilityStatus.UNSUPPORTED,
@@ -181,10 +164,6 @@ class LifecycleApplication:
                 target_version=outcome.target_version,
                 backup=_backup_result(outcome.backup) if outcome.backup is not None else None,
             )
-        except ApplicationError:
-            raise
-        except BundleWalkerError as exc:
-            raise translate_error(exc) from exc
 
 
 def _backup_result(verified: VerifiedBackup) -> BackupResult:

@@ -7,7 +7,7 @@ import pytest
 
 from bundlewalker.errors import WorkspaceError
 from bundlewalker.okf.repository import OkfRepository
-from bundlewalker.workflows.ask import _query_dependencies  # pyright: ignore[reportPrivateUsage]
+from bundlewalker.workflows.context import agent_dependencies
 from bundlewalker.workspace import initialize_workspace
 
 
@@ -27,8 +27,8 @@ def test_missing_index_context_is_in_memory(tmp_path: Path) -> None:
     (workspace.wiki_dir / "README.md").write_text("# Start")
     (workspace.wiki_dir / "metric.md").write_text("---\ntype: Metric\ntitle: Margin\n---\n")
     repo = OkfRepository(workspace.wiki_dir)
-    assert "Margin" in _query_dependencies(workspace, repo).root_index
+    assert "Margin" in agent_dependencies(workspace, repo).root_index
     assert not index.exists()
     index.symlink_to(workspace.root / "conventions.md")
     with pytest.raises(WorkspaceError):
-        _query_dependencies(workspace, repo)
+        agent_dependencies(workspace, repo)

@@ -25,7 +25,6 @@ from pydantic import AnyUrl
 from bundlewalker import __version__
 from bundlewalker.application import (
     ApplicationError,
-    ReviewResult,
     WorkspaceApplication,
     translate_error,
 )
@@ -33,7 +32,7 @@ from bundlewalker.application.agent_access import AgentReader
 from bundlewalker.coordination import prompt_thread_switches
 from bundlewalker.domain import is_concept_id
 from bundlewalker.errors import BundleWalkerError
-from bundlewalker.interfaces.mcp_tools import register_mcp_tools
+from bundlewalker.interfaces.mcp_tools import register_mcp_tools, render_pending_review
 from bundlewalker.logs import debug_requested, enable_debug_log
 from bundlewalker.workspace import AgentPolicy, discover_workspace
 
@@ -181,7 +180,7 @@ def create_mcp_server(
             raise ValueError("pending review was not found")
         return [
             ReadResourceContents(
-                content=_render_pending_review(review),
+                content=render_pending_review(review),
                 mime_type="text/markdown",
             )
         ]
@@ -291,17 +290,6 @@ def _pending_review_resource() -> types.Resource:
         uri=AnyUrl(_PENDING_REVIEW_URI),
         description="Read the exact pending review diff for the bound BundleWalker workspace.",
         mimeType="text/markdown",
-    )
-
-
-def _render_pending_review(review: ReviewResult) -> str:
-    return (
-        "# Pending Review\n\n"
-        f"- Review ID: `{review.review_id}`\n"
-        f"- Kind: {review.kind}\n"
-        f"- Status: {review.status}\n"
-        f"- Summary: {review.summary}\n\n"
-        f"## Diff\n\n{review.diff}"
     )
 
 

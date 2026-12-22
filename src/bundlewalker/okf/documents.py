@@ -15,7 +15,12 @@ from bundlewalker.errors import InvalidDocumentError, OkfError
 from bundlewalker.okf.cache import BoundedCache
 from bundlewalker.okf.discovery import NonConcept
 from bundlewalker.okf.fields import items
-from bundlewalker.okf.frontmatter import CoreDumper, load_frontmatter
+from bundlewalker.okf.frontmatter import (
+    CoreDumper,
+    load_frontmatter,
+    opens_with_fence,
+    split_page,
+)
 from bundlewalker.okf.markdown import forget_readings, read_markdown
 from bundlewalker.paths import can_name_a_file
 
@@ -86,7 +91,7 @@ def parse_document(path: Path, root: Path, *, exact_names: bool = False) -> OkfD
     except UnicodeDecodeError as exc:
         raise InvalidDocumentError("document is not UTF-8", path) from exc
 
-    frontmatter, body = _split_frontmatter(text, path)
+    frontmatter, body = _frontmatter_and_body(text, path)
     return OkfDocument(
         concept_id=relative.with_suffix("").as_posix(),
         path=path,
@@ -165,14 +170,13 @@ def _relative_document_path(path: Path, root: Path) -> Path:
     return relative
 
 
-def _split_frontmatter(text: str, path: Path) -> tuple[str, str]:
+def _frontmatter_and_body(text: str, path: Path) -> tuple[str, str]:
     if text.startswith("\N{BOM}"):
         # No editor shows it, so it would not be found by looking for what is missing.
         raise InvalidDocumentError("byte-order mark before the frontmatter", path)
-    lines = text.splitlines(keepends=True)
-    if not lines or lines[0].rstrip("\r\n") != "---":
+    if not opens_with_fence(text):
         raise NonConcept("missing frontmatter", path)
-    for index, line in enumerate(lines[1:], start=1):
-        if line.rstrip("\r\n") == "---":
-            return "".join(lines[1:index]), "".join(lines[index + 1 :])
-    raise InvalidDocumentError("missing frontmatter", path)
+    parts = split_page(text)
+    if parts is None:
+        raise InvalidDocumentError("missing frontmatter", path)
+    return parts.frontmatter, parts.body

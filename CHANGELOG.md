@@ -10,6 +10,11 @@ All notable BundleWalker releases are recorded here.
   no longer grows with the square of their number.
 - Reading pages with footnotes or a content-bound human verification again is faster.
   Unchanged pages are not parsed a second time by the same process.
+- Asking a question and preparing or refreshing a Synthesis read the wiki fewer
+  times. The answer that is shown comes from the same pages that its citations
+  were checked against.
+- The MCP server builds its tool schemas once instead of on every call.
+- Typing in the search field of a large bundle no longer waits for the search.
 
 ### Fixed
 

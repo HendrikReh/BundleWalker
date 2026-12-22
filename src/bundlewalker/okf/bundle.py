@@ -13,7 +13,7 @@ import yaml
 from bundlewalker.errors import OkfError
 from bundlewalker.files import path_exists, path_is_file, path_is_symlink
 from bundlewalker.okf.fields import text
-from bundlewalker.okf.frontmatter import load_frontmatter
+from bundlewalker.okf.frontmatter import load_frontmatter, split_page
 
 
 @dataclass(frozen=True, slots=True)
@@ -31,12 +31,10 @@ class BundleInfo:
 
 
 def split_bundle_metadata(text: str) -> tuple[str, str]:
-    lines = text.splitlines(keepends=True)
-    if lines and lines[0].rstrip("\r\n") == "---":
-        for i, line in enumerate(lines[1:], start=1):
-            if line.rstrip("\r\n") == "---":
-                return "".join(lines[: i + 1]), "".join(lines[i + 1 :])
-    return "", text
+    parts = split_page(text)
+    if parts is None:
+        return "", text
+    return parts.opening + parts.frontmatter + parts.closing, parts.body
 
 
 def bundle_info(content: str) -> BundleInfo:

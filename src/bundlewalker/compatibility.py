@@ -13,10 +13,10 @@ from typing import cast
 from bundlewalker.errors import ConfigurationError
 from bundlewalker.transactions import QuiescentWorkspace
 from bundlewalker.workspace import (
-    MAX_WORKSPACE_CONFIG_BYTES,
     Workspace,
     discover_workspace,
     find_workspace_config,
+    read_workspace_config,
 )
 
 CURRENT_WORKSPACE_FORMAT = 1
@@ -142,12 +142,7 @@ def inspect_workspace(
 
 
 def read_workspace_format_version(config_path: Path) -> int:
-    try:
-        content = config_path.read_bytes()
-    except OSError as exc:
-        raise ConfigurationError(f"could not read workspace configuration: {config_path}") from exc
-    if len(content) > MAX_WORKSPACE_CONFIG_BYTES:
-        raise ConfigurationError("workspace configuration exceeds the supported size")
+    content = read_workspace_config(config_path)
     try:
         parsed = tomllib.loads(content.decode("utf-8", errors="strict"))
     except (UnicodeDecodeError, ValueError) as exc:

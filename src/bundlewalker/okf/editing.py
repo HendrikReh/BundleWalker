@@ -15,7 +15,13 @@ from bundlewalker.files import path_is_symlink
 from bundlewalker.okf.bundle import BundleInfo
 from bundlewalker.okf.documents import document_digest
 from bundlewalker.okf.fields import items
-from bundlewalker.okf.frontmatter import CoreDumper, ParsedFrontmatter, parse_frontmatter
+from bundlewalker.okf.frontmatter import (
+    CoreDumper,
+    PageParts,
+    ParsedFrontmatter,
+    parse_frontmatter,
+    split_page,
+)
 from bundlewalker.okf.provenance import RAW_LINES_FIELD
 from bundlewalker.okf.references import Inventory, resolve_reference
 
@@ -164,6 +170,13 @@ def authenticated_text(document: OkfDocument) -> str:
     return raw.decode()
 
 
+def page_parts(text: str) -> PageParts:
+    """Cut the text of a page that is to be edited, which needs its front matter."""
+    if (parts := split_page(text)) is None:
+        raise ChangeSetError("cannot safely edit frontmatter")
+    return parts
+
+
 def edit_page(
     document: OkfDocument,
     proposed: dict[str, object],
@@ -173,9 +186,8 @@ def edit_page(
     inventory: Inventory | None = None,
 ) -> str:
     try:
-        lines = authenticated_text(document).splitlines(keepends=True)
-        end = next(i for i, line in enumerate(lines[1:], 1) if line.rstrip("\r\n") == "---")
-        existing = parse_frontmatter("".join(lines[1:end]))
+        page = page_parts(authenticated_text(document))
+        existing = parse_frontmatter(page.frontmatter)
         merged = merge_provenance(
             existing,
             proposed,
@@ -186,16 +198,14 @@ def edit_page(
         if document.metadata.tags == proposed["tags"] and "tags" in existing.mapping:
             merged["tags"] = existing.mapping["tags"]
         front = patch_frontmatter(existing, merged)
-        newline = lines[0][3:]
-        return (
-            lines[0] + front + "---" + newline + body.replace("\r\n", "\n").replace("\n", newline)
-        )
+        # The closing fence is written like the opening one.
+        content = body.replace("\r\n", "\n").replace("\n", page.newline)
+        return page.opening + front + page.opening + content
     except (
         OSError,
         ValueError,
         TypeError,
         yaml.YAMLError,
-        StopIteration,
         OverflowError,
         RecursionError,
     ) as exc:

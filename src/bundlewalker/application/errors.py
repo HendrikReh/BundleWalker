@@ -5,6 +5,8 @@
 
 import logging
 import re
+from collections.abc import Generator
+from contextlib import contextmanager
 from dataclasses import dataclass, replace
 from enum import StrEnum
 
@@ -215,6 +217,27 @@ def translate_error(error: BundleWalkerError) -> ApplicationError:
     _LOGGER.debug("%s: %s", type(error).__name__, error, exc_info=error)
     translated = _translate(error)
     return replace(translated, detail=_local_detail(error, translated.safe_message))
+
+
+@contextmanager
+def public_errors(
+    unreadable: str | None = None,
+    *,
+    causes: tuple[type[Exception], ...] = (OSError,),
+) -> Generator[None]:
+    """Report the core failures of a block as public errors, in async and in sync code.
+
+    With ``unreadable``, ``causes`` that no core failure wraps are reported too, under that
+    safe message. Without it they pass through.
+    """
+    try:
+        yield
+    except BundleWalkerError as exc:
+        raise translate_error(exc) from exc
+    except causes as exc:
+        if unreadable is None:
+            raise
+        raise ApplicationError(ApplicationErrorCode.OKF_ERROR, unreadable) from exc
 
 
 def _local_detail(error: BundleWalkerError, safe_message: str) -> str | None:

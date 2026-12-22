@@ -403,13 +403,20 @@ def _require_paths_apart(paths: Mapping[str, str]) -> None:
             )
 
 
-def load_workspace_config(path: Path) -> WorkspaceConfig:
+def read_workspace_config(path: Path) -> bytes:
+    """Read a configuration file, but never much more than it may have."""
     try:
-        content = path.read_bytes()
+        with path.open("rb") as file:
+            content = file.read(MAX_WORKSPACE_CONFIG_BYTES + 1)
     except OSError as exc:
         raise ConfigurationError(f"could not read workspace configuration: {path}") from exc
     if len(content) > MAX_WORKSPACE_CONFIG_BYTES:
         raise ConfigurationError("workspace configuration exceeds the supported size")
+    return content
+
+
+def load_workspace_config(path: Path) -> WorkspaceConfig:
+    content = read_workspace_config(path)
     try:
         text = content.decode("utf-8", errors="strict")
     except UnicodeDecodeError as exc:

@@ -3,14 +3,16 @@
 
 from __future__ import annotations
 
-from importlib import resources
 from typing import TYPE_CHECKING, Any
 
 from bundlewalker.agents.common import (
     AgentDependencies,
     AgentModel,
+    counted,
     frame_untrusted_data,
     import_model_library,
+    read_prompt,
+    workspace_context,
 )
 from bundlewalker.changes import ChangeValidationContext, validate_change_set
 from bundlewalker.domain import ChangeSet
@@ -27,12 +29,7 @@ def create_ingestion_agent(model: AgentModel) -> Agent[AgentDependencies, Change
     """Create the provider-neutral ingestion agent with read-only knowledge tools."""
     from bundlewalker.agents.runtime import create_agent
 
-    instructions = (
-        resources.files("bundlewalker.agents.prompts")
-        .joinpath("ingest.md")
-        .read_text(encoding="utf-8")
-    )
-    return create_agent(model, ChangeSet, instructions)
+    return create_agent(model, ChangeSet, read_prompt("ingest.md"))
 
 
 async def run_ingestion_agent(
@@ -48,18 +45,10 @@ async def run_ingestion_agent(
         f"{number:06d} | {line}" for number, line in enumerate(source.text.splitlines(), start=1)
     )
     payload: dict[str, Any] = {
-        "workspace_conventions": {
-            "character_count": len(dependencies.conventions),
-            "content": dependencies.conventions,
-        },
-        "root_index": {
-            "character_count": len(dependencies.root_index),
-            "content": dependencies.root_index,
-        },
+        **workspace_context(dependencies),
         "numbered_source": {
-            "character_count": len(numbered_source),
+            **counted(numbered_source),
             "concept_id": source.concept_id,
-            "content": numbered_source,
             "sha256": source.sha256,
         },
     }

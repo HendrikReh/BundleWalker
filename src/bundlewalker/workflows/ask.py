@@ -7,13 +7,13 @@ import os
 import re
 import unicodedata
 from collections.abc import Awaitable, Callable, Mapping
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from datetime import UTC, datetime
 from pathlib import PurePosixPath
 
 from pydantic import ValidationError
 
-from bundlewalker.agents.common import AgentDependencies, AgentModel, resolve_model
+from bundlewalker.agents.common import AgentDependencies, AgentModel
 from bundlewalker.agents.query import (
     run_query_agent,
     run_refresh_query_agent,
@@ -45,7 +45,6 @@ from bundlewalker.okf.equivalence import equivalent_content
 from bundlewalker.okf.provenance import GENERATED_FIELD, recorded_generator
 from bundlewalker.okf.references import Inventory
 from bundlewalker.okf.repository import OkfRepository
-from bundlewalker.retrieval import LexicalRetriever
 from bundlewalker.transactions import (
     PreparedTransaction,
     ensure_no_pending_review,
@@ -53,9 +52,9 @@ from bundlewalker.transactions import (
     recover_transactions,
 )
 from bundlewalker.workflows.context import (
+    ModelRun,
     open_workspace_directory,
-    read_context,
-    root_context,
+    prepare_model_run,
     safe_configured_parts,
     validate_repository_path,
 )
@@ -79,6 +78,8 @@ class AnsweredQuestion:
     answer: CitedAnswer
     read_ids: frozenset[str]
     current_only: bool = False
+    markdown: str = field(default="", compare=False)
+    """The answer as Markdown, from the pages that it was checked against."""
 
 
 @dataclass(frozen=True, slots=True)
@@ -87,20 +88,13 @@ class AnsweredSynthesisRefresh:
     read_ids: frozenset[str]
     target: OkfDocument
     current_only: bool = False
+    markdown: str = field(default="", compare=False)
+    """The answer as Markdown, from the pages that it was checked against."""
 
 
 @dataclass(frozen=True, slots=True)
 class SynthesisAlreadyCurrent:
     concept_id: str
-
-
-@dataclass(frozen=True, slots=True)
-class _ModelRun:
-    """What a model needs to answer from the wiki."""
-
-    repository: OkfRepository
-    model: AgentModel
-    dependencies: AgentDependencies
 
 
 async def answer_question(
@@ -119,35 +113,25 @@ async def answer_question(
     runs on a worker thread.
     """
 
-    def model_run() -> _ModelRun:
-        recover_transactions(workspace)
-        if not question.strip():
-            raise UsageError("question must not be empty")
-
-        validate_repository_path(workspace)
-        repository = OkfRepository(workspace.wiki_dir)
+    def model_run() -> ModelRun:
+        repository = _open_repository(workspace, question)
         # An answer cites the wiki, so every document must be valid before a model is asked.
         repository.scan()
-        dependencies = _query_dependencies(workspace, repository)
-        dependencies.current_only = current_only
-        if as_of is not None:
-            dependencies.as_of = as_of
-        model = resolve_model(
-            explicit_model,
-            environment if environment is not None else os.environ,
-        )
-        return _ModelRun(repository=repository, model=model, dependencies=dependencies)
+        prepared = prepare_model_run(workspace, repository, explicit_model, environment)
+        return _with_view(prepared, current_only, as_of)
 
     prepared = await off_event_loop(workspace, model_run)
     selected_runner = runner if runner is not None else run_query_agent
     answer, reported_reads = await selected_runner(prepared.model, prepared.dependencies, question)
 
     def answered() -> AnsweredQuestion:
-        actual_reads = frozenset(prepared.dependencies.read_ids)
-        if reported_reads != actual_reads:
-            raise AgentRunError("query runner read history does not match the actual read ledger")
-        validate_cited_answer(answer, prepared.repository, actual_reads, current_only=current_only)
-        return AnsweredQuestion(answer=answer, read_ids=actual_reads, current_only=current_only)
+        checked = _checked_answer(prepared, answer, reported_reads, current_only=current_only)
+        return AnsweredQuestion(
+            answer=answer,
+            read_ids=checked.read_ids,
+            current_only=current_only,
+            markdown=checked.markdown,
+        )
 
     return await off_event_loop(workspace, answered)
 
@@ -169,24 +153,12 @@ async def answer_synthesis_refresh(
     runs on a worker thread.
     """
 
-    def model_run() -> tuple[_ModelRun, OkfDocument]:
-        recover_transactions(workspace)
-        if not question.strip():
-            raise UsageError("question must not be empty")
-
-        validate_repository_path(workspace)
-        repository = OkfRepository(workspace.wiki_dir)
+    def model_run() -> tuple[ModelRun, OkfDocument]:
+        repository = _open_repository(workspace, question)
         target = _load_refresh_target(repository, concept_id)
         ensure_no_pending_review(workspace)
-        dependencies = _query_dependencies(workspace, repository)
-        dependencies.current_only = current_only
-        if as_of is not None:
-            dependencies.as_of = as_of
-        model = resolve_model(
-            explicit_model,
-            environment if environment is not None else os.environ,
-        )
-        return _ModelRun(repository=repository, model=model, dependencies=dependencies), target
+        prepared = prepare_model_run(workspace, repository, explicit_model, environment)
+        return _with_view(prepared, current_only, as_of), target
 
     prepared, target = await off_event_loop(workspace, model_run)
     selected_runner = runner if runner is not None else run_refresh_query_agent
@@ -198,24 +170,66 @@ async def answer_synthesis_refresh(
     )
 
     def answered() -> AnsweredSynthesisRefresh:
-        actual_reads = frozenset(prepared.dependencies.read_ids)
-        if reported_reads != actual_reads:
-            raise AgentRunError("query runner read history does not match the actual read ledger")
-        validate_cited_answer(
+        checked = _checked_answer(
+            prepared,
             answer,
-            prepared.repository,
-            actual_reads,
+            reported_reads,
             refreshed=target.concept_id,
             current_only=current_only,
         )
         return AnsweredSynthesisRefresh(
             answer=answer,
-            read_ids=actual_reads,
+            read_ids=checked.read_ids,
             target=target,
             current_only=current_only,
+            markdown=checked.markdown,
         )
 
     return await off_event_loop(workspace, answered)
+
+
+def _open_repository(workspace: Workspace, question: str) -> OkfRepository:
+    recover_transactions(workspace)
+    if not question.strip():
+        raise UsageError("question must not be empty")
+    validate_repository_path(workspace)
+    return OkfRepository(workspace.wiki_dir)
+
+
+def _with_view(prepared: ModelRun, current_only: bool, as_of: datetime | None) -> ModelRun:
+    """Set which pages the tools of a run show, and the time that freshness is judged at."""
+    prepared.dependencies.current_only = current_only
+    if as_of is not None:
+        prepared.dependencies.as_of = as_of
+    return prepared
+
+
+@dataclass(frozen=True, slots=True)
+class _CheckedAnswer:
+    read_ids: frozenset[str]
+    markdown: str
+
+
+def _checked_answer(
+    prepared: ModelRun,
+    answer: CitedAnswer,
+    reported_reads: frozenset[str],
+    *,
+    refreshed: str | None = None,
+    current_only: bool,
+) -> _CheckedAnswer:
+    """Validate what a runner returned, and render it from the same reading of the wiki."""
+    actual_reads = frozenset(prepared.dependencies.read_ids)
+    if reported_reads != actual_reads:
+        raise AgentRunError("query runner read history does not match the actual read ledger")
+    documents = validate_cited_answer(
+        answer,
+        prepared.dependencies.repository,
+        actual_reads,
+        refreshed=refreshed,
+        current_only=current_only,
+    )
+    return _CheckedAnswer(actual_reads, render_cited_answer(answer, documents))
 
 
 def prepare_synthesis(
@@ -228,7 +242,7 @@ def prepare_synthesis(
     recover_transactions(workspace)
     validate_repository_path(workspace)
     repository = OkfRepository(workspace.wiki_dir)
-    validate_cited_answer(
+    documents = validate_cited_answer(
         answered.answer, repository, answered.read_ids, current_only=answered.current_only
     )
     slug = _available_synthesis_slug(workspace, answered.answer.title)
@@ -251,7 +265,7 @@ def prepare_synthesis(
         repository=repository,
         readable_concepts=answered.read_ids,
     )
-    validate_change_set(change_set, context)
+    validate_change_set(change_set, context, live_documents=documents)
     ensure_no_pending_review(workspace)
     return prepare_transaction(
         workspace,
@@ -273,7 +287,7 @@ def prepare_synthesis_refresh(
     recover_transactions(workspace)
     validate_repository_path(workspace)
     repository = OkfRepository(workspace.wiki_dir)
-    validate_cited_answer(
+    documents = validate_cited_answer(
         refresh.answer,
         repository,
         refresh.read_ids,
@@ -301,7 +315,7 @@ def prepare_synthesis_refresh(
         repository=repository,
         readable_concepts=refresh.read_ids,
     )
-    live_documents = validate_change_set(change_set, context)
+    live_documents = validate_change_set(change_set, context, live_documents=documents)
 
     actual_occurred_at = occurred_at or datetime.now(UTC)
     comparison_time = refresh.target.metadata.timestamp or actual_occurred_at
@@ -343,13 +357,8 @@ def prepare_synthesis_refresh(
     )
 
 
-def render_cited_answer(answer: CitedAnswer, repository: OkfRepository) -> str:
+def render_cited_answer(answer: CitedAnswer, documents: Mapping[str, OkfDocument]) -> str:
     """Render an answer and its structured citations for terminal Markdown output."""
-    try:
-        documents = repository.scan()
-    except OkfError as exc:
-        raise AgentRunError("query citations could not be rendered") from exc
-
     references: list[str] = []
     for citation in sorted(answer.citations, key=lambda item: item.number):
         document = documents.get(citation.concept_id)
@@ -383,24 +392,6 @@ def _available_synthesis_slug(workspace: Workspace, title: str) -> str:
         if f"{slug}.md".casefold() not in occupied:
             return slug
         suffix += 1
-
-
-def _query_dependencies(
-    workspace: Workspace,
-    repository: OkfRepository,
-) -> AgentDependencies:
-    conventions = read_context(
-        workspace,
-        workspace.config.conventions_file,
-        "workspace conventions",
-    )
-    root_index = root_context(workspace)
-    return AgentDependencies(
-        repository=repository,
-        retriever=LexicalRetriever(repository),
-        conventions=conventions,
-        root_index=root_index,
-    )
 
 
 def _load_refresh_target(repository: OkfRepository, concept_id: str) -> OkfDocument:

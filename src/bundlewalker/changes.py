@@ -77,8 +77,13 @@ class ChangeValidationContext:
 def validate_change_set(
     change_set: ChangeSet,
     context: ChangeValidationContext,
+    *,
+    live_documents: dict[str, OkfDocument] | None = None,
 ) -> dict[str, OkfDocument]:
     """Validate a model-produced proposal against live and prospective concepts.
+
+    ``live_documents`` are for a caller that has just read them in the same piece of work.
+    They must not be older than that: without them the live wiki is read here.
 
     Returns the live documents that the proposal was validated against, so that a caller
     which goes on to render the drafts does so from the same reading of the wiki.
@@ -87,10 +92,11 @@ def validate_change_set(
         change_set = ChangeSet.model_validate(change_set.model_dump(mode="python"))
     except ValidationError as exc:
         raise ChangeSetError("change set exceeds producer limits or has invalid fields") from exc
-    try:
-        live_documents = context.repository.scan()
-    except OkfError as exc:
-        raise ChangeSetError(f"cannot validate against the current wiki: {exc}") from exc
+    if live_documents is None:
+        try:
+            live_documents = context.repository.scan()
+        except OkfError as exc:
+            raise ChangeSetError(f"cannot validate against the current wiki: {exc}") from exc
 
     normalized_drafts: dict[str, DraftConcept] = {}
     folded_drafts: dict[str, str] = {}

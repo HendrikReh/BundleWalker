@@ -11,7 +11,7 @@ from typing import Literal
 from pydantic import BaseModel, ConfigDict
 
 from bundlewalker.application.contracts import ConceptPage, ConceptSummaryResult
-from bundlewalker.application.errors import ApplicationError, ApplicationErrorCode, translate_error
+from bundlewalker.application.errors import ApplicationError, ApplicationErrorCode, public_errors
 from bundlewalker.application.explorer import original
 from bundlewalker.application.facade import (
     WorkspaceApplication,
@@ -22,7 +22,6 @@ from bundlewalker.application.facade import (
 )
 from bundlewalker.coordination import off_event_loop
 from bundlewalker.domain import OkfDocument
-from bundlewalker.errors import BundleWalkerError
 from bundlewalker.okf.attribution import Binding, read_attribution
 from bundlewalker.okf.bundle import read_bundle_info
 from bundlewalker.okf.citations import parse_references, read_citations
@@ -312,14 +311,10 @@ class AgentReader:
                 )
             return result
 
-        try:
+        with public_errors(
+            "Cannot inspect agent evidence.", causes=(OSError, ValueError, RecursionError)
+        ):
             return await off_event_loop(workspace, checked)
-        except BundleWalkerError as exc:
-            raise translate_error(exc) from exc
-        except (OSError, ValueError, RecursionError) as exc:
-            raise ApplicationError(
-                ApplicationErrorCode.OKF_ERROR, "Cannot inspect agent evidence."
-            ) from exc
 
     async def page(self, cursor: str | None) -> ConceptPage:
         return await self._read(lambda s: s.page(cursor))

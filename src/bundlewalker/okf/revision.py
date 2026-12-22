@@ -14,7 +14,7 @@ from bundlewalker.domain import OkfDocument
 from bundlewalker.errors import ChangeSetError
 from bundlewalker.okf.attribution import read_attribution
 from bundlewalker.okf.citations import read_citations
-from bundlewalker.okf.editing import authenticated_text, mapping, patch_frontmatter
+from bundlewalker.okf.editing import authenticated_text, mapping, page_parts, patch_frontmatter
 from bundlewalker.okf.fields import items, normalize_fields, parse_okf_instant
 from bundlewalker.okf.frontmatter import parse_frontmatter
 from bundlewalker.okf.provenance import format_timestamp, generated_record
@@ -94,18 +94,17 @@ def _updated(
 
 def revise(doc: OkfDocument, revision: Revision, title: str, body: str, now: datetime) -> str:
     source = authenticated_text(doc)
-    lines = source.splitlines(keepends=True)
-    end = next(i for i, line in enumerate(lines[1:], 1) if line.rstrip("\r\n") == "---")
+    page = page_parts(source)
     try:
-        existing = parse_frontmatter("".join(lines[1:end]))
+        existing = parse_frontmatter(page.frontmatter)
         values = dict(existing.mapping)
         content = doc.body
         if revision.action == "edit":
-            content = body.replace("\r\n", "\n").replace("\n", lines[0][3:])
+            content = body.replace("\r\n", "\n").replace("\n", page.newline)
             if content == doc.body and title == doc.metadata.title:
                 raise ChangeSetError("The page is already current.")
         _updated(doc, revision, values, title, content, now)
-        rendered = lines[0] + patch_frontmatter(existing, values) + lines[end] + content
+        rendered = page.opening + patch_frontmatter(existing, values) + page.closing + content
         if rendered == source:
             raise ChangeSetError("This change has no effect.")
         return rendered

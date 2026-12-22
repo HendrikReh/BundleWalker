@@ -13,7 +13,7 @@ import yaml
 from bundlewalker.domain import OkfMetadata
 from bundlewalker.okf import frontmatter as frontmatter_module
 from bundlewalker.okf.documents import render_document
-from bundlewalker.okf.frontmatter import load_frontmatter
+from bundlewalker.okf.frontmatter import load_frontmatter, split_page
 from bundlewalker.okf.provenance import generated_record
 
 NOW = datetime(2026, 12, 15, 12, tzinfo=UTC)
@@ -139,3 +139,31 @@ def test_front_matter_is_read_without_libyaml(monkeypatch: pytest.MonkeyPatch) -
     module = runpy.run_path(frontmatter_module.__file__)
 
     assert module["load_frontmatter"](WRITTEN) == frontmatter_module.load_python(WRITTEN)
+
+
+@pytest.mark.parametrize(
+    ("page", "parts"),
+    [
+        ("---\ntype: A\n---\nBody\n", ("---\n", "type: A\n", "---\n", "Body\n")),
+        ("---\r\ntype: A\r\n---\r\nB\r\n", ("---\r\n", "type: A\r\n", "---\r\n", "B\r\n")),
+        ("---\ntype: A\n---", ("---\n", "type: A\n", "---", "")),
+        ("---\n---\n---\n", ("---\n", "", "---\n", "---\n")),
+        ("---\na: 1\r\n---\r\nB\x0bC", ("---\n", "a: 1\r\n", "---\r\n", "B\x0bC")),
+    ],
+)
+def test_a_page_is_cut_at_its_front_matter_byte_for_byte(
+    page: str, parts: tuple[str, str, str, str]
+) -> None:
+    cut = split_page(page)
+    assert cut is not None
+    assert (cut.opening, cut.frontmatter, cut.closing, cut.body) == parts
+    assert "".join(parts) == page
+    assert cut.newline == parts[0][3:]
+
+
+@pytest.mark.parametrize(
+    "page",
+    ["", "Body\n", "---", "---\n", "---\ntype: A\n", "--- \na: 1\n---\n", "\n---\na: 1\n---\n"],
+)
+def test_a_page_with_a_fence_missing_is_not_cut(page: str) -> None:
+    assert split_page(page) is None

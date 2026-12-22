@@ -17,7 +17,7 @@ from base64 import urlsafe_b64encode
 from collections.abc import Mapping
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
-from importlib import import_module
+from importlib import import_module, resources
 from typing import TYPE_CHECKING, Any, cast
 
 from pydantic_core import to_jsonable_python
@@ -68,6 +68,22 @@ async def import_model_library() -> None:
     """
     if _RUNTIME not in sys.modules:
         await asyncio.to_thread(import_module, _RUNTIME)
+
+
+def read_prompt(name: str) -> str:
+    return resources.files("bundlewalker.agents.prompts").joinpath(name).read_text(encoding="utf-8")
+
+
+def counted(text: str) -> dict[str, int | str]:
+    return {"character_count": len(text), "content": text}
+
+
+def workspace_context(dependencies: AgentDependencies) -> dict[str, Any]:
+    """Return the part of a payload that every agent gets."""
+    return {
+        "workspace_conventions": counted(dependencies.conventions),
+        "root_index": counted(dependencies.root_index),
+    }
 
 
 def frame_untrusted_data(payload: Mapping[str, Any]) -> str:

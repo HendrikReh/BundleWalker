@@ -22,6 +22,14 @@ NO_HARD_LINKS = frozenset({errno.ENOTSUP, errno.EOPNOTSUPP, errno.EPERM, errno.E
 _NO_DIRECTORY_FLUSH = frozenset({errno.EINVAL, errno.ENOTSUP, errno.EOPNOTSUPP})
 # How they say that a name leads to a link, or to something else than a directory.
 _NO_DIRECTORY = frozenset({errno.ELOOP, errno.ENOTDIR})
+# How to open a directory itself: never what a link in its place leads to, and without waiting
+# for a pipe in its place, which a system without ``O_DIRECTORY`` would open.
+DIRECTORY_FLAGS = (
+    os.O_RDONLY
+    | getattr(os, "O_DIRECTORY", 0)
+    | getattr(os, "O_NOFOLLOW", 0)
+    | getattr(os, "O_NONBLOCK", 0)
+)
 # Only macOS has this request.
 _FULL_FLUSH: int | None = getattr(fcntl, "F_FULLFSYNC", None)
 # How the systems say that there is nothing at a path. Every other failure is a real one.
@@ -80,24 +88,23 @@ def open_directory_below(
     Where the parts from ``create_from`` on are missing, they are created. ``refuse`` makes
     the error to raise out of the reason why the directory cannot be opened.
     """
-    flags = os.O_RDONLY | getattr(os, "O_DIRECTORY", 0) | getattr(os, "O_NOFOLLOW", 0)
     descriptors: list[int] = []
     traversed: list[str] = []
     try:
         try:
-            descriptors.append(os.open(root, flags))
+            descriptors.append(os.open(root, DIRECTORY_FLAGS))
             for index, part in enumerate(parts):
                 traversed.append(part)
                 parent = descriptors[-1]
                 try:
-                    descriptors.append(os.open(part, flags, dir_fd=parent))
+                    descriptors.append(os.open(part, DIRECTORY_FLAGS, dir_fd=parent))
                 except FileNotFoundError:
                     if create_from is None or index < create_from:
                         raise
                     with suppress(FileExistsError):
                         os.mkdir(part, 0o700, dir_fd=parent)
                     flush_directory(parent)
-                    descriptors.append(os.open(part, flags, dir_fd=parent))
+                    descriptors.append(os.open(part, DIRECTORY_FLAGS, dir_fd=parent))
         except OSError as exc:
             location = "/".join(traversed) or "."
             if exc.errno in _NO_DIRECTORY:

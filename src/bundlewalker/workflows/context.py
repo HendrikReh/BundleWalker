@@ -6,17 +6,54 @@ from __future__ import annotations
 import errno
 import os
 import stat
-from collections.abc import Generator
+from collections.abc import Generator, Mapping
 from contextlib import AbstractContextManager, contextmanager, suppress
+from dataclasses import dataclass
 from pathlib import Path
 
+from bundlewalker.agents.common import AgentDependencies, AgentModel, resolve_model
 from bundlewalker.errors import WorkspaceError
 from bundlewalker.files import open_directory_below
 from bundlewalker.okf.bundle import bundle_info
 from bundlewalker.okf.derived import render_index
 from bundlewalker.okf.repository import OkfRepository
 from bundlewalker.paths import relative_parts
+from bundlewalker.retrieval import LexicalRetriever
 from bundlewalker.workspace import Workspace
+
+
+@dataclass(frozen=True, slots=True)
+class ModelRun:
+    """What one call of a model needs."""
+
+    model: AgentModel
+    dependencies: AgentDependencies
+
+
+def prepare_model_run(
+    workspace: Workspace,
+    repository: OkfRepository,
+    explicit_model: str | None,
+    environment: Mapping[str, str] | None,
+) -> ModelRun:
+    dependencies = agent_dependencies(workspace, repository)
+    return ModelRun(model=chosen_model(explicit_model, environment), dependencies=dependencies)
+
+
+def chosen_model(explicit_model: str | None, environment: Mapping[str, str] | None) -> str:
+    """Resolve a model against the given environment, or that of the process without one."""
+    return resolve_model(explicit_model, environment if environment is not None else os.environ)
+
+
+def agent_dependencies(workspace: Workspace, repository: OkfRepository) -> AgentDependencies:
+    return AgentDependencies(
+        repository=repository,
+        retriever=LexicalRetriever(repository),
+        conventions=read_context(
+            workspace, workspace.config.conventions_file, "workspace conventions"
+        ),
+        root_index=root_context(workspace),
+    )
 
 
 def validate_repository_path(workspace: Workspace) -> None:
