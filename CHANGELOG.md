@@ -4,6 +4,12 @@ All notable BundleWalker releases are recorded here.
 
 ## [Unreleased]
 
+## [v0.10.0] - 2026-12-22
+
+The web cockpit has one Library and one Health page, and shows on every page whether a
+person has checked it. Lint and prepared reviews are much faster for a wiki with many
+folders. Install with `uv tool install "bundlewalker==0.10.0"`.
+
 ### Changed
 
 - The cockpit has one reader and fewer places to look. **Library** replaces Browse and
@@ -43,6 +49,11 @@ All notable BundleWalker releases are recorded here.
 - Preparing a refresh in the cockpit opens the review only after confirming that it
   is the pending one. If another review is pending, the page says that the status
   could not refresh, as it does for an ingestion.
+
+### Upgrading
+
+Workspace format `1` stays unchanged and no file is rewritten. Bookmarks to the earlier
+pages of the cockpit open the new ones. The commands and the MCP tools stay the same.
 
 ## [v0.9.0] - 2026-12-18
 
@@ -515,7 +526,8 @@ Follow [workspace compatibility](docs/workspace-compatibility.md) before downgra
 - Added configurable conventions and presets for personal, agent, software, and research knowledge
   workspaces.
 
-[Unreleased]: https://github.com/HendrikReh/BundleWalker/compare/v0.9.0...HEAD
+[Unreleased]: https://github.com/HendrikReh/BundleWalker/compare/v0.10.0...HEAD
+[v0.10.0]: https://github.com/HendrikReh/BundleWalker/compare/v0.9.0...v0.10.0
 [v0.9.0]: https://github.com/HendrikReh/BundleWalker/compare/v0.8.0...v0.9.0
 [v0.8.0]: https://github.com/HendrikReh/BundleWalker/compare/v0.7.0...v0.8.0
 [v0.7.0]: https://github.com/HendrikReh/BundleWalker/compare/v0.6.0...v0.7.0
