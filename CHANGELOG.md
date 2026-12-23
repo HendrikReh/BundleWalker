@@ -4,6 +4,11 @@ All notable BundleWalker releases are recorded here.
 
 ## [Unreleased]
 
+## [v0.11.0] - 2026-12-23
+
+The web cockpit says which version it is and from which commit it was built, so a bug report
+can name both. Install with `uv tool install "bundlewalker==0.11.0"`.
+
 ### Added
 
 - **About BundleWalker** in the header of the cockpit shows the version, the Git commit,
@@ -14,6 +19,11 @@ All notable BundleWalker releases are recorded here.
 
 - Closing a confirmation in the cockpit gives the keyboard focus back to the button that
   opened it.
+
+### Upgrading
+
+Workspace format `1` stays unchanged and no file is rewritten. The commands and the MCP tools
+stay the same.
 
 ## [v0.10.0] - 2026-12-22
 
@@ -537,7 +547,8 @@ Follow [workspace compatibility](docs/workspace-compatibility.md) before downgra
 - Added configurable conventions and presets for personal, agent, software, and research knowledge
   workspaces.
 
-[Unreleased]: https://github.com/HendrikReh/BundleWalker/compare/v0.10.0...HEAD
+[Unreleased]: https://github.com/HendrikReh/BundleWalker/compare/v0.11.0...HEAD
+[v0.11.0]: https://github.com/HendrikReh/BundleWalker/compare/v0.10.0...v0.11.0
 [v0.10.0]: https://github.com/HendrikReh/BundleWalker/compare/v0.9.0...v0.10.0
 [v0.9.0]: https://github.com/HendrikReh/BundleWalker/compare/v0.8.0...v0.9.0
 [v0.8.0]: https://github.com/HendrikReh/BundleWalker/compare/v0.7.0...v0.8.0
