@@ -9,6 +9,7 @@ import json
 import os
 import platform
 import re
+import shutil
 import stat
 import subprocess
 import sys
@@ -21,7 +22,7 @@ from importlib.metadata import version as distribution_version
 from pathlib import Path, PurePosixPath
 from typing import Any, cast
 
-RELEASE_CANDIDATE = re.compile(r"0\.4\.0rc[1-9][0-9]*")
+RELEASE_VERSION = re.compile(r"(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)(rc[1-9][0-9]*)?")
 SHA256_LINE = re.compile(r"^SHA-256: ([0-9a-f]{64})$", re.MULTILINE)
 MAX_CAPTURE_CHARACTERS = 20_000
 MAX_DOCTOR_REPORT_BYTES = 1024 * 1024
@@ -29,7 +30,7 @@ TRUNCATION_MARKER = "\n...[truncated by lifecycle rehearsal]"
 PORTABLE_ENTRIES = ("bundlewalker.toml", "conventions.md", "raw", "wiki")
 PORTABLE_FILE_ENTRIES = ("bundlewalker.toml", "conventions.md")
 PORTABLE_DIRECTORY_ENTRIES = ("raw", "wiki")
-EXPECTED_TOOLS = frozenset(
+TOOLS_OF_0_4_0 = frozenset(
     {
         "workspace_status",
         "search_concepts",
@@ -42,6 +43,13 @@ EXPECTED_TOOLS = frozenset(
         "apply_review",
         "discard_review",
     }
+)
+# The MCP tools of each release that changed them, oldest first. A release without a row of its
+# own has the tools of the row before it. The first row is the oldest release that can be
+# rehearsed.
+TOOLS_SINCE = (
+    ((0, 4, 0), TOOLS_OF_0_4_0),
+    ((0, 6, 0), TOOLS_OF_0_4_0 | {"concept_evidence"}),
 )
 PHASE_NAMES = (
     "installed_identity",
@@ -103,6 +111,7 @@ class RehearsalConfig:
     evidence_dir: Path
     bundlewalker: Path
     bundlewalker_mcp: Path
+    workspace: Path | None = None
 
 
 class RehearsalFailure(RuntimeError):
@@ -191,19 +200,36 @@ def require_environment_entrypoint(path: Path, environment_root: Path) -> Path:
     return resolved
 
 
-def require_exact_tools(actual: Sequence[str]) -> list[str]:
+def require_exact_tools(actual: Sequence[str], expected: frozenset[str]) -> list[str]:
     normalized = sorted(actual)
-    if frozenset(normalized) != EXPECTED_TOOLS or len(normalized) != len(EXPECTED_TOOLS):
+    if normalized != sorted(expected):
         raise RehearsalFailure(
-            "mcp", "installed MCP tool inventory does not match ten-tool contract"
+            "mcp", "installed MCP tool inventory does not match the contract of this version"
         )
     return normalized
 
 
-def validate_release_candidate(value: str) -> str:
-    if RELEASE_CANDIDATE.fullmatch(value) is None:
-        raise ValueError("version must be an exact 0.4.0 release candidate")
+def _release_of(version: str) -> tuple[int, int, int]:
+    """Return the release that a version is, or is a candidate for."""
+    match = RELEASE_VERSION.fullmatch(version)
+    if match is None:
+        raise ValueError("version must be an exact release or release candidate")
+    return int(match[1]), int(match[2]), int(match[3])
+
+
+def validate_release_version(value: str) -> str:
+    first = TOOLS_SINCE[0][0]
+    if _release_of(value) < first:
+        raise ValueError(
+            "version must be a release or release candidate from "
+            f"{'.'.join(str(part) for part in first)} on"
+        )
     return value
+
+
+def expected_tools(version: str) -> frozenset[str]:
+    release = _release_of(version)
+    return next(tools for since, tools in reversed(TOOLS_SINCE) if since <= release)
 
 
 def sanitize_value(value: object, run_root: Path) -> object:
@@ -342,7 +368,7 @@ def execute_phases(
 
 def _normalized_config(config: RehearsalConfig) -> RehearsalConfig:
     try:
-        version = validate_release_candidate(config.version)
+        version = validate_release_version(config.version)
     except ValueError as exc:
         raise RehearsalFailure("configuration", str(exc)) from None
     run_root = config.run_root.resolve()
@@ -355,7 +381,19 @@ def _normalized_config(config: RehearsalConfig) -> RehearsalConfig:
         evidence_dir=evidence_dir,
         bundlewalker=config.bundlewalker,
         bundlewalker_mcp=config.bundlewalker_mcp,
+        workspace=config.workspace.resolve() if config.workspace is not None else None,
     )
+
+
+def _copy_workspace(source: Path, target: Path, *, run_root: Path) -> str:
+    """Copy a workspace to rehearse with, and return the portable identity of both."""
+    if run_root.is_relative_to(source):
+        raise RehearsalFailure("initialize", "run root must not be inside the workspace")
+    identity = portable_tree_sha256(source)
+    shutil.copytree(source, target, symlinks=True)
+    if portable_tree_sha256(target) != identity:
+        raise RehearsalFailure("workspace_identity", "copied workspace does not match its source")
+    return identity
 
 
 def _prepare_run_root(config: RehearsalConfig) -> None:
@@ -537,6 +575,7 @@ def _execute_rehearsal(  # noqa: C901 - a nested function for each phase, one af
     digests: dict[str, str] = {}
     archive_identity: dict[str, object] = {}
     entrypoints: dict[str, Path] = {}
+    source_identity: dict[str, str] = {}
 
     with tempfile.TemporaryDirectory(
         prefix="raw-doctor-",
@@ -578,6 +617,13 @@ def _execute_rehearsal(  # noqa: C901 - a nested function for each phase, one af
             }
 
         def initialize() -> dict[str, object]:
+            if config.workspace is not None:
+                evidence["workspace"] = "copied"
+                source_identity["sha256"] = _copy_workspace(
+                    config.workspace, original, run_root=config.run_root
+                )
+                return {"portable_sha256": source_identity["sha256"]}
+            evidence["workspace"] = "initialized"
             command = _record_command(
                 evidence,
                 [os.fspath(entrypoints["bundlewalker"]), "init", os.fspath(original)],
@@ -805,7 +851,9 @@ def _execute_rehearsal(  # noqa: C901 - a nested function for each phase, one af
             tool_values = cast(list[object], tools)
             if not all(type(tool) is str for tool in tool_values):
                 raise RehearsalFailure("mcp", "MCP probe did not return a list of tool names")
-            exact_tools = require_exact_tools(cast(list[str], tool_values))
+            exact_tools = require_exact_tools(
+                cast(list[str], tool_values), expected_tools(config.version)
+            )
             evidence["mcp_tools"] = exact_tools
             return {"commands": [command], "tools": exact_tools}
 
@@ -823,7 +871,8 @@ def _execute_rehearsal(  # noqa: C901 - a nested function for each phase, one af
                 "doctor_reports_present": all(
                     report.is_file() for report in doctor_reports.values()
                 ),
-                "mcp_tools_exact": evidence.get("mcp_tools") == sorted(EXPECTED_TOOLS),
+                "mcp_tools_exact": evidence.get("mcp_tools")
+                == sorted(expected_tools(config.version)),
                 "lifecycle_targets_within_run_root": all(
                     target.resolve().is_relative_to(config.run_root)
                     for target in (
@@ -836,6 +885,10 @@ def _execute_rehearsal(  # noqa: C901 - a nested function for each phase, one af
                     )
                 ),
             }
+            if config.workspace is not None:
+                invariants["source_workspace_unchanged"] = (
+                    portable_tree_sha256(config.workspace) == source_identity["sha256"]
+                )
             if not all(invariants.values()):
                 raise RehearsalFailure(
                     "final_invariants", "one or more final lifecycle invariants failed"
@@ -874,11 +927,16 @@ def run_rehearsal(config: RehearsalConfig) -> dict[str, object]:
 
 def _parse_config(argv: Sequence[str] | None) -> RehearsalConfig:
     parser = argparse.ArgumentParser()
-    parser.add_argument("--version", required=True, type=validate_release_candidate)
+    parser.add_argument("--version", required=True, type=validate_release_version)
     parser.add_argument("--run-root", required=True, type=Path)
     parser.add_argument("--evidence-dir", required=True, type=Path)
     parser.add_argument("--bundlewalker", required=True, type=Path)
     parser.add_argument("--bundlewalker-mcp", required=True, type=Path)
+    parser.add_argument(
+        "--workspace",
+        type=Path,
+        help="rehearse with a copy of this workspace instead of a newly initialized one",
+    )
     arguments = parser.parse_args(argv)
     return RehearsalConfig(
         version=cast(str, arguments.version),
@@ -886,6 +944,7 @@ def _parse_config(argv: Sequence[str] | None) -> RehearsalConfig:
         evidence_dir=cast(Path, arguments.evidence_dir),
         bundlewalker=cast(Path, arguments.bundlewalker),
         bundlewalker_mcp=cast(Path, arguments.bundlewalker_mcp),
+        workspace=cast(Path | None, arguments.workspace),
     )
 
 

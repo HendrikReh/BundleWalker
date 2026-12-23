@@ -1216,12 +1216,13 @@ def test_lifecycle_rehearsal_metadata_agrees_across_current_workflow_and_guides(
 
     version_description = workflow["on"]["workflow_dispatch"]["inputs"]["version"]["description"]
     version_shape = re.fullmatch(
-        r"Exact production PyPI release candidate \((?P<shape>[^)]+)\)",
+        r"Exact production PyPI release or candidate \((?P<release>\S+) or (?P<candidate>\S+)\)",
         version_description,
     )
     assert version_shape is not None
     for document in (releases, compatibility):
-        assert f"`{version_shape.group('shape')}`" in document
+        assert f"`{version_shape.group('release')}`" in document
+        assert f"`{version_shape.group('candidate')}`" in document
 
     workflow_matrix = workflow["jobs"]["rehearse"]["strategy"]["matrix"]
     os_labels = {

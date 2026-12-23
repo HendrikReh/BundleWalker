@@ -5,7 +5,7 @@ on:
   workflow_dispatch:
     inputs:
       version:
-        description: Exact production PyPI release candidate (0.4.0rcN)
+        description: Exact production PyPI release or candidate (X.Y.Z or X.Y.ZrcN)
         required: true
         type: string
 
@@ -45,12 +45,12 @@ jobs:
           version: ${{ env.UV_VERSION }}
           python-version: ${{ matrix.python-version }}
           enable-cache: false
-      - name: Validate exact release candidate
+      - name: Validate exact release version
         shell: bash
         env:
           VERSION_INPUT: ${{ inputs.version }}
         run: |
-          python -c 'import re, sys; value = sys.argv[1]; assert re.fullmatch(r"0\.4\.0rc[1-9][0-9]*", value)' "$VERSION_INPUT"
+          python -c 'import re, sys; value = sys.argv[1]; assert re.fullmatch(r"(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)(rc[1-9][0-9]*)?", value)' "$VERSION_INPUT"
           printf 'VERSION=%s\n' "$VERSION_INPUT" >> "$GITHUB_ENV"
           printf 'LIFECYCLE_ARTIFACT_VERSION=%s\n' "$VERSION_INPUT" >> "$GITHUB_ENV"
       - name: Create isolated production environment

@@ -310,10 +310,10 @@ tag once for `publish-pypi.yml`, inspect the retained build evidence, and approv
 protected `pypi` deployment for that tag and commit. The workflow must publish the verified wheel
 and source archive and create a non-prerelease GitHub release from those same bytes.
 
-Do not dispatch `rehearse-production-lifecycle.yml` with `0.4.0`: that workflow remains an
-`0.4.0rcN` candidate gate, and the final promotion inherits the completed `0.4.0rc3` lifecycle
-evidence. If the final package requires any product-code, dependency, or workflow change before
-tagging, stop this promotion and prepare a later release candidate instead.
+The workflow `rehearse-production-lifecycle.yml` was not dispatched with `0.4.0`: at that time it
+was an `0.4.0rcN` candidate gate, and the final promotion inherits the completed `0.4.0rc3`
+lifecycle evidence. If the final package requires any product-code, dependency, or workflow change
+before tagging, stop this promotion and prepare a later release candidate instead.
 
 ### Historical rc3 publication
 
@@ -356,22 +356,57 @@ workspace digest, doctor summaries, and installed MCP surface are preserved in t
 [0.4.0rc3 production lifecycle evidence](evidence/2026-07-24-production-lifecycle-0.4.0rc3.md).
 This passing gate does not by itself declare the final public beta ready.
 
-## Production-installed lifecycle rehearsal
+## Lifecycle rehearsal before the tag
 
-After the production release candidate is available on PyPI and the workflow implementation is
-merged to `master`, dispatch the manual rehearsal with the exact immutable release-candidate shape
-`0.4.0rcN` (where `N` is a positive integer):
+`scripts/rehearse_production_lifecycle.py` runs the backup, restore, no-op upgrade, rollback and
+MCP checks with an installed BundleWalker. It accepts every release and release candidate from
+`0.4.0` on. With `--workspace` it rehearses with a copy of an existing workspace and leaves the
+workspace itself unchanged. Without it, the script initializes a new one.
+
+Install the wheel from `dist/` in a separate environment, then rehearse with each historical
+workspace. Git does not store the empty `raw/` directory of these fixtures, so create it:
 
 ```bash
-gh workflow run rehearse-production-lifecycle.yml --ref master -f version=0.4.0rc3
+VERSION="0.10.0"
+REHEARSAL_ROOT="$(mktemp -d)"
+export XDG_CONFIG_HOME="$REHEARSAL_ROOT/config"
+uv venv --no-config --python 3.13 "$REHEARSAL_ROOT/venv"
+uv pip install --no-config --python "$REHEARSAL_ROOT/venv/bin/python" \
+  "dist/bundlewalker-$VERSION-py3-none-any.whl"
+for release in v1 v2 v3; do
+  cp -R "tests/fixtures/historical/$release-clean" "$REHEARSAL_ROOT/$release"
+  mkdir -p "$REHEARSAL_ROOT/$release/raw"
+  "$REHEARSAL_ROOT/venv/bin/python" scripts/rehearse_production_lifecycle.py \
+    --version "$VERSION" \
+    --run-root "$REHEARSAL_ROOT/run-$release" \
+    --evidence-dir "$REHEARSAL_ROOT/run-$release/evidence" \
+    --bundlewalker "$REHEARSAL_ROOT/venv/bin/bundlewalker" \
+    --bundlewalker-mcp "$REHEARSAL_ROOT/venv/bin/bundlewalker-mcp" \
+    --workspace "$REHEARSAL_ROOT/$release" || break
+done
 ```
 
-The release gate requires all four supported environments: Ubuntu 24.04 and macOS 15, each with
+Each run must exit zero and write `"result": "passed"` to its `evidence.json`. A release that adds
+or removes an MCP tool needs a new row in `TOOLS_SINCE` in the script. The test suite fails until
+the newest row matches the tools of the checkout.
+
+This local run does not replace the rehearsal of the published package below.
+
+## Production-installed lifecycle rehearsal
+
+After a release or release candidate is available on PyPI, dispatch the manual rehearsal from
+`master` with its exact version, `X.Y.Z` or `X.Y.ZrcN` (where `N` is a positive integer):
+
+```bash
+gh workflow run rehearse-production-lifecycle.yml --ref master -f version=0.10.0
+```
+
+The rehearsal passes only in all four supported environments: Ubuntu 24.04 and macOS 15, each with
 Python 3.13 and Python 3.14. Windows is not supported and is not part of this certification
 matrix. The workflow artifact for each matrix job is named:
 
 ```text
-production-lifecycle-0.4.0rc3-<os>-py<python-version>
+production-lifecycle-0.10.0-<os>-py<python-version>
 ```
 
 Download every artifact and inspect its `evidence.json` and bounded sanitized doctor-report copies
@@ -385,10 +420,10 @@ inspected in a separate reviewed commit.
 Do not substitute a local wheel, a checkout installation, TestPyPI, or another package index when
 the production installation or rehearsal fails. Classify the failure before acting:
 
-- For a harness or workflow defect, rerun the same immutable release candidate after fixing the
+- For a harness or workflow defect, rerun the same immutable version after fixing the
   reviewed automation, because its published package bytes did not change.
-- For a published-package defect, advance to the next release candidate. Fix the package through
-  review, then publish and rehearse that new immutable version; do not reuse the failed candidate's
+- For a published-package defect, advance to the next version. Fix the package through
+  review, then publish and rehearse that new immutable version; do not reuse the failed version's
   tag or package version.
 
 The production-installed lifecycle gate for `0.4.0rc2` passed on the complete supported matrix in
