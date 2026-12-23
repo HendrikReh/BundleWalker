@@ -443,6 +443,9 @@ The independently inspected environment results, artifact names, archive hashes,
 workspace digest, doctor summaries, and installed MCP surface are preserved in the
 [0.4.0rc2 production lifecycle evidence](evidence/2026-07-22-production-lifecycle-0.4.0rc2.md).
 
+The published packages of `0.10.0` and `0.11.0` passed on the same matrix on 2026-12-23. See the
+[0.10.0 and 0.11.0 production lifecycle evidence](evidence/2026-12-23-production-lifecycle-0.10.0-and-0.11.0.md).
+
 ## Failure and rollback
 
 For production publishing failures, do not retry by rebuilding the same version. Diagnose the

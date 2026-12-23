@@ -1411,3 +1411,76 @@ def test_rc3_production_lifecycle_evidence_records_inspected_live_gate() -> None
     assert '"$RC3_PYPI_ENV/bin/bundlewalker" --version' not in release_plan
     assert "\nbundlewalker --version\n" not in release_plan
     assert release_plan.count("from importlib.metadata import version") == 2
+
+
+def test_lifecycle_evidence_for_0_10_0_and_0_11_0_records_both_published_packages() -> None:
+    name = "2026-12-23-production-lifecycle-0.10.0-and-0.11.0.md"
+    evidence = (PROJECT_ROOT / "docs/maintainers/evidence" / name).read_text(encoding="utf-8")
+    normalized_evidence = " ".join(evidence.split())
+
+    for value in (
+        "https://github.com/HendrikReh/BundleWalker/actions/runs/51280136419",
+        "https://github.com/HendrikReh/BundleWalker/actions/runs/51423843528",
+        "c12d2b52f7c0b42f7cddeb3fd2147cd2c87cd4b3",
+        "95134ed653e7a2398419abc058ff794741b41e0b",
+        "2057a8c0f14d3477f5c532181e1f959ebf4f20af",
+        "66df24a3f788934d21d0ab14ba9f6f3282db29784f0a167885aa472859139379",
+    ):
+        assert value in evidence
+
+    expected_artifact_rows = [
+        "| `production-lifecycle-0.10.0-macos-15-py3.13` | Python 3.13.17; Darwin arm64 "
+        "| `4162c3ea97b29382422faeef27290bcffda04713061476df12540bc2b15acdd7` | 3396 "
+        "| `426bd0d1a80081ae7bad6a77110638f28af04ddaf0c1dbed22a29be6a1f2744e` | 14668 |",
+        "| `production-lifecycle-0.10.0-macos-15-py3.14` | Python 3.14.11; Darwin arm64 "
+        "| `aa9883be6dd2a978a745d709a7bec5b0220e861eb95f269b8fa6c645b705a908` | 3397 "
+        "| `13c9e934cb3cb8c8c8feeed16e3172b1009a5ffd70dbeacd9f5a94b4961333f9` | 14668 |",
+        "| `production-lifecycle-0.10.0-ubuntu-24.04-py3.13` | Python 3.13.14; Linux x86_64 "
+        "| `c178cd0f5de50ea9f5078c08a4e19606a23480b87dd7703532ac65318ba8e0b1` | 3397 "
+        "| `30fac957d4d65675565bd6036bb20b53e3f2bc71cc88746bdfcc57c15f9bdc20` | 14669 |",
+        "| `production-lifecycle-0.10.0-ubuntu-24.04-py3.14` | Python 3.14.6; Linux x86_64 "
+        "| `70e9f2dbd5ddd69e74a2c05bc86f493ef1a84188998aa14f5e5484f6529346c4` | 3397 "
+        "| `20264b5db41d34f34d214e54fe32c968c5c89f39e3d76e73ab7d0356729bad56` | 14663 |",
+        "| `production-lifecycle-0.11.0-macos-15-py3.13` | Python 3.13.17; Darwin arm64 "
+        "| `d6333bb24368efb99a71f0c48846b430d1ad2052fd9443783b12fb23beebbfdd` | 3397 "
+        "| `9f650aff6bd65503df8b549a5f8b0699156811573f1a9df23e3a4a183aafb156` | 14669 |",
+        "| `production-lifecycle-0.11.0-macos-15-py3.14` | Python 3.14.11; Darwin arm64 "
+        "| `502c27e6e557c85a74e81f10a017f4fb895f3462eaa01af09624ee3131700535` | 3397 "
+        "| `789d4e49fc7bf3398f8c0cb7a84f02a4767f1117c24610a253dc9f2a51b3992f` | 14670 |",
+        "| `production-lifecycle-0.11.0-ubuntu-24.04-py3.13` | Python 3.13.14; Linux x86_64 "
+        "| `dc40b05012585f856c37377090b2d5709f8350ce31dc82aa50bec2d5905bfdc8` | 3397 "
+        "| `68e2b902877c6d649f7c2110b5c99b3e9a57bbfcee1aed4ddbc553ca9d8e628c` | 14669 |",
+        "| `production-lifecycle-0.11.0-ubuntu-24.04-py3.14` | Python 3.14.6; Linux x86_64 "
+        "| `1116d0897de1eed179e0eca84e1118c57547107087d515e60b0d7fcae910c160` | 3398 "
+        "| `d17bccfe034c105c212026b905ea298a3363045d69f0ea4418f13d465e5ddfbc` | 14663 |",
+    ]
+    assert [line for line in evidence.splitlines() if "| `production-lifecycle-" in line] == (
+        expected_artifact_rows
+    )
+
+    assert (
+        "All nine phases passed in order: `installed_identity`, `initialize`, `inspect_original`, "
+        "`backup`, `restore`, `upgrade_noop`, `rollback`, `mcp` and `final_invariants`."
+    ) in normalized_evidence
+    assert "They do not certify an MCP host." in normalized_evidence
+
+    tool_section = evidence.split("## Installed MCP surface", maxsplit=1)[1]
+    observed_tools = re.findall(r"^- `([^`]+)`$", tool_section, flags=re.MULTILINE)
+    assert observed_tools == [
+        "apply_review",
+        "ask",
+        "concept_evidence",
+        "discard_review",
+        "get_pending_review",
+        "lint",
+        "prepare_ingestion",
+        "prepare_refresh",
+        "prepare_synthesis",
+        "search_concepts",
+        "workspace_status",
+    ]
+
+    releases = (PROJECT_ROOT / "docs/maintainers/releases.md").read_text(encoding="utf-8")
+    mcp_compatibility = (PROJECT_ROOT / "docs/mcp-compatibility.md").read_text(encoding="utf-8")
+    assert f"(evidence/{name})" in releases
+    assert f"(maintainers/evidence/{name})" in mcp_compatibility

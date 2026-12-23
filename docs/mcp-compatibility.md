@@ -85,6 +85,10 @@ host-mediated run, provider-backed calls, Windows support, or an expansion of th
 certification below. The preceding rc2 gate remains preserved in the
 [0.4.0rc2 production lifecycle evidence](maintainers/evidence/2026-07-22-production-lifecycle-0.4.0rc2.md).
 
+The same rehearsal passed for `0.10.0` and `0.11.0` on 2026-12-23. There the installed
+`bundlewalker-mcp` listed all 11 tools, including `concept_evidence`. See the
+[0.10.0 and 0.11.0 production lifecycle evidence](maintainers/evidence/2026-12-23-production-lifecycle-0.10.0-and-0.11.0.md).
+
 ## VS Code certification environment
 
 The observed run took place on 2026-07-21 with these exact components. It has not been repeated since,
