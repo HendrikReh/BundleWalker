@@ -46,6 +46,37 @@ test("exchanges the bootstrap secret and opens the Library", async ({
   ).toEqual([]);
 });
 
+test("tells about the running program and returns to the page", async ({
+  page,
+}) => {
+  await page.setViewportSize({ width: 320, height: 640 });
+  const about = page.getByRole("button", { name: "About BundleWalker" });
+  await about.click();
+  const dialog = page.getByRole("dialog", { name: "About BundleWalker" });
+  await expect(dialog.getByText("Copyright © 2026 Hendrik Reh")).toBeVisible();
+  await expect(dialog.getByText("Workspace format")).toBeVisible();
+  expect(
+    await page.evaluate(() => document.documentElement.scrollWidth),
+  ).toBeLessThanOrEqual(320);
+  const scan = await new AxeBuilder({ page }).analyze();
+  expect(
+    scan.violations.filter(
+      ({ impact }) => impact === "serious" || impact === "critical",
+    ),
+  ).toEqual([]);
+
+  await page.keyboard.press("Escape");
+  await expect(dialog).toBeHidden();
+  await expect(about).toBeFocused();
+
+  // The list of workspaces beside the button stays inside the page.
+  await page.getByRole("button", { name: /^Workspace/ }).click();
+  const list = page.getByRole("link", { name: "Manage workspaces" });
+  await expect(list).toBeVisible();
+  const left = await list.evaluate((link) => link.getBoundingClientRect().left);
+  expect(left).toBeGreaterThanOrEqual(0);
+});
+
 test("focuses and titles a route-level error", async ({ page }) => {
   await page.goto("/browse/topics/missing");
 

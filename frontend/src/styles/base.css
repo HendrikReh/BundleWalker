@@ -327,6 +327,22 @@ main[tabindex="-1"]:focus {
   background: var(--selected);
 }
 
+.about-button {
+  width: 2.5rem;
+  padding: 0;
+  border-color: transparent;
+  color: var(--text-muted);
+}
+
+.about-button svg {
+  width: 1.25rem;
+  height: 1.25rem;
+}
+
+.brand + .about-button {
+  margin-inline-start: auto;
+}
+
 .workspace-name {
   position: relative;
   color: var(--text-muted);
@@ -704,7 +720,7 @@ label {
   padding-block-start: 0.75rem;
 }
 
-.confirm-dialog {
+.dialog {
   width: min(30rem, calc(100% - 2rem));
   padding: 1.5rem;
   border: 1px solid var(--border);
@@ -717,11 +733,11 @@ label {
   overflow-wrap: anywhere;
 }
 
-.confirm-dialog::backdrop {
+.dialog::backdrop {
   background: rgb(20 16 10 / 45%);
 }
 
-.confirm-body {
+.dialog-body {
   display: grid;
   gap: 0.75rem;
   max-height: 50vh;
@@ -729,8 +745,50 @@ label {
   overflow-y: auto;
 }
 
-.confirm-dialog .form-actions {
+.dialog .form-actions {
   justify-content: flex-end;
+}
+
+/* Short enough to be seen as a whole, also on a phone. */
+.dialog-body:has(.about-terms) {
+  max-height: calc(100vh - 14rem);
+}
+
+.about-facts {
+  display: grid;
+  gap: 0.375rem;
+  margin: 0;
+}
+
+.about-facts > div {
+  display: grid;
+  grid-template-columns: minmax(6rem, 1fr) 2fr;
+  gap: 0.75rem;
+}
+
+.about-facts dt {
+  color: var(--text-muted);
+}
+
+.about-facts dd {
+  margin: 0;
+}
+
+.about-terms {
+  display: grid;
+  gap: 0.5rem;
+  padding-block-start: 0.75rem;
+  border-block-start: 1px solid var(--border);
+  color: var(--text-muted);
+  font-size: 0.9375rem;
+}
+
+.about-terms p {
+  margin: 0;
+}
+
+.dialog .form-actions > .about-notice {
+  flex: 1;
 }
 
 .form-actions {

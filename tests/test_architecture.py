@@ -36,7 +36,7 @@ LAYERS: tuple[frozenset[str], ...] = (
     frozenset({"okf"}),
     frozenset({"conventions"}),
     frozenset({"domain"}),
-    frozenset({"convention_presets", "errors", "files", "logs", "paths"}),
+    frozenset({"build", "convention_presets", "errors", "files", "logs", "paths"}),
     frozenset({""}),
 )
 # An interface turns requests into calls of the application and its results into output. It

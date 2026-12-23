@@ -286,6 +286,26 @@ export type Severity = "error" | "warning" | "info";
 
 export const isSeverity: Check<Severity> = oneOf("error", "warning", "info");
 
+export interface WebAboutResponse {
+  readonly version: string | null;
+  readonly commit: string | null;
+  readonly modified: boolean;
+  readonly python_version: string;
+  readonly platform: string;
+  readonly okf_version: string;
+  readonly workspace_format: number;
+}
+
+export const isWebAboutResponse: Check<WebAboutResponse> = objectOf({
+  version: anyOf(isString, isNull),
+  commit: anyOf(isString, isNull),
+  modified: isBoolean,
+  python_version: isString,
+  platform: isString,
+  okf_version: isString,
+  workspace_format: isNumber,
+});
+
 export interface WebCitation {
   readonly number: number;
   readonly concept_id: string;

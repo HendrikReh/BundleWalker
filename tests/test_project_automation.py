@@ -4,13 +4,17 @@
 from __future__ import annotations
 
 import hashlib
+import io
 import json
+import os
 import re
 import shlex
 import shutil
 import subprocess
 import sys
+import tarfile
 import tomllib
+import zipfile
 from fnmatch import fnmatchcase
 from pathlib import Path
 from typing import Any, cast
@@ -23,6 +27,7 @@ from bundlewalker.interfaces.mcp_schemas import READER_TOOL_SPECS, TOOL_SPECS
 PROJECT_ROOT = Path(__file__).resolve().parents[1]
 FULL_SHA = re.compile(r"^[^@]+@[0-9a-f]{40}$")
 NODE_VERSION = "22.22.3"
+COMMIT_STEP = "Require the commit of this run in both packages"
 WEB_RESOURCE_SMOKE = (
     "from importlib.resources import files; "
     "assert files('bundlewalker.interfaces.web').joinpath('static/index.html').is_file()"
@@ -537,6 +542,51 @@ def test_codeql_scans_python_on_changes_and_schedule() -> None:
     assert workflow["on"]["schedule"] == [{"cron": "23 4 * * 1"}]
     assert workflow["jobs"]["analyze"]["strategy"]["matrix"] == {"language": ["python"]}
     _assert_actions_are_sha_pinned(workflow)
+
+
+@pytest.mark.parametrize("name", ["ci", "publish-testpypi", "publish-pypi"])
+def test_packages_without_the_commit_of_the_run_are_refused(name: str, tmp_path: Path) -> None:
+    steps = _steps(_yaml(f".github/workflows/{name}.yml"), "build")
+    names = [step["name"] for step in steps]
+    script = next(step for step in steps if step["name"] == COMMIT_STEP)["run"]
+    build = next(i for i, step in enumerate(steps) if "uv build " in step.get("run", ""))
+    assert build < names.index(COMMIT_STEP)
+    upload = next(i for i, step in enumerate(steps) if "upload-artifact" in step.get("uses", ""))
+    assert names.index(COMMIT_STEP) < upload
+
+    # The step as it stands in the workflow, with the Python of this test.
+    script = script.replace("uv run python", shlex.quote(sys.executable))
+    commit = "a" * 40
+    for wheel, sdist, accepted in (
+        (commit, commit, True),
+        (f"{commit}-dirty", commit, False),
+        (commit, "b" * 40, False),
+        (None, commit, False),
+        (commit, None, False),
+    ):
+        _write_packages(tmp_path / "dist", wheel, sdist)
+        result = subprocess.run(
+            ["bash", "-eo", "pipefail", "-c", script],
+            cwd=tmp_path,
+            env={**os.environ, "GITHUB_SHA": commit},
+            capture_output=True,
+            check=False,
+        )
+        assert (result.returncode == 0) is accepted, (wheel, sdist, result.stderr)
+
+
+def _write_packages(dist: Path, wheel: str | None, sdist: str | None) -> None:
+    dist.mkdir(exist_ok=True)
+    with zipfile.ZipFile(dist / "bundlewalker-1.0-py3-none-any.whl", "w") as archive:
+        archive.writestr("bundlewalker/__init__.py", "")
+        if wheel is not None:
+            archive.writestr("bundlewalker/_commit.txt", f"{wheel}\n")
+    with tarfile.open(dist / "bundlewalker-1.0.tar.gz", "w:gz") as archive:
+        content = b"" if sdist is None else f"{sdist}\n".encode()
+        name = "PKG-INFO" if sdist is None else "src/bundlewalker/_commit.txt"
+        member = tarfile.TarInfo(f"bundlewalker-1.0/{name}")
+        member.size = len(content)
+        archive.addfile(member, io.BytesIO(content))
 
 
 def test_testpypi_workflow_is_manual_oidc_only_and_verifies_publication() -> None:

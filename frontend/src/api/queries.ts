@@ -45,6 +45,16 @@ export function evidenceQuery(ids: readonly string[], digest?: string) {
   });
 }
 
+/** The running program. It stays the same as long as the server runs. */
+export function useAbout() {
+  return useQuery({
+    queryKey: ["about"],
+    queryFn: () => apiClient.about(),
+    staleTime: Infinity,
+    retry: false,
+  });
+}
+
 /**
  * The snapshot of the whole wiki, with every text and every link in it.
  *

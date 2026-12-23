@@ -6,6 +6,7 @@ import type { WebBookmark } from "../../api/contracts";
 import { apiClient } from "../../api/queries";
 import { BrandMark, Icon } from "../../components/Icon";
 import { RequestError } from "../../components/RequestError";
+import { About } from "../about/About";
 import { WorkspaceSearch } from "./WorkspaceSearch";
 import { WorkspaceEditor, type WorkspaceEditorTarget } from "./WorkspaceEditor";
 import {
@@ -79,6 +80,7 @@ export default function WorkspaceManager() {
           <BrandMark />
           <strong>BundleWalker</strong>
         </div>
+        <About />
       </header>
       <main>
         <div className="page manager">
