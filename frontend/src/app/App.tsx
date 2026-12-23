@@ -5,6 +5,7 @@ import { useEffect, useRef } from "react";
 import { Link, Outlet, useLocation } from "react-router";
 
 import { useWorkspace } from "../api/queries";
+import { About } from "../features/about/About";
 import { useImportQueueController } from "../features/ingestion/useImportQueue";
 import { WorkspaceSwitcher } from "../features/workspaces/WorkspaceSwitcher";
 import { BrandMark, Icon } from "../components/Icon";
@@ -160,6 +161,7 @@ export function App() {
           {workspace.data ? (
             <WorkspaceSwitcher name={workspace.data.display_name} />
           ) : null}
+          <About />
           {workspace.data && workspace.error ? (
             <RequestError error={workspace.error} />
           ) : null}

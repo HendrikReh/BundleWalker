@@ -3,6 +3,7 @@
 
 import { anyOf, isNull, type Check } from "./check";
 import {
+  isWebAboutResponse,
   isWebExportResponse,
   isWebCrossSearchResponse,
   type WebCrossSearchRequest,
@@ -84,6 +85,10 @@ export class ApiError extends Error {
 export class ApiClient {
   #csrfToken: string | null = null;
   #managerToken: string | null = null;
+
+  about() {
+    return this.#get("/api/v1/about", isWebAboutResponse);
+  }
 
   prepareEdit(request: WebEditRequest) {
     return this.#post("/api/v1/explorer/edits", request, isWebReviewResponse);

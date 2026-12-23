@@ -45,6 +45,8 @@ upgrade, rollback, and portability guarantees.
 Search [existing issues](https://github.com/HendrikReh/BundleWalker/issues) first. If the problem
 is new, open an issue with the BundleWalker version, operating system, Python version, installation
 method, command or MCP host, expected behavior, actual behavior, and a minimal reproduction.
+In the cockpit, [**About BundleWalker**](docs/user-guide.md#see-version-commit-and-license) copies
+the version, the system and the Python version for you.
 
 Remove credentials, private source material, generated knowledge, and unnecessary absolute paths
 from logs or diagnostics before posting them.

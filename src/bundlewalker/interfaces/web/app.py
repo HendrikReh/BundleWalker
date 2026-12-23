@@ -17,9 +17,13 @@ from starlette.responses import JSONResponse, PlainTextResponse, RedirectRespons
 from starlette.routing import Route, Router
 from starlette.types import ASGIApp, Message, Receive, Scope, Send
 
-from bundlewalker.application import ApplicationError, WorkspaceApplication
+from bundlewalker.application import ApplicationError, WorkspaceApplication, about
 from bundlewalker.application.bookmarks import WorkspaceManager
-from bundlewalker.interfaces.web.api import create_api_routes, create_manager_routes
+from bundlewalker.interfaces.web.api import (
+    create_about_route,
+    create_api_routes,
+    create_manager_routes,
+)
 from bundlewalker.interfaces.web.assets import ValidatedWebAssets, validate_web_assets
 from bundlewalker.interfaces.web.contracts import MAX_WEB_REQUEST_BYTES, WebOpenBookmarkResponse
 from bundlewalker.interfaces.web.errors import unexpected_exception_handler
@@ -57,6 +61,7 @@ def create_web_app(
 
     manager = WorkspaceManager()
     cockpits: dict[Workspace, BrowserSession] = {}
+    about_route = create_about_route(about.current())
 
     async def bootstrap(request: Request) -> Response:
         session = sessions.exchange(request.query_params.get("token", ""))
@@ -120,7 +125,7 @@ def create_web_app(
             cockpit = WorkspaceApplication(workspace)
             app.mount(
                 session.prefix,
-                Router(routes=[*create_api_routes(cockpit, manager), *cockpit_pages]),
+                Router(routes=[about_route, *create_api_routes(cockpit, manager), *cockpit_pages]),
             )
             cockpits[workspace] = session
         payload = WebOpenBookmarkResponse(key=session.prefix.removeprefix("/w/"))
@@ -139,6 +144,7 @@ def create_web_app(
             Route("/bootstrap", bootstrap, methods=["GET"]),
             Route("/assets/{asset_path:path}", asset, methods=["GET"]),
             Route("/workspaces", spa_shell, methods=["GET"]),
+            about_route,
             *create_manager_routes(manager, launch),
             *(create_api_routes(application, manager) if application else ()),
             *(cockpit_pages if application else ()),

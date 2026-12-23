@@ -94,6 +94,26 @@ jobs:
         run: uv build --clear --no-sources
       - name: Validate distribution metadata
         run: uv run twine check dist/*
+      - name: Require the commit of this run in both packages
+        shell: bash
+        run: |
+          uv run python - <<'PY'
+          import os
+          import tarfile
+          import zipfile
+          from pathlib import Path
+
+          expected = os.environ["GITHUB_SHA"] + "\n"
+          name = "bundlewalker/_commit.txt"
+          wheel = next(Path("dist").glob("*.whl"))
+          with zipfile.ZipFile(wheel) as archive:
+              assert archive.read(name).decode() == expected
+          sdist = next(Path("dist").glob("*.tar.gz"))
+          with tarfile.open(sdist, "r:gz") as archive:
+              member = archive.extractfile(f"{sdist.name.removesuffix('.tar.gz')}/src/{name}")
+              assert member is not None
+              assert member.read().decode() == expected
+          PY
       - name: Validate packaged browser assets
         shell: bash
         run: |

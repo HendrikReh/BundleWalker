@@ -67,6 +67,10 @@ git diff --check
 The commands must all exit zero. The `dist/` directory must contain exactly one
 `bundlewalker-*.whl` and one `bundlewalker-*.tar.gz` for the declared version.
 
+Both packages carry the commit they were built from in `bundlewalker/_commit.txt`, which the
+**About** dialog of the cockpit shows. `-dirty` after it means that tracked files differed from the
+commit. The workflows refuse packages that name another commit than that of their run.
+
 ## Workspace lifecycle evidence
 
 Before publishing any prerelease or release that can read BundleWalker workspaces, attach or link

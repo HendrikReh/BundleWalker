@@ -4,6 +4,17 @@ All notable BundleWalker releases are recorded here.
 
 ## [Unreleased]
 
+### Added
+
+- **About BundleWalker** in the header of the cockpit shows the version, the Git commit,
+  the copyright and license, and the technical details that a bug report needs, with a
+  button to copy them. Wheels and source distributions carry the commit they were built from.
+
+### Fixed
+
+- Closing a confirmation in the cockpit gives the keyboard focus back to the button that
+  opened it.
+
 ## [v0.10.0] - 2026-12-22
 
 The web cockpit has one Library and one Health page, and shows on every page whether a

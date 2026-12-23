@@ -3,7 +3,7 @@
 
 import type { ReactNode } from "react";
 
-export type IconName = "back" | "inbox" | "folder" | "plus" | "search";
+export type IconName = "back" | "folder" | "inbox" | "info" | "plus" | "search";
 
 const PATHS: Readonly<Record<IconName, ReactNode>> = {
   back: (
@@ -14,6 +14,12 @@ const PATHS: Readonly<Record<IconName, ReactNode>> = {
   ),
   folder: (
     <path d="M3 7V5a1 1 0 0 1 1-1h5l2 3h9a1 1 0 0 1 1 1v10a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V7Zm0 3h18" />
+  ),
+  info: (
+    <>
+      <circle cx="12" cy="12" r="9" />
+      <path d="M12 11v5.5M12 7.5v.01" />
+    </>
   ),
   plus: <path d="M12 5v14M5 12h14" />,
   search: (

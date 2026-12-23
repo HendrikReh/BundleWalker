@@ -27,6 +27,7 @@ from bundlewalker.application import (
     maintenance,
 )
 from bundlewalker.application import explorer as ex
+from bundlewalker.application.about import About
 from bundlewalker.application.bookmarks import WorkspaceManager
 from bundlewalker.domain import is_concept_id
 from bundlewalker.interfaces.web import contracts as dto
@@ -179,6 +180,16 @@ def _explorer_routes(application: WorkspaceApplication) -> tuple[Route, ...]:
         Route("/api/v1/explorer", explore, methods=["GET"]),
         Route("/api/v1/explorer/passage", passage, methods=["POST"]),
     )
+
+
+def create_about_route(about: About) -> Route:
+    """Create the one route that both the manager and every cockpit have."""
+    answer = dto.WebAboutResponse(**about.model_dump())
+
+    async def show(_: Request) -> Response:
+        return _json_response(answer)
+
+    return Route("/api/v1/about", show, methods=["GET"])
 
 
 def create_api_routes(

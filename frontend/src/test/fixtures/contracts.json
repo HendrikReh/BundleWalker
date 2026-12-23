@@ -1,4 +1,13 @@
 {
+  "about": {
+    "commit": "cccccccccccccccccccccccccccccccccccccccc",
+    "modified": false,
+    "okf_version": "0.3",
+    "platform": "Linux (x86_64)",
+    "python_version": "3.13.0",
+    "version": "1.2.3",
+    "workspace_format": 1
+  },
   "answer": {
     "citations": [
       {

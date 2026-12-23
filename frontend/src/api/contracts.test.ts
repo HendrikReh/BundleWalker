@@ -8,6 +8,7 @@ import type { Check } from "./check";
 import * as contracts from "./contracts";
 
 const checks: Readonly<Record<keyof typeof examples, Check<unknown>>> = {
+  about: contracts.isWebAboutResponse,
   answer: contracts.isWebAnswerResponse,
   bookmarks: contracts.isWebBookmarksResponse,
   create_workspace: contracts.isWebCreateWorkspaceResponse,

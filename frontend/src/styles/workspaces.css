@@ -215,8 +215,28 @@
     margin-top: 0.5rem;
   }
   .workspace-name {
-    max-width: calc(100vw - 14rem);
+    max-width: calc(100vw - 17rem);
     min-width: 5rem;
+  }
+
+  /* The list ends at the edge of the page, below the button beside the name. */
+  .workspace-popover {
+    inset-inline-end: -3rem;
+  }
+}
+
+/* On a phone, the name of the workspace needs the room more than that of the program. */
+@media (max-width: 26rem) {
+  .app-shell .brand strong {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    overflow: hidden;
+    clip-path: inset(50%);
+  }
+
+  .workspace-name {
+    max-width: calc(100vw - 9rem);
   }
 }
 

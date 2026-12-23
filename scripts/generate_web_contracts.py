@@ -212,6 +212,15 @@ def _examples() -> dict[str, object]:
         remediation="Add a description.",
     )
     responses = {
+        "about": contracts.WebAboutResponse(
+            version="1.2.3",
+            commit="c" * 40,
+            modified=False,
+            python_version="3.13.0",
+            platform="Linux (x86_64)",
+            okf_version="0.3",
+            workspace_format=1,
+        ),
         "pick_directory": contracts.WebPickDirectoryResponse(path="/workspaces/Field notes"),
         "pick_directory_cancel": contracts.WebPickDirectoryResponse(path=None),
         "create_workspace": contracts.WebCreateWorkspaceResponse(id="3" * 32),

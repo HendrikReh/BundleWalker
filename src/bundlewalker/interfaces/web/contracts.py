@@ -38,6 +38,7 @@ from bundlewalker.application import (
     exchange,
 )
 from bundlewalker.application import explorer as ex
+from bundlewalker.application.about import About
 from bundlewalker.conventions import ConventionsStyle
 from bundlewalker.domain import (
     MAX_CONCEPT_ID_CHARACTERS,
@@ -82,6 +83,10 @@ class _WebModel(BaseModel):
         strict=True,
         json_schema_serialization_defaults_required=True,
     )
+
+
+class WebAboutResponse(About):
+    """The running program."""
 
 
 class WebEditRequest(_WebModel):

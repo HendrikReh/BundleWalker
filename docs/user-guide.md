@@ -1111,6 +1111,22 @@ contact the provider. The preview of a public web page contacts the site you spe
 
 Bookmarks to the earlier **Lint** and **Explore** pages open Health and the Library.
 
+#### See version, commit, and license
+
+The **ⓘ** button at the end of the header opens **About BundleWalker**, also in the workspace
+manager. It shows the version, the Git commit that the program was built from, the Python
+version, the operating system, the OKF version and workspace format that BundleWalker writes, and
+the copyright and license.
+
+**Copy details** puts these facts on the clipboard for a bug report, with the full commit. They
+contain no path, no name of a person, computer or workspace, and no model. The dialog does not look
+for updates.
+
+If you run BundleWalker from a Git checkout, the commit is the one that was checked out when the
+cockpit started, and `with local changes` says that tracked files differed from it. `Not recorded`
+means that the program was built without its Git history, for example from a downloaded copy of
+the source code.
+
 #### Read pages in the Library
 
 Search looks for words in the title, ID, metadata and text of a page. It shows the ten best
