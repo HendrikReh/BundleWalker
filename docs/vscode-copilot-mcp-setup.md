@@ -29,7 +29,7 @@ provider.
 You need:
 
 - Visual Studio Code with GitHub Copilot chat and local Agent mode available;
-- BundleWalker `0.10.0` installed as a tool, or a source checkout prepared with
+- BundleWalker `0.11.0` installed as a tool, or a source checkout prepared with
   `uv sync --locked`;
 - an initialized workspace containing `bundlewalker.toml`; and
 - absolute paths to the MCP executable or source checkout and to the knowledge workspace.
@@ -165,7 +165,7 @@ path before trusting it.
 2. Inspect `.vscode/mcp.json` and confirm that only the intended BundleWalker executable and
    workspace are named.
 3. Run `MCP: List Servers`, select `bundlewalker`, and start it.
-4. Confirm that VS Code reports the server as running. The standard 0.10.0 server exposes
+4. Confirm that VS Code reports the server as running. The standard 0.11.0 server exposes
    eleven tools, including `concept_evidence`. Discovery in Copilot has yet to be
    verified for this release.
 

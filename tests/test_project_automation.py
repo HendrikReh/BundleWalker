@@ -599,7 +599,7 @@ def test_testpypi_workflow_is_manual_oidc_only_and_verifies_publication() -> Non
     build = workflow["jobs"]["build"]
     assert build["if"] == "github.ref == 'refs/heads/master'"
     build_commands = _run_commands(workflow, "build")
-    assert "0.10.0a*|0.10.0rc*" in build_commands
+    assert "0.11.0a*|0.11.0rc*" in build_commands
     assert "0.6.0a*|0.6.0rc*" not in build_commands
     assert "uv build --clear --no-sources" in build_commands
     assert "uv run twine check dist/*" in build_commands
@@ -872,7 +872,7 @@ def test_pypi_workflow_is_tag_gated_oidc_only_and_reuses_exact_artifacts() -> No
     for required in (
         'test "$GITHUB_REF_TYPE" = "tag"',
         'test "$GITHUB_REF_NAME" = "v${version}"',
-        r"0\.10\.0(?:rc[1-9][0-9]*)?",
+        r"0\.11\.0(?:rc[1-9][0-9]*)?",
         "uv sync --locked",
         "uv lock --check",
         "uv run pytest -m 'not eval' -q",
@@ -948,9 +948,9 @@ def test_pypi_workflow_uses_its_release_lane_and_prerelease_branches() -> None:
     assert pattern_match is not None
     version_pattern = pattern_match.group("pattern")
 
-    for version in ("0.10.0rc1", "0.10.0rc2", "0.10.0rc10", "0.10.0"):
+    for version in ("0.11.0rc1", "0.11.0rc2", "0.11.0rc10", "0.11.0"):
         assert re.fullmatch(version_pattern, version), version
-    for version in ("0.10.0rc0", "0.10.1rc1", "0.10.0a2", "0.9.0", "0.8.0", "1.0.0"):
+    for version in ("0.11.0rc0", "0.11.1rc1", "0.11.0a2", "0.10.0", "0.9.0", "1.0.0"):
         assert re.fullmatch(version_pattern, version) is None, version
 
     release_script = _step(workflow, "github-release", "Create or complete the GitHub release")[
@@ -963,9 +963,9 @@ def test_pypi_workflow_uses_its_release_lane_and_prerelease_branches() -> None:
     )
     assert prerelease_match is not None
     prerelease_pattern = prerelease_match.group("pattern")
-    for version in ("0.10.0rc1", "0.10.0rc2", "0.10.0rc10"):
+    for version in ("0.11.0rc1", "0.11.0rc2", "0.11.0rc10"):
         assert fnmatchcase(version, prerelease_pattern), version
-    assert not fnmatchcase("0.10.0", prerelease_pattern)
+    assert not fnmatchcase("0.11.0", prerelease_pattern)
     assert not fnmatchcase("0.6.0rc1", prerelease_pattern)
 
 
@@ -1079,7 +1079,7 @@ def _run_pypi_verification(
     """Run the actual verification shell and checksum code without the network or real delays."""
     workflow = _yaml(".github/workflows/publish-pypi.yml")
     script = _step(workflow, "verify", "Install and smoke-test published release")["run"]
-    version = "0.10.0"
+    version = "0.11.0"
     dist = tmp_path / "dist"
     dist.mkdir()
     urls: list[dict[str, object]] = []
@@ -1423,8 +1423,8 @@ def test_production_lifecycle_rehearsal_is_manual_read_only_and_supported_only()
         "${{ matrix.os }}-py${{ matrix.python-version }}"
     )
     assert (
-        artifact_name.replace("${{ env.LIFECYCLE_ARTIFACT_VERSION }}", "0.10.0")
-        == "production-lifecycle-0.10.0-${{ matrix.os }}-py${{ matrix.python-version }}"
+        artifact_name.replace("${{ env.LIFECYCLE_ARTIFACT_VERSION }}", "0.11.0")
+        == "production-lifecycle-0.11.0-${{ matrix.os }}-py${{ matrix.python-version }}"
     )
     _assert_actions_are_sha_pinned(workflow)
 
@@ -1435,8 +1435,8 @@ def test_production_lifecycle_rehearsal_policy_is_published_without_premature_cl
     changelog = (PROJECT_ROOT / "CHANGELOG.md").read_text(encoding="utf-8")
 
     for required in (
-        "gh workflow run rehearse-production-lifecycle.yml --ref master -f version=0.10.0",
-        "production-lifecycle-0.10.0-<os>-py<python-version>",
+        "gh workflow run rehearse-production-lifecycle.yml --ref master -f version=0.11.0",
+        "production-lifecycle-0.11.0-<os>-py<python-version>",
         "rehearse_production_lifecycle.py",
         '--workspace "$REHEARSAL_ROOT/$release"',
         "Ubuntu 24.04",
