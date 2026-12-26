@@ -5,7 +5,9 @@
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>BundleWalker · A local wiki for your agents</title>
   <meta name="description" content="Curate a local Markdown wiki for AI agents. Review changes, trace claims to original sources and connect your agent through MCP.">
-  <meta name="theme-color" content="#fffbeb">
+  <meta name="color-scheme" content="light dark">
+  <meta name="theme-color" content="#fcd34d" media="(prefers-color-scheme: light)">
+  <meta name="theme-color" content="#f2bd35" media="(prefers-color-scheme: dark)">
   <link rel="canonical" href="https://hendrikreh.github.io/BundleWalker/">
   <meta property="og:type" content="website">
   <meta property="og:title" content="BundleWalker · A local wiki for your agents">
@@ -18,136 +20,275 @@
   <meta name="twitter:card" content="summary_large_image">
   <link rel="apple-touch-icon" href="assets/apple-touch-icon-180.png" sizes="180x180">
   <link rel="icon" href="assets/favicon.svg" type="image/svg+xml">
+  <link rel="preload" href="assets/IBMPlexSerif-Bold-Latin1.woff2" as="font" type="font/woff2" crossorigin>
   <link rel="stylesheet" href="style.css">
   <script defer src="site.js"></script>
 </head>
 <body id="top">
   <a class="skip" href="#main">Skip to content</a>
   <svg class="symbols" aria-hidden="true" xmlns="http://www.w3.org/2000/svg">
-    <symbol id="external" viewBox="0 0 24 24"><path d="M5 19 19 5M6 5h13v13"/></symbol>
-    <symbol id="arrow" viewBox="0 0 24 24"><path d="M3 12h18m-8-8 8 8-8 8"/></symbol>
+    <symbol id="external" viewBox="0 0 24 24"><path d="M6 18 18 6M8 6h10v10"/></symbol>
+    <symbol id="arrow" viewBox="0 0 24 24"><path d="M3 12h18m-7-7 7 7-7 7"/></symbol>
     <symbol id="copy" viewBox="0 0 24 24"><rect x="8" y="8" width="13" height="13" rx="2"/><path d="M15 5a2 2 0 0 0-2-2H5a2 2 0 0 0-2 2v8a2 2 0 0 0 2 2"/></symbol>
-    <symbol id="book" viewBox="0 0 24 24"><path d="M12 6C9 4 6 4 2 5v14c4-1 7-1 10 1 3-2 6-2 10-1V5c-4-1-7-1-10 1Zm0 0v14"/></symbol>
+    <symbol id="check" viewBox="0 0 24 24"><path d="m4 13 5 5L20 6"/></symbol>
+    <symbol id="block" viewBox="0 0 24 24"><path d="M6 6l12 12M18 6 6 18"/></symbol>
   </svg>
 
-  <header>
+  <header class="cover">
     <div class="wrap bar">
-      <a href="#top" class="brand"><img src="assets/bundlewalker-logo.svg" alt="BundleWalker" width="195" height="43"></a>
+      <a href="#top" class="brand"><img src="assets/bundlewalker-logo-on-amber.svg" alt="BundleWalker" width="195" height="43"></a>
       <nav aria-label="Main">
         <a href="#how-it-works">How it works</a>
+        <a href="#trust">Trusted access</a>
         <a href="#quickstart">Quickstart</a>
-        <a href="#docs">Documentation</a>
+        <a href="#docs">Docs</a>
       </nav>
       <a class="github" href="https://github.com/HendrikReh/BundleWalker">
         <svg viewBox="0 0 24 24" fill="currentColor" width="20" height="20" aria-hidden="true"><path d="M12 .7a11.6 11.6 0 0 0-3.67 22.61c.58.1.79-.25.79-.56v-2.16c-3.22.7-3.9-1.37-3.9-1.37-.52-1.34-1.28-1.69-1.28-1.69-1.05-.72.08-.71.08-.71 1.16.08 1.77 1.19 1.77 1.19 1.03 1.77 2.71 1.26 3.37.97.1-.75.4-1.26.74-1.55-2.57-.29-5.28-1.29-5.28-5.73 0-1.26.45-2.3 1.19-3.11-.12-.29-.52-1.47.11-3.07 0 0 .98-.31 3.19 1.19a11 11 0 0 1 5.8 0c2.21-1.5 3.18-1.19 3.18-1.19.64 1.6.24 2.78.12 3.07.74.81 1.19 1.85 1.19 3.11 0 4.45-2.71 5.43-5.3 5.72.42.36.79 1.06.79 2.14v3.18c0 .31.21.67.8.56A11.6 11.6 0 0 0 12 .7Z"/></svg>
-        GitHub <svg class="icon" aria-hidden="true"><use href="#external"/></svg>
+        GitHub
       </a>
     </div>
   </header>
 
   <main id="main">
-    <section class="hero wrap" aria-labelledby="headline">
-      <div>
-        <a class="release" href="https://github.com/HendrikReh/BundleWalker/releases/tag/v{{VERSION}}">
-          v{{VERSION}} <span>Public beta</span>
-        </a>
-        <h1 id="headline">A local wiki<br> for <span>your agents<svg viewBox="0 0 330 20" preserveAspectRatio="none" aria-hidden="true">
-          <path fill="#d97706" d="M1 14C44 5 179-4 281 3c19 1 41 4 47 7l-6 2 5 2C237 5 101 9 10 19L2 17l6-2Z"/>
-          <path fill="none" stroke="#d97706" stroke-width="2" d="M29 19Q155 3 286 12"/>
-        </svg></span></h1>
-        <p>Review every change, trace claims to their sources, and choose what your agents can trust.</p>
-        <div class="actions">
-          <a class="button primary" href="#quickstart">Get started <svg class="icon" aria-hidden="true"><use href="#arrow"/></svg></a>
-          <a class="button" href="https://github.com/HendrikReh/BundleWalker/blob/v{{VERSION}}/docs/user-guide.md"><svg class="icon" aria-hidden="true"><use href="#book"/></svg>Read the docs</a>
-        </div>
-        <div class="install">
-          <code>uv tool install "bundlewalker=={{VERSION}}"</code>
-          <button type="button" hidden aria-label="Copy install command" class="copy"><svg class="icon" aria-hidden="true"><use href="#copy"/></svg></button>
-        </div>
-      </div>
-      <div class="illustration">
-        <img src="assets/card-catalog.webp" alt="A verified card travels from the local catalog to an agent’s terminal." width="1536" height="1024" fetchpriority="high">
-      </div>
-    </section>
-    <section class="steps" id="how-it-works" aria-labelledby="flow-heading">
-      <div class="wrap">
-        <h2 id="flow-heading">How it works</h2>
-        <ol>
-          <li>
-            <img src="assets/import.svg" alt="" width="100" height="84">
-            <h3>Bring your notes</h3>
-            <p>Queue Markdown or text files. You can also preview text from a PDF or web page and correct it before import.</p>
-          </li>
-          <li>
-            <img src="assets/review.svg" alt="" width="100" height="84">
-            <h3>Check the evidence</h3>
-            <p>Your model proposes linked Markdown pages. Review the diff, then follow citations back to the original lines before verifying a page.</p>
-          </li>
-          <li>
-            <img src="assets/ask.svg" alt="" width="100" height="84">
-            <h3>Connect your agent</h3>
-            <p>Connect Codex, Claude Code, Antigravity or OpenCode through the local <a href="https://github.com/HendrikReh/BundleWalker/blob/v{{VERSION}}/docs/user-guide.md#use-bundlewalker-through-a-local-mcp-host">MCP server</a>. The BundleWalker skill helps your agent find verified pages, cite sources and flag missing evidence.</p>
-            <p class="agent-setup">
-              <a href="https://github.com/HendrikReh/BundleWalker/blob/v{{VERSION}}/docs/agent-skill.md">Set up your agent <span aria-hidden="true">→</span></a>
-              <small>Use <code>--trusted</code> to require verified pages.</small>
-            </p>
-          </li>
-        </ol>
-      </div>
-    </section>
-
-    <section class="wrap explore" aria-labelledby="explore-heading">
-      <div>
-        <h2 id="explore-heading">See what your agent knows</h2>
-        <p><strong>“Can I format this memory card?”</strong></p>
-        <blockquote>
-          <p>“Your backup policy requires two independent copies. I found the verified rule in <strong>Backup plan</strong>, but I can’t confirm that both backups exist.”</p>
-        </blockquote>
-        <p>Follow <strong>Photo archive</strong> to <strong>Backup plan</strong> under <a href="https://github.com/HendrikReh/BundleWalker/blob/v{{VERSION}}/docs/user-guide.md#explore-an-okf-bundle">Connections</a>. Trace the rule to its source and check when the page was reviewed.</p>
-        <p><a href="https://github.com/HendrikReh/BundleWalker/blob/v{{VERSION}}/docs/user-guide.md#trusted-agent-access">Trusted Agent Access</a> withholds an edited rule until someone verifies it again.</p>
-      </div>
-      <a class="example" href="assets/okf-graph.png">
-        <img src="assets/okf-graph.png" alt="View the full graph. Camera checklist and Travel journal link to Photo archive, which links to Backup plan and File naming." width="1484" height="936" loading="lazy">
-      </a>
-    </section>
-
-    <section class="wrap quick" id="quickstart" aria-labelledby="quick-heading">
-      <div>
-        <h2 id="quick-heading">Quickstart</h2>
-        <p>Use Python 3.13 or 3.14 on macOS or Linux. Install with <a href="https://docs.astral.sh/uv/">uv</a> or use pip in an active virtual environment. <a href="https://github.com/HendrikReh/BundleWalker/blob/v{{VERSION}}/LICENSE-SCOPE.md">Commercial use requires separate permission.</a></p>
-        <p>Install BundleWalker, then run <code>bundlewalker-web</code> outside a workspace. Press <kbd>Ctrl</kbd> + <kbd>C</kbd> in the terminal to stop it.</p>
-        <p>In the <a href="https://github.com/HendrikReh/BundleWalker/blob/v{{VERSION}}/docs/user-guide.md#manage-workspace-bookmarks">workspace manager</a>, choose <strong>New workspace</strong> to start from a template, <strong>Add workspace</strong> to bookmark an existing wiki, or <strong>Read a folder</strong> to open an OKF bundle.</p>
-      </div>
-      <div class="terminal">
-        <div class="choices" hidden>
-          <div role="group" aria-label="Installation method">
-            <button type="button" data-method="uv" aria-pressed="true">uv</button>
-            <button type="button" data-method="pip" aria-pressed="false">pip</button>
+    <section class="cover" aria-labelledby="headline">
+      <div class="hero wrap">
+        <div class="pitch">
+          <a class="release" href="https://github.com/HendrikReh/BundleWalker/releases/tag/v{{VERSION}}">
+            v{{VERSION}} <span>Public beta</span>
+          </a>
+          <h1 id="headline">A local wiki for your agents</h1>
+          <p>Review every change, trace claims to their sources, and choose what your agents can trust.</p>
+          <div class="actions">
+            <a class="button primary" href="#quickstart">Get started <svg class="icon" aria-hidden="true"><use href="#arrow"/></svg></a>
+            <a class="button" href="https://github.com/HendrikReh/BundleWalker/blob/v{{VERSION}}/docs/user-guide.md">Read the docs</a>
           </div>
-          <button type="button" hidden class="copy" aria-label="Copy quickstart commands"><svg class="icon" aria-hidden="true"><use href="#copy"/></svg>Copy</button>
+          <div class="install">
+            <code>uv tool install "bundlewalker=={{VERSION}}"</code>
+            <button type="button" hidden aria-label="Copy install command" class="copy"><svg class="icon" aria-hidden="true"><use href="#copy"/></svg></button>
+          </div>
         </div>
-        <pre><code><span data-method="uv">uv tool install "bundlewalker=={{VERSION}}"</span><span data-method="pip" hidden>pip install bundlewalker=={{VERSION}}</span>
-bundlewalker-web</code></pre>
+        <img class="drawer" src="assets/card-catalog.webp" alt="A verified card travels from the local catalog to an agent’s terminal." width="1536" height="1024" fetchpriority="high">
       </div>
-      <p class="next"><strong>Ready to import?</strong> <a href="https://github.com/HendrikReh/BundleWalker/blob/v{{VERSION}}/docs/user-guide.md#model-and-provider-setup">Set up a model</a>, then <a href="https://github.com/HendrikReh/BundleWalker/blob/v{{VERSION}}/docs/user-guide.md#import-several-files-in-the-browser">queue your files</a> or <a href="https://github.com/HendrikReh/BundleWalker/blob/v{{VERSION}}/docs/user-guide.md#preview-a-pdf-or-web-page">preview a PDF or web page</a>. Public web previews contact the selected site. Ingestion and questions can send text to your provider and incur charges.</p>
+    </section>
+
+    <section class="wrap steps" id="how-it-works" aria-labelledby="flow-heading">
+      <h2 id="flow-heading">How it works</h2>
+      <ol>
+        <li>
+          <div class="step">
+            <h3>Bring your notes</h3>
+            <p>Paste text or <a href="https://github.com/HendrikReh/BundleWalker/blob/v{{VERSION}}/docs/user-guide.md#import-several-files-in-the-browser">queue Markdown and text files</a>. You can also <a href="https://github.com/HendrikReh/BundleWalker/blob/v{{VERSION}}/docs/user-guide.md#preview-a-pdf-or-web-page">preview the text of a PDF or web page</a> and correct it before import.</p>
+          </div>
+          <div class="field top">
+            <picture>
+              <source media="(max-width: 760px) and (prefers-color-scheme: dark)" srcset="assets/cockpit/add-narrow-dark.webp" width="800" height="1120">
+              <source media="(max-width: 760px)" srcset="assets/cockpit/add-narrow-light.webp" width="800" height="1120">
+              <source media="(prefers-color-scheme: dark)" srcset="assets/cockpit/add-wide-dark.webp">
+              <img src="assets/cockpit/add-wide-light.webp" alt="Add source: a note about a backup review is pasted in and named backup-review-december.md." width="2160" height="1440" loading="lazy">
+            </picture>
+          </div>
+        </li>
+        <li>
+          <div class="step">
+            <h3>Decide on each proposal</h3>
+            <p>Your model drafts linked pages with citations. BundleWalker checks the draft and marks what it adds and removes. Nothing enters the wiki until you apply it.</p>
+          </div>
+          <div class="field left">
+            <picture>
+              <source media="(max-width: 760px) and (prefers-color-scheme: dark)" srcset="assets/cockpit/review-narrow-dark.webp" width="800" height="1120">
+              <source media="(max-width: 760px)" srcset="assets/cockpit/review-narrow-light.webp" width="800" height="1120">
+              <source media="(prefers-color-scheme: dark)" srcset="assets/cockpit/review-wide-dark.webp">
+              <img src="assets/cockpit/review-wide-light.webp" alt="Review: the page Backup plan with one sentence removed, two added, and the buttons Discard proposal and Apply proposal." width="2160" height="1440" loading="lazy">
+            </picture>
+          </div>
+        </li>
+        <li>
+          <div class="step">
+            <h3>Check the evidence</h3>
+            <p>Follow a citation back to the original lines. Then verify the page under your reviewer ID and set the date of its next review.</p>
+          </div>
+          <div class="field right">
+            <picture>
+              <source media="(max-width: 760px) and (prefers-color-scheme: dark)" srcset="assets/cockpit/evidence-narrow-dark.webp" width="1080" height="1280">
+              <source media="(max-width: 760px)" srcset="assets/cockpit/evidence-narrow-light.webp" width="1080" height="1280">
+              <source media="(prefers-color-scheme: dark)" srcset="assets/cockpit/evidence-wide-dark.webp">
+              <img src="assets/cockpit/evidence-wide-light.webp" alt="Evidence: the page Backup plan rests on lines 3 to 5 of the original backup policy, which are highlighted." width="2160" height="1440" loading="lazy">
+            </picture>
+          </div>
+        </li>
+        <li>
+          <div class="step">
+            <h3>Connect your agent</h3>
+            <p>Codex, Claude Code, Antigravity and OpenCode read the wiki through the local <a href="https://github.com/HendrikReh/BundleWalker/blob/v{{VERSION}}/docs/user-guide.md#use-bundlewalker-through-a-local-mcp-host">MCP server</a>. The BundleWalker skill teaches them to find verified pages, cite sources and flag missing evidence.</p>
+            <p><a class="more" href="https://github.com/HendrikReh/BundleWalker/blob/v{{VERSION}}/docs/agent-skill.md">Set up your agent <svg class="icon" aria-hidden="true"><use href="#arrow"/></svg></a></p>
+          </div>
+          <div class="field ink">
+            <div class="connect">
+              <p>Claude Code, for example</p>
+              <pre><code>claude mcp add --scope local \
+  --transport stdio bundlewalker -- \
+  "/path/to/bundlewalker-mcp" \
+  --workspace "/path/to/wiki" <b>--trusted</b></code></pre>
+              <dl>
+                <div><dt>search_concepts</dt><dd>finds eligible pages</dd></div>
+                <div><dt>read_concept</dt><dd>returns a page and its path to the source</dd></div>
+                <div><dt>concept_evidence</dt><dd>checks a batch of pages</dd></div>
+              </dl>
+            </div>
+          </div>
+        </li>
+      </ol>
+    </section>
+
+    <section class="trust" id="trust" aria-labelledby="trust-heading">
+      <div class="wrap">
+        <div class="intro">
+          <h2 id="trust-heading">Your agent reads only what you checked</h2>
+          <p>A check covers the exact text of a page. When someone changes that text, <a href="https://github.com/HendrikReh/BundleWalker/blob/v{{VERSION}}/docs/user-guide.md#trusted-agent-access">Trusted Agent Access</a> withholds the page until a person verifies it again.</p>
+        </div>
+        <fieldset>
+          <legend>Can I format this memory card?</legend>
+          <div class="switch">
+            <input type="radio" name="page" id="checked" checked><label for="checked">As checked</label>
+            <input type="radio" name="page" id="edited"><label for="edited">After an edit</label>
+          </div>
+        </fieldset>
+        <div class="gate">
+          <article class="card">
+            <p class="tab"><code>wiki/topics/backup-plan.md</code></p>
+            <h3>Backup plan</h3>
+            <p class="rule">Keep <strong class="as-checked">two independent copies</strong><strong class="as-edited">one copy</strong> of every photo before you format a memory card.</p>
+            <p>Open five photos from each copy before you trust it.</p>
+            <p class="cites">Rests on <strong>Backup policy</strong>, lines 3–5</p>
+            <p class="state as-checked">Checked by a person</p>
+            <p class="state as-edited">Changed since the last check</p>
+          </article>
+          <div class="pass" aria-hidden="true">
+            <svg class="icon as-checked"><use href="#check"/></svg>
+            <svg class="icon as-edited"><use href="#block"/></svg>
+          </div>
+          <div class="reply">
+            <p>The agent calls <code>read_concept</code> and gets</p>
+            <div class="stack">
+              <pre class="as-checked"><code>{
+  "status": <b>"ok"</b>,
+  "items": [{
+    "title": "Backup plan",
+    "trust": "human-reviewed",
+    "freshness": "fresh"
+  }],
+  "evidence": [{
+    "path": [
+      "topics/backup-plan",
+      "sources/82bdfb486df3-backup-policy"
+    ],
+    "start_line": 3,
+    "end_line": 5
+  }]
+}</code></pre>
+              <pre class="as-edited"><code>{
+  "status": <b>"insufficient_evidence"</b>,
+  "items": [],
+  "reasons": ["unverified"],
+  "markdown": null,
+  "evidence": []
+}</code></pre>
+            </div>
+            <blockquote>
+              <div class="stack">
+                <p class="as-checked">“Your backup policy requires two independent copies. I found the verified rule in Backup plan, but I can’t confirm that both backups exist.”</p>
+                <p class="as-edited">“I can’t rely on Backup plan. Its current text has no human check. Please verify it before you format the card.”</p>
+              </div>
+              <footer>Example answer. The response above is shortened.</footer>
+            </blockquote>
+          </div>
+        </div>
+        <p class="limit">BundleWalker detects that a page changed. It can’t prove that a claim is true, so the check stays with you.</p>
+      </div>
+    </section>
+
+    <section class="wrap files" aria-labelledby="files-heading">
+      <div class="intro">
+        <h2 id="files-heading">Plain files you can keep</h2>
+        <p>The wiki is linked Markdown in the <a href="https://github.com/open-knowledge-format/open-knowledge-format">Open Knowledge Format</a> (OKF), so any text editor opens it. Under <a href="https://github.com/HendrikReh/BundleWalker/blob/v{{VERSION}}/docs/user-guide.md#explore-an-okf-bundle">Connections</a> you see which pages depend on the one you are about to change.</p>
+      </div>
+      <dl class="tree">
+        <div><dt>raw/</dt><dd>Accepted sources, byte for byte</dd></div>
+        <div><dt>wiki/</dt><dd>Index and log, kept up to date for you</dd></div>
+        <div class="in"><dt>sources/</dt><dd>One page for each original</dd></div>
+        <div class="in"><dt>topics/</dt><dd>Subjects such as <em>Backup plan</em></dd></div>
+        <div class="in"><dt>entities/</dt><dd>People, places and things</dd></div>
+        <div class="in"><dt>syntheses/</dt><dd>Answers you decided to save</dd></div>
+        <div><dt>conventions.md</dt><dd>Your rules for the model</dd></div>
+      </dl>
+      <div class="field top">
+        <picture>
+          <source media="(max-width: 760px) and (prefers-color-scheme: dark)" srcset="assets/cockpit/connections-narrow-dark.webp" width="800" height="1120">
+          <source media="(max-width: 760px)" srcset="assets/cockpit/connections-narrow-light.webp" width="800" height="1120">
+          <source media="(prefers-color-scheme: dark)" srcset="assets/cockpit/connections-wide-dark.webp">
+          <img src="assets/cockpit/connections-wide-light.webp" alt="Connections: Lisbon trip and Camera checklist link to Photo archive, which links to File naming, Backup plan and its source." width="2160" height="1440" loading="lazy">
+        </picture>
+      </div>
+    </section>
+
+    <section class="quick" id="quickstart" aria-labelledby="quick-heading">
+      <div class="wrap">
+        <h2 id="quick-heading">Quickstart</h2>
+        <div class="terminal">
+          <div class="choices" hidden>
+            <div role="group" aria-label="Installation method">
+              <button type="button" data-method="uv" aria-pressed="true">uv</button>
+              <button type="button" data-method="pip" aria-pressed="false">pip</button>
+            </div>
+            <button type="button" hidden class="copy" aria-label="Copy quickstart commands"><svg class="icon" aria-hidden="true"><use href="#copy"/></svg>Copy</button>
+          </div>
+          <pre><code><span data-method="uv">uv tool install "bundlewalker=={{VERSION}}"</span><span data-method="pip" hidden>pip install bundlewalker=={{VERSION}}</span>
+bundlewalker-web</code></pre>
+        </div>
+        <div class="notes">
+          <div>
+            <h3>Install</h3>
+            <p>Use Python 3.13 or 3.14 on macOS or Linux. Install with <a href="https://docs.astral.sh/uv/">uv</a> or use pip in an active virtual environment.</p>
+          </div>
+          <div>
+            <h3>Open a wiki</h3>
+            <p>Run <code>bundlewalker-web</code> outside a workspace. In the <a href="https://github.com/HendrikReh/BundleWalker/blob/v{{VERSION}}/docs/user-guide.md#manage-workspace-bookmarks">workspace manager</a>, choose <strong>New workspace</strong> to start from a template, <strong>Add workspace</strong> to bookmark an existing wiki, or <strong>Read a folder</strong> to open an OKF bundle. Press <kbd>Ctrl</kbd> + <kbd>C</kbd> in the terminal to stop it.</p>
+          </div>
+          <div>
+            <h3>Add a model</h3>
+            <p><a href="https://github.com/HendrikReh/BundleWalker/blob/v{{VERSION}}/docs/user-guide.md#model-and-provider-setup">Set up a model</a> before your first import. Ingestion and questions can send text to your provider and incur charges. Public web previews contact the selected site.</p>
+          </div>
+        </div>
+        <p class="terms"><a href="https://github.com/HendrikReh/BundleWalker/blob/v{{VERSION}}/LICENSE-SCOPE.md">Commercial use requires separate permission.</a></p>
+      </div>
     </section>
 
     <section id="docs" class="wrap docs" aria-labelledby="docs-heading">
       <h2 id="docs-heading">Documentation</h2>
       <div class="links">
-        <a href="https://github.com/HendrikReh/BundleWalker/blob/v{{VERSION}}/docs/user-guide.md#maintain-a-concept">Edit and verify pages</a>
-        <a href="https://github.com/HendrikReh/BundleWalker/blob/v{{VERSION}}/docs/user-guide.md#make-a-workspace-copy-or-export-a-bundle">Copy or export a bundle</a>
-        <a href="https://github.com/HendrikReh/BundleWalker/blob/v{{VERSION}}/docs/tutorial.md">Personal workbook tutorial</a>
-        <a href="https://github.com/HendrikReh/BundleWalker/blob/v{{VERSION}}/docs/user-guide.md">User guide</a>
-        <a href="https://github.com/HendrikReh/BundleWalker/blob/v{{VERSION}}/docs/user-guide.md#complete-cli-reference">CLI reference</a>
-        <a href="https://github.com/HendrikReh/BundleWalker/blob/v{{VERSION}}/docs/user-guide.md#use-the-local-web-review-cockpit">Local web app</a>
-        <a href="https://github.com/HendrikReh/BundleWalker/blob/v{{VERSION}}/docs/user-guide.md#use-bundlewalker-through-a-local-mcp-host">MCP server setup</a>
-        <a href="https://github.com/HendrikReh/BundleWalker/blob/v{{VERSION}}/docs/agent-skill.md">Agent skill</a>
-        <a href="https://github.com/HendrikReh/BundleWalker/blob/v{{VERSION}}/docs/workspace-compatibility.md">Backups and compatibility</a>
+        <div>
+          <h3>Learn</h3>
+          <a href="https://github.com/HendrikReh/BundleWalker/blob/v{{VERSION}}/docs/tutorial.md">Personal workbook tutorial</a>
+          <a href="https://github.com/HendrikReh/BundleWalker/blob/v{{VERSION}}/docs/user-guide.md">User guide</a>
+          <a href="https://github.com/HendrikReh/BundleWalker/blob/v{{VERSION}}/docs/user-guide.md#complete-cli-reference">CLI reference</a>
+        </div>
+        <div>
+          <h3>Connect</h3>
+          <a href="https://github.com/HendrikReh/BundleWalker/blob/v{{VERSION}}/docs/agent-skill.md">Agent skill</a>
+          <a href="https://github.com/HendrikReh/BundleWalker/blob/v{{VERSION}}/docs/user-guide.md#use-bundlewalker-through-a-local-mcp-host">MCP server setup</a>
+          <a href="https://github.com/HendrikReh/BundleWalker/blob/v{{VERSION}}/docs/user-guide.md#use-the-local-web-review-cockpit">Local web app</a>
+        </div>
+        <div>
+          <h3>Maintain</h3>
+          <a href="https://github.com/HendrikReh/BundleWalker/blob/v{{VERSION}}/docs/user-guide.md#maintain-a-concept">Edit and verify pages</a>
+          <a href="https://github.com/HendrikReh/BundleWalker/blob/v{{VERSION}}/docs/user-guide.md#make-a-workspace-copy-or-export-a-bundle">Copy or export a bundle</a>
+          <a href="https://github.com/HendrikReh/BundleWalker/blob/v{{VERSION}}/docs/workspace-compatibility.md">Backups and compatibility</a>
+        </div>
       </div>
     </section>
   </main>
-  <footer>
+  <footer class="site">
     <div class="wrap">
       <a href="#top" class="brand"><img src="assets/bundlewalker-banner-dark.svg" alt="BundleWalker home" width="412" height="103" loading="lazy"></a>
       <span>© 2026 Hendrik Reh</span>
