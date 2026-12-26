@@ -1281,9 +1281,11 @@ html:has(.reader) {
   font-weight: 600;
 }
 
+/* Digests, addresses and reviewer IDs have no spaces: they break to fit the page. */
 .evidence-view {
   display: grid;
   gap: 2.5rem;
+  overflow-wrap: anywhere;
 }
 
 .evidence-view > section {

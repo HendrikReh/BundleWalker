@@ -4,6 +4,11 @@ All notable BundleWalker releases are recorded here.
 
 ## [Unreleased]
 
+### Fixed
+
+- The Evidence view of a page no longer scrolls sideways on a phone. The digest of an original
+  text, and other long text without spaces, now breaks to fit the page.
+
 ## [v0.11.0] - 2026-12-23
 
 The web cockpit says which version it is and from which commit it was built, so a bug report
