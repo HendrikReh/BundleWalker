@@ -4,7 +4,7 @@
 import { mkdirSync, writeFileSync, readdirSync } from "node:fs";
 import { join, dirname } from "node:path";
 import AxeBuilder from "@axe-core/playwright";
-import { decide, expect, smokeState, test } from "./fixtures";
+import { chooseModel, decide, expect, smokeState, test } from "./fixtures";
 
 test("explores an external bundle without initialization and follows backlinks", async ({
   page,
@@ -161,4 +161,44 @@ test("confirms the visible files before creating a separate workspace", async ({
   await page.getByRole("button", { name: "Create workspace copy" }).click();
   await expect(page.getByRole("button", { name: "Open copy" })).toBeVisible();
   expect(readdirSync(root).sort()).toEqual(["index.md", "rate.md"]);
+});
+
+test("keeps the evidence of a source inside a phone's width", async ({
+  page,
+}) => {
+  await page.getByRole("link", { name: "Add source" }).click();
+  await page.getByRole("textbox", { name: "File name" }).fill("wide.md");
+  await page
+    .getByRole("textbox", { name: "Text" })
+    .fill(`https://example.test/${"unbroken".repeat(40)}\n\nA short line.`);
+  await chooseModel(page);
+  await page.getByRole("button", { name: "Prepare proposal" }).click();
+  await decide(page, "Apply");
+  await page
+    .getByRole("status")
+    .filter({ hasText: "Applied" })
+    .getByRole("link")
+    .first()
+    .click();
+  await page.getByRole("link", { name: "Evidence", exact: true }).click();
+
+  await page.setViewportSize({ width: 400, height: 800 });
+  const show = page.getByRole("button", { name: /^Show original text/ });
+  // Once for the whole source, and once for the lines that a claim cites.
+  await expect(show).toHaveCount(2);
+  await show.first().click();
+  await show.click();
+  const originals = page.locator(".x-original");
+  await expect(originals.getByText(/Verified SHA-256/)).toHaveCount(2);
+  for (const colorScheme of ["light", "dark"] as const) {
+    await page.emulateMedia({ colorScheme });
+    expect(
+      await page.evaluate(() => document.documentElement.scrollWidth),
+    ).toBeLessThanOrEqual(400);
+    for (const text of await originals.locator("pre").all()) {
+      expect(
+        await text.evaluate((box) => box.scrollWidth - box.clientWidth),
+      ).toBe(0);
+    }
+  }
 });
