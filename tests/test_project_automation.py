@@ -323,6 +323,21 @@ def test_pages_uses_the_latest_release_for_every_pin_and_tagged_link(tmp_path: P
     assert (tmp_path / "output").read_text().strip() == "tag=v2.10.3"
 
 
+def test_pages_ships_every_file_and_section_it_refers_to() -> None:
+    pages = PROJECT_ROOT / "pages"
+    html = (pages / "index.html").read_text(encoding="utf-8")
+    css = (pages / "style.css").read_text(encoding="utf-8")
+    targets = set(re.findall(r'\b(?:src|srcset|href)="([^"]+)"', html))
+    files = {target for target in targets if not target.startswith(("https://", "#"))}
+    files |= set(re.findall(r'url\("([^"]+)"\)', css))
+    assert {name for name in files if not (pages / name).is_file()} == set()
+    shown = files | {"assets/agent-preview.png"}
+    pictures = {f"assets/cockpit/{path.name}" for path in (pages / "assets/cockpit").iterdir()}
+    assert pictures <= shown
+    sections = {target[1:] for target in targets if target.startswith("#")}
+    assert sections <= set(re.findall(r'\bid="([^"]+)"', html))
+
+
 @pytest.mark.parametrize("tag", ["v1", "v2.0.0rc1", "2.0.0", "v2.0.0\nother=value"])
 def test_pages_refuses_invalid_or_nonfinal_tags(tmp_path: Path, tag: str) -> None:
     assert _build_pages(tmp_path, tag).returncode != 0
