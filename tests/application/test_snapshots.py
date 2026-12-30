@@ -416,3 +416,28 @@ async def test_relationships_recheck_originals(
     with pytest.raises(ApplicationError) as err:
         await app.relationships("topics/agents")
     assert changed and err.value.code == ApplicationErrorCode.WORKSPACE_BUSY
+
+
+def test_library_and_counts_share_only_identical_revision_work(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from unittest.mock import Mock
+
+    from bundlewalker.application import managed
+    from bundlewalker.okf.cache import derived_limit, uncached
+    from bundlewalker.okf.snapshot import Revisions
+
+    ws = workspace_with_agents(tmp_path / "workspace")
+    tree: Revisions = {str(i): (1, 2, 3, 4, 5, i) for i in range(200)}
+    sort = Mock(wraps=sorted)
+    monkeypatch.setattr(managed, "sorted", sort, raising=False)
+    initial = managed.revision_scope(ws, "library", tree)
+    count = sort.call_count
+    assert managed.revision_scope(ws, "counts", dict(reversed(tree.items()))) != initial
+    if derived_limit():
+        assert sort.call_count == count
+    tree["7"] = (1, 2, 3, 4, 6, 7)
+    updated = managed.revision_scope(ws, "library", tree)
+    assert updated != initial
+    with uncached():
+        assert updated == managed.revision_scope(ws, "library", tree)

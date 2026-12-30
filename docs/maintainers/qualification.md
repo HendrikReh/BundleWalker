@@ -83,8 +83,19 @@ full workspace counts before starting another navigation. The browser reports
 that additional wait as `inventory_wait_ms`. Each measurement job logs the first
 wait followed by the 30 reload waits, alongside the snapshot probe's maximum
 event-loop delay in `max_loop_lag_ms`. These diagnostics are separate from the
-timing gates. `server_ms` records full status and edit preparation calls and
-the Health computation. `after_response_ms` records the remaining interval
+timing gates. `server_ms` records roster, full status and edit preparation
+calls and the Health computation.
+
+For each warm reload, `library_ms` records response completion for minimal
+workspace status and the roster, the first 100 rows and heading focus, all
+relative to that navigation. `render_ms` measures roster completion to rows.
+`assertion_ms` estimates the interval from both DOM milestones through the
+readiness assertions and diagnostic readback. The browser observes DOM changes
+and focus before Playwright checks the accessible item count and focused
+heading. The gate measures the full reload through both assertions, including
+the wait for the observations. Readback follows the timed interval.
+
+`after_response_ms` records the remaining interval
 from the last observed API completion to the edit or Health readiness check,
 when available. It includes client rendering, scheduling and assertion polling.
 Server and browser intervals can overlap. Reloads include navigation,

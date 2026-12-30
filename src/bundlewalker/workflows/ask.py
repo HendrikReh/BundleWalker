@@ -14,6 +14,7 @@ from pydantic import ValidationError
 
 from bundlewalker.agents.common import AgentDependencies, AgentModel
 from bundlewalker.agents.query import (
+    CaptureEvidence,
     run_query_agent,
     run_refresh_query_agent,
     validate_cited_answer,
@@ -120,6 +121,7 @@ async def answer_question(
     as_of: datetime | None = None,
     clock: Callable[[], datetime] | None = None,
     runner: QueryRunner | None = None,
+    capture_evidence: CaptureEvidence | None = None,
 ) -> AnsweredQuestion:
     """Recover interrupted persistence, then run and validate one cited query.
 
@@ -145,7 +147,8 @@ async def answer_question(
             answer,
             reported_reads,
             current_only=current_only,
-            now=clock() if current_only and clock else as_of,
+            now=clock() if clock and (current_only or capture_evidence is not None) else as_of,
+            capture_evidence=capture_evidence,
         )
         return AnsweredQuestion(
             answer=answer,
@@ -170,6 +173,7 @@ async def answer_synthesis_refresh(
     as_of: datetime | None = None,
     clock: Callable[[], datetime] | None = None,
     runner: RefreshQueryRunner | None = None,
+    capture_evidence: CaptureEvidence | None = None,
 ) -> AnsweredSynthesisRefresh:
     """Recover, validate one refresh target, then run one cited revision query.
 
@@ -200,7 +204,8 @@ async def answer_synthesis_refresh(
             answer,
             reported_reads,
             refreshed=target.concept_id,
-            now=clock() if current_only and clock else as_of,
+            now=clock() if clock and (current_only or capture_evidence is not None) else as_of,
+            capture_evidence=capture_evidence,
             current_only=current_only,
         )
         return AnsweredSynthesisRefresh(
@@ -257,6 +262,7 @@ def _checked_answer(
     refreshed: str | None = None,
     current_only: bool,
     now: datetime | None,
+    capture_evidence: CaptureEvidence | None,
 ) -> _CheckedAnswer:
     """Validate what a runner returned, and render it from the same reading of the wiki."""
     actual_reads = frozenset(prepared.dependencies.read_ids)
@@ -277,6 +283,7 @@ def _checked_answer(
         current_only=current_only,
         workspace=prepared.dependencies.retriever.workspace,
         now=now,
+        capture_evidence=capture_evidence,
     )
     revisions = frozenset((key, documents[key].digest) for key in actual_reads if key in documents)
     return _CheckedAnswer(

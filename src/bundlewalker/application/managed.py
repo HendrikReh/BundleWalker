@@ -13,6 +13,7 @@ from dataclasses import dataclass
 from datetime import datetime
 from hashlib import sha256
 from itertools import islice
+from pathlib import Path
 from typing import Literal
 
 from pydantic import BaseModel, ConfigDict, Field
@@ -31,7 +32,7 @@ from bundlewalker.cancellation import checkpoint
 from bundlewalker.domain import LintFinding, OkfDocument
 from bundlewalker.evidence import EvidenceView
 from bundlewalker.okf.bundle import BundleInfo
-from bundlewalker.okf.cache import DerivedCache
+from bundlewalker.okf.cache import DerivedCache, derived_limit
 from bundlewalker.okf.citations import read_citations
 from bundlewalker.okf.fields import normalize_fields, parse_okf_instant, text
 from bundlewalker.okf.lint import lint_bundle
@@ -68,12 +69,39 @@ _SECRET = secrets.token_bytes(32)
 _LIFETIME = 300_000_000
 
 
+_tree_digests = DerivedCache[tuple[Path, int], tuple[Revisions, bytes]]()
+
+
+def _tree_digest(key: tuple[Path, int], tree: Mapping[str, Stamp | None]) -> bytes:
+    # Library and inventory still scan independently. Only skip canonicalization
+    # when every path and stamp matches the last scan, including unreadable files.
+    cacheable = bool(tree) and derived_limit() > 0
+    if cacheable:
+        try:
+            previous = _tree_digests.get(key)
+            if previous is not None and previous[0] == tree:
+                return previous[1]
+        except MemoryError:
+            cacheable = False
+    digest = sha256()
+    for entry in sorted(tree.items()):
+        digest.update(repr(entry).encode("utf-8", "surrogatepass"))
+    value = digest.digest()
+    if cacheable:
+        try:
+            cost = 512 + sum(512 + 4 * len(path) for path in tree)
+            if cost <= derived_limit():
+                _tree_digests.put(key, (dict(tree), value), cost)
+        except MemoryError:
+            pass
+    return value
+
+
 def revision_scope(ws: Workspace, kind: str, *trees: Mapping[str, Stamp | None]) -> bytes:
     digest = sha256(repr((ws, kind)).encode("utf-8", "surrogatepass"))
-    for tree in trees:
+    for position, tree in enumerate(trees):
         digest.update(b"\0")
-        for entry in sorted(tree.items()):
-            digest.update(repr(entry).encode("utf-8", "surrogatepass"))
+        digest.update(_tree_digest((ws.root, position), tree))
     return digest.digest()
 
 

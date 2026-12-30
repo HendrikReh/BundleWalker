@@ -5,6 +5,7 @@
 
 import argparse
 import json
+import math
 import os
 import platform
 import subprocess
@@ -79,6 +80,7 @@ def browser(log: str) -> tuple[list[float], Data, Data]:
 
 def diagnostics(snapshot: Data, log: str) -> Data:
     """Retain the probe's scheduling and deferred inventory costs outside the gate."""
+    reloads: list[dict[str, float]] = []
     waits: list[int] = []
     server: dict[str, list[float]] = {}
     ready: dict[str, int] = {}
@@ -87,14 +89,30 @@ def diagnostics(snapshot: Data, log: str) -> Data:
             row = json.loads(line)
             if "inventory_wait_ms" in row:
                 waits.append(int(row["inventory_wait_ms"]))
-            for name in ("status", "health", "edit"):
-                if name + "_ms" in row:
-                    server.setdefault(name, []).append(float(row[name + "_ms"]))
+            if row.get("stage") == "library":
+                names = (
+                    "minimal_ms",
+                    "roster_ms",
+                    "rows_ms",
+                    "focus_ms",
+                    "render_ms",
+                    "assertion_ms",
+                )
+                metrics = {name: float(row[name]) for name in names}
+                if not all(math.isfinite(value) and value >= 0 for value in metrics.values()):
+                    raise ValueError("invalid Library timing")
+                reloads.append(metrics)
+                continue
+            if "stage" not in row:
+                for name in ("status", "roster", "health", "edit"):
+                    if name + "_ms" in row:
+                        server.setdefault(name, []).append(float(row[name + "_ms"]))
             if row.get("stage") in ("health", "edit") and "after_response_ms" in row:
                 ready[row["stage"]] = int(row["after_response_ms"])
     return {
         "max_loop_lag_ms": float(snapshot["max_loop_lag_ms"]),
         "inventory_wait_ms": waits,
+        **({"library_ms": reloads} if reloads else {}),
         "server_ms": server,
         "after_response_ms": ready,
     }

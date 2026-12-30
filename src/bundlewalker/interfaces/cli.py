@@ -16,9 +16,11 @@ from typer.core import TyperGroup
 from bundlewalker import __version__
 from bundlewalker.application import (
     AnswerResult,
+    ApplicationDependencies,
     ApplicationError,
     ApplicationErrorCode,
     DiagnosticsApplication,
+    EvidenceResult,
     LifecycleApplication,
     ReviewResult,
     WorkspaceApplication,
@@ -380,13 +382,17 @@ def ask_command(
     if save and refresh is not None:
         _exit_for_error(UsageError("--save and --refresh are mutually exclusive"))
 
-    application = WorkspaceApplication(current_workspace(context))
+    snapshots: list[EvidenceResult] = []
+    application = WorkspaceApplication(
+        current_workspace(context),
+        ApplicationDependencies(answer_evidence=snapshots.append if show_evidence else None),
+    )
 
     def display(result: AnswerResult) -> None:
         typer.echo(result.markdown)
         if show_evidence and result.answer.citations:
             citations = result.answer.citations
-            evidence = _run(application.evidence(tuple(c.concept_id for c in citations)))
+            (evidence,) = snapshots
             by_id = {item.concept_id: item for item in evidence.items}
             typer.echo("\n## Evidence")
             for c in citations:
@@ -398,6 +404,7 @@ def ask_command(
                     f"trusted {item.trusted_reason or 'yes'}"
                     + (" via " + " -> ".join(item.failure_path) if item.failure_path else "")
                     + (" (" + ", ".join(item.warnings) + ")" if item.warnings else "")
+                    + f", revision {item.digest}, checked at {item.as_of}"
                 )
 
     try:

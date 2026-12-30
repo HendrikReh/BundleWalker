@@ -288,3 +288,28 @@ def test_acceptance_rejects_checkout_drift(
         acceptance.main()
     assert exc.value.code == 2
     assert checks.called == (event != "dirty-start")
+
+
+def test_collect_warm_reload_milestones_without_resource_names() -> None:
+    import json
+
+    from benchmarks import collect
+
+    metrics = {
+        "minimal_ms": 50,
+        "roster_ms": 120,
+        "rows_ms": 135,
+        "focus_ms": 136,
+        "render_ms": 15,
+        "assertion_ms": 8,
+    }
+    log = "\n".join(
+        [
+            json.dumps(dict(stage="first", **metrics)),
+            '{"roster_ms":90}',
+            json.dumps(dict(stage="library", url="private", **metrics)),
+        ]
+    )
+    values = collect.diagnostics({"max_loop_lag_ms": 1}, log)
+    assert values["library_ms"] == [metrics]
+    assert values["server_ms"] == {"roster": [90]}

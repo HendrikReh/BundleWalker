@@ -30,6 +30,47 @@ page.on("response", (response) => {
   if (path.startsWith("/api/v1/") && path !== "/api/v1/export")
     responses.push(response);
 });
+// Observe within the navigation so a slow retry in a Playwright assertion
+// cannot add a whole polling interval after the application is ready.
+await page.addInitScript(() => {
+  const times = (window.libraryTimings = {});
+  const observe = () => {
+    if (
+      document.querySelectorAll('nav[aria-label="Pages"] .concept-list > li')
+        .length === 100
+    )
+      times.rows_ms ??= performance.now();
+    if (document.activeElement?.matches("h1.reader-list-title"))
+      times.focus_ms ??= performance.now();
+    if (times.rows_ms !== undefined && times.focus_ms !== undefined) {
+      observer.disconnect();
+      document.removeEventListener("focusin", observe);
+    }
+  };
+  const observer = new MutationObserver(observe);
+  observer.observe(document, { childList: true, subtree: true });
+  document.addEventListener("focusin", observe);
+});
+
+async function milestones() {
+  return page.evaluate(() => {
+    const checked = performance.now();
+    const resources = performance.getEntriesByType("resource");
+    const received = (path) =>
+      resources.find((entry) => new URL(entry.name).pathname === path)
+        .responseEnd;
+    const { rows_ms, focus_ms } = window.libraryTimings;
+    const roster_ms = received("/api/v1/library");
+    return {
+      minimal_ms: received("/api/v1/workspace"),
+      roster_ms,
+      rows_ms,
+      focus_ms,
+      render_ms: Math.max(0, rows_ms - roster_ms),
+      assertion_ms: checked - Math.max(rows_ms, focus_ms),
+    };
+  });
+}
 async function measure(label, action) {
   stage = label;
   const before = responses.length;
@@ -37,6 +78,7 @@ async function measure(label, action) {
   await action();
   const end = performance.now();
   const elapsed = Math.round(end - start);
+  const timings = label === "library" ? await milestones() : {};
   const remaining =
     lastCompletion >= start ? Math.round(end - lastCompletion) : undefined;
   const recent = responses.slice(before);
@@ -47,6 +89,7 @@ async function measure(label, action) {
     JSON.stringify({
       stage,
       ms: elapsed,
+      ...timings,
       after_response_ms: remaining,
       requests: recent.length,
       bytes: sizes.reduce((a, b) => a + b, 0),
@@ -93,6 +136,10 @@ try {
     for (let i = 0; i < 30; i++) {
       await measure("library", async () => {
         await page.reload();
+        await page.waitForFunction(() => {
+          const times = window.libraryTimings;
+          return times.rows_ms !== undefined && times.focus_ms !== undefined;
+        });
         await ready();
       });
       await inventory();

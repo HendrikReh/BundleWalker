@@ -419,6 +419,11 @@ the result. A missing deadline or an uncited note produces a warning. A stable,
 unverified page can still qualify. In 0.11.0, current-only checks lifecycle and may
 include overdue pages.
 
+In this checkout, `--show-evidence` shows each cited revision's digest and the time
+the answer was checked. The evidence describes that revision even if someone
+edits or verifies the page before the answer is displayed. Open the Library to
+inspect the latest revision.
+
 Use `--show-evidence` or open the page in the Library to distinguish a check of the
 page itself from changes to its supporting evidence. The owner sees the reason and
 affected path when access fails. Reload after external edits. If a current-only

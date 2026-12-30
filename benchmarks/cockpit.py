@@ -21,7 +21,7 @@ from benchmarks.fixtures import generate_fixture, tree_sha256
 from benchmarks.interactions import build_evidence_graph
 from benchmarks.profiles import PROFILES
 from benchmarks.worker import SUITE_V1_TREE_SHA256, require_safe_fixture_tree
-from bundlewalker.application import administration, exchange, maintenance, managed
+from bundlewalker.application import administration, exchange, knowledge, maintenance, managed
 from bundlewalker.application.bookmarks import WorkspaceManager
 from bundlewalker.okf.derived import regenerate_indexes
 from bundlewalker.workspace import Workspace, discover_workspace, initialize_workspace
@@ -110,6 +110,7 @@ def rehearsal(profile: str, fixture: Path | None, *, series: bool = False) -> in
     with (
         patch.object(managed, "health", measure),
         patch.object(exchange, "write_archive", export),
+        patch.object(knowledge, "library", _timed("roster_ms", knowledge.library)),
         patch.object(administration, "status", _timed("status_ms", administration.status)),
         patch.object(
             maintenance, "prepare_revision", _timed("edit_ms", maintenance.prepare_revision)

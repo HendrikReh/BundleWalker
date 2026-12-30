@@ -56,6 +56,7 @@ CASES = {
         "application/test_audit.py",
     ],
     "A06": [
+        "test_coordination.py::test_cancel_during_lock_attempt_releases_without_entering",
         "application/test_admission.py",
         "interfaces/test_mcp_tools.py::test_cancellation_immediately_after_persistence_leaves_review_discoverable",
     ],
@@ -71,6 +72,7 @@ CASES = {
         "test_production_lifecycle_rehearsal.py::test_harness_rehearses_a_copy_of_a_historical_workspace",
     ],
     "A09": [
+        "application/test_snapshots.py::test_library_and_counts_share_only_identical_revision_work",
         "test_retrieval.py::test_cache_off_warm_evicted_or_unavailable_return_same_rankings",
         "interfaces/test_agent_access.py",
         "application/test_snapshots.py::test_two_roots_match_direct_search_after_eviction_edits_and_swaps",

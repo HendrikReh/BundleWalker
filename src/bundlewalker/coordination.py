@@ -244,6 +244,7 @@ def workspace_lock(workspace: Workspace) -> Generator[None]:
                     raise TransactionError("workspace transaction lock is not a regular file")
                 _lock_patiently(descriptor, _PATIENCE.get(None) or _Patience(LOCK_WAIT_SECONDS))
                 locked = True
+                checkpoint()
             except OSError as exc:
                 raise TransactionError("could not acquire workspace transaction lock") from exc
             yield
@@ -268,6 +269,7 @@ def _lock_patiently(descriptor: int, patience: _Patience) -> None:
     try:
         while True:
             try:
+                checkpoint()
                 fcntl.flock(descriptor, fcntl.LOCK_EX | fcntl.LOCK_NB)
             except BlockingIOError:
                 remaining = patience.seconds - (time.monotonic() - began)

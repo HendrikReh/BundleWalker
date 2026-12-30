@@ -155,6 +155,9 @@ def _framed_prompt(
     raise error
 
 
+type CaptureEvidence = Callable[[EvidenceView, tuple[str, ...]], None]
+
+
 def validate_cited_answer(
     answer: CitedAnswer,
     repository: OkfRepository,
@@ -167,6 +170,7 @@ def validate_cited_answer(
     current_only: bool = False,
     workspace: Workspace | None = None,
     now: datetime | None = None,
+    capture_evidence: CaptureEvidence | None = None,
 ) -> dict[str, OkfDocument]:
     """Reject an answer whose citations are malformed, lead nowhere or were not read.
 
@@ -179,9 +183,10 @@ def validate_cited_answer(
     earliest = None
     with consistent_originals(), consistent_tree(repository.root):
         documents = _answer_documents(answer, repository, read_ids, refreshed)
-        if current_only:
+        require_unchanged_reads(read_revisions, documents.get)
+        if current_only or capture_evidence is not None:
             view = EvidenceView(repository.root, documents, now or datetime.now(UTC), workspace)
-            for key in read_ids | partial_ids:
+            for key in read_ids | partial_ids if current_only else ():
                 decision = view.check(key)
                 if decision.reason:
                     raise AgentRunError(
@@ -189,7 +194,8 @@ def validate_cited_answer(
                     )
                 if decision.expires and (earliest is None or decision.expires < earliest):
                     earliest = decision.expires
-        require_unchanged_reads(read_revisions, documents.get)
+            if capture_evidence is not None:
+                capture_evidence(view, tuple(c.concept_id for c in answer.citations))
     if earliest is not None and clock is not None and clock() >= earliest:
         raise AgentRunError("query citation is not current", reason=AgentFailure.EVIDENCE_CHANGED)
     return documents

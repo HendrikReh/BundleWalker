@@ -162,6 +162,46 @@ async def relationships(ctx: WorkspaceContext, concept_id: str) -> RelationshipR
     return await ctx.browse(read, unreadable="cannot inspect relationships")
 
 
+def describe_evidence(view: EvidenceView, concept_ids: tuple[str, ...]) -> EvidenceResult:
+    """Describe the exact documents and instant of a guarded read."""
+    docs, now, bundle, inventory = view.docs, view.now, view.bundle, view.inventory
+    result: list[EvidenceItem] = []
+    for key in dict.fromkeys(concept_ids):
+        doc = docs.get(key)
+        if doc is None:
+            raise ApplicationError(ApplicationErrorCode.CONCEPT_NOT_FOUND, "concept unavailable")
+        signals = view.signals_for(key)
+        current = view.check(key)
+        trusted = view.check(key, AgentPolicy())
+        binding = view.check(key, bind=True)
+        successor = current_target(key, documents=docs, bundle=bundle, inventory=inventory)
+        computation = computation_state(doc, bundle=bundle, inventory=inventory)
+        result.append(
+            EvidenceItem(
+                support=binding.support,
+                current_reason=current.reason,
+                trusted_reason=trusted.reason,
+                failure_path=current.failure_path or trusted.failure_path,
+                warnings=current.warnings,
+                expires=format_timestamp(current.expires) if current.expires else None,
+                concept_id=key,
+                digest=doc.digest,
+                as_of=format_timestamp(now),
+                trust=signals.trust,
+                freshness=signals.freshness,
+                status=signals.status,
+                raw_status=signals.raw_status[:128] if signals.raw_status else None,
+                current=signals.current,
+                historical=signals.historical,
+                computation=computation.state,
+                successor=successor
+                if successor != key and successor and is_concept_id(successor)
+                else None,
+            )
+        )
+    return EvidenceResult(items=tuple(result))
+
+
 async def evidence(ctx: WorkspaceContext, concept_ids: tuple[str, ...]) -> EvidenceResult:
     if not 1 <= len(concept_ids) <= 100:
         raise ApplicationError(ApplicationErrorCode.INVALID_INPUT, "request 1 to 100 concepts")
@@ -175,43 +215,7 @@ async def evidence(ctx: WorkspaceContext, concept_ids: tuple[str, ...]) -> Evide
         bundle = read_bundle_info(root)
         inventory = snapshot.inventory()
         view = EvidenceView(root, docs, now, ctx.workspace, bundle=bundle, inventory=inventory)
-        result: list[EvidenceItem] = []
-        for key in dict.fromkeys(concept_ids):
-            doc = docs.get(key)
-            if doc is None:
-                raise ApplicationError(
-                    ApplicationErrorCode.CONCEPT_NOT_FOUND, "concept unavailable"
-                )
-            signals = view.signals_for(key)
-            current = view.check(key)
-            trusted = view.check(key, AgentPolicy())
-            binding = view.check(key, bind=True)
-            successor = current_target(key, documents=docs, bundle=bundle, inventory=inventory)
-            computation = computation_state(doc, bundle=bundle, inventory=inventory)
-            result.append(
-                EvidenceItem(
-                    support=binding.support,
-                    current_reason=current.reason,
-                    trusted_reason=trusted.reason,
-                    failure_path=current.failure_path or trusted.failure_path,
-                    warnings=current.warnings,
-                    expires=format_timestamp(current.expires) if current.expires else None,
-                    concept_id=key,
-                    digest=doc.digest,
-                    as_of=format_timestamp(now),
-                    trust=signals.trust,
-                    freshness=signals.freshness,
-                    status=signals.status,
-                    raw_status=signals.raw_status[:128] if signals.raw_status else None,
-                    current=signals.current,
-                    historical=signals.historical,
-                    computation=computation.state,
-                    successor=successor
-                    if successor != key and successor and is_concept_id(successor)
-                    else None,
-                )
-            )
-        return EvidenceResult(items=tuple(result))
+        return describe_evidence(view, concept_ids)
 
     return await ctx.browse(read, unreadable="cannot inspect evidence")
 

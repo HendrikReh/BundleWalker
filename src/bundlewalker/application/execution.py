@@ -8,6 +8,7 @@ from contextlib import asynccontextmanager
 from dataclasses import dataclass
 from datetime import UTC, datetime
 
+from bundlewalker.application.contracts import EvidenceResult
 from bundlewalker.application.errors import public_errors
 from bundlewalker.coordination import expensive_operation, off_event_loop, workspace_lock
 from bundlewalker.okf.repository import OkfRepository
@@ -32,6 +33,7 @@ class ApplicationDependencies:
     refresh_runner: ask_workflow.RefreshQueryRunner | None = None
     semantic_lint_runner: lint_workflow.SemanticLintRunner | None = None
     clock: Callable[[], datetime] = _utc_now
+    answer_evidence: Callable[[EvidenceResult], None] | None = None
 
 
 @dataclass(frozen=True, slots=True)

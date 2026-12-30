@@ -9,7 +9,7 @@ from functools import partial
 from pathlib import Path
 from typing import Literal
 
-from bundlewalker.application import reviews
+from bundlewalker.application import knowledge, reviews
 from bundlewalker.application.contracts import (
     MAX_QUESTION_CHARACTERS,
     AnswerResult,
@@ -22,6 +22,7 @@ from bundlewalker.application.contracts import (
 from bundlewalker.application.errors import ApplicationError, ApplicationErrorCode
 from bundlewalker.application.execution import WorkspaceContext
 from bundlewalker.coordination import off_event_loop
+from bundlewalker.evidence import EvidenceView
 from bundlewalker.transactions import recover_transactions
 from bundlewalker.workflows import ask as ask_workflow
 from bundlewalker.workflows import ingest as ingest_workflow
@@ -35,6 +36,17 @@ def _validate_question(question: str) -> None:
             ApplicationErrorCode.INVALID_INPUT,
             "question exceeds the supported limit",
         )
+
+
+def _capture(ctx: WorkspaceContext) -> Callable[[EvidenceView, tuple[str, ...]], None] | None:
+    sink = ctx.dependencies.answer_evidence
+    if sink is None:
+        return None
+
+    def capture(view: EvidenceView, ids: tuple[str, ...]) -> None:
+        sink(knowledge.describe_evidence(view, ids))
+
+    return capture
 
 
 async def _answer(
@@ -53,6 +65,7 @@ async def _answer(
         clock=ctx.dependencies.clock,
         environment=ctx.dependencies.environment,
         runner=ctx.dependencies.query_runner,
+        capture_evidence=_capture(ctx),
     )
 
 
@@ -198,6 +211,7 @@ async def prepare_refresh(
             clock=ctx.dependencies.clock,
             environment=ctx.dependencies.environment,
             runner=ctx.dependencies.refresh_runner,
+            capture_evidence=_capture(ctx),
         )
 
         def prepare() -> RefreshResult:

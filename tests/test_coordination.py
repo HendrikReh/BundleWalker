@@ -414,3 +414,50 @@ def _assert_lock_descriptor_closed_once(
     with pytest.raises(OSError) as raised:
         original_fstat(opened[0])
     assert raised.value.errno == errno.EBADF
+
+
+@pytest.mark.parametrize("blocked", [True, False])
+async def test_cancel_during_lock_attempt_releases_without_entering(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, blocked: bool
+) -> None:
+    workspace = initialize_workspace(tmp_path / "knowledge")
+    started = threading.Event()
+    resume = threading.Event()
+    entered = threading.Event()
+    real = fcntl.flock
+    attempts: list[int] = []
+    unlocked: list[int] = []
+
+    def contend(fd: int, operation: int) -> None:
+        if operation == fcntl.LOCK_UN:
+            unlocked.append(fd)
+        else:
+            attempts.append(fd)
+            if len(attempts) == 1:
+                started.set()
+                assert resume.wait(10)
+                if blocked:
+                    raise BlockingIOError
+        real(fd, operation)
+
+    def work() -> None:
+        with workspace_lock(workspace):
+            entered.set()
+
+    monkeypatch.setattr(fcntl, "flock", contend)
+    task = asyncio.create_task(off_event_loop(workspace, work))
+    try:
+        assert await asyncio.to_thread(started.wait, 10)
+        task.cancel()
+        with pytest.raises(asyncio.CancelledError):
+            await task
+    finally:
+        resume.set()
+
+    # The next worker can take the same local turn without another lock attempt.
+    assert await asyncio.wait_for(off_event_loop(workspace, lambda: True), 2)
+    assert not entered.is_set()
+    assert len(attempts) == 1
+    assert unlocked == ([] if blocked else attempts)
+    with workspace_lock(workspace):
+        pass
