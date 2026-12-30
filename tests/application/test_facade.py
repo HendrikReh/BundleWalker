@@ -779,11 +779,12 @@ async def test_a_synthesis_reads_the_live_wiki_once_in_each_step(
     result = await application.prepare_synthesis("What do agents use?", explicit_model="test:model")
 
     assert "[1] [Agents](/topics/agents.md)" in result.answer.markdown
-    # Before the model, after it, before staging, under the lock while staging, and for the
-    # review that is shown.
-    assert scans.pop(application.workspace.wiki_dir) == 5
-    # The staged tree is read once to write its indexes.
-    assert list(scans.values()) == [1]
+    # The model, answer validation, pre-staging check and displayed review use live pages.
+    assert scans.pop(application.workspace.wiki_dir) == 4
+    # Under lock, validate the copied base and read the proposal once for its indexes.
+    assert sorted(scans.values()) == [1, 1]
+    assert {root.name for root in scans} == {"wiki", "prospective-wiki"}
+    assert any(root.parent.name == "validation-workspace" for root in scans)
 
 
 async def test_the_shown_answer_is_the_one_that_was_checked(

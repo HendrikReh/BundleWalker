@@ -148,14 +148,18 @@ class Snapshot:
 
     def inventory(self) -> Inventory:
         entries: dict[str, str] = {}
-        for name, info in self.revisions.items():
+        for index, (name, info) in enumerate(self.revisions.items()):
+            if index % 64 == 0:
+                checkpoint()
             if info is None:
                 continue
             if stat.S_ISDIR(info[2]):
                 entries[name] = "directory"
             elif stat.S_ISREG(info[2]):
                 entries[name] = "markdown" if name.endswith(".md") else "asset"
-        for key in self.documents:
+        for index, key in enumerate(self.documents):
+            if index % 64 == 0:
+                checkpoint()
             name = key + ".md"
             if name in entries:
                 entries[name] = "concept"
@@ -165,7 +169,9 @@ class Snapshot:
 def _point_lookup(root: Path, revisions: Revisions) -> Callable[[str], OkfDocument | None] | None:
     """Parse only visited pages when all Markdown names are unambiguous and regular."""
     keys: set[str] = set()
-    for name, info in revisions.items():
+    for index, (name, info) in enumerate(revisions.items()):
+        if index % 64 == 0:
+            checkpoint()
         if not info or stat.S_ISLNK(info[2]):
             return None
         if not name.casefold().endswith(".md") or not stat.S_ISREG(info[2]):

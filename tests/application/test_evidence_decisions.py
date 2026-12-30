@@ -560,6 +560,7 @@ async def test_current_rechecks_partial_reads(
         "during_apply",
         "after_hash",
         "status_hash",
+        "same_bytes_link",
         "unchanged",
     ],
 )
@@ -587,6 +588,8 @@ async def test_current_rechecks_legacy_resolution(
     (root / "index.md").write_text("# Wiki\n")
     write_refresh_target(ws)
     shadow = root / "topics/topics/base.md"
+    if phase == "same_bytes_link":
+        (root / "twin.txt").write_bytes((root / "topics/base.md").read_bytes())
 
     def redirect() -> None:
         shadow.parent.mkdir()
@@ -636,7 +639,12 @@ async def test_current_rechecks_legacy_resolution(
         await app.apply_review(identity)
         assert await app.get_pending_review() is None
         return
-    _redirect_pending(monkeypatch, phase, root, shadow, redirect)
+    if phase == "same_bytes_link":
+        base = root / "topics/base.md"
+        base.unlink()
+        base.symlink_to("../twin.txt")
+    else:
+        _redirect_pending(monkeypatch, phase, root, shadow, redirect)
     if phase == "status_hash":
         from bundlewalker.application import ApplicationErrorCode
 
@@ -645,7 +653,7 @@ async def test_current_rechecks_legacy_resolution(
         assert changed.value.code == ApplicationErrorCode.WORKSPACE_BUSY
     with pytest.raises(ApplicationError):
         await app.apply_review(identity)
-    assert shadow.exists()
+    assert phase == "same_bytes_link" or shadow.exists()
     pending = await app.get_pending_review()
     assert pending and pending.status == "stale"
     await app.discard_review(identity)

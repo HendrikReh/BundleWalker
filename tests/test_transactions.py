@@ -301,6 +301,40 @@ def _concurrent_prepare_worker(
         results.put(("prepared", prepared.transaction_id))
 
 
+@pytest.mark.parametrize("change", ["add", "remove", "before_acceptance"])
+def test_materialization_changes_stale_the_review(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, change: str
+) -> None:
+    ws, source, changes, context = _ingestion(tmp_path)
+    (ws.wiki_dir / "notes.txt").write_text("Notes")
+    alias = ws.wiki_dir / "alias.txt"
+    if change == "remove":
+        alias.symlink_to("notes.txt")
+    else:
+        alias.write_text("Notes")
+    staged = prepare_transaction(ws, changes, context, source, NOW, kind=ReviewKind.INGESTION)
+    carry = commit.other_programs.carry_over
+
+    def add_link(workspace: Workspace, prospective: Path) -> None:
+        carry(workspace, prospective)
+        alias.unlink()
+        alias.symlink_to("notes.txt")
+
+    if change == "before_acceptance":
+        monkeypatch.setattr(commit.other_programs, "carry_over", add_link)
+    elif change == "remove":
+        alias.unlink()
+        alias.write_text("Notes")
+    else:
+        alias.unlink()
+        alias.symlink_to("notes.txt")
+    with pytest.raises(ReviewStaleError):
+        apply_pending_review(ws, staged.transaction_id)
+    review = get_pending_review(ws)
+    assert review and review.status == ReviewStatus.STALE
+    discard_pending_review(ws, staged.transaction_id)
+
+
 def test_review_reports_materialized_links(tmp_path: Path) -> None:
     ws, source, changes, context = _ingestion(tmp_path)
     (ws.wiki_dir / "notes.txt").write_text("Notes")

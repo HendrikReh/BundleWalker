@@ -33,6 +33,7 @@ CASES = {
         "application/test_evidence_decisions.py::test_lost_original_blocks_pending_synthesis",
         "application/test_evidence_decisions.py::test_verify_binds_the_copied_tree",
         "test_transactions.py::test_review_reports_materialized_links",
+        "test_transactions.py::test_materialization_changes_stale_the_review",
         "okf/test_derived.py::test_tree_diff_preserves_crlf_changes",
         "application/test_evidence_decisions.py::test_current_rechecks_partial_reads",
         "workflows/test_lint.py::test_lint_rejects_mixed_originals",
@@ -64,6 +65,7 @@ CASES = {
     "A06": [
         "interfaces/web/test_managed.py::test_cancel_archive_during_flat_inventory",
         "application/test_snapshots.py::test_inventory_checks_skipped_work",
+        "application/test_snapshots.py::test_snapshot_preparation_observes_cancellation",
         "application/test_snapshots.py::test_library_cancels_long_batches",
         "interfaces/web/test_managed.py::test_archive_joins_writer_before_close",
         "okf/test_repository.py::test_readable_scan_stops_during_discovery",

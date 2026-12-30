@@ -27,7 +27,7 @@ from bundlewalker.okf.repository import OkfRepository
 from bundlewalker.okf.snapshot import consistent_tree
 from bundlewalker.transactions import disk, journal, live_wiki, raw_files, storage
 from bundlewalker.transactions.journal import DraftRecord, Identity, Manifest, ReviewRecord
-from bundlewalker.transactions.reviews import eligible_roots
+from bundlewalker.transactions.reviews import eligible_roots, link_notice
 from bundlewalker.workspace import RawSource, Workspace
 
 _VALIDATION_WORKSPACE_NAME = "validation-workspace"
@@ -55,6 +55,7 @@ def _recheck_evidence(
     prospective: Path,
     drafts: tuple[DraftRecord, ...],
     base_wiki_digest: str,
+    review: ReviewRecord,
 ) -> None:
     """Copying and linting can outlast a deadline or overlap an external edit."""
     if not context.current_roots:
@@ -64,7 +65,7 @@ def _recheck_evidence(
         return
     if not eligible_roots(
         workspace,
-        context.current_roots,
+        review,
         context.clock,
         prospective,
         drafts,
@@ -121,7 +122,7 @@ def prepare_transaction_locked(
         checkpoint()
         # The owner must see the difference from the same base the journal binds.
         # Neither materialized tree alone identifies links replaced during Apply.
-        diff = "".join(f"Materialize symlink {'wiki/' + name!a}\n" for name in links)
+        diff = link_notice(links)
         diff += tree_diff(validation_workspace.wiki_dir, staged_prospective)
         prospective_digest = disk.tree_digest(staged_prospective)
         base_wiki_digest = disk.tree_digest(validation_workspace.wiki_dir)
@@ -167,7 +168,7 @@ def prepare_transaction_locked(
         )
         journal.write_identity(staging_dir, identity)
         journal.write_manifest(staging_dir, manifest)
-        _recheck_evidence(workspace, context, staged_prospective, drafts, base_wiki_digest)
+        _recheck_evidence(workspace, context, staged_prospective, drafts, base_wiki_digest, review)
         checkpoint()
         storage.publish_staged_transaction(staging_dir, transaction_dir)
         owns_staging_dir = False

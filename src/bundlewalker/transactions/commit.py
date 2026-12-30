@@ -62,7 +62,7 @@ def accept_and_commit_locked(
     identity, review = journal.authenticated_review_records(transaction_dir, manifest)
     if not reviews.eligible_roots(
         workspace,
-        review.current_roots,
+        review,
         clock,
         prospective,
         manifest.drafts,

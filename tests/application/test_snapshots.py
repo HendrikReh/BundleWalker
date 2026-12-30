@@ -571,3 +571,45 @@ def test_inventory_checks_skipped_work(
     finally:
         stop_requested.reset(token)
     assert 0 < visits <= 128
+
+
+@pytest.mark.parametrize("step", ["lookup", "inventory", "documents"])
+def test_snapshot_preparation_observes_cancellation(
+    tmp_path: Path, step: str, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    import asyncio
+    import threading
+    from contextlib import nullcontext
+    from datetime import UTC, datetime
+    from unittest.mock import Mock
+
+    from bundlewalker.cancellation import stop_requested
+    from bundlewalker.okf import snapshot
+
+    if step == "documents":
+        ws = workspace_with_agents(tmp_path / "workspace")
+        docs = OkfRepository(ws.wiki_dir).scan()
+    else:
+        docs = {}
+    stamp = snapshot.file_stamp(Path(__file__).stat())
+    revisions: snapshot.Revisions = {f"{i}.md": stamp for i in range(160)}
+    if step == "documents":
+        revisions.clear()
+    view = snapshot.Snapshot(tmp_path, datetime.now(UTC), docs, (), revisions)
+    event = threading.Event()
+    event.set()
+    token = stop_requested.set(event)
+    try:
+        with pytest.raises(asyncio.CancelledError):
+            if step == "lookup":
+                monkeypatch.setattr(
+                    snapshot, "consistent_tree", Mock(return_value=nullcontext(revisions))
+                )
+                with snapshot.read_snapshot(
+                    OkfRepository(tmp_path), view.now, readable=True, point=True
+                ):
+                    pytest.fail("cancelled lookup reached the reader")
+            else:
+                view.inventory()
+    finally:
+        stop_requested.reset(token)
