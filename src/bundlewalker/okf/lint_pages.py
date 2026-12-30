@@ -3,62 +3,22 @@
 
 """Lint rules for the pages of a bundle: whether they parse, their fields and their links."""
 
-import os
-import stat
-from collections.abc import Callable, Generator, Iterable, Iterator, Mapping
-from contextlib import ExitStack, contextmanager
+from collections.abc import Iterable, Iterator, Mapping
 from pathlib import Path
 
 from bundlewalker.cancellation import checkpoint
 from bundlewalker.domain import ConceptType, LintFinding, OkfDocument, Severity
-from bundlewalker.errors import InvalidDocumentError, OkfError
-from bundlewalker.files import open_directory_below
+from bundlewalker.errors import OkfError
 from bundlewalker.okf.attribution import read_attribution
 from bundlewalker.okf.bundle import BundleInfo
 from bundlewalker.okf.computations import computation_state
 from bundlewalker.okf.discovery import NonConcept
-from bundlewalker.okf.documents import RESERVED_NAMES, parse_document_bytes
+from bundlewalker.okf.documents import RESERVED_NAMES, parse_document_bytes, scan_reader
 from bundlewalker.okf.fields import items, normalize_fields, parse_okf_instant
 from bundlewalker.okf.findings import finding
 from bundlewalker.okf.graph import references_for
 from bundlewalker.okf.references import Inventory
 from bundlewalker.okf.tree import BundleEntry, BundleTree
-
-
-@contextmanager
-def _page_reader(root: Path) -> Generator[Callable[[BundleEntry], OkfDocument]]:
-    """Reuse only the current checked parent. Each regular file is opened and read anew."""
-    with ExitStack() as stack:
-        current: Path | None = None
-        directory: int
-
-        def read(page: BundleEntry) -> OkfDocument:
-            nonlocal current, directory
-            relative = Path(page.relative)
-            if relative.is_absolute() or ".." in relative.parts or relative.name != page.path.name:
-                raise InvalidDocumentError("document escapes bundle", page.path)
-            parent = relative.parent
-            if parent != current:
-                stack.close()
-                current = None
-                directory = stack.enter_context(open_directory_below(root, parent.parts, OkfError))
-                current = parent
-            try:
-                fd = os.open(
-                    relative.name, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK, dir_fd=directory
-                )
-                try:
-                    if not stat.S_ISREG(os.fstat(fd).st_mode):
-                        raise InvalidDocumentError("not a regular document", page.path)
-                    with os.fdopen(fd, "rb", closefd=False) as stream:
-                        content = stream.read()
-                finally:
-                    os.close(fd)
-            except OSError as exc:
-                raise InvalidDocumentError("cannot read document", page.path) from exc
-            return parse_document_bytes(page.path, relative, content)
-
-        yield read
 
 
 def parse_documents(
@@ -73,12 +33,13 @@ def parse_documents(
     documents: dict[str, OkfDocument] = {}
     findings: list[LintFinding] = []
     folded_ids: dict[str, str] = {}
-    with _page_reader(tree.root) as read:
+    with scan_reader(tree.root) as read:
         for index, page in enumerate(pages):
             if index % 64 == 0:
                 checkpoint()
             try:
-                document = read(page)
+                relative = Path(page.relative)
+                document = parse_document_bytes(page.path, relative, read(page.path, relative))
             except NonConcept:
                 message = "Markdown without a concept type"
                 findings.append(finding(Severity.WARNING, "OKF002", message, page.relative))

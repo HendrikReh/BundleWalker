@@ -18,7 +18,7 @@ from bundlewalker.domain import OkfDocument, is_concept_id
 from bundlewalker.errors import OkfError
 from bundlewalker.evidence import EvidenceView
 from bundlewalker.files import path_is_dir, path_is_file, path_is_symlink
-from bundlewalker.okf.attribution import Binding, read_attribution
+from bundlewalker.okf.attribution import Binding, attribution_for
 from bundlewalker.okf.bundle import BundleInfo, read_bundle_info, split_bundle_metadata
 from bundlewalker.okf.citations import parse_references, read_citations
 from bundlewalker.okf.documents import RESERVED_NAMES, parse_document
@@ -157,9 +157,10 @@ def snapshot(root: Path, *, assets: bool = False) -> Generator[Path]:
 
 
 def page_links(doc: OkfDocument, info: BundleInfo, inventory: Inventory) -> tuple[BundleLink, ...]:
-    attribution = read_attribution(doc)
+    layout = read_citations(doc.body)
+    numbered, _ = parse_references(layout.references)
+    attribution = attribution_for(doc, layout, numbered)
     bindings = list(attribution.bindings) if not attribution.issues else []
-    numbered, _ = parse_references(read_citations(doc.body).references)
     bindings.extend(Binding(str(r.number), r.target, r.start_line, r.end_line) for r in numbered)
     by_resource: dict[str, list[Binding]] = {}
     for binding in dict.fromkeys(bindings):

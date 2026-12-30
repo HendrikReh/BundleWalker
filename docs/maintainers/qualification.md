@@ -73,7 +73,11 @@ full workspace counts before starting another navigation. The browser reports
 that additional wait as `inventory_wait_ms`. Each measurement job logs the first
 wait followed by the 30 reload waits, alongside the snapshot probe's maximum
 event-loop delay in `max_loop_lag_ms`. These diagnostics are separate from the
-timing gates. Reloads include navigation,
+timing gates. `server_ms` records full status and edit preparation calls and
+the Health computation. `after_response_ms` records the remaining interval
+from the last observed API completion to the edit or Health readiness check,
+when available. It includes client rendering, scheduling and assertion polling.
+Server and browser intervals can overlap. Reloads include navigation,
 requests, rendering and the Playwright readiness check. The in-process reader
 is diagnostic. The trusted target applies to the installed MCP transport.
 

@@ -31,6 +31,7 @@ from bundlewalker.domain import LintFinding, OkfDocument
 from bundlewalker.evidence import EvidenceView
 from bundlewalker.okf.bundle import BundleInfo
 from bundlewalker.okf.cache import DerivedCache
+from bundlewalker.okf.citations import read_citations
 from bundlewalker.okf.fields import normalize_fields, parse_okf_instant, text
 from bundlewalker.okf.lint import lint_bundle
 from bundlewalker.okf.lint_pages import lint_fields, lint_footnotes
@@ -131,22 +132,28 @@ def _metrics(
         yield "past-checks"
     if s.trust == "unverified" and not s.historical:
         yield "unchecked"
+    sources = any(
+        text(x.get("resource")) for x in normalize_fields(doc.metadata.model_extra or {}).sources
+    )
+    needs_citation = doc.metadata.type != "Source" and not sources
+    check_outdated = s.status != "deprecated" and bool(outdated)
+    if not needs_citation and not check_outdated:
+        return
+    # A navigation link alone cannot be evidence. Structured source bindings
+    # and numbered references are the two ways page_links can mark a citation.
+    if not sources and not read_citations(doc.body).references:
+        if needs_citation:
+            yield "no-sources"
+        return
     links = page_links(doc, info, inventory)
-    if s.status != "deprecated" and any(
+    if check_outdated and any(
         link.target != doc.concept_id
         and link.target in outdated
         and link.field in {"citation", "sources.resource"}
         for link in links
     ):
         yield "outdated-evidence"
-    if (
-        doc.metadata.type != "Source"
-        and not any(link.field == "citation" for link in links)
-        and not any(
-            text(x.get("resource"))
-            for x in normalize_fields(doc.metadata.model_extra or {}).sources
-        )
-    ):
+    if needs_citation and not any(link.field == "citation" for link in links):
         yield "no-sources"
 
 

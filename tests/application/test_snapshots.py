@@ -285,19 +285,20 @@ async def test_status_reuses_only_unchanged_counts(
     from unittest.mock import patch
 
     from bundlewalker.okf.cache import uncached
+    from bundlewalker.okf.snapshot import Snapshot
 
     ws = workspace_with_agents(tmp_path / "workspace")
     app = WorkspaceApplication(ws)
     page = ws.wiki_dir / "topics/agents.md"
     calls = 0
-    original = OkfRepository.scan_readable
+    original = Snapshot.count_types
 
-    def scan(repo: OkfRepository) -> ReadableBundle:
+    def scan(snapshot: Snapshot) -> tuple[dict[str, int], int]:
         nonlocal calls
         calls += 1
-        return original(repo)
+        return original(snapshot)
 
-    monkeypatch.setattr(OkfRepository, "scan_readable", scan)
+    monkeypatch.setattr(Snapshot, "count_types", scan)
     with patch("bundlewalker.application.reviews.summary", return_value=None) as summary:
         first = await app.status()
         assert first.concept_counts["Topic"] >= 1
@@ -317,3 +318,29 @@ async def test_status_reuses_only_unchanged_counts(
     page.unlink()
     assert (await app.status()).invalid_documents == 0
     assert "Guide" not in (await app.status()).concept_counts
+
+
+async def test_cold_counts_validate_pages_without_materializing_the_wiki(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from bundlewalker.okf.cache import derived_limit, uncached
+
+    if not derived_limit():
+        pytest.skip("the disabled cache uses full discovery")
+    ws = workspace_with_agents(tmp_path / "workspace")
+    app = WorkspaceApplication(ws)
+    root = ws.wiki_dir
+    (root / "plain.md").write_text("Notes without a type")
+    (root / "custom.md").write_text("---\ntype: Extension\ncustom: 1\n---\nText")
+    (root / "bad.md").write_bytes(b"---\ntype: Topic\n---\n\xff")
+    (root / "bad-time.md").write_text("---\ntype: Topic\ntimestamp: nope\n---\n")
+    with uncached():
+        expected = await app.status()
+
+    def unexpected(repo: OkfRepository) -> ReadableBundle:
+        pytest.fail("counts should not retain all documents")
+
+    monkeypatch.setattr(OkfRepository, "scan_readable", unexpected)
+    got = await app.status()
+    assert got == expected and got.invalid_documents == 2
+    assert got.concept_counts["Extension"] == 1

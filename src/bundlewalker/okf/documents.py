@@ -3,6 +3,10 @@
 
 from __future__ import annotations
 
+import os
+import stat
+from collections.abc import Callable, Generator
+from contextlib import ExitStack, contextmanager
 from hashlib import sha256
 from pathlib import Path, PurePosixPath
 from typing import cast
@@ -12,6 +16,7 @@ from pydantic import ValidationError
 
 from bundlewalker.domain import OkfDocument, OkfMetadata
 from bundlewalker.errors import InvalidDocumentError, OkfError
+from bundlewalker.files import open_directory_below
 from bundlewalker.okf.cache import DerivedCache
 from bundlewalker.okf.discovery import NonConcept
 from bundlewalker.okf.fields import items
@@ -77,6 +82,47 @@ def clear_parse_cache() -> None:
     forget_readings()
 
 
+@contextmanager
+def scan_reader(root: Path) -> Generator[Callable[[Path, Path], bytes]]:
+    """Reuse only the current checked parent. Each regular file is opened and read anew."""
+    with ExitStack() as stack:
+        current: Path | None = None
+        directory: int
+
+        def read(path: Path, relative: Path) -> bytes:
+            nonlocal current, directory
+            if relative.is_absolute() or ".." in relative.parts or root / relative != path:
+                raise InvalidDocumentError("document escapes bundle", path)
+            parent = relative.parent
+            if parent != current:
+                stack.close()
+                current = None
+                directory = stack.enter_context(
+                    open_directory_below(
+                        root,
+                        parent.parts,
+                        lambda _: InvalidDocumentError("cannot read document", path),
+                    )
+                )
+                current = parent
+            try:
+                fd = os.open(
+                    relative.name, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK, dir_fd=directory
+                )
+                try:
+                    if not stat.S_ISREG(os.fstat(fd).st_mode):
+                        raise InvalidDocumentError("not a regular document", path)
+                    with os.fdopen(fd, "rb", closefd=False) as stream:
+                        content = stream.read()
+                finally:
+                    os.close(fd)
+            except OSError as exc:
+                raise InvalidDocumentError("cannot read document", path) from exc
+            return content
+
+        yield read
+
+
 def parse_document(path: Path, root: Path, *, exact_names: bool = False) -> OkfDocument:
     relative = _relative_document_path(path, root)
     if (relative.name if exact_names else relative.name.casefold()) in RESERVED_NAMES:
@@ -89,14 +135,23 @@ def parse_document(path: Path, root: Path, *, exact_names: bool = False) -> OkfD
     return parse_document_bytes(path, relative, content)
 
 
-def parse_document_bytes(path: Path, relative: Path, content: bytes) -> OkfDocument:
-    """Parse bytes already read through a checked directory descriptor."""
+def _page_parts(path: Path, content: bytes) -> tuple[str, str]:
     try:
         text = content.decode("utf-8")
     except UnicodeDecodeError as exc:
         raise InvalidDocumentError("document is not UTF-8", path) from exc
+    return _frontmatter_and_body(text, path)
 
-    frontmatter, body = _frontmatter_and_body(text, path)
+
+def document_type(path: Path, content: bytes) -> str:
+    """Validate the entire page, retaining only its type for aggregate counts."""
+    frontmatter, _ = _page_parts(path, content)
+    return _parse_metadata(frontmatter, path).type
+
+
+def parse_document_bytes(path: Path, relative: Path, content: bytes) -> OkfDocument:
+    """Parse bytes already read through a checked directory descriptor."""
+    frontmatter, body = _page_parts(path, content)
     return OkfDocument(
         concept_id=relative.with_suffix("").as_posix(),
         path=path,

@@ -5,6 +5,7 @@
 
 import os
 import stat
+from collections import Counter
 from collections.abc import Callable, Generator, Mapping
 from contextlib import contextmanager
 from dataclasses import dataclass
@@ -16,7 +17,8 @@ from bundlewalker.cancellation import checkpoint
 from bundlewalker.domain import OkfDocument
 from bundlewalker.errors import InvalidDocumentError, OkfError, WorkspaceBusyError
 from bundlewalker.files import path_is_dir
-from bundlewalker.okf.documents import RESERVED_NAMES, parse_document
+from bundlewalker.okf.discovery import NonConcept
+from bundlewalker.okf.documents import RESERVED_NAMES, document_type, parse_document, scan_reader
 from bundlewalker.okf.references import Inventory
 from bundlewalker.okf.repository import OkfRepository, SkippedDocument
 from bundlewalker.paths import belongs_to_another_program
@@ -96,6 +98,31 @@ class Snapshot:
     skipped: tuple[SkippedDocument, ...]
     revisions: Mapping[str, Stamp | None]
     lookup: Callable[[str], OkfDocument | None] | None = None
+
+    def count_types(self) -> tuple[dict[str, int], int]:
+        """Stream validated types only when discovery has ruled out ambiguous paths."""
+        if self.lookup is None:
+            discovered = Counter(doc.metadata.type for doc in self.documents.values())
+            return dict(sorted(discovered.items())), len(self.skipped)
+        counts: Counter[str] = Counter()
+        invalid = 0
+        with scan_reader(self.root) as read:
+            for index, (name, info) in enumerate(self.revisions.items()):
+                if index % 64 == 0:
+                    checkpoint()
+                if not info or not stat.S_ISREG(info[2]):
+                    continue
+                relative = Path(name)
+                if relative.suffix != ".md" or relative.name.casefold() in RESERVED_NAMES:
+                    continue
+                path = self.root / relative
+                try:
+                    counts[document_type(path, read(path, relative))] += 1
+                except NonConcept:
+                    continue
+                except InvalidDocumentError:
+                    invalid += 1
+        return dict(sorted(counts.items())), invalid
 
     def inventory(self) -> Inventory:
         entries: dict[str, str] = {}

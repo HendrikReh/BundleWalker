@@ -51,6 +51,28 @@ measure of CPU utilization or storage latency.
 | Idle server | Below 512 MiB | Preserves a bounded resident footprint for an open desktop workspace. The largest observation was 404.3 MiB. |
 | Transaction process | Below 1 GiB | Preparation temporarily holds multiple views of a 100 MiB wiki and validates the whole proposal. Observed peak was 700.1 MiB. Enforcing the ceiling catches retained copies. |
 
+## Instrumented repeat
+
+[Run 52782783022](https://github.com/HendrikReh/BundleWalker/actions/runs/52782783022)
+on `a999ce7` repeated the four environments before the cold-path changes.
+The runner images, tool versions and CPU architectures matched the earlier
+runs. These are boundary samples, so they cannot rule out interference within
+an exercise. All four temporary volumes reported 4,096-byte allocation units.
+
+| Runner | Logical CPUs | One-minute load range | Minimum free GiB, rounded | Library p95 ms | Lint p95 ms |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| Ubuntu 3.13 | 4 | 0.8–1.2 | 83 | 253 | 1,638.7 |
+| Ubuntu 3.14 | 4 | 0.6–1.0 | 86 | 256 | 1,537.0 |
+| macOS 3.13 | 3 | 8.1–55.1 | 42 | 374 | 2,114.0 |
+| macOS 3.14 | 3 | 6.3–51.1 | 42 | 274 | 2,430.8 |
+
+The highest p95 across runners was 140.2 ms for search, 17.5 ms for page
+open and 145.4 ms for trusted MCP. The largest cache, idle and transaction
+observations were 139.1, 402.3 and 699.1 MiB respectively. All numeric limits
+held. The high initial macOS load warrants retaining every observation and
+measuring on both systems again after review. Do not extrapolate a margin
+of safety to other storage devices or concurrent workloads.
+
 ## Decision boundary
 
 Cold starts, edit preparation, and event-loop delays remain diagnostics. On

@@ -23,6 +23,7 @@ from bundlewalker.domain import (
     DraftConcept,
     ReviewKind,
 )
+from bundlewalker.errors import OkfError
 from bundlewalker.okf.derived import terminate_diff_chunk
 from bundlewalker.okf.repository import OkfRepository
 from bundlewalker.okf.revision import Revision
@@ -83,8 +84,15 @@ def prepare(workspace: Workspace, request: Maintenance, now: datetime) -> str:
     ensure_no_pending_review(workspace)
     revision = request.revision
     repository = OkfRepository(workspace.wiki_dir)
-    documents = repository.scan()
-    page = documents.get(revision.key)
+    # Only source replacement needs all existing digests up front. The transaction
+    # still validates the entire bundle after taking its lock.
+    documents = repository.scan() if revision.action == "version" else None
+    try:
+        page = (
+            documents.get(revision.key) if documents is not None else repository.get(revision.key)
+        )
+    except OkfError as exc:
+        raise invalid("Page changed or unavailable. Reload the explorer.") from exc
     if page is None or page.digest != request.digest:
         raise invalid("Page changed or unavailable. Reload the explorer.")
     source = None
@@ -101,7 +109,7 @@ def prepare(workspace: Workspace, request: Maintenance, now: datetime) -> str:
             description=page.metadata.description or title,
         )
         drafts = [draft]
-        if revision.action == "version":
+        if documents is not None:
             if (page.metadata.model_extra or {}).get("status") == "deprecated":
                 raise invalid("Update the current version of this source instead.")
             source_versions(workspace, request)

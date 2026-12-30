@@ -182,3 +182,27 @@ async def test_lost_original_blocks_pending_synthesis(tmp_path: Path) -> None:
         await app.apply_review(identity)
     await app.discard_review(identity)
     assert not (ws.wiki_dir / "syntheses/decision.md").exists()
+
+
+async def test_stale_edit_checks_target_before_scanning_the_bundle(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    ws = initialize_workspace(tmp_path / "knowledge", occurred_at=NOW)
+    topic(ws, "note", reviewed=False)
+    app = WorkspaceApplication(ws)
+    request = Maintenance(
+        id="topics/note",
+        digest="0" * 64,
+        action="edit",
+        actor="alice",
+        title="Revised",
+        body="A change.",
+    )
+
+    def unexpected(repo: OkfRepository) -> dict[str, object]:
+        pytest.fail("the stale target should prevent transaction preparation")
+
+    monkeypatch.setattr(OkfRepository, "scan", unexpected)
+    with pytest.raises(ApplicationError, match="Page changed"):
+        await app.prepare_revision(request)
+    assert await app.get_pending_review() is None

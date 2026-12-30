@@ -11,6 +11,7 @@ import resource
 import shutil
 import sys
 import time
+from collections.abc import Awaitable, Callable
 from datetime import datetime
 from pathlib import Path
 from typing import BinaryIO
@@ -20,11 +21,21 @@ from benchmarks.fixtures import generate_fixture, tree_sha256
 from benchmarks.interactions import build_evidence_graph
 from benchmarks.profiles import PROFILES
 from benchmarks.worker import SUITE_V1_TREE_SHA256, require_safe_fixture_tree
-from bundlewalker.application import exchange, managed
+from bundlewalker.application import administration, exchange, maintenance, managed
 from bundlewalker.application.bookmarks import WorkspaceManager
 from bundlewalker.okf.derived import regenerate_indexes
 from bundlewalker.workspace import Workspace, discover_workspace, initialize_workspace
 from scripts.run_web_smoke import run_smoke
+
+
+def _timed[**P, T](label: str, operation: Callable[P, Awaitable[T]]) -> Callable[P, Awaitable[T]]:
+    async def run(*args: P.args, **kwargs: P.kwargs) -> T:
+        start = time.perf_counter()
+        result = await operation(*args, **kwargs)
+        print(json.dumps({label: round(1000 * (time.perf_counter() - start), 2)}), flush=True)
+        return result
+
+    return run
 
 
 def _peak_mib() -> float:
@@ -96,7 +107,14 @@ def rehearsal(profile: str, fixture: Path | None, *, series: bool = False) -> in
         )
         return result
 
-    with patch.object(managed, "health", measure), patch.object(exchange, "write_archive", export):
+    with (
+        patch.object(managed, "health", measure),
+        patch.object(exchange, "write_archive", export),
+        patch.object(administration, "status", _timed("status_ms", administration.status)),
+        patch.object(
+            maintenance, "prepare_revision", _timed("edit_ms", maintenance.prepare_revision)
+        ),
+    ):
         status = asyncio.run(
             run_smoke(
                 ["node", "frontend/large-cockpit.mjs", *(["--series"] if series else [])], create

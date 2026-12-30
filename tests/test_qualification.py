@@ -160,6 +160,8 @@ def test_collector_reports_only_numeric_lag_and_inventory_diagnostics() -> None:
     assert collect.diagnostics({"max_loop_lag_ms": 3.5}, log) == {
         "max_loop_lag_ms": 3.5,
         "inventory_wait_ms": [123],
+        "server_ms": {},
+        "after_response_ms": {},
     }
 
 
@@ -171,3 +173,21 @@ def test_host_samples_report_load_and_storage_without_paths(tmp_path: Path) -> N
     assert sample["logical_cpus"] >= 1
     assert sample["load_1m"] >= 0
     assert sample["available_bytes"] >= sample["block_bytes"] > 0
+
+
+def test_browser_diagnostics_distinguish_server_and_ready_times() -> None:
+    from benchmarks import collect
+
+    log = "\n".join(
+        [
+            '{"stage":"health","after_response_ms":13,"ms":100}',
+            '{"stage":"edit","after_response_ms":21,"ms":210}',
+            '{"health_ms":80.5,"unrelated":"ignore"}',
+            '{"edit_ms":132.0}',
+            '{"status_ms":100.0}',
+            '{"status_ms":12.5}',
+        ]
+    )
+    report = collect.diagnostics({"max_loop_lag_ms": 3.5}, log)
+    assert report["server_ms"] == {"health": [80.5], "edit": [132.0], "status": [100.0, 12.5]}
+    assert report["after_response_ms"] == {"health": 13, "edit": 21}

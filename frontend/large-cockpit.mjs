@@ -19,6 +19,11 @@ const check = expect.configure({ timeout: 180000 });
 const responses = [];
 let stage = "start";
 let snapshots = 0;
+let lastCompletion;
+page.on("requestfinished", (request) => {
+  if (new URL(request.url()).pathname.startsWith("/api/v1/"))
+    lastCompletion = performance.now();
+});
 page.on("response", (response) => {
   const path = new URL(response.url()).pathname;
   if (path === "/api/v1/explorer") snapshots++;
@@ -30,7 +35,10 @@ async function measure(label, action) {
   const before = responses.length;
   const start = performance.now();
   await action();
-  const elapsed = Math.round(performance.now() - start);
+  const end = performance.now();
+  const elapsed = Math.round(end - start);
+  const remaining =
+    lastCompletion >= start ? Math.round(end - lastCompletion) : undefined;
   const recent = responses.slice(before);
   const sizes = await Promise.all(
     recent.map(async (response) => (await response.body()).length),
@@ -39,6 +47,7 @@ async function measure(label, action) {
     JSON.stringify({
       stage,
       ms: elapsed,
+      after_response_ms: remaining,
       requests: recent.length,
       bytes: sizes.reduce((a, b) => a + b, 0),
     }),

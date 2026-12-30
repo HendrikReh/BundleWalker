@@ -163,14 +163,14 @@ def test_scan_rejects_case_folded_path_collisions(
         title="Street duplicate",
         description="Second spelling.",
     )
-    real_parse_document = repository_module.parse_document
+    real_parse_document = repository_module.parse_document_bytes
 
-    def parse_with_colliding_identity(path: Path, bundle_root: Path) -> OkfDocument:
-        document = real_parse_document(path, bundle_root)
+    def parse_with_colliding_identity(path: Path, relative: Path, content: bytes) -> OkfDocument:
+        document = real_parse_document(path, relative, content)
         concept_id = "topics/Straße" if document.concept_id.endswith("first") else "topics/STRASSE"
         return document.model_copy(update={"concept_id": concept_id})
 
-    monkeypatch.setattr(repository_module, "parse_document", parse_with_colliding_identity)
+    monkeypatch.setattr(repository_module, "parse_document_bytes", parse_with_colliding_identity)
 
     with pytest.raises(OkfError, match="case-folded concept path collision"):
         OkfRepository(root).scan()
@@ -227,14 +227,14 @@ def test_scan_readable_keeps_one_of_two_colliding_documents(
     root = tmp_path / "wiki"
     write_concept(root, "topics/first", title="Street", description="First spelling.")
     write_concept(root, "topics/second", title="Street duplicate", description="Second.")
-    real_parse_document = repository_module.parse_document
+    real_parse_document = repository_module.parse_document_bytes
 
-    def parse_with_colliding_identity(path: Path, bundle_root: Path) -> OkfDocument:
-        document = real_parse_document(path, bundle_root)
+    def parse_with_colliding_identity(path: Path, relative: Path, content: bytes) -> OkfDocument:
+        document = real_parse_document(path, relative, content)
         concept_id = "topics/Straße" if document.concept_id.endswith("first") else "topics/STRASSE"
         return document.model_copy(update={"concept_id": concept_id})
 
-    monkeypatch.setattr(repository_module, "parse_document", parse_with_colliding_identity)
+    monkeypatch.setattr(repository_module, "parse_document_bytes", parse_with_colliding_identity)
 
     readable = OkfRepository(root).scan_readable()
 
@@ -642,3 +642,23 @@ def test_an_id_that_no_file_system_takes_is_unsafe(wiki_root: Path, concept_id: 
 def test_a_directory_that_no_file_system_takes_is_unsafe(wiki_root: Path, directory: str) -> None:
     with pytest.raises(OkfError, match="unsafe concept directory"):
         OkfRepository(wiki_root).children(directory)
+
+
+@pytest.mark.parametrize("tolerant", [False, True])
+def test_scan_uses_checked_directory_for_regular_pages(
+    wiki_root: Path, monkeypatch: pytest.MonkeyPatch, tolerant: bool
+) -> None:
+    repo = OkfRepository(wiki_root)
+    expected = repo.scan()
+    resolve = Path.resolve
+
+    def checked(path: Path, *, strict: bool = False) -> Path:
+        assert path.suffix != ".md", "a regular file must be opened through its parent"
+        return resolve(path, strict=strict)
+
+    monkeypatch.setattr(Path, "resolve", checked)
+    assert (repo.scan_readable().documents if tolerant else repo.scan()) == expected
+    page = wiki_root / "topics/python.md"
+    page.write_bytes(page.read_bytes().replace(b"Python", b"Pytest"))
+    current = repo.scan_readable().documents if tolerant else repo.scan()
+    assert current["topics/python"].metadata.title == "Pytest"

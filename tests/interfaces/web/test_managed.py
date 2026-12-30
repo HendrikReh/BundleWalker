@@ -267,3 +267,17 @@ def test_dense_neighborhood_marks_omitted_pages(
     assert result["truncated"]
     assert len(result["pages"]) == 100
     assert all(not p["body"] and not p["metadata"] for p in result["pages"][1:])
+
+
+def test_health_avoids_expanding_plain_navigation_links(
+    authenticated_client: AuthenticatedWebClient, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from bundlewalker.application import managed
+
+    def unexpected(*args: object) -> None:
+        pytest.fail("no evidence bindings or outdated pages need resolution")
+
+    monkeypatch.setattr(managed, "page_links", unexpected)
+    result = authenticated_client.get("/api/v1/health")
+    assert result.status_code == 200
+    assert result.json()["counts"]["no-sources"] == 2
