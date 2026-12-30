@@ -61,6 +61,7 @@ CASES = {
         "interfaces/web/test_managed.py::test_cancel_archive_during_flat_inventory",
         "application/test_snapshots.py::test_library_cancels_long_batches",
         "interfaces/web/test_managed.py::test_archive_joins_writer_before_close",
+        "okf/test_repository.py::test_readable_scan_stops_during_discovery",
         "okf/test_repository.py::test_strict_scan_stops_between_batches",
         "test_coordination.py::test_cancelled_worker_releases_turn_when_callers_loop_stops",
         "test_coordination.py::test_cancel_during_lock_attempt_releases_without_entering",

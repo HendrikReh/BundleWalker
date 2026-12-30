@@ -109,7 +109,7 @@ async def test_material_dependency_and_reverification(tmp_path: Path) -> None:
     assert info.support == "changed" and info.trust == "human-reviewed"
 
 
-@pytest.mark.parametrize("event", ["deadline", "edit", "staging"])
+@pytest.mark.parametrize("event", ["deadline", "edit", "staging", "copy"])
 async def test_current_model_read_rejects_late_evidence_drift(
     tmp_path: Path, event: str, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -126,7 +126,22 @@ async def test_current_model_read_rejects_late_evidence_drift(
     now = NOW
     called = 0
     observed: list[bool] = []
-    if event == "staging":
+    if event == "copy":
+        copy = commit.disk.copy_tree_materialized
+
+        def copy_during_edit(source: Path, destination: Path) -> None:
+            if source != ws.wiki_dir:
+                return copy(source, destination)
+            before = leaf.read_bytes()
+            try:
+                leaf.write_bytes(before.replace(b"30 days", b"60 days"))
+                copy(source, destination)
+                observed.append(b"60 days" in (destination / "topics/base.md").read_bytes())
+            finally:
+                leaf.write_bytes(before)
+
+        monkeypatch.setattr(commit.disk, "copy_tree_materialized", copy_during_edit)
+    elif event == "staging":
         from bundlewalker.transactions import journal
 
         write = journal.write_manifest
@@ -164,6 +179,8 @@ async def test_current_model_read_rejects_late_evidence_drift(
     app = WorkspaceApplication(ws, ApplicationDependencies(clock=lambda: now, query_runner=runner))
     with pytest.raises(ApplicationError):
         await app.prepare_synthesis("Why?", explicit_model="test:model", current_only=True)
+    if event == "copy":
+        assert observed == [True]
     assert all(observed)
     assert called == 1 and await app.get_pending_review() is None
 

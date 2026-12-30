@@ -690,3 +690,49 @@ def test_strict_scan_stops_between_batches(tmp_path: Path, monkeypatch: pytest.M
     finally:
         stop_requested.reset(token)
     assert 0 < reads <= 64
+
+
+@pytest.mark.parametrize("stage", ["listing", "stat"])
+def test_readable_scan_stops_during_discovery(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, stage: str
+) -> None:
+    import asyncio
+    import threading
+
+    from bundlewalker.cancellation import stop_requested
+
+    for i in range(130):
+        (tmp_path / f"{i}.md").touch()
+    signal = threading.Event()
+    inspected = 0
+    from bundlewalker.okf import tree
+
+    def visit() -> None:
+        nonlocal inspected
+        signal.set()
+        inspected += 1
+
+    if stage == "stat":
+        original = Path.lstat
+
+        def inspect(path: Path) -> os.stat_result:
+            if path.suffix == ".md":
+                visit()
+            return original(path)
+
+        monkeypatch.setattr(Path, "lstat", inspect)
+    else:
+
+        def skip(name: str) -> bool:
+            visit()
+            return False
+
+        monkeypatch.setattr(tree, "belongs_to_another_program", skip)
+
+    token = stop_requested.set(signal)
+    try:
+        with pytest.raises(asyncio.CancelledError):
+            OkfRepository(tmp_path).scan_readable()
+    finally:
+        stop_requested.reset(token)
+    assert 0 < inspected <= 64

@@ -133,7 +133,7 @@ def eligible_roots(
     *,
     read_revisions: frozenset[tuple[str, str]] = frozenset(),
     resolutions: frozenset[ResolvedCitation] = frozenset(),
-    expected_base: str | None = None,
+    expected_base: str,
 ) -> bool:
     """Only prepared reviews depend on live eligibility. Recovery honors acceptance."""
     if not roots:
@@ -143,13 +143,13 @@ def eligible_roots(
             # The authenticated base binds every path, including the absence
             # of files that would shadow legacy references. Guard the hash and scan
             # together so an edit between them cannot redirect a pending citation.
-            if expected_base is not None and (
+            if (
                 disk.materialized_tree_digest(workspace.wiki_dir, prospective.parent)
                 != expected_base
             ):
                 return False
             documents = OkfRepository(workspace.wiki_dir).scan()
-            if expected_base is not None and not _drafts_match(workspace, drafts, documents):
+            if not _drafts_match(workspace, drafts, documents):
                 return False
             require_unchanged_reads(read_revisions, documents.get)
             now = clock() if clock else datetime.now(UTC)

@@ -53,6 +53,7 @@ def _recheck_evidence(
     context: ChangeValidationContext,
     prospective: Path,
     drafts: tuple[DraftRecord, ...],
+    base_wiki_digest: str,
 ) -> None:
     """Copying and linting can outlast a deadline or overlap an external edit."""
     if not context.current_roots:
@@ -66,6 +67,7 @@ def _recheck_evidence(
         context.clock,
         prospective,
         drafts,
+        expected_base=base_wiki_digest,
         read_revisions=context.read_revisions,
         resolutions=context.resolutions,
     ):
@@ -161,7 +163,7 @@ def prepare_transaction_locked(
         )
         journal.write_identity(staging_dir, identity)
         journal.write_manifest(staging_dir, manifest)
-        _recheck_evidence(workspace, context, staged_prospective, drafts)
+        _recheck_evidence(workspace, context, staged_prospective, drafts, base_wiki_digest)
         checkpoint()
         storage.publish_staged_transaction(staging_dir, transaction_dir)
         owns_staging_dir = False
