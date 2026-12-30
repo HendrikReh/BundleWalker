@@ -330,9 +330,13 @@ async def test_originals_must_agree_during_one_read(
     from bundlewalker.application import ApplicationError, ApplicationErrorCode
     from bundlewalker.application.agent_access import AgentReader
     from bundlewalker.domain import OkfDocument
-    from bundlewalker.okf.cache import uncached
+    from bundlewalker.okf import cache
     from bundlewalker.workspace import AgentPolicy
 
+    # A09 disables the ambient cache. Exercise both policies independently of it.
+    monkeypatch.setattr(
+        cache, "_shared", cache.BoundedCache[tuple[object, object], object](1 << 20)
+    )
     ws = initialize_workspace(tmp_path / "wiki")
     files: dict[str, tuple[Path, bytes]] = {}
     for key in ("one", "two"):
@@ -390,7 +394,11 @@ async def test_originals_must_agree_during_one_read(
         return result
 
     monkeypatch.setattr(evidence, "checked_original", advance)
-    with uncached() if not cached else nullcontext(), pytest.raises(ApplicationError) as caught:
+    with (
+        cache.uncached() if not cached else nullcontext(),
+        pytest.raises(ApplicationError) as caught,
+    ):
+        assert bool(cache.derived_limit()) is cached
         if trusted:
             await reader.read(key)
         else:

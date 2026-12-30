@@ -285,7 +285,7 @@ def test_health_avoids_expanding_plain_navigation_links(
     assert result.json()["counts"]["no-sources"] == 2
 
 
-@pytest.mark.parametrize("stop", ["disconnect", "cancel", "send"])
+@pytest.mark.parametrize("stop", ["disconnect", "cancel", "send", "open", "close"])
 async def test_archive_joins_writer_before_close(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, stop: str
 ) -> None:
@@ -302,6 +302,8 @@ async def test_archive_joins_writer_before_close(
 
     started = threading.Event()
     finished = threading.Event()
+    release = threading.Event()
+    streams: list[BinaryIO] = []
     early: list[bool] = []
     closed: list[int] = []
     loop_thread = threading.get_ident()
@@ -309,22 +311,32 @@ async def test_archive_joins_writer_before_close(
 
     def private_file(*args: object, **kwargs: object):
         stream = original(mode="w+b")
+        streams.append(stream)
         close = stream.close
 
         def track() -> None:
+            if stop == "close":
+                started.set()
+                assert release.wait(10)
             closed.append(threading.get_ident())
             early.append(not finished.is_set())
             close()
 
         stream.close = track
+        if stop == "open":
+            finished.set()
+            started.set()
+            assert release.wait(10)
         return stream
 
     monkeypatch.setattr(api, "TemporaryFile", private_file)
 
     def write(ws: Workspace, output: BinaryIO) -> None:
-        started.set()
+        assert stop != "open"
+        if stop != "close":
+            started.set()
         try:
-            if stop != "send":
+            if stop in ("disconnect", "cancel"):
                 cancelled = stop_requested.get()
                 assert cancelled and cancelled.wait(10)
                 # The writer can still be flushing a ZIP directory after cancellation.
@@ -344,8 +356,8 @@ async def test_archive_joins_writer_before_close(
         raise AssertionError
 
     async def send(message: Message) -> None:
-        assert stop == "send"
-        if message["type"] == "http.response.body":
+        assert stop in ("send", "close")
+        if stop == "send" and message["type"] == "http.response.body":
             raise RuntimeError("send failed")
 
     app = WorkspaceApplication(initialize_workspace(tmp_path / "ws"))
@@ -354,8 +366,15 @@ async def test_archive_joins_writer_before_close(
         response(cast(Scope, {"type": "http", "asgi": {"spec_version": "2.4"}}), receive, send)
     )
     assert await asyncio.to_thread(started.wait, 10)
-    if stop == "cancel":
+    if stop in ("cancel", "open", "close"):
         task.cancel()
+        if stop in ("open", "close"):
+            try:
+                await asyncio.sleep(0)
+                assert not task.done()
+                task.cancel()
+            finally:
+                release.set()
         with pytest.raises(asyncio.CancelledError):
             await task
     elif stop == "send":
@@ -364,6 +383,7 @@ async def test_archive_joins_writer_before_close(
     else:
         await asyncio.wait_for(task, 5)
     assert await asyncio.to_thread(finished.wait, 10)
+    assert streams[0].closed
     assert early == [False]
     assert loop_thread not in closed
 

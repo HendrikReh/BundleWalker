@@ -5,6 +5,7 @@
 
 import asyncio
 from collections.abc import Awaitable, Callable
+from contextlib import suppress
 from functools import wraps
 from json import JSONDecodeError
 from pathlib import Path
@@ -162,8 +163,15 @@ class ArchiveResponse(Response):
             await asyncio.gather(closed, writer, return_exceptions=True)
 
     async def __call__(self, scope: Scope, receive: Receive, send: Send) -> None:
-        output = await asyncio.to_thread(TemporaryFile, mode="w+b")
+        opening = asyncio.create_task(asyncio.to_thread(TemporaryFile, mode="w+b"))
+
+        async def close() -> None:
+            # Even a disconnect during open must claim and close the resulting file.
+            stream = await opening
+            await asyncio.to_thread(stream.close)
+
         try:
+            output = await asyncio.shield(opening)
             try:
                 if not await self._prepare(output, receive):
                     return
@@ -177,7 +185,16 @@ class ArchiveResponse(Response):
             )
             await response(scope, receive, send)
         finally:
-            await asyncio.to_thread(output.close)
+            closing = asyncio.create_task(close())
+            try:
+                await asyncio.shield(closing)
+            except asyncio.CancelledError:
+                # A second cancellation must not abandon queued cleanup.
+                while not closing.done():
+                    with suppress(asyncio.CancelledError):
+                        await asyncio.wait((closing,))
+                closing.result()
+                raise
 
 
 def _explorer_routes(application: WorkspaceApplication) -> tuple[Route, ...]:
