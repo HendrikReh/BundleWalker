@@ -1,6 +1,7 @@
 # Copyright (C) 2026 Hendrik Reh
 # SPDX-License-Identifier: LicenseRef-BundleWalker-NC-1.0
 
+from collections.abc import Callable
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 
@@ -465,3 +466,124 @@ async def test_current_rechecks_partial_reads(
         assert pending and pending.status == "stale"
         with pytest.raises(ApplicationError):
             await app.apply_review(p.review.review_id)
+
+
+@pytest.mark.parametrize(
+    "phase",
+    ["ask", "save", "refresh", "staging", "pending", "during_apply", "after_hash", "unchanged"],
+)
+async def test_current_rechecks_legacy_resolution(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, phase: str
+) -> None:
+    from pydantic_ai import RunContext
+    from pydantic_ai.models.test import TestModel
+    from pydantic_ai.usage import RunUsage
+
+    from bundlewalker.agents.tools import read_concept
+    from bundlewalker.transactions import journal
+    from tests.runners import agents_answer, write_refresh_target
+
+    ws = initialize_workspace(tmp_path / "knowledge", occurred_at=NOW)
+    root = ws.wiki_dir
+    topic(ws, "base", body="Earlier support.", reviewed=False)
+    topic(
+        ws,
+        "agents",
+        fields="sources: [{id: record, resource: topics/base.md}]\n",
+        body="Claim [^record].\n\n[^record]: [Base](/topics/base.md)",
+        reviewed=False,
+    )
+    (root / "index.md").write_text("# Wiki\n")
+    write_refresh_target(ws)
+    shadow = root / "topics/topics/base.md"
+
+    def redirect() -> None:
+        shadow.parent.mkdir()
+        topic(ws, "topics/base", body="Different support.", reviewed=False)
+
+    async def runner(
+        model: AgentModel, deps: AgentDependencies, question: str, *args: object
+    ) -> tuple[CitedAnswer, frozenset[str]]:
+        ctx = RunContext(deps=deps, model=TestModel(), usage=RunUsage())
+        assert "digest" in read_concept(ctx, "topics/agents")
+        assert "topics/base" in dict(deps.supporting_revisions)
+        if phase in ("ask", "save", "refresh"):
+            redirect()
+        return agents_answer(), frozenset(deps.read_ids)
+
+    app = WorkspaceApplication(
+        ws, ApplicationDependencies(clock=lambda: NOW, query_runner=runner, refresh_runner=runner)
+    )
+    if phase == "staging":
+        write = journal.write_manifest
+
+        def redirect_at_publication(directory: Path, manifest: journal.Manifest) -> None:
+            write(directory, manifest)
+            redirect()
+
+        monkeypatch.setattr(journal, "write_manifest", redirect_at_publication)
+    if phase in ("ask", "save", "refresh", "staging"):
+        with pytest.raises(ApplicationError):
+            if phase == "ask":
+                await app.ask("Why?", current_only=True, explicit_model="test:model")
+            elif phase == "refresh":
+                await app.prepare_refresh(
+                    "Update",
+                    "syntheses/current-agent-framework",
+                    current_only=True,
+                    explicit_model="test:model",
+                )
+            else:
+                await app.prepare_synthesis("Why?", current_only=True, explicit_model="test:model")
+        assert shadow.exists()
+        assert await app.get_pending_review() is None
+        return
+
+    result = await app.prepare_synthesis("Why?", current_only=True, explicit_model="test:model")
+    identity = result.review.review_id
+    if phase == "unchanged":
+        await app.apply_review(identity)
+        assert await app.get_pending_review() is None
+        return
+    _redirect_pending(monkeypatch, phase, root, shadow, redirect)
+    with pytest.raises(ApplicationError):
+        await app.apply_review(identity)
+    assert shadow.exists()
+    pending = await app.get_pending_review()
+    assert pending and pending.status == "stale"
+    await app.discard_review(identity)
+
+
+def _redirect_pending(
+    monkeypatch: pytest.MonkeyPatch,
+    phase: str,
+    root: Path,
+    shadow: Path,
+    redirect: Callable[[], None],
+) -> None:
+    """Edit before inspection, during lint handoff, or after the second base hash."""
+    if phase == "pending":
+        redirect()
+    elif phase == "after_hash":
+        digest = commit.disk.materialized_tree_digest
+        hashes = 0
+
+        def redirect_after_hash(source: Path, transaction_dir: Path) -> str:
+            nonlocal hashes
+            result = digest(source, transaction_dir)
+            if source == root:
+                hashes += 1
+                if hashes == 2:
+                    redirect()
+            return result
+
+        monkeypatch.setattr(commit.disk, "materialized_tree_digest", redirect_after_hash)
+    else:
+        carry = commit.other_programs.carry_over
+
+        def redirect_before_acceptance(workspace: Workspace, prospective: Path) -> None:
+            carry(workspace, prospective)
+            if not shadow.exists():
+                redirect()
+
+        monkeypatch.setattr(commit.other_programs, "carry_over", redirect_before_acceptance)

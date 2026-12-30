@@ -7,7 +7,7 @@ import hmac
 import re
 import secrets
 from collections import Counter, defaultdict, deque
-from collections.abc import Callable, Iterable, Mapping
+from collections.abc import Callable, Iterable, Iterator, Mapping
 from contextlib import nullcontext
 from dataclasses import dataclass
 from datetime import datetime
@@ -72,6 +72,15 @@ _LIFETIME = 300_000_000
 _tree_digests = DerivedCache[tuple[Path, int], tuple[Revisions, bytes]]()
 
 
+def _checked[T](items: Iterable[T]) -> Iterator[T]:
+    """Bound work even when a filter rejects every input and yields no result."""
+    for index, item in enumerate(items):
+        if index % 64 == 0:
+            checkpoint()
+        yield item
+    checkpoint()
+
+
 def _tree_digest(key: tuple[Path, int], tree: Mapping[str, Stamp | None]) -> bytes:
     # Library and inventory still scan independently. Only skip canonicalization
     # when every path and stamp matches the last scan, including unreadable files.
@@ -84,14 +93,17 @@ def _tree_digest(key: tuple[Path, int], tree: Mapping[str, Stamp | None]) -> byt
         except MemoryError:
             cacheable = False
     digest = sha256()
-    for entry in sorted(tree.items()):
+    cost = 512
+    for entry in _checked(sorted(_checked(tree.items()))):
         digest.update(repr(entry).encode("utf-8", "surrogatepass"))
+        cost += 512 + 4 * len(entry[0])
     value = digest.digest()
     if cacheable:
         try:
-            cost = 512 + sum(512 + 4 * len(path) for path in tree)
             if cost <= derived_limit():
-                _tree_digests.put(key, (dict(tree), value), cost)
+                snapshot = dict(tree)
+                checkpoint()
+                _tree_digests.put(key, (snapshot, value), cost)
         except MemoryError:
             pass
     return value
@@ -111,7 +123,7 @@ def _micros(at: datetime) -> int:
 
 def _expiry(now: datetime, docs: Iterable[OkfDocument]) -> int:
     end = _micros(now) + _LIFETIME
-    for doc in docs:
+    for doc in _checked(docs):
         extra = doc.metadata.model_extra
         if not extra:
             continue
@@ -188,7 +200,7 @@ def _metrics(
 
 def _upkeep(snapshot: Snapshot) -> tuple[dict[str, set[str]], int]:
     docs = snapshot.documents
-    signals = {k: document_signals(d, now=snapshot.now) for k, d in docs.items()}
+    signals = {k: document_signals(d, now=snapshot.now) for k, d in _checked(docs.items())}
     outdated = {k for k, s in signals.items() if s.freshness == "stale" or s.status == "deprecated"}
     info = readable_bundle_info(snapshot.root)
     inventory = snapshot.inventory()
@@ -206,7 +218,7 @@ def _plain_page(
     """Continue at the next candidate filename without rereading prior pages."""
     lookup = snapshot.lookup
     assert lookup is not None
-    keys = sorted(name[:-3] for name in snapshot.revisions if name.endswith(".md"))
+    keys = sorted(name[:-3] for name in _checked(snapshot.revisions) if name.endswith(".md"))
     result: list[OkfDocument] = []
     for i in range(window.offset, len(keys)):
         checkpoint()
@@ -268,7 +280,7 @@ def library(
         else:
             found = (
                 doc
-                for key, doc in docs.items()
+                for key, doc in _checked(docs.items())
                 if (not selection.type or selection.type == doc.metadata.type)
                 and accepts(key)
                 and (view is None or not view.check(key).reason)
@@ -282,6 +294,7 @@ def library(
             found = sorted(found, key=lambda doc: doc.concept_id)
         stop = window.offset + limit
         page = list(islice(found, window.offset, stop + 1))
+        checkpoint()
         return page[:limit], window.cursor(stop) if len(page) > limit else None
 
 

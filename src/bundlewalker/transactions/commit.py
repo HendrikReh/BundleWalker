@@ -44,11 +44,10 @@ def accept_and_commit_locked(
 ) -> None:
     """Make the last checks on a pending review, accept it, and carry the commit out.
 
-    The caller has just found the review pending: under the lock it still holds, the staged
-    proposal, the live wiki and the live concepts all matched what was reviewed. They are not
-    hashed again before acceptance. For a restricted proposal, recheck the evidence after
-    lint, since a deadline can pass while the lock is held. The commit reads the proposal
-    again before the swap and the replaced wiki after it.
+    The caller checked the proposal and live wiki under the lock it still holds.
+    For a Current proposal, recheck the base and deadlines after lint. Even a new
+    filename can redirect a legacy citation. The commit reads the proposal again
+    before the swap and the replaced wiki after it.
     """
     prospective, _backup = journal.wiki_paths(transaction_dir)
     live_wiki.validate_configured_wiki(workspace)
@@ -60,9 +59,14 @@ def accept_and_commit_locked(
     # The commit carries over what other programs keep in the wiki right before the swap.
     # Doing it here as well shows whether it can be done while the review can still wait.
     other_programs.carry_over(workspace, prospective)
-    _, review = journal.authenticated_review_records(transaction_dir, manifest)
+    identity, review = journal.authenticated_review_records(transaction_dir, manifest)
     if not reviews.eligible_roots(
-        workspace, review.current_roots, clock, prospective, manifest.drafts
+        workspace,
+        review.current_roots,
+        clock,
+        prospective,
+        manifest.drafts,
+        expected_base=identity.base_wiki_digest,
     ):
         raise ReviewStaleError("pending evidence is no longer current")
     checkpoint()

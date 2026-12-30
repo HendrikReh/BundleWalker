@@ -16,7 +16,7 @@ from pydantic_ai import RunContext
 
 from bundlewalker.agents.common import AgentDependencies, metadata_for_agent
 from bundlewalker.errors import OkfError, UsageError, WorkspaceBusyError
-from bundlewalker.evidence import EvidenceView
+from bundlewalker.evidence import EvidenceView, ResolvedCitation
 from bundlewalker.okf.documents import document_links
 from bundlewalker.okf.graph import path_fields
 from bundlewalker.okf.repository import ConceptSummary, directory_listing
@@ -154,6 +154,7 @@ def read_concept(
     try:
         now = ctx.deps.instant()
         support: frozenset[tuple[str, str]] = frozenset()
+        resolutions: frozenset[ResolvedCitation] = frozenset()
         if ctx.deps.current_only:
             with consistent_originals(), read_snapshot(ctx.deps.repository, now) as snapshot:
                 view = EvidenceView(
@@ -168,6 +169,7 @@ def read_concept(
                     return ToolError(error="no current concept")
                 document = snapshot.documents[actual]
                 support = decision.revisions
+                resolutions = decision.resolutions
         else:
             document = ctx.deps.repository.get(concept_id)
     except (OkfError, WorkspaceBusyError) as exc:
@@ -208,6 +210,7 @@ def read_concept(
 
     ctx.deps.record(key, document.digest, offset, end, len(document.body))
     ctx.deps.supporting_revisions.update(support)
+    ctx.deps.resolutions.update(resolutions)
     return result
 
 

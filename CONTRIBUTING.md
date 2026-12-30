@@ -98,7 +98,10 @@ The frontend consumes server-resolved IDs for expanded current-only searches.
 The [snapshot design](docs/superpowers/specs/2026-12-30-m4-snapshots.md) defines
 the lifetime of a read. Use `okf/snapshot.py` for a consistent view of documents and
 their inventory. Finish that read before awaiting a model. Afterward, check citations
-and their revisions against a fresh view. Keep policy, time and authorization out
+and their revisions against a fresh view. Current reads also record the destination
+of each supporting citation. Check those destinations through staging because the
+same legacy reference can select a new file without changing the old files.
+The authenticated base tree binds the pending review. Keep policy, time and authorization out
 of the process cache in `okf/cache.py`. Unrestricted search verifies the selected
 files again before returning summaries. A trusted read also checks its supporting graph.
 

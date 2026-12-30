@@ -50,6 +50,10 @@ before a later release makes the offline reader the default. Workspace format
 ### Fixed
 
 - `ask --show-evidence` reports the revisions and evidence checked with the answer.
+- Current answers and reviews reject citations redirected by a newly added page
+  in an older wiki, even when both possible targets are still eligible.
+- Library filtering and revision checks stop between batches on cancellation.
+  A disconnected ZIP download lets its writer finish cleanup before closing the file.
 - The browser labels separate checks of cited pages and stops retrying expired cursors.
 - Canceled workers stop waiting for the workspace lock and check for cancellation
   between batches of pages. The next request can proceed even if the caller exits.

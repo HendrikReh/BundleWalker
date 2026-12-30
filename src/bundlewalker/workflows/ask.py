@@ -42,6 +42,7 @@ from bundlewalker.errors import (
     UsageError,
     WorkspaceError,
 )
+from bundlewalker.evidence import ResolvedCitation
 from bundlewalker.okf.bundle import read_bundle_info, split_bundle_metadata
 from bundlewalker.okf.citations import render_reference, with_references
 from bundlewalker.okf.documents import document_digest
@@ -84,6 +85,9 @@ class AnsweredQuestion:
     answer: CitedAnswer
     read_ids: frozenset[str]
     current_only: bool = False
+    resolutions: frozenset[ResolvedCitation] = field(
+        default=frozenset(), compare=False, kw_only=True
+    )
     partial_ids: frozenset[str] = field(default=frozenset(), kw_only=True)
     read_revisions: frozenset[tuple[str, str]] = field(
         default=frozenset(), compare=False, kw_only=True
@@ -98,6 +102,9 @@ class AnsweredSynthesisRefresh:
     read_ids: frozenset[str]
     target: OkfDocument
     current_only: bool = False
+    resolutions: frozenset[ResolvedCitation] = field(
+        default=frozenset(), compare=False, kw_only=True
+    )
     partial_ids: frozenset[str] = field(default=frozenset(), kw_only=True)
     read_revisions: frozenset[tuple[str, str]] = field(
         default=frozenset(), compare=False, kw_only=True
@@ -155,6 +162,7 @@ async def answer_question(
             read_ids=checked.read_ids,
             partial_ids=checked.partial_ids,
             read_revisions=checked.read_revisions,
+            resolutions=frozenset(prepared.dependencies.resolutions),
             current_only=current_only,
             markdown=checked.markdown,
         )
@@ -213,6 +221,7 @@ async def answer_synthesis_refresh(
             read_ids=checked.read_ids,
             partial_ids=checked.partial_ids,
             read_revisions=checked.read_revisions,
+            resolutions=frozenset(prepared.dependencies.resolutions),
             target=target,
             current_only=current_only,
             markdown=checked.markdown,
@@ -275,6 +284,7 @@ def _checked_answer(
         prepared.dependencies.repository,
         complete,
         partial_ids=partial,
+        resolutions=frozenset(prepared.dependencies.resolutions),
         clock=prepared.dependencies.clock,
         read_revisions=frozenset(
             prepared.dependencies.read_revisions | prepared.dependencies.supporting_revisions
@@ -312,6 +322,7 @@ def _revalidate_answer(
         result.read_ids,
         partial_ids=result.partial_ids,
         read_revisions=result.read_revisions,
+        resolutions=result.resolutions,
         refreshed=result.target.concept_id
         if isinstance(result, AnsweredSynthesisRefresh)
         else None,
@@ -356,6 +367,7 @@ def prepare_synthesis(
         clock=clock,
         current_roots=_current_roots(answered),
         read_revisions=answered.read_revisions,
+        resolutions=answered.resolutions,
     )
     validate_change_set(change_set, context, live_documents=documents)
     ensure_no_pending_review(workspace)
@@ -404,6 +416,7 @@ def prepare_synthesis_refresh(
         clock=clock,
         current_roots=_current_roots(refresh),
         read_revisions=refresh.read_revisions,
+        resolutions=refresh.resolutions,
     )
     live_documents = validate_change_set(change_set, context, live_documents=documents)
 

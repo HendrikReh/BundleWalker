@@ -424,8 +424,13 @@ def test_library_and_counts_share_only_identical_revision_work(
     from unittest.mock import Mock
 
     from bundlewalker.application import managed
-    from bundlewalker.okf.cache import derived_limit, uncached
+    from bundlewalker.okf import cache
     from bundlewalker.okf.snapshot import Revisions
+
+    # A09 runs with the process cache disabled. Isolate both modes here.
+    monkeypatch.setattr(
+        cache, "_shared", cache.BoundedCache[tuple[object, object], object](1 << 20)
+    )
 
     ws = workspace_with_agents(tmp_path / "workspace")
     tree: Revisions = {str(i): (1, 2, 3, 4, 5, i) for i in range(200)}
@@ -434,10 +439,80 @@ def test_library_and_counts_share_only_identical_revision_work(
     initial = managed.revision_scope(ws, "library", tree)
     count = sort.call_count
     assert managed.revision_scope(ws, "counts", dict(reversed(tree.items()))) != initial
-    if derived_limit():
-        assert sort.call_count == count
+    assert count == 1
+    assert sort.call_count == count
     tree["7"] = (1, 2, 3, 4, 6, 7)
     updated = managed.revision_scope(ws, "library", tree)
     assert updated != initial
-    with uncached():
+    assert sort.call_count == count + 1
+    with cache.uncached():
         assert updated == managed.revision_scope(ws, "library", tree)
+        assert sort.call_count == count + 2
+
+
+@pytest.mark.parametrize("stage", ["digest", "publish", "filter", "upkeep"])
+def test_library_cancels_long_batches(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, stage: str
+) -> None:
+    import asyncio
+    import threading
+    from datetime import UTC, datetime
+
+    from bundlewalker.application import managed
+    from bundlewalker.cancellation import stop_requested
+    from bundlewalker.domain import OkfDocument
+    from bundlewalker.okf import cache
+    from bundlewalker.okf.snapshot import read_snapshot
+
+    monkeypatch.setattr(
+        cache, "_shared", cache.BoundedCache[tuple[object, object], object](1 << 20)
+    )
+    ws = workspace_with_agents(tmp_path / "workspace")
+    for i in range(150):
+        (ws.wiki_dir / f"topics/test{i}.md").write_text(
+            "---\ntype: Topic\ntitle: Page\n---\nBody\n"
+        )
+    event = threading.Event()
+    calls = 0
+    original = managed.document_signals
+
+    def inspect(doc: OkfDocument, *, now: datetime):
+        nonlocal calls
+        calls += 1
+        event.set()
+        return original(doc, now=now)
+
+    with read_snapshot(OkfRepository(ws.wiki_dir), datetime.now(UTC), readable=True) as snapshot:
+        if stage in ("digest", "publish"):
+            total = len(snapshot.revisions)
+
+            def encode(entry: object) -> str:
+                nonlocal calls
+                result = repr(entry)
+                if isinstance(entry, tuple) and isinstance(entry[0], str):
+                    calls += 1
+                    if calls == (1 if stage == "digest" else total):
+                        event.set()
+                return result
+
+            monkeypatch.setattr(managed, "repr", encode, raising=False)
+        else:
+            monkeypatch.setattr(managed, "document_signals", inspect)
+        before = cache.derived_bytes()
+        token = stop_requested.set(event)
+        try:
+            with pytest.raises(asyncio.CancelledError):
+                managed.library(
+                    ws,
+                    snapshot,
+                    managed.Selection(status="draft", show="draft" if stage == "upkeep" else ""),
+                    100,
+                    None,
+                )
+        finally:
+            stop_requested.reset(token)
+        assert event.is_set()
+        if stage != "publish":
+            assert 0 < calls <= 64
+        if stage in ("digest", "publish"):
+            assert cache.derived_bytes() == before

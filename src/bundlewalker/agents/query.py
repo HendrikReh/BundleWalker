@@ -29,7 +29,7 @@ from bundlewalker.domain import (
     OkfDocument,
 )
 from bundlewalker.errors import AgentFailure, AgentRunError, UsageError
-from bundlewalker.evidence import EvidenceView
+from bundlewalker.evidence import CurrentChecks, EvidenceView, ResolvedCitation
 from bundlewalker.okf.citations import MarkerProblem, read_citations
 from bundlewalker.okf.repository import OkfRepository
 from bundlewalker.okf.snapshot import consistent_tree
@@ -118,6 +118,7 @@ async def _run_query_agent(
         run_reads & dependencies.complete_ids,
         partial_ids=run_reads - dependencies.complete_ids,
         read_revisions=frozenset(dependencies.read_revisions | dependencies.supporting_revisions),
+        resolutions=frozenset(dependencies.resolutions),
         current_only=dependencies.current_only,
         workspace=dependencies.retriever.workspace,
         now=dependencies.instant(),
@@ -167,6 +168,7 @@ def validate_cited_answer(
     clock: Callable[[], datetime] | None = None,
     refreshed: str | None = None,
     read_revisions: frozenset[tuple[str, str]] = frozenset(),
+    resolutions: frozenset[ResolvedCitation] = frozenset(),
     current_only: bool = False,
     workspace: Workspace | None = None,
     now: datetime | None = None,
@@ -180,26 +182,22 @@ def validate_cited_answer(
     Returns the documents that the answer was checked against, for a caller that goes on from
     the same reading of the wiki.
     """
-    earliest = None
+    checks = CurrentChecks()
     with consistent_originals(), consistent_tree(repository.root):
         documents = _answer_documents(answer, repository, read_ids, refreshed)
         view = None
         if current_only:
             view = EvidenceView(repository.root, documents, now or datetime.now(UTC), workspace)
-            for key in read_ids | partial_ids:
-                decision = view.check(key)
-                if decision.reason:
-                    raise AgentRunError(
-                        "query citation is not current", reason=AgentFailure.EVIDENCE_CHANGED
-                    )
-                if decision.expires and (earliest is None or decision.expires < earliest):
-                    earliest = decision.expires
+            if not checks.include(view, read_ids | partial_ids, resolutions):
+                raise AgentRunError(
+                    "query citation is not current", reason=AgentFailure.EVIDENCE_CHANGED
+                )
         require_unchanged_reads(read_revisions, documents.get)
         if capture_evidence is not None:
             if view is None:
                 view = EvidenceView(repository.root, documents, now or datetime.now(UTC), workspace)
             capture_evidence(view, tuple(c.concept_id for c in answer.citations))
-    if earliest is not None and clock is not None and clock() >= earliest:
+    if not checks.unexpired(clock):
         raise AgentRunError("query citation is not current", reason=AgentFailure.EVIDENCE_CHANGED)
     return documents
 

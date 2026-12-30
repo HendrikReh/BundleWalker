@@ -24,7 +24,7 @@ from bundlewalker.domain import (
     OkfMetadata,
 )
 from bundlewalker.errors import AgentFailure, AgentRunError, ChangeSetError, OkfError
-from bundlewalker.evidence import EvidenceView
+from bundlewalker.evidence import EvidenceView, ResolvedCitation
 from bundlewalker.files import path_exists, path_is_dir, path_is_symlink
 from bundlewalker.okf.bundle import BundleInfo, read_bundle_info
 from bundlewalker.okf.citations import (
@@ -71,6 +71,7 @@ class ChangeValidationContext:
     current_roots: tuple[str, ...] = ()
     clock: Callable[[], datetime] | None = None
     read_revisions: frozenset[tuple[str, str]] = frozenset()
+    resolutions: frozenset[ResolvedCitation] = frozenset()
 
 
 def require_unchanged_reads(

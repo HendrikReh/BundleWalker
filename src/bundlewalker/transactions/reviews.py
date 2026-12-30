@@ -13,7 +13,7 @@ from pathlib import Path
 from bundlewalker.changes import require_unchanged_reads
 from bundlewalker.domain import ChangeOperation, OkfDocument, ReviewKind, ReviewStatus
 from bundlewalker.errors import OkfError, TransactionError
-from bundlewalker.evidence import EvidenceView
+from bundlewalker.evidence import CurrentChecks, EvidenceView, ResolvedCitation
 from bundlewalker.files import path_is_dir, path_is_symlink
 from bundlewalker.okf.discovery import occupied_paths, path_key
 from bundlewalker.okf.repository import OkfRepository
@@ -133,12 +133,22 @@ def eligible_roots(
     *,
     documents: dict[str, OkfDocument] | None = None,
     read_revisions: frozenset[tuple[str, str]] = frozenset(),
+    resolutions: frozenset[ResolvedCitation] = frozenset(),
+    expected_base: str | None = None,
 ) -> bool:
     """Only prepared reviews depend on live eligibility. Recovery honors acceptance."""
     if not roots:
         return True
     try:
         with consistent_tree(workspace.wiki_dir), consistent_originals():
+            # At Apply the authenticated base binds every path, including the absence
+            # of files that would shadow legacy references. Guard the hash and scan
+            # together so an edit between them cannot redirect a pending citation.
+            if expected_base is not None and (
+                disk.materialized_tree_digest(workspace.wiki_dir, prospective.parent)
+                != expected_base
+            ):
+                return False
             if documents is None:
                 documents = OkfRepository(workspace.wiki_dir).scan()
             require_unchanged_reads(read_revisions, documents.get)
@@ -149,16 +159,12 @@ def eligible_roots(
             staged = OkfRepository(prospective)
             changes = {draft.path: staged.get(draft.path) for draft in drafts}
             rendered = EvidenceView(prospective, documents | changes, now, workspace)
-            earliest = None
-            for view, keys in ((live, roots), (rendered, (*roots, *changes))):
-                for key in keys:
-                    decision = view.check(key)
-                    if decision.reason is not None:
-                        return False
-                    if decision.expires and (earliest is None or decision.expires < earliest):
-                        earliest = decision.expires
-        # Closing either guard can outlast the earliest deadline.
-        return earliest is None or (clock() if clock else datetime.now(UTC)) < earliest
+            checks = CurrentChecks()
+            if not checks.include(live, roots, resolutions):
+                return False
+            if not checks.include(rendered, (*roots, *changes), resolutions):
+                return False
+        return checks.unexpired(clock or (lambda: datetime.now(UTC)))
     except (OkfError, OSError, ValueError):
         return False
 

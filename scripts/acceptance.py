@@ -24,6 +24,7 @@ CASES = {
         "cli/test_ask.py",
     ],
     "A02": [
+        "application/test_evidence_decisions.py::test_current_rechecks_legacy_resolution",
         "workflows/test_ask.py::test_current_no_op_rechecks_after_render",
         "application/test_snapshots.py::test_relationships_recheck_originals",
         "application/test_evidence_decisions.py::test_current_proposal_checks_rendered_graph",
@@ -56,6 +57,8 @@ CASES = {
         "application/test_audit.py",
     ],
     "A06": [
+        "application/test_snapshots.py::test_library_cancels_long_batches",
+        "interfaces/web/test_managed.py::test_archive_joins_writer_before_close",
         "okf/test_repository.py::test_strict_scan_stops_between_batches",
         "test_coordination.py::test_cancelled_worker_releases_turn_when_callers_loop_stops",
         "test_coordination.py::test_cancel_during_lock_attempt_releases_without_entering",

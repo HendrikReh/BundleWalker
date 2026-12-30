@@ -412,7 +412,13 @@ searchable. Current search, including the default `--read-only` MCP reader,
 can follow a local replacement for a retired match. A citation still
 points to the version the author named. Review and update that claim explicitly.
 
-**Unreleased checkout.** Current checks every branch of the cited evidence. Drafts,
+**Unreleased checkout.** Current checks every branch of the cited evidence.
+If a relative citation starts pointing to a different page while the model
+works, retry the question. This can happen in older wikis when someone adds
+a file beside a page whose citation previously resolved from the wiki root.
+An affected pending review becomes stale and can be discarded.
+
+Drafts,
 retired pages, unknown states, elapsed or malformed deadlines, broken or ambiguous
 citations, invalid original line ranges, cycles and missing or altered originals exclude
 the result. A missing deadline or an uncited note produces a warning. A stable,

@@ -67,6 +67,7 @@ def _recheck_evidence(
         prospective,
         drafts,
         read_revisions=context.read_revisions,
+        resolutions=context.resolutions,
     ):
         raise AgentRunError("query citation is not current", reason=AgentFailure.EVIDENCE_CHANGED)
 

@@ -6,7 +6,9 @@
 from typing import BinaryIO
 
 from bundlewalker.application import exchange, explorer
+from bundlewalker.application.errors import public_errors
 from bundlewalker.application.execution import WorkspaceContext
+from bundlewalker.coordination import off_event_loop
 from bundlewalker.transactions import recover_transactions
 
 
@@ -16,7 +18,8 @@ async def export_archive(ctx: WorkspaceContext, output: BinaryIO) -> None:
         exchange.write_archive(ctx.workspace, output)
 
     async with ctx.operation():
-        await ctx.run(write, unreadable="Cannot export wiki.")
+        with public_errors("Cannot export wiki."):
+            await off_event_loop(ctx.workspace, write, drain_on_cancel=True)
 
 
 async def export_bundle(ctx: WorkspaceContext) -> str:

@@ -4,7 +4,7 @@
 """One request's evidence graph. Never substitute a successor for a cited revision."""
 
 import json
-from collections.abc import Callable, Mapping
+from collections.abc import Callable, Iterable, Mapping
 from dataclasses import dataclass, replace
 from datetime import datetime
 from hashlib import sha256
@@ -16,7 +16,7 @@ from pydantic import BaseModel, ConfigDict
 
 from bundlewalker.domain import OkfDocument
 from bundlewalker.errors import ChangeSetError
-from bundlewalker.okf.attribution import Binding, read_attribution
+from bundlewalker.okf.attribution import Binding, attribution_for
 from bundlewalker.okf.bundle import BundleInfo, read_bundle_info
 from bundlewalker.okf.citations import numbers_match, parse_references, read_citations
 from bundlewalker.okf.current import current_target
@@ -62,11 +62,11 @@ def _rejection(signals: Signals, policy: AgentPolicy) -> str | None:
 
 def _citations(doc: OkfDocument) -> tuple[tuple[Binding, str], ...] | None:
     """Only citations attached to claims can confer evidence. Never follow arbitrary links."""
-    attribution = read_attribution(doc)
-    if attribution.issues or attribution.style == "mixed":
-        return None
     layout = read_citations(doc.body)
     references, errors = parse_references(layout.references)
+    attribution = attribution_for(doc, layout, references)
+    if attribution.issues or attribution.style == "mixed":
+        return None
     numbers = [ref.number for ref in references]
     markers = layout.claim_markers(frozenset(numbers))
     if (
@@ -84,6 +84,16 @@ def _citations(doc: OkfDocument) -> tuple[tuple[Binding, str], ...] | None:
 
 
 @dataclass(frozen=True, slots=True)
+class ResolvedCitation:
+    """A relative reference can change destination without either page changing."""
+
+    owner: str
+    field: str
+    resource: str
+    target: str
+
+
+@dataclass(frozen=True, slots=True)
 class Decision:
     reason: str | None = None
     revisions: frozenset[tuple[str, str]] = frozenset()
@@ -93,6 +103,7 @@ class Decision:
     expires: datetime | None = None
     support: str = "unknown"
     digest: str | None = None
+    resolutions: frozenset[ResolvedCitation] = frozenset()
 
 
 class _Denied(Exception):
@@ -209,6 +220,31 @@ class EvidenceView:
         return _Traversal(self, policy, current, bind).run(key)
 
 
+@dataclass(slots=True)
+class CurrentChecks:
+    """Accumulate the earliest deadline, then check it after all file guards close."""
+
+    earliest: datetime | None = None
+
+    def include(
+        self, view: EvidenceView, keys: Iterable[str], expected: frozenset[ResolvedCitation]
+    ) -> bool:
+        missing = set(expected)
+        for key in keys:
+            decision = view.check(key)
+            if decision.reason is not None:
+                return False
+            missing.difference_update(decision.resolutions)
+            if decision.expires and (self.earliest is None or decision.expires < self.earliest):
+                self.earliest = decision.expires
+        # The exact read revisions bind the citation text. Also require its original
+        # destination, even if a different eligible page now shadows a legacy path.
+        return not missing
+
+    def unexpired(self, clock: Callable[[], datetime] | None) -> bool:
+        return self.earliest is None or clock is None or clock() < self.earliest
+
+
 type Child = tuple[str, str, int | None, int | None, str]
 
 
@@ -225,6 +261,7 @@ class _Traversal:
         self.seen: set[str] = set()
         self.deadlines: list[datetime] = []
         self.edges = 0
+        self.resolutions: set[ResolvedCitation] = set()
         self.support = "unknown"
         self.trust_failure: tuple[str, tuple[str, ...]] | None = None
 
@@ -244,6 +281,7 @@ class _Traversal:
             expires=min(self.deadlines, default=None),
             support=self.support,
             digest=digest or None,
+            resolutions=frozenset(self.resolutions),
             revisions=frozenset((k, self.view.docs[k].digest) for k in self.seen),
         )
 
@@ -342,6 +380,7 @@ class _Traversal:
             if not target.target or (target.kind != "concept" and not candidate):
                 raise _Denied("unresolved_citation", path)
             child = target.target.removesuffix(".md")
+            self.resolutions.add(ResolvedCitation(name, field, link.resource, child))
             children.append(
                 (link.label, child, link.start, link.end, self.visit(child, path, link))
             )

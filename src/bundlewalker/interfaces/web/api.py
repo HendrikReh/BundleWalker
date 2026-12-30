@@ -162,7 +162,8 @@ class ArchiveResponse(Response):
             await asyncio.gather(closed, writer, return_exceptions=True)
 
     async def __call__(self, scope: Scope, receive: Receive, send: Send) -> None:
-        with TemporaryFile(mode="w+b") as output:
+        output = await asyncio.to_thread(TemporaryFile, mode="w+b")
+        try:
             try:
                 if not await self._prepare(output, receive):
                     return
@@ -175,6 +176,8 @@ class ArchiveResponse(Response):
                 headers={"Content-Disposition": 'attachment; filename="okf-bundle.zip"'},
             )
             await response(scope, receive, send)
+        finally:
+            await asyncio.to_thread(output.close)
 
 
 def _explorer_routes(application: WorkspaceApplication) -> tuple[Route, ...]:

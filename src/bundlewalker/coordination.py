@@ -11,7 +11,7 @@ import sys
 import threading
 import time
 from collections.abc import AsyncGenerator, Callable, Generator
-from contextlib import AbstractContextManager, asynccontextmanager, contextmanager
+from contextlib import AbstractContextManager, asynccontextmanager, contextmanager, suppress
 from contextvars import ContextVar, copy_context
 from dataclasses import dataclass
 from weakref import WeakValueDictionary
@@ -84,7 +84,11 @@ async def expensive_operation(workspace: Workspace) -> AsyncGenerator[None]:
 
 
 async def off_event_loop[ResultT](
-    workspace: Workspace, work: Callable[[], ResultT], *, single_page: bool = False
+    workspace: Workspace,
+    work: Callable[[], ResultT],
+    *,
+    single_page: bool = False,
+    drain_on_cancel: bool = False,
 ) -> ResultT:
     """Do blocking work for a workspace on a worker thread and wait for its result.
 
@@ -101,6 +105,7 @@ async def off_event_loop[ResultT](
     A single-page read verifies its own bytes and can proceed during a full scan.
     On cancellation, queued work stops before entry. A running worker stops at its
     next explicit checkpoint. Committing accepted changes has no such checkpoint.
+    Set drain_on_cancel when the caller owns a resource the worker borrows.
     """
     if _ON_THIS_THREAD.get(False):
         return work()
@@ -140,6 +145,12 @@ async def off_event_loop[ResultT](
         return await asyncio.shield(future)
     except asyncio.CancelledError:
         signal.set()
+        if drain_on_cancel:
+            # Even a repeated disconnect must not let the caller close a borrowed
+            # stream while the worker is unwinding. The callback observes errors.
+            while not future.done():
+                with suppress(asyncio.CancelledError):
+                    await asyncio.wait((future,))
         raise
 
 

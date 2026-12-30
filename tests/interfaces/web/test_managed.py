@@ -283,3 +283,86 @@ def test_health_avoids_expanding_plain_navigation_links(
     result = authenticated_client.get("/api/v1/health")
     assert result.status_code == 200
     assert result.json()["counts"]["no-sources"] == 2
+
+
+@pytest.mark.parametrize("stop", ["disconnect", "cancel", "send"])
+async def test_archive_joins_writer_before_close(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, stop: str
+) -> None:
+    import asyncio
+    import threading
+    from typing import BinaryIO, cast
+
+    from starlette.types import Message, Scope
+
+    from bundlewalker.application import WorkspaceApplication, exchange
+    from bundlewalker.cancellation import stop_requested
+    from bundlewalker.interfaces.web import api
+    from bundlewalker.workspace import Workspace, initialize_workspace
+
+    started = threading.Event()
+    finished = threading.Event()
+    early: list[bool] = []
+    closed: list[int] = []
+    loop_thread = threading.get_ident()
+    original = api.TemporaryFile
+
+    def private_file(*args: object, **kwargs: object):
+        stream = original(mode="w+b")
+        close = stream.close
+
+        def track() -> None:
+            closed.append(threading.get_ident())
+            early.append(not finished.is_set())
+            close()
+
+        stream.close = track
+        return stream
+
+    monkeypatch.setattr(api, "TemporaryFile", private_file)
+
+    def write(ws: Workspace, output: BinaryIO) -> None:
+        started.set()
+        try:
+            if stop != "send":
+                cancelled = stop_requested.get()
+                assert cancelled and cancelled.wait(10)
+                # The writer can still be flushing a ZIP directory after cancellation.
+                threading.Event().wait(0.05)
+            output.write(b"synthetic")
+            output.seek(0)
+        finally:
+            finished.set()
+
+    monkeypatch.setattr(exchange, "write_archive", write)
+
+    async def receive() -> Message:
+        if stop == "disconnect":
+            assert await asyncio.to_thread(started.wait, 10)
+            return {"type": "http.disconnect"}
+        await asyncio.Event().wait()
+        raise AssertionError
+
+    async def send(message: Message) -> None:
+        assert stop == "send"
+        if message["type"] == "http.response.body":
+            raise RuntimeError("send failed")
+
+    app = WorkspaceApplication(initialize_workspace(tmp_path / "ws"))
+    response = api.ArchiveResponse(app)
+    task = asyncio.create_task(
+        response(cast(Scope, {"type": "http", "asgi": {"spec_version": "2.4"}}), receive, send)
+    )
+    assert await asyncio.to_thread(started.wait, 10)
+    if stop == "cancel":
+        task.cancel()
+        with pytest.raises(asyncio.CancelledError):
+            await task
+    elif stop == "send":
+        with pytest.raises(RuntimeError, match="send failed"):
+            await task
+    else:
+        await asyncio.wait_for(task, 5)
+    assert await asyncio.to_thread(finished.wait, 10)
+    assert early == [False]
+    assert loop_thread not in closed

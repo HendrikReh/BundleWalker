@@ -25,6 +25,7 @@ from pydantic_core import to_jsonable_python
 from bundlewalker.agents.budget import RunLimits
 from bundlewalker.domain import OkfMetadata
 from bundlewalker.errors import ConfigurationError
+from bundlewalker.evidence import ResolvedCitation
 from bundlewalker.okf.repository import OkfRepository
 from bundlewalker.retrieval import LexicalRetriever
 
@@ -52,6 +53,7 @@ class AgentDependencies:
     # Retain both revisions if the same page changes between successful tool reads.
     read_revisions: set[tuple[str, str]] = field(default_factory=set[tuple[str, str]])
     supporting_revisions: set[tuple[str, str]] = field(default_factory=set[tuple[str, str]])
+    resolutions: set[ResolvedCitation] = field(default_factory=set[ResolvedCitation])
     passages: dict[tuple[str, str], list[tuple[int, int]]] = field(
         default_factory=dict[tuple[str, str], list[tuple[int, int]]]
     )
