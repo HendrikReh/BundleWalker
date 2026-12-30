@@ -38,6 +38,24 @@ async def test_blocking_work_for_a_workspace_leaves_the_event_loop(tmp_path: Pat
     assert worker != threading.get_ident()
 
 
+async def test_completed_work_releases_its_turn_before_the_next_request(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    workspace = initialize_workspace(tmp_path / "knowledge")
+    loop = asyncio.get_running_loop()
+    monkeypatch.setattr(coordination_module, "LOCK_WAIT_SECONDS", 0.0)
+
+    def already_done(_pool: object, run: Callable[..., str], *args: object) -> asyncio.Future[str]:
+        future = loop.create_future()
+        future.set_result(run(*args))
+        return future
+
+    monkeypatch.setattr(loop, "run_in_executor", already_done)
+    assert await off_event_loop(workspace, lambda: "first") == "first"
+    # No intervening event-loop tick to run a deferred release callback.
+    assert await off_event_loop(workspace, lambda: "next") == "next"
+
+
 async def test_work_queued_behind_a_busy_workspace_gives_up_together(
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,

@@ -131,7 +131,13 @@ async def off_event_loop[ResultT](
         if not result.cancelled():
             result.exception()  # Observe failures even after caller cancellation.
 
-    future.add_done_callback(finished)
+    # shield returns immediately for a completed future, but add_done_callback
+    # schedules its callback for a later tick. The next request can already be
+    # waiting on another loop while this one is no longer running.
+    if future.done():
+        finished(future)
+    else:
+        future.add_done_callback(finished)
     try:
         return await asyncio.shield(future)
     except asyncio.CancelledError:
