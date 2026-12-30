@@ -31,9 +31,25 @@ def matrix() -> list[dict[str, Any]]:
 
 
 def evaluate(rows: list[dict[str, Any]]) -> list[str]:
-    return gate.evaluate(
-        rows, REV, "123-1", gate.policy().model_copy(update={"review": "synthetic"})
-    )
+    return gate.evaluate(rows, REV, "123-1", gate.policy())
+
+
+def test_approved_suite_2_policy_matches_maintainer_decision() -> None:
+    limits = gate.policy()
+    assert limits.review == "https://github.com/HendrikReh/BundleWalker/pull/173"
+    assert limits.p95_ms == {
+        "search": 250,
+        "open": 100,
+        "trusted": 500,
+        "library": 500,
+        "lint": 5000,
+    }
+    assert limits.maximum_bytes == {
+        "cache": 256 << 20,
+        "idle_rss": (512 << 20) - 1,
+        "transaction_rss": (1024 << 20) - 1,
+    }
+    assert not gate.evaluate(matrix(), REV, "123-1", limits)
 
 
 def test_review_and_complete_independent_matrix_required() -> None:

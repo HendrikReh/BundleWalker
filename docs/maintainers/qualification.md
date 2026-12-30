@@ -95,9 +95,10 @@ at operation boundaries. Unit tests enforce the process-wide budget.
 
 See the [comparison of repeated runs and rationale for each limit](evidence/2026-12-30-suite-2-calibration.md).
 
-The [policy](../../benchmarks/qualification-policy.json) contains provisional
-engineering targets. A null review always blocks qualification. Before
-changing it, compare repeated complete runs on reproducible hosts, record
+The [policy](../../benchmarks/qualification-policy.json) records the eight limits
+approved for [PR #173](https://github.com/HendrikReh/BundleWalker/pull/173).
+A null review always blocks qualification. For any proposed change to the
+limits, compare repeated complete runs on reproducible hosts, record
 runner image, architecture, tool versions, storage, load, variability and
 reasoning for each threshold in a maintainer-reviewed change. Set the
 review field to that review's pull request URL, then collect a fresh matrix.

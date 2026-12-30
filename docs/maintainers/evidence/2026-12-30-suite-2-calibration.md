@@ -1,11 +1,16 @@
 # Suite 2 performance policy review
 
-Review scope is the [suite 2 policy](../../../benchmarks/qualification-policy.json)
-on [PR #173](https://github.com/HendrikReh/BundleWalker/pull/173). Keep all eight
-numeric limits unchanged. A maintainer must assess the evidence and record
-approval before setting the review URL. A release decision also requires a fresh
-complete [qualification run](../qualification.md#calibration-and-decision)
-and green ordinary CI on the same revision.
+On 2026-12-30 the maintainer explicitly approved retaining all eight
+[suite 2 thresholds](../../../benchmarks/qualification-policy.json) on
+[PR #173](https://github.com/HendrikReh/BundleWalker/pull/173). The decision
+covers the five timing limits and three memory limits reviewed at
+[`9311683`](https://github.com/HendrikReh/BundleWalker/commit/9311683a42d9ce5b70f99055c5500dcacf4aa167).
+The maintainer gave approval in the project session after reviewing the
+calibration evidence.
+
+The decision applies only to the thresholds. Run [fresh qualification](../qualification.md#calibration-and-decision)
+and ordinary CI on the same revision containing the approval. Keep the existing
+capacity claim. Merge, tagging and publication require separate decisions.
 
 ## Evidence and variability
 
@@ -38,7 +43,7 @@ bytes on the temporary volume at both boundaries of each exercise. Use the
 job logs alongside the matrix. Load includes other work and is not a direct
 measure of CPU utilization or storage latency.
 
-## Proposed limits and rationale
+## Approved limits and rationale
 
 | Check | Limit | Reason to retain it |
 | --- | ---: | --- |
