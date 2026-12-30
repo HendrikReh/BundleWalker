@@ -257,18 +257,33 @@ async def test_current_selection_agrees_across_adapters(
         p["current_id"] for p in pages if "Retention" in p["title"] and p["current_id"]
     ] == expected
 
+    topic(
+        ws,
+        "retired",
+        "status: deprecated\nsuperseded_by: /topics/d.md\n",
+        "archiveword",
+        reviewed=False,
+    )
+    redirected = authenticated_client.get(
+        "/api/v1/concepts/search?query=archiveword&current_only=true"
+    )
+    assert [item["concept_id"] for item in redirected.json()["items"]] == expected
     async with create_connected_server_and_client_session(
         create_mcp_server(application, read_only=True)
     ) as client:
-        hits = await call(client, "search_concepts", query="retention", current_only=True, limit=1)
-        assert [item["concept_id"] for item in hits["items"]] == expected
+        for query in ("retention", "archiveword"):
+            hits = await call(client, "search_concepts", query=query, current_only=True, limit=1)
+            assert [item["concept_id"] for item in hits["items"]] == expected
+        direct = await call(client, "read_concept", concept_id="topics/retired")
+        assert direct["status"] == "insufficient_evidence"
 
     repo = OkfRepository(ws.wiki_dir)
     deps = AgentDependencies(repo, LexicalRetriever(repo, ws), "", "", current_only=True)
     ctx = RunContext(deps=deps, model=TestModel(), usage=RunUsage())
-    results = search_concepts(ctx, "retention", limit=1)
-    assert isinstance(results, list)
-    assert [item["concept_id"] for item in results] == expected
+    for query in ("retention", "archiveword"):
+        results = search_concepts(ctx, query, limit=1)
+        assert isinstance(results, list)
+        assert [item["concept_id"] for item in results] == expected
 
 
 def test_minimal_workspace_precedes_inventory(

@@ -56,7 +56,9 @@ before a later release makes the offline reader the default. Workspace format
   all model reads against one consistent view.
 - Ordinary read-only browsing keeps otherwise eligible pages visible without
   a broken evidence trace when no workspace policy is set.
-- Qualification checks the installed candidate's commit against the checkout.
+- The browser verifies cited line ranges against a consistent set of originals.
+- Default read-only MCP Current search follows eligible local successors.
+- Qualification checks the installed candidate's commit against the clean checkout.
 - Current and Trusted reads reject gaps in citation numbering and ambiguous
   mixtures of numbered claims and footnotes. A concurrent change to an original
   can require a retry.

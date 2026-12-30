@@ -192,9 +192,9 @@ def ranked_documents(
         seen.add(key)
         if concept_type is not None and document.metadata.type != concept_type:
             continue
-        if current_only and view is not None and view.check(key).reason:
-            continue
         if eligible and not eligible(key):
+            continue
+        if current_only and view is not None and view.check(key).reason:
             continue
         yield document
 

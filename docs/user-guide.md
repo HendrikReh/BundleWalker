@@ -408,7 +408,8 @@ default lint and all reviews still enforce workspace integrity. Use `--semantic`
 
 Use `bundlewalker ask --current-only --show-evidence "What changed?"` to restrict citations to
 stable concepts and inspect their evidence. Without the option historical concepts remain
-searchable. Search can follow a local replacement for a retired match. A citation still
+searchable. Current search, including the default `--read-only` MCP reader,
+can follow a local replacement for a retired match. A citation still
 points to the version the author named. Review and update that claim explicitly.
 
 **Unreleased checkout.** Current checks every branch of the cited evidence. Drafts,

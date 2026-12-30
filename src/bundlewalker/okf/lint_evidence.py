@@ -17,6 +17,7 @@ from bundlewalker.okf.citations import Reference, numbers_match, parse_reference
 from bundlewalker.okf.findings import finding
 from bundlewalker.okf.provenance import SOURCE_RESOURCE_PREFIX, recorded_generator
 from bundlewalker.okf.references import Inventory, resolve_reference
+from bundlewalker.okf.snapshot import optional_tree
 from bundlewalker.paths import relative_parts
 
 _SHA256 = re.compile(r"^[0-9a-f]{64}$")
@@ -72,7 +73,8 @@ def verified_line_counts(
 ) -> dict[str, int]:
     """Return the line counts of all raw sources, or none if any source has a problem."""
     by_path = {document.path.relative_to(root).as_posix(): document for document in documents}
-    line_counts, findings = lint_sources(by_path, workspace, {})
+    with optional_tree(workspace.raw_dir):
+        line_counts, findings = lint_sources(by_path, workspace, {})
     return {} if findings else line_counts
 
 

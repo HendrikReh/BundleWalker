@@ -14,7 +14,7 @@ import sys
 from pathlib import Path
 from typing import Any
 
-from benchmarks.qualification import verify_installation
+from benchmarks.collect import verify
 
 CASES = {
     "A01": [
@@ -24,6 +24,7 @@ CASES = {
         "cli/test_ask.py",
     ],
     "A02": [
+        "application/test_snapshots.py::test_relationships_recheck_originals",
         "application/test_evidence_decisions.py::test_current_proposal_checks_rendered_graph",
         "application/test_evidence_decisions.py::test_expiry_while_closing_file_guards",
         "application/test_evidence_decisions.py::test_current_rechecks_partial_reads",
@@ -125,10 +126,14 @@ def main() -> int:
     if not re.fullmatch(r"[1-9]\d*-[1-9]\d*|local", args.run):
         parser.error("expected a run ID and attempt or local")
     revision = subprocess.check_output(["git", "rev-parse", "HEAD"], text=True).strip()
-    try:
-        verify_installation(revision)
-    except ValueError as exc:
-        parser.error(str(exc))
+
+    def verify_candidate() -> None:
+        try:
+            verify(revision)
+        except ValueError as exc:
+            parser.error(str(exc))
+
+    verify_candidate()
     fingerprint_before = fingerprint()
     print(
         json.dumps(
@@ -211,8 +216,9 @@ def main() -> int:
         ]
         print(json.dumps({case: outcomes}), flush=True)
         failed |= not all(x["ok"] for x in outcomes)
-    verify_installation(revision)
-    return int(failed or fingerprint_before != fingerprint())
+    changed = fingerprint_before != fingerprint()
+    verify_candidate()
+    return int(failed or changed)
 
 
 if __name__ == "__main__":

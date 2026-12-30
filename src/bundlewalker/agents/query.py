@@ -4,6 +4,7 @@
 from __future__ import annotations
 
 import asyncio
+from collections.abc import Callable
 from datetime import UTC, datetime
 from functools import partial
 from typing import TYPE_CHECKING, Any
@@ -120,6 +121,7 @@ async def _run_query_agent(
         current_only=dependencies.current_only,
         workspace=dependencies.retriever.workspace,
         now=dependencies.instant(),
+        clock=dependencies.clock,
         refreshed=refresh_target.concept_id if refresh_target is not None else None,
     )
     if dependencies.retriever.workspace is None:
@@ -153,13 +155,13 @@ def _framed_prompt(
     raise error
 
 
-@consistent_originals()
 def validate_cited_answer(
     answer: CitedAnswer,
     repository: OkfRepository,
     read_ids: frozenset[str],
     *,
     partial_ids: frozenset[str] = frozenset(),
+    clock: Callable[[], datetime] | None = None,
     refreshed: str | None = None,
     read_revisions: frozenset[tuple[str, str]] = frozenset(),
     current_only: bool = False,
@@ -174,26 +176,38 @@ def validate_cited_answer(
     Returns the documents that the answer was checked against, for a caller that goes on from
     the same reading of the wiki.
     """
-    with consistent_tree(repository.root):
-        try:
-            _require_supported_size(answer)
-            _require_matching_markers(answer)
-            documents = _require_read_targets(answer, repository, read_ids, refreshed)
-        except AgentRunError as exc:
-            error = AgentRunError(str(exc), reason=AgentFailure.OUTPUT_REJECTED)
-        except (AttributeError, TypeError):
-            # The model library checks the form of an answer. A runner of another kind may not.
-            error = AgentRunError("query citations could not be checked")
-        else:
-            if current_only:
-                view = EvidenceView(repository.root, documents, now or datetime.now(UTC), workspace)
-                if any(view.check(k).reason for k in read_ids | partial_ids):
+    earliest = None
+    with consistent_originals(), consistent_tree(repository.root):
+        documents = _answer_documents(answer, repository, read_ids, refreshed)
+        if current_only:
+            view = EvidenceView(repository.root, documents, now or datetime.now(UTC), workspace)
+            for key in read_ids | partial_ids:
+                decision = view.check(key)
+                if decision.reason:
                     raise AgentRunError(
                         "query citation is not current", reason=AgentFailure.EVIDENCE_CHANGED
                     )
-            require_unchanged_reads(read_revisions, documents.get)
-            return documents
-        raise error
+                if decision.expires and (earliest is None or decision.expires < earliest):
+                    earliest = decision.expires
+        require_unchanged_reads(read_revisions, documents.get)
+    if earliest is not None and clock is not None and clock() >= earliest:
+        raise AgentRunError("query citation is not current", reason=AgentFailure.EVIDENCE_CHANGED)
+    return documents
+
+
+def _answer_documents(
+    answer: CitedAnswer, repository: OkfRepository, read_ids: frozenset[str], refreshed: str | None
+) -> dict[str, OkfDocument]:
+    try:
+        _require_supported_size(answer)
+        _require_matching_markers(answer)
+        return _require_read_targets(answer, repository, read_ids, refreshed)
+    except AgentRunError as exc:
+        error = AgentRunError(str(exc), reason=AgentFailure.OUTPUT_REJECTED)
+    except (AttributeError, TypeError):
+        # The model library checks the form of an answer. A runner of another kind may not.
+        error = AgentRunError("query citations could not be checked")
+    raise error
 
 
 def _require_supported_size(answer: CitedAnswer) -> None:

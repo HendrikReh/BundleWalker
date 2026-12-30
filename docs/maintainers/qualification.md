@@ -34,7 +34,7 @@ python -m benchmarks.collect --revision "$revision" --run "$attempt" benchmark-r
 ```
 
 The collector and acceptance runner check the installed package's embedded
-commit before and after each run. Reinstall after switching commits even when
+commit and require the same clean checkout before and after each run. Reinstall after switching commits even when
 the version stays the same. A missing, dirty or mismatched package revision
 invalidates the run.
 

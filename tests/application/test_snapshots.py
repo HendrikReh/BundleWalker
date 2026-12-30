@@ -375,3 +375,44 @@ async def test_missing_originals_directory_remains_browsable(tmp_path: Path) -> 
     ws.raw_dir.symlink_to(ws.wiki_dir, target_is_directory=True)
     with pytest.raises(ApplicationError):
         await app.health(None)
+
+
+async def test_relationships_recheck_originals(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from tests.interfaces.web.test_maintenance import accept_source
+
+    ws = workspace_with_agents(tmp_path / "knowledge")
+    raw, page = accept_source(ws.root, b"one")
+    first = raw.with_name("first.txt")
+    raw.rename(first)
+    page.with_name("first.md").write_text(page.read_text().replace("old.txt", "first.txt"))
+    raw, _ = accept_source(ws.root, b"two")
+    (ws.wiki_dir / "topics/agents.md").write_text(
+        "---\ntype: Topic\ntitle: Agents\nsources:\n"
+        "  - {id: first, resource: /sources/first.md, "
+        "x-bundlewalker-raw-lines: {start: 1, end: 1}}\n"
+        "  - {id: old, resource: /sources/old.md, "
+        "x-bundlewalker-raw-lines: {start: 1, end: 1}}\n---\n"
+        "Claim [^first] [^old].\n\n"
+        "[^first]: One\n"
+        "[^old]: Two\n"
+    )
+    app = WorkspaceApplication(ws)
+    result = await app.relationships("topics/agents")
+    assert len([item for item in result.items if item.end == 1]) == 2
+    original = Path.read_bytes
+    changed = False
+
+    def replace_one(path: Path) -> bytes:
+        nonlocal changed
+        data = original(path)
+        if path in (first, raw) and not changed:
+            path.write_bytes(b"changed")
+            changed = True
+        return data
+
+    monkeypatch.setattr(Path, "read_bytes", replace_one)
+    with pytest.raises(ApplicationError) as err:
+        await app.relationships("topics/agents")
+    assert changed and err.value.code == ApplicationErrorCode.WORKSPACE_BUSY

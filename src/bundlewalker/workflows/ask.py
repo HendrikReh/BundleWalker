@@ -270,6 +270,7 @@ def _checked_answer(
         prepared.dependencies.repository,
         complete,
         partial_ids=partial,
+        clock=prepared.dependencies.clock,
         read_revisions=frozenset(
             prepared.dependencies.read_revisions | prepared.dependencies.supporting_revisions
         ),

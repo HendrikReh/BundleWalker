@@ -252,3 +252,39 @@ def test_candidate_requires_exact_installation(
             with pytest.raises(SystemExit) as exc:
                 acceptance.main()
             assert exc.value.code == 2
+
+
+@pytest.mark.parametrize("event", ["dirty-start", "dirty-end", "new-head"])
+def test_acceptance_rejects_checkout_drift(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path, event: str
+) -> None:
+    import subprocess
+    import sys
+    from unittest.mock import Mock
+
+    import bundlewalker
+    from scripts import acceptance
+
+    (tmp_path / "_commit.txt").write_text(REV)
+    monkeypatch.setattr(sys, "prefix", str(tmp_path))
+    monkeypatch.setattr(bundlewalker, "__file__", str(tmp_path / "__init__.py"))
+    monkeypatch.setattr(sys, "argv", ["acceptance", str(tmp_path), "--run", "local"])
+    checks = Mock(return_value={"ok": True})
+    monkeypatch.setattr(acceptance, "check", checks)
+    monkeypatch.setattr(acceptance, "fingerprint", lambda: "unchanged")
+
+    def git(args: list[str], *, text: bool = False) -> str:
+        if "rev-parse" in args:
+            return "b" * 40 if event == "new-head" and checks.called else REV
+        assert "status" in args
+        return (
+            " M tests/test_qualification.py"
+            if event == "dirty-start" or (event == "dirty-end" and checks.called)
+            else ""
+        )
+
+    monkeypatch.setattr(subprocess, "check_output", git)
+    with pytest.raises(SystemExit) as exc:
+        acceptance.main()
+    assert exc.value.code == 2
+    assert checks.called == (event != "dirty-start")

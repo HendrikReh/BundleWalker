@@ -382,7 +382,7 @@ async def test_expiry_while_closing_file_guards(
     assert not (ws.wiki_dir / "syntheses/decision.md").exists()
 
 
-@pytest.mark.parametrize("phase", ["answer", "staging", "pending", "original"])
+@pytest.mark.parametrize("phase", ["answer", "closing", "staging", "pending", "original"])
 async def test_current_rechecks_partial_reads(
     tmp_path: Path, phase: str, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -416,6 +416,21 @@ async def test_current_rechecks_partial_reads(
         assert "digest" in read_concept(ctx, "topics/short")
         if phase == "answer":
             now += timedelta(days=1)
+        elif phase == "closing":
+            from collections.abc import Generator
+            from contextlib import contextmanager
+
+            from bundlewalker.agents import query
+            from bundlewalker.okf import snapshot
+
+            @contextmanager
+            def close_wiki(root: Path) -> Generator[snapshot.Revisions]:
+                nonlocal now
+                with snapshot.consistent_tree(root) as revisions:
+                    yield revisions
+                now += timedelta(days=1)
+
+            monkeypatch.setattr(query, "consistent_tree", close_wiki)
         return CitedAnswer(
             title="Decision",
             body="Claim [1].",
@@ -432,7 +447,11 @@ async def test_current_rechecks_partial_reads(
             now += timedelta(days=1)
 
         monkeypatch.setattr(journal, "write_manifest", expire)
-    if phase in ("answer", "staging"):
+    if phase == "closing":
+        with pytest.raises(ApplicationError):
+            await app.ask("Why?", explicit_model="test:model", current_only=True)
+        assert now > NOW
+    elif phase in ("answer", "staging"):
         with pytest.raises(ApplicationError):
             await app.prepare_synthesis("Why?", explicit_model="test:model", current_only=True)
         assert await app.get_pending_review() is None

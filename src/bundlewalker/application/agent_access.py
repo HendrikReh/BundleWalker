@@ -83,6 +83,7 @@ class _Snapshot(EvidenceView):
         # evidence trace can be returned. Keep the root lifecycle restriction.
         if (
             self.browse
+            and not self.current
             and decision.reason
             and key in self.signals
             and self.signals[key].status in ("stable", "draft")
@@ -139,7 +140,17 @@ class _Snapshot(EvidenceView):
             self._hits[key] = decision
             return True
 
-        hits = search_documents(self.docs.values(), query, kind, limit, eligible=allowed)
+        # Default Current discovery can inherit a retired match's rank.
+        # Direct reads and stricter policies never redirect a denied page.
+        hits = search_documents(
+            self.docs.values(),
+            query,
+            kind,
+            limit,
+            current_only=self.current and self.browse,
+            view=self,
+            eligible=allowed,
+        )
         return self.result([hit.concept_id for hit in hits], reasons=reasons if not hits else None)
 
     def page(self, cursor: str | None) -> ConceptPage:
@@ -205,7 +216,7 @@ class AgentReader:
                         policy,
                         snapshot,
                         current=current_only,
-                        browse=self.browse and not (current_only or verified_only),
+                        browse=self.browse and not verified_only,
                     )
                 )
             if identity() != before:
