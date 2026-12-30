@@ -1,7 +1,9 @@
 # Candidate qualification
 
 The [capacity guide](../performance-and-capacity.md#reviewed-envelope) states the
-current supported workload. The [December rehearsal](evidence/2026-12-30-m7.md)
+current supported workload. The [0.12.0 readiness review](evidence/2026-12-30-0.12.0-readiness.md)
+links the four hosted rows, acceptance results and remaining release decisions.
+The [December rehearsal](evidence/2026-12-30-m7.md)
 records the limits of the local results. Keep the four frozen suite 1 artifacts,
 their report and their provenance intact.
 

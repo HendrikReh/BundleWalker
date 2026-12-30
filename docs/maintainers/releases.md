@@ -21,7 +21,7 @@ rebuilding them.
 
 For modernization sign-off or an expanded capacity claim, require the
 [qualification gate](qualification.md) on the candidate and review its
-[acceptance record](evidence/2026-12-30-m7.md). Keep the current capacity
+[acceptance record](evidence/2026-12-30-0.12.0-readiness.md). Keep the current capacity
 claim during the [MCP transition](#mcp-compatibility-release).
 
 ## Release overview
