@@ -6,6 +6,7 @@ from __future__ import annotations
 import shutil
 from base64 import urlsafe_b64decode, urlsafe_b64encode
 from collections import Counter
+from collections.abc import Callable
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
@@ -814,11 +815,15 @@ async def test_handoff_rejects_another_pending_review(
     replacement_ids: list[str] = []
 
     def swap(
-        workspace: Workspace, answer: AnsweredQuestion, *, occurred_at: datetime
+        workspace: Workspace,
+        answer: AnsweredQuestion,
+        *,
+        occurred_at: datetime,
+        clock: Callable[[], datetime],
     ) -> PreparedTransaction:
-        prepared = prepare_synthesis(workspace, answer, occurred_at=occurred_at)
+        prepared = prepare_synthesis(workspace, answer, occurred_at=occurred_at, clock=clock)
         discard_pending_review(workspace, prepared.transaction_id)
-        other = prepare_synthesis(workspace, answer, occurred_at=occurred_at)
+        other = prepare_synthesis(workspace, answer, occurred_at=occurred_at, clock=clock)
         replacement_ids.append(other.transaction_id)
         return prepared
 
