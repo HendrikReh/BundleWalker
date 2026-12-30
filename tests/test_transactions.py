@@ -301,6 +301,20 @@ def _concurrent_prepare_worker(
         results.put(("prepared", prepared.transaction_id))
 
 
+def test_review_reports_materialized_links(tmp_path: Path) -> None:
+    ws, source, changes, context = _ingestion(tmp_path)
+    (ws.wiki_dir / "notes.txt").write_text("Notes")
+    alias = ws.wiki_dir / "alias.txt"
+    alias.symlink_to("notes.txt")
+    staged = prepare_transaction(ws, changes, context, source, NOW, kind=ReviewKind.INGESTION)
+    review = get_pending_review(ws)
+    assert review and review.diff == staged.diff
+    assert "Materialize symlink" in review.diff and "wiki/alias.txt" in review.diff
+    assert alias.is_symlink()
+    apply_pending_review(ws, staged.transaction_id)
+    assert not alias.is_symlink() and alias.read_text() == "Notes"
+
+
 def test_prepare_stages_a_complete_review_without_live_writes(tmp_path: Path) -> None:
     workspace, source, change_set, context = _ingestion(tmp_path)
     live_wiki = tree_bytes(workspace.wiki_dir)

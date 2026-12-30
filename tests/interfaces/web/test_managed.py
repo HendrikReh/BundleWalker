@@ -388,8 +388,9 @@ async def test_archive_joins_writer_before_close(
     assert loop_thread not in closed
 
 
+@pytest.mark.parametrize("ignored", [False, True])
 def test_cancel_archive_during_flat_inventory(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, ignored: bool
 ) -> None:
     import asyncio
     import io
@@ -402,7 +403,8 @@ def test_cancel_archive_during_flat_inventory(
 
     ws = initialize_workspace(tmp_path / "knowledge")
     for i in range(150):
-        (ws.wiki_dir / f"item-{i}.txt").write_text("ok")
+        name = f"item-{i}.txt"
+        (ws.wiki_dir / ("._" + name if ignored else name)).write_text("ok")
     calls = 0
     event = threading.Event()
     real = exchange.os.stat
@@ -419,7 +421,19 @@ def test_cancel_archive_during_flat_inventory(
             event.set()
         return real(name, *args, **kwargs)
 
-    monkeypatch.setattr(exchange.os, "stat", inspect)
+    if ignored:
+        skip = exchange.belongs_to_another_program
+
+        def filter_name(name: str) -> bool:
+            nonlocal calls
+            if name.startswith("._item-"):
+                calls += 1
+                event.set()
+            return skip(name)
+
+        monkeypatch.setattr(exchange, "belongs_to_another_program", filter_name)
+    else:
+        monkeypatch.setattr(exchange.os, "stat", inspect)
     token = stop_requested.set(event)
     try:
         with pytest.raises(asyncio.CancelledError):

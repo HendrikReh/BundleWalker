@@ -7,7 +7,7 @@ from __future__ import annotations
 
 import hashlib
 import uuid
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from datetime import datetime
 from pathlib import Path, PurePosixPath
 
@@ -23,6 +23,7 @@ from bundlewalker.domain import ChangeSet, ReviewKind
 from bundlewalker.errors import AgentFailure, AgentRunError, TransactionError
 from bundlewalker.files import path_exists, path_is_dir, path_is_file, path_is_symlink
 from bundlewalker.okf.derived import tree_diff
+from bundlewalker.okf.repository import OkfRepository
 from bundlewalker.okf.snapshot import consistent_tree
 from bundlewalker.transactions import disk, journal, live_wiki, raw_files, storage
 from bundlewalker.transactions.journal import DraftRecord, Identity, Manifest, ReviewRecord
@@ -108,18 +109,20 @@ def prepare_transaction_locked(
         disk.sync_directory(scratch_root)
         validation_workspace = Workspace(root=validation_root, config=workspace.config)
         checkpoint()
-        _stage_validation_workspace(workspace, validation_workspace, raw_source)
+        links = _stage_validation_workspace(workspace, validation_workspace, raw_source)
         checkpoint()
         build_prospective_wiki(
             validation_workspace,
             change_set,
-            context,
+            replace(context, repository=OkfRepository(validation_workspace.wiki_dir)),
             staged_prospective,
             occurred_at,
         )
         checkpoint()
         # The owner must see the difference from the same base the journal binds.
-        diff = tree_diff(validation_workspace.wiki_dir, staged_prospective)
+        # Neither materialized tree alone identifies links replaced during Apply.
+        diff = "".join(f"Materialize symlink {'wiki/' + name!a}\n" for name in links)
+        diff += tree_diff(validation_workspace.wiki_dir, staged_prospective)
         prospective_digest = disk.tree_digest(staged_prospective)
         base_wiki_digest = disk.tree_digest(validation_workspace.wiki_dir)
         drafts = tuple(
@@ -192,16 +195,16 @@ def _stage_validation_workspace(
     workspace: Workspace,
     validation_workspace: Workspace,
     raw_source: RawSource | None,
-) -> None:
+) -> tuple[str, ...]:
     validation_workspace.root.mkdir(parents=True)
-    disk.copy_tree_materialized(workspace.wiki_dir, validation_workspace.wiki_dir)
+    links = disk.copy_tree_materialized(workspace.wiki_dir, validation_workspace.wiki_dir)
     if path_is_dir(workspace.raw_dir) and not path_is_symlink(workspace.raw_dir):
         disk.copy_tree_materialized(workspace.raw_dir, validation_workspace.raw_dir)
     else:
         validation_workspace.raw_dir.mkdir(parents=True)
 
     if raw_source is None:
-        return
+        return links
     relative = raw_files.validated_raw_relative(workspace, raw_source.stored_relative_path)
     destination = validation_workspace.root.joinpath(*PurePosixPath(relative).parts)
     destination.parent.mkdir(parents=True, exist_ok=True)
@@ -212,6 +215,7 @@ def _stage_validation_workspace(
             raise TransactionError(f"staged raw destination has a different digest: {relative}")
     else:
         destination.write_bytes(raw_source.content)
+    return links
 
 
 def _validate_source_pair(

@@ -411,6 +411,15 @@ def test_tree_diff_uses_wiki_paths_and_stable_file_order(tmp_path: Path) -> None
     assert "-before\n+after\n" in diff
 
 
+def test_tree_diff_preserves_crlf_changes(tmp_path: Path) -> None:
+    old, new = tmp_path / "old", tmp_path / "new"
+    old.mkdir()
+    new.mkdir()
+    (old / "index.md").write_bytes(b"Index\r\n")
+    (new / "index.md").write_bytes(b"Index\n")
+    assert "-Index\r\n+Index\n" in tree_diff(old, new)
+
+
 def test_tree_diff_ignores_unchanged_files(tmp_path: Path) -> None:
     old = tmp_path / "old"
     new = tmp_path / "new"

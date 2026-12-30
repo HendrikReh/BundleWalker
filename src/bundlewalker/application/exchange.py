@@ -72,6 +72,14 @@ def _raise(error: OSError) -> None:
     raise error
 
 
+def _visible_names(names: list[str]) -> Iterator[str]:
+    for i, name in enumerate(names):
+        if i % 64 == 0:
+            checkpoint()
+        if not belongs_to_another_program(name):
+            yield name
+
+
 def _visible(ws: Workspace, *, markdown_only: bool) -> Iterator[tuple[Path, BinaryIO, int]]:
     """One regular file at a time. Never reopen a validated path by name."""
     with open_directory_below(
@@ -83,8 +91,8 @@ def _visible(ws: Workspace, *, markdown_only: bool) -> Iterator[tuple[Path, Bina
             ".", dir_fd=fd, follow_symlinks=False, onerror=_raise
         ):
             checkpoint()
-            dirs[:] = sorted(d for d in dirs if not belongs_to_another_program(d))
-            files = sorted(f for f in files if not belongs_to_another_program(f))
+            dirs[:] = sorted(_visible_names(dirs))
+            files = sorted(_visible_names(files))
             entries -= len(dirs) + len(files)
             if entries < 0 or len(Path(base).parts) > 64:
                 raise invalid("Wiki exceeds the entry or nesting limit.")

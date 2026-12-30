@@ -267,7 +267,7 @@ def _read_text_tree(root: Path) -> dict[PurePosixPath, str]:
         if not path_is_file(path) or path_is_symlink(path):
             continue
         try:
-            text = path.read_text(encoding="utf-8")
+            text = path.read_text(encoding="utf-8", newline="")
         except UnicodeDecodeError:
             continue
         files[PurePosixPath(path.relative_to(root).as_posix())] = text

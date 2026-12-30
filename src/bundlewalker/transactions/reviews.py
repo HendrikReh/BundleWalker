@@ -139,7 +139,8 @@ def eligible_roots(
     if not roots:
         return True
     try:
-        with consistent_tree(workspace.wiki_dir), consistent_originals():
+        # Recheck the cited originals after the potentially long closing tree walk.
+        with consistent_originals(), consistent_tree(workspace.wiki_dir):
             # The authenticated base binds every path, including the absence
             # of files that would shadow legacy references. Guard the hash and scan
             # together so an edit between them cannot redirect a pending citation.

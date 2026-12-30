@@ -24,7 +24,7 @@ class _TreeContainsSymlinkError(TransactionError):
     """A tree that was to be hashed where it is holds a symbolic link."""
 
 
-def copy_tree_materialized(source: Path, destination: Path) -> None:
+def copy_tree_materialized(source: Path, destination: Path) -> tuple[str, ...]:
     """Copy a tree with every symbolic link replaced by what it points to.
 
     What another program keeps in the tree is not copied.
@@ -32,14 +32,17 @@ def copy_tree_materialized(source: Path, destination: Path) -> None:
     if path_is_symlink(source) or not path_is_dir(source):
         raise TransactionError(f"workspace tree is not a regular directory: {source}")
     resolved_source = source.resolve(strict=False)
+    links: list[str] = []
     try:
-        for _, entry in _tree_entries(source):
+        for relative, entry in _tree_entries(source):
             if entry.is_symlink():
+                links.append(relative)
                 target = Path(entry.path).resolve(strict=True)
                 if not target.is_relative_to(resolved_source):
                     raise TransactionError(f"workspace symlink escapes its tree: {entry.path}")
         destination.parent.mkdir(parents=True, exist_ok=True)
         shutil.copytree(source, destination, symlinks=False, ignore=names_of_other_programs)
+        return tuple(links)
     except (OSError, RuntimeError) as exc:
         raise TransactionError(f"could not stage workspace tree: {source}") from exc
 

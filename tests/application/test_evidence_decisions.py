@@ -129,14 +129,15 @@ async def test_current_model_read_rejects_late_evidence_drift(
     if event == "copy":
         copy = commit.disk.copy_tree_materialized
 
-        def copy_during_edit(source: Path, destination: Path) -> None:
+        def copy_during_edit(source: Path, destination: Path) -> tuple[str, ...]:
             if source != ws.wiki_dir:
                 return copy(source, destination)
             before = leaf.read_bytes()
             try:
                 leaf.write_bytes(before.replace(b"30 days", b"60 days"))
-                copy(source, destination)
+                links = copy(source, destination)
                 observed.append(b"60 days" in (destination / "topics/base.md").read_bytes())
+                return links
             finally:
                 leaf.write_bytes(before)
 
@@ -185,7 +186,48 @@ async def test_current_model_read_rejects_late_evidence_drift(
     assert called == 1 and await app.get_pending_review() is None
 
 
-async def test_lost_original_blocks_pending_synthesis(tmp_path: Path) -> None:
+async def test_verify_binds_the_copied_tree(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from bundlewalker.changes import ChangeValidationContext
+    from bundlewalker.domain import ChangeSet
+    from bundlewalker.transactions import prepare
+
+    ws = initialize_workspace(tmp_path / "knowledge", occurred_at=NOW)
+    leaf = topic(ws, "leaf", reviewed=False)
+    topic(ws, "root", body=reference("leaf"), reviewed=False)
+    regenerate_indexes(ws.wiki_dir)
+    app = WorkspaceApplication(ws)
+    key = "topics/root"
+    doc = OkfRepository(ws.wiki_dir).get(key)
+    build = prepare.build_prospective_wiki
+
+    def overlap(
+        workspace: Workspace,
+        changes: ChangeSet,
+        context: ChangeValidationContext,
+        destination: Path,
+        instant: datetime,
+    ) -> None:
+        before = leaf.read_bytes()
+        try:
+            leaf.write_bytes(before.replace(b"30 days", b"60 days"))
+            build(workspace, changes, context, destination, instant)
+        finally:
+            leaf.write_bytes(before)
+
+    monkeypatch.setattr(prepare, "build_prospective_wiki", overlap)
+    review = await app.prepare_revision(
+        Maintenance(id=key, digest=doc.digest, action="verify", actor="alice")
+    )
+    await app.apply_review(review.review_id)
+    assert (await app.evidence((key,))).items[0].support == "matched"
+
+
+@pytest.mark.parametrize("at_acceptance", [False, True])
+async def test_lost_original_blocks_pending_synthesis(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, at_acceptance: bool
+) -> None:
     from tests.interfaces.web.test_maintenance import accept_source
 
     ws = initialize_workspace(tmp_path / "knowledge", occurred_at=NOW)
@@ -205,11 +247,33 @@ async def test_lost_original_blocks_pending_synthesis(tmp_path: Path) -> None:
     app = WorkspaceApplication(ws, ApplicationDependencies(clock=lambda: NOW, query_runner=runner))
     prepared = await app.prepare_synthesis("Why?", explicit_model="test:model", current_only=True)
     identity = prepared.review.review_id
-    raw.unlink()
-    pending = await app.get_pending_review()
-    assert pending and pending.status == "stale"
+    if at_acceptance:
+        from collections.abc import Generator
+        from contextlib import contextmanager
+
+        from bundlewalker.okf import snapshot
+        from bundlewalker.transactions import reviews
+
+        carry = commit.other_programs.carry_over
+
+        @contextmanager
+        def close_wiki(root: Path) -> Generator[snapshot.Revisions]:
+            with snapshot.consistent_tree(root) as revisions:
+                yield revisions
+                raw.write_bytes(b"changed")
+                monkeypatch.setattr(reviews, "consistent_tree", snapshot.consistent_tree)
+
+        def during_acceptance(workspace: Workspace, prospective: Path) -> None:
+            carry(workspace, prospective)
+            monkeypatch.setattr(reviews, "consistent_tree", close_wiki)
+
+        monkeypatch.setattr(commit.other_programs, "carry_over", during_acceptance)
+    else:
+        raw.unlink()
     with pytest.raises(ApplicationError):
         await app.apply_review(identity)
+    pending = await app.get_pending_review()
+    assert pending and pending.status == "stale"
     await app.discard_review(identity)
     assert not (ws.wiki_dir / "syntheses/decision.md").exists()
 
