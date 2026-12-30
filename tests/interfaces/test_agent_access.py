@@ -317,3 +317,101 @@ async def test_current_rechecks_every_branch_before_limiting(tmp_path: Path) -> 
     info = (await app.evidence(("topics/bad",))).items[0]
     assert info.current_reason == "stale"
     assert info.failure_path == ("topics/bad", "topics/obsolete")
+
+
+@pytest.mark.parametrize("trusted", [True, False])
+@pytest.mark.parametrize("cached", [True, False])
+async def test_originals_must_agree_during_one_read(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, trusted: bool, cached: bool
+) -> None:
+    from contextlib import nullcontext
+
+    from bundlewalker import evidence
+    from bundlewalker.application import ApplicationError, ApplicationErrorCode
+    from bundlewalker.application.agent_access import AgentReader
+    from bundlewalker.domain import OkfDocument
+    from bundlewalker.okf.cache import uncached
+    from bundlewalker.workspace import AgentPolicy
+
+    ws = initialize_workspace(tmp_path / "wiki")
+    files: dict[str, tuple[Path, bytes]] = {}
+    for key in ("one", "two"):
+        data = (key + "\n").encode()
+        digest = sha256(data).hexdigest()
+        raw = ws.raw_dir / f"{digest[:12]}-{key}.txt"
+        raw.write_bytes(data)
+        files[key] = (raw, data)
+        source = ws.wiki_dir / f"sources/{key}.md"
+        source.write_text(
+            f"---\ntype: Source\n{FRESH}resource: urn:bundlewalker:source:sha256:{digest}\n"
+            f"raw_path: raw/{raw.name}\nsource_sha256: {digest}\n---\nRetention policy\n"
+        )
+        verify(ws, source)
+    topic(
+        ws,
+        "policy",
+        body=(
+            "30 days [1] [2].\n\n# Citations\n\n"
+            "[1] [One](/sources/one.md) — raw lines 1-1\n"
+            "[2] [Two](/sources/two.md) — raw lines 1-1"
+        ),
+    )
+    key = "topics/policy"
+    docs = OkfRepository(ws.wiki_dir).scan()
+    v = EvidenceView(ws.wiki_dir, docs, NOW, ws)
+    support = v.check(key, bind=True)
+    assert support.digest
+    doc = docs[key]
+    doc.path.write_text(
+        revise(
+            doc, Revision(key, "verify", actor="alice", evidence_digest=support.digest), "", "", NOW
+        )
+    )
+    reader = AgentReader(WorkspaceApplication(ws), AgentPolicy())
+    orig = evidence.checked_original
+    order: list[str] = []
+
+    def track(ws: Workspace, doc: OkfDocument) -> tuple[str, str]:
+        order.append(doc.concept_id.split("/")[-1])
+        return orig(ws, doc)
+
+    monkeypatch.setattr(evidence, "checked_original", track)
+    baseline = await reader.read(key)
+    assert baseline.status == "ok"
+    (a, _), (b, bd) = [files[k] for k in order]
+    b.write_bytes(b"changed\n")
+    assert (await reader.read(key)).status == "insufficient_evidence"
+
+    def advance(ws: Workspace, doc: OkfDocument) -> tuple[str, str]:
+        result = orig(ws, doc)
+        if doc.concept_id == "sources/" + order[0]:
+            a.write_bytes(b"changed\n")
+            b.write_bytes(bd)
+        return result
+
+    monkeypatch.setattr(evidence, "checked_original", advance)
+    with uncached() if not cached else nullcontext(), pytest.raises(ApplicationError) as caught:
+        if trusted:
+            await reader.read(key)
+        else:
+            await WorkspaceApplication(ws).search_concepts("30 days", current_only=True)
+    assert caught.value.code == ApplicationErrorCode.WORKSPACE_BUSY
+    monkeypatch.setattr(evidence, "checked_original", orig)
+    assert (await reader.read(key)).status == "insufficient_evidence"
+
+
+@pytest.mark.parametrize("mixed", [False, True])
+def test_current_and_lint_reject_ambiguous_or_gapped_numbers(tmp_path: Path, mixed: bool) -> None:
+    from bundlewalker.okf.lint import lint_bundle
+
+    ws = initialize_workspace(tmp_path / "wiki")
+    topic(ws, "base")
+    fields = FRESH
+    body = "Claim [2].\n\n# Citations\n\n[2] [Base](/topics/base.md)"
+    if mixed:
+        fields += "sources: [{id: record, resource: /topics/base.md}]\n"
+        body = "Claim [1] [^record].\n\n[^record]: [Base](/topics/base.md)"
+    topic(ws, "ambiguous", fields=fields, body=body, reviewed=False)
+    assert "CITATION001" in [f.code for f in lint_bundle(ws.wiki_dir, ws)]
+    view = EvidenceView(ws.wiki_dir, OkfRepository(ws.wiki_dir).scan(), NOW, ws)
+    assert view.check("topics/ambiguous").reason is not None

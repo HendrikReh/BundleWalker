@@ -27,7 +27,7 @@ type Stamp = tuple[int, int, int, int, int, int]
 type Revisions = dict[str, Stamp | None]
 
 
-def _stamp(info: os.stat_result) -> Stamp:
+def file_stamp(info: os.stat_result) -> Stamp:
     return (
         info.st_dev,
         info.st_ino,
@@ -44,7 +44,7 @@ def _revisions(root: Path, max_entries: int | None) -> Revisions:
         info = root.lstat()
         if not stat.S_ISDIR(info.st_mode):
             raise OkfError("invalid bundle directory")
-        result: Revisions = {"": _stamp(info)}
+        result: Revisions = {"": file_stamp(info)}
         pending = [("", os.fspath(root))]
         while pending:
             prefix, directory = pending.pop()
@@ -59,7 +59,7 @@ def _revisions(root: Path, max_entries: int | None) -> Revisions:
                             checkpoint()
                         name = prefix + entry.name
                         item = entry.stat(follow_symlinks=False)
-                        result[name] = _stamp(item)
+                        result[name] = file_stamp(item)
                         if stat.S_ISDIR(item.st_mode):
                             pending.append((name + "/", entry.path))
             except PermissionError:
@@ -88,6 +88,27 @@ def consistent_tree(root: Path, *, max_entries: int | None = None) -> Generator[
             raise WorkspaceBusyError("workspace changed during read") from exc
         if before != after:
             raise WorkspaceBusyError("workspace changed during read")
+
+
+@contextmanager
+def optional_tree(root: Path) -> Generator[Revisions]:
+    """An absent originals folder has no root stamp, unlike a present empty one."""
+    try:
+        root.lstat()
+    except FileNotFoundError:
+        yield {}
+        try:
+            root.lstat()
+        except FileNotFoundError:
+            return
+        except OSError as exc:
+            raise WorkspaceBusyError("workspace changed during read") from exc
+        raise WorkspaceBusyError("workspace changed during read") from None
+    except OSError as exc:
+        raise OkfError("cannot inspect bundle entries") from exc
+    else:
+        with consistent_tree(root) as revisions:
+            yield revisions
 
 
 @dataclass(frozen=True, slots=True)

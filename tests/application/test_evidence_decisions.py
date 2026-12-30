@@ -108,8 +108,10 @@ async def test_material_dependency_and_reverification(tmp_path: Path) -> None:
     assert info.support == "changed" and info.trust == "human-reviewed"
 
 
-@pytest.mark.parametrize("event", ["deadline", "edit"])
-async def test_current_model_read_rejects_late_evidence_drift(tmp_path: Path, event: str) -> None:
+@pytest.mark.parametrize("event", ["deadline", "edit", "staging"])
+async def test_current_model_read_rejects_late_evidence_drift(
+    tmp_path: Path, event: str, monkeypatch: pytest.MonkeyPatch
+) -> None:
     from pydantic_ai import RunContext
     from pydantic_ai.models.test import TestModel
     from pydantic_ai.usage import RunUsage
@@ -123,6 +125,16 @@ async def test_current_model_read_rejects_late_evidence_drift(tmp_path: Path, ev
     now = NOW
     called = 0
     observed: list[bool] = []
+    if event == "staging":
+        from bundlewalker.transactions import journal
+
+        write = journal.write_manifest
+
+        def change(directory: Path, manifest: journal.Manifest) -> None:
+            write(directory, manifest)
+            leaf.write_text(leaf.read_text().replace("30 days", "60 days"))
+
+        monkeypatch.setattr(journal, "write_manifest", change)
 
     async def runner(
         model: AgentModel, dependencies: AgentDependencies, question: str
@@ -140,7 +152,7 @@ async def test_current_model_read_rejects_late_evidence_drift(tmp_path: Path, ev
                     "error" in read_concept(ctx, "topics/linked"),
                 ]
             )
-        else:
+        elif event == "edit":
             leaf.write_text(leaf.read_text().replace("30 days", "60 days"))
         return CitedAnswer(
             title="Decision",
@@ -205,4 +217,49 @@ async def test_stale_edit_checks_target_before_scanning_the_bundle(
     monkeypatch.setattr(OkfRepository, "scan", unexpected)
     with pytest.raises(ApplicationError, match="Page changed"):
         await app.prepare_revision(request)
+    assert await app.get_pending_review() is None
+
+
+@pytest.mark.parametrize("refresh", [False, True])
+async def test_expiry_during_staging_leaves_no_review(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, refresh: bool
+) -> None:
+    from bundlewalker.transactions import prepare
+    from tests.runners import current_refresh_runner, query_runner, write_refresh_target
+
+    ws = initialize_workspace(tmp_path / "knowledge", occurred_at=NOW)
+    topic(ws, "agents", "stale_after: 2026-01-02\n", reviewed=False)
+    write_refresh_target(ws)
+    target = ws.wiki_dir / "syntheses/current-agent-framework.md"
+    target.write_text(target.read_text().replace("Agents can use tools", "Older answer"))
+    now = NOW
+    app = WorkspaceApplication(
+        ws,
+        ApplicationDependencies(
+            clock=lambda: now,
+            query_runner=query_runner,
+            refresh_runner=current_refresh_runner,
+        ),
+    )
+    write_manifest = prepare.journal.write_manifest
+
+    def expire(directory: Path, manifest: prepare.Manifest) -> None:
+        nonlocal now
+        write_manifest(directory, manifest)
+        now += timedelta(days=1)
+
+    monkeypatch.setattr(prepare.journal, "write_manifest", expire)
+    with pytest.raises(ApplicationError):
+        if refresh:
+            await app.prepare_refresh(
+                "Refresh this answer",
+                "syntheses/current-agent-framework",
+                explicit_model="test:model",
+                current_only=True,
+            )
+        else:
+            await app.prepare_synthesis(
+                "What do agents use?", explicit_model="test:model", current_only=True
+            )
+    assert now > NOW
     assert await app.get_pending_review() is None

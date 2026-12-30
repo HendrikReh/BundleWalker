@@ -282,3 +282,10 @@ def _bounded_positive_int(digits: str, maximum: int, max_digits: int) -> int | N
 
 def _shortened(digits: str) -> str:
     return digits if len(digits) <= _MAX_NUMBER_DIGITS else f"{digits[:3]}..."
+
+
+def numbers_match(markers: Iterable[int], references: list[int]) -> bool:
+    """Each marker has exactly one reference and each reference a marker, counted from 1."""
+    return set(markers) == set(references) and sorted(references) == list(
+        range(1, len(references) + 1)
+    )

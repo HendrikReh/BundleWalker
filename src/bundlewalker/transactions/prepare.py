@@ -14,13 +14,19 @@ from pathlib import Path, PurePosixPath
 from pydantic import ValidationError
 
 from bundlewalker.cancellation import checkpoint
-from bundlewalker.changes import ChangeValidationContext, build_prospective_wiki
+from bundlewalker.changes import (
+    ChangeValidationContext,
+    build_prospective_wiki,
+    require_unchanged_reads,
+)
 from bundlewalker.domain import ChangeSet, ReviewKind
-from bundlewalker.errors import TransactionError
+from bundlewalker.errors import AgentFailure, AgentRunError, TransactionError
 from bundlewalker.files import path_exists, path_is_dir, path_is_file, path_is_symlink
 from bundlewalker.okf.derived import tree_diff
+from bundlewalker.okf.snapshot import consistent_tree
 from bundlewalker.transactions import disk, journal, live_wiki, raw_files, storage
 from bundlewalker.transactions.journal import DraftRecord, Identity, Manifest, ReviewRecord
+from bundlewalker.transactions.reviews import eligible_roots
 from bundlewalker.workspace import RawSource, Workspace
 
 _VALIDATION_WORKSPACE_NAME = "validation-workspace"
@@ -40,6 +46,22 @@ class PreparedTransaction:
     backup_wiki: Path
     summary: str
     diff: str
+
+
+def _recheck_evidence(workspace: Workspace, context: ChangeValidationContext) -> None:
+    """Copying and linting can outlast a deadline or overlap an external edit."""
+    if not context.current_roots and not context.read_revisions:
+        return
+    with consistent_tree(workspace.wiki_dir):
+        if not context.current_roots:
+            require_unchanged_reads(context.read_revisions, context.repository.get)
+            return
+        documents = context.repository.scan()
+        require_unchanged_reads(context.read_revisions, documents.get)
+        if not eligible_roots(workspace, context.current_roots, context.clock, documents=documents):
+            raise AgentRunError(
+                "query citation is not current", reason=AgentFailure.EVIDENCE_CHANGED
+            )
 
 
 def prepare_transaction_locked(
@@ -131,6 +153,7 @@ def prepare_transaction_locked(
         )
         journal.write_identity(staging_dir, identity)
         journal.write_manifest(staging_dir, manifest)
+        _recheck_evidence(workspace, context)
         checkpoint()
         storage.publish_staged_transaction(staging_dir, transaction_dir)
         owns_staging_dir = False

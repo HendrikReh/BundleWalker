@@ -21,6 +21,7 @@ from bundlewalker.okf.current import current_target
 from bundlewalker.okf.documents import parse_document
 from bundlewalker.okf.repository import ConceptSummary, OkfRepository
 from bundlewalker.okf.snapshot import Stamp, consistent_tree, read_snapshot
+from bundlewalker.originals import consistent_originals
 from bundlewalker.workspace import Workspace
 
 
@@ -101,7 +102,10 @@ class LexicalRetriever:
         _require_search_limit(limit)
         if not _normalize(query):
             return []
-        with read_snapshot(self.repository, now or datetime.now(UTC)) as snapshot:
+        with (
+            consistent_originals(),
+            read_snapshot(self.repository, now or datetime.now(UTC)) as snapshot,
+        ):
             docs = snapshot.documents
             return search_documents(
                 docs.values(),

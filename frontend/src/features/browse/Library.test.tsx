@@ -387,3 +387,21 @@ test("an expired page is replaced with one fresh filtered request", async () => 
   expect(requestsTo(path)).toHaveLength(2);
   expect(requestsTo(path + "&cursor=expired")).toHaveLength(1);
 });
+
+test("the owner sees the path when only Trusted access fails", async () => {
+  serve({
+    ...answers,
+    "/api/v1/evidence": {
+      items: [
+        evidenceItem("alpha", {
+          trusted_reason: "unverified",
+          failure_path: ["alpha", "beta"],
+        }),
+      ],
+    },
+  });
+  renderCockpit("/browse/alpha");
+  expect(
+    await screen.findByText(/Trusted access unavailable.*alpha → beta/),
+  ).toBeTruthy();
+});

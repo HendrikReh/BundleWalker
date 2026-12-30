@@ -32,6 +32,7 @@ from bundlewalker.evidence import EvidenceView
 from bundlewalker.okf.citations import MarkerProblem, read_citations
 from bundlewalker.okf.repository import OkfRepository
 from bundlewalker.okf.snapshot import consistent_tree
+from bundlewalker.originals import consistent_originals
 from bundlewalker.workspace import Workspace
 
 if TYPE_CHECKING:
@@ -151,6 +152,7 @@ def _framed_prompt(
     raise error
 
 
+@consistent_originals()
 def validate_cited_answer(
     answer: CitedAnswer,
     repository: OkfRepository,

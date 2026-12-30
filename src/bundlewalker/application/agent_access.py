@@ -25,6 +25,7 @@ from bundlewalker.okf.editing import authenticated_text
 from bundlewalker.okf.provenance import format_timestamp
 from bundlewalker.okf.repository import OkfRepository
 from bundlewalker.okf.snapshot import Snapshot, read_snapshot
+from bundlewalker.originals import consistent_originals
 from bundlewalker.retrieval import search_documents
 from bundlewalker.transactions import TransactionDiagnosticStatus, inspect_transaction_state
 from bundlewalker.workflows.context import validate_repository_path
@@ -162,7 +163,7 @@ class AgentReader:
             policy = replace(policy, allow_unverified=False, require_human_verification=True)
         if current_only:
             policy = replace(policy, allow_drafts=False)
-        workspace = self.app.workspace
+        workspace, clock = self.app.workspace, self.app.dependencies.clock
 
         def checked() -> T:
             def identity() -> tuple[int, int]:
@@ -181,9 +182,10 @@ class AgentReader:
             # Applying a review swaps the entire wiki. Reject an overlapping swap.
             before = identity()
             repository = OkfRepository(workspace.wiki_dir)
-            with read_snapshot(
-                repository, self.app.dependencies.clock(), readable=True, point=point
-            ) as snapshot:
+            with (
+                consistent_originals(),
+                read_snapshot(repository, clock(), readable=True, point=point) as snapshot,
+            ):
                 result = read(_Snapshot(workspace, policy, snapshot, current=current_only))
             if identity() != before:
                 raise ApplicationError(

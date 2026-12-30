@@ -156,6 +156,7 @@ async def prepare_synthesis(
             prepared = ask_workflow.prepare_synthesis(
                 ctx.workspace,
                 answered,
+                clock=ctx.dependencies.clock,
                 occurred_at=ctx.dependencies.clock() if current_only else occurred_at,
             )
             review = reviews.handoff(ctx.workspace, prepared.transaction_id, ctx.dependencies.clock)
@@ -204,6 +205,7 @@ async def prepare_refresh(
             outcome = ask_workflow.prepare_synthesis_refresh(
                 ctx.workspace,
                 refreshed,
+                clock=ctx.dependencies.clock,
                 occurred_at=ctx.dependencies.clock() if current_only else occurred_at,
             )
             if isinstance(outcome, ask_workflow.SynthesisAlreadyCurrent):

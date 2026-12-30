@@ -542,9 +542,7 @@ def create_manager_routes(
     @_bounded
     async def search_workspaces(request: Request) -> Response:
         payload = await _read_json(request, dto.WebCrossSearchRequest)
-        return _json_response(
-            await asyncio.to_thread(exchange.search, manager, payload.ids, payload.query)
-        )
+        return _json_response(await exchange.search(manager, payload.ids, payload.query))
 
     @_bounded
     async def explore_folder(request: Request) -> Response:

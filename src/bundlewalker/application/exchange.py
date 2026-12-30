@@ -3,11 +3,13 @@
 
 """Exchange visible wiki content, keeping source files and workspace state local."""
 
+import asyncio
 import ntpath
 import os
 import stat
 from base64 import b64encode
 from collections.abc import Iterator
+from functools import partial
 from io import BytesIO
 from pathlib import Path
 from typing import BinaryIO
@@ -19,6 +21,7 @@ from bundlewalker.application.bookmarks import WorkspaceManager
 from bundlewalker.application.errors import ApplicationError
 from bundlewalker.application.explorer import invalid, snapshot
 from bundlewalker.cancellation import checkpoint
+from bundlewalker.coordination import expensive_operation, off_event_loop
 from bundlewalker.domain import OkfDocument
 from bundlewalker.errors import BundleWalkerError, OkfError
 from bundlewalker.files import open_directory_below, path_is_file
@@ -148,11 +151,16 @@ def _documents(ws: Workspace) -> Iterator[OkfDocument]:
             continue
 
 
-def search(manager: WorkspaceManager, ids: list[str], query: str) -> Results:
+def _search_one(ws: Workspace, key: str, term: str) -> tuple[list[Hit], bool]:
+    with consistent_tree(ws.wiki_dir, max_entries=MAX_MANAGED_ENTRIES):
+        return _matches(ws, key, term)
+
+
+async def search(manager: WorkspaceManager, ids: list[str], query: str) -> Results:
     term = query.strip().casefold()
     if not term or len(set(ids)) != len(ids):
         raise invalid("Choose distinct workspaces and enter search text.")
-    items = {item.id: item for item in manager.entries()}
+    items = {item.id: item for item in await asyncio.to_thread(manager.entries)}
     unavailable: list[str] = []
     hits: list[Hit] = []
     truncated = False
@@ -162,9 +170,9 @@ def search(manager: WorkspaceManager, ids: list[str], query: str) -> Results:
             unavailable.append(key)
             continue
         try:
-            ws = item.workspace()
-            with consistent_tree(ws.wiki_dir, max_entries=MAX_MANAGED_ENTRIES):
-                selected, more = _matches(ws, key, term)
+            ws = await asyncio.to_thread(item.workspace)
+            async with expensive_operation(ws):
+                selected, more = await off_event_loop(ws, partial(_search_one, ws, key, term))
         except (ApplicationError, BundleWalkerError, OSError, ValueError, RecursionError):
             unavailable.append(key)
         else:

@@ -5,14 +5,45 @@
 
 import os
 import stat
+from collections.abc import Generator
+from contextlib import contextmanager
+from contextvars import ContextVar
 from hashlib import sha256
+from pathlib import Path
 
 from bundlewalker.domain import OkfDocument
+from bundlewalker.errors import WorkspaceBusyError
 from bundlewalker.files import open_directory_below
 from bundlewalker.okf.fields import text
 from bundlewalker.okf.provenance import SOURCE_RESOURCE_PREFIX
+from bundlewalker.okf.snapshot import Stamp, file_stamp
 from bundlewalker.paths import relative_parts
 from bundlewalker.workspace import Workspace
+
+type OriginalReads = dict[tuple[Path, tuple[str, ...]], Stamp]
+_reads: ContextVar[OriginalReads | None] = ContextVar("original_reads", default=None)
+
+
+@contextmanager
+def consistent_originals() -> Generator[None]:
+    """Recheck only originals used by this operation, including cached evidence."""
+    if _reads.get() is not None:
+        yield
+        return
+    reads: OriginalReads = {}
+    token = _reads.set(reads)
+    try:
+        yield
+        for (root, parts), expected in reads.items():
+            try:
+                with open_directory_below(root, parts[:-1], ValueError) as fd:
+                    live = os.stat(parts[-1], dir_fd=fd, follow_symlinks=False)
+            except (OSError, ValueError) as exc:
+                raise WorkspaceBusyError("original changed during read") from exc
+            if file_stamp(live) != expected:
+                raise WorkspaceBusyError("original changed during read")
+    finally:
+        _reads.reset(token)
 
 
 def checked_original(workspace: Workspace, doc: OkfDocument) -> tuple[str, str]:
@@ -29,8 +60,11 @@ def checked_original(workspace: Workspace, doc: OkfDocument) -> tuple[str, str]:
     with open_directory_below(workspace.root, parts[:-1], ValueError) as fd:
         file = os.open(parts[-1], os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK, dir_fd=fd)
         try:
-            if not stat.S_ISREG(os.fstat(file).st_mode):
+            info = os.fstat(file)
+            if not stat.S_ISREG(info.st_mode):
                 raise ValueError("not a regular file")
+            if (reads := _reads.get()) is not None:
+                reads.setdefault((workspace.root, parts), file_stamp(info))
             with os.fdopen(file, "rb", closefd=False) as handle:
                 data = handle.read(4_000_001)
             if len(data) > 4_000_000:

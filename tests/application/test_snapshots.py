@@ -344,3 +344,34 @@ async def test_cold_counts_validate_pages_without_materializing_the_wiki(
     got = await app.status()
     assert got == expected and got.invalid_documents == 2
     assert got.concept_counts["Extension"] == 1
+
+
+async def test_missing_originals_directory_remains_browsable(tmp_path: Path) -> None:
+    from bundlewalker.application.managed import Selection
+    from bundlewalker.workspace import discover_workspace
+
+    ws = workspace_with_agents(tmp_path / "workspace")
+    from bundlewalker.application.managed import ExpiredCursor
+    from tests.interfaces.test_agent_access import topic
+    from tests.interfaces.web.test_maintenance import accept_source
+
+    topic(ws, "other", reviewed=False)
+    raw, _ = accept_source(ws.root, b"original\n")
+    raw.unlink()
+    ws.raw_dir.rmdir()
+    app = WorkspaceApplication(discover_workspace(ws.root))
+    assert (await app.library(Selection(), 100, None)).items
+    assert "SOURCE001" in {f.code for f in (await app.health(None)).lint.findings}
+    selection = Selection(current_only=True)
+    page = await app.library(selection, 1, None)
+    assert page.next_cursor
+    ws.raw_dir.mkdir()
+    with pytest.raises(ExpiredCursor):
+        await app.library(selection, 1, page.next_cursor)
+    raw.write_bytes(b"original\n")
+    assert "SOURCE001" not in {f.code for f in (await app.health(None)).lint.findings}
+    raw.unlink()
+    ws.raw_dir.rmdir()
+    ws.raw_dir.symlink_to(ws.wiki_dir, target_is_directory=True)
+    with pytest.raises(ApplicationError):
+        await app.health(None)

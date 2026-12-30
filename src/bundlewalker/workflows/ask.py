@@ -282,6 +282,7 @@ def prepare_synthesis(
     workspace: Workspace,
     answered: AnsweredQuestion,
     *,
+    clock: Callable[[], datetime] | None = None,
     occurred_at: datetime | None = None,
 ) -> PreparedTransaction:
     """Convert a validated answer into one reviewed Synthesis transaction."""
@@ -316,6 +317,7 @@ def prepare_synthesis(
         mode="synthesis",
         repository=repository,
         readable_concepts=answered.read_ids,
+        clock=clock,
         current_roots=tuple(sorted(answered.read_ids)) if answered.current_only else (),
         read_revisions=answered.read_revisions,
     )
@@ -335,6 +337,7 @@ def prepare_synthesis_refresh(
     workspace: Workspace,
     refresh: AnsweredSynthesisRefresh,
     *,
+    clock: Callable[[], datetime] | None = None,
     occurred_at: datetime | None = None,
 ) -> PreparedTransaction | SynthesisAlreadyCurrent:
     """Build one reviewed in-place Synthesis replacement, or report a canonical no-op."""
@@ -371,6 +374,7 @@ def prepare_synthesis_refresh(
         mode="synthesis",
         repository=repository,
         readable_concepts=refresh.read_ids,
+        clock=clock,
         current_roots=tuple(sorted(refresh.read_ids)) if refresh.current_only else (),
         read_revisions=refresh.read_revisions,
     )

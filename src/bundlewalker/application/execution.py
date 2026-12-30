@@ -12,6 +12,7 @@ from bundlewalker.application.errors import public_errors
 from bundlewalker.coordination import expensive_operation, off_event_loop, workspace_lock
 from bundlewalker.okf.repository import OkfRepository
 from bundlewalker.okf.snapshot import Snapshot, read_snapshot
+from bundlewalker.originals import consistent_originals
 from bundlewalker.transactions import recover_transactions
 from bundlewalker.workflows import ask as ask_workflow
 from bundlewalker.workflows import ingest as ingest_workflow
@@ -66,9 +67,12 @@ class WorkspaceContext:
         def read() -> T:
             recover_transactions(self.workspace)
             repository = OkfRepository(self.workspace.wiki_dir)
-            with read_snapshot(
-                repository, self.dependencies.clock(), readable=True, point=point
-            ) as snapshot:
+            with (
+                consistent_originals(),
+                read_snapshot(
+                    repository, self.dependencies.clock(), readable=True, point=point
+                ) as snapshot,
+            ):
                 return work(snapshot)
 
         return await self.run(read, unreadable=unreadable)

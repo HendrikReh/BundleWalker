@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: LicenseRef-BundleWalker-NC-1.0
 
 import {
+  focusManager,
   queryOptions,
   useInfiniteQuery,
   useMutation,
@@ -9,6 +10,8 @@ import {
   useQuery,
   useQueryClient,
 } from "@tanstack/react-query";
+
+import { useEffect } from "react";
 
 import type { WebLibraryRequest } from "./contracts";
 import { ApiClient, ApiError } from "./client";
@@ -68,11 +71,22 @@ function usePages<T extends { readonly next_cursor: string | null }>(
     initialPageParam: null as string | null,
     queryFn: ({ pageParam }) => load(pageParam),
     getNextPageParam: (page) => page.next_cursor ?? undefined,
-    retry: false,
     gcTime: 0,
     refetchOnWindowFocus: false,
     refetchOnReconnect: false,
   });
+  useEffect(
+    () =>
+      focusManager.subscribe((focused) => {
+        if (!focused) return;
+        const filter = { queryKey, exact: true };
+        const query = client.getQueryCache().find(filter);
+        if (query?.isStale() && query.state.fetchStatus === "idle") {
+          void client.resetQueries(filter);
+        }
+      }),
+    [client, queryKey],
+  );
   const expired =
     result.error instanceof ApiError && result.error.code === "cursor_expired";
   return {

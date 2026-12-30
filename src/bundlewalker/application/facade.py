@@ -160,9 +160,8 @@ class WorkspaceApplication:
 
     async def pending_summary(self) -> PendingReviewSummary | None:
         """Recover and check the current proposal without loading the entire Library."""
-        return await self._context.run(
-            lambda: reviews.summary(self.workspace, self.dependencies.clock)
-        )
+        ctx = self._context
+        return await ctx.run(lambda: reviews.summary(ctx.workspace, ctx.dependencies.clock))
 
     async def get_pending_review(self) -> ReviewResult | None:
         return await reviews.pending(self._context)

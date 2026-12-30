@@ -158,3 +158,83 @@ async def test_cancellation_after_acceptance_finishes_or_recovers(
     assert len(list(ws.raw_dir.iterdir())) == 1
     sources = ws.wiki_dir / "sources"
     assert len([p for p in sources.glob("*.md") if p.name != "index.md"]) == 1
+
+
+async def test_cross_search_waits_and_cancels_before_other_selections(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from bundlewalker.application import exchange
+    from bundlewalker.application.bookmarks import WorkspaceManager
+    from bundlewalker.cancellation import checkpoint
+    from bundlewalker.coordination import expensive_operation
+    from bundlewalker.workspace import Workspace
+
+    monkeypatch.setenv("XDG_CONFIG_HOME", str(tmp_path / "config"))
+    manager = WorkspaceManager()
+    first = workspace_with_agents(tmp_path / "one")
+    second = workspace_with_agents(tmp_path / "two")
+    ids = [manager.add(ws.root).id for ws in (first, second)]
+    entered = threading.Event()
+    release = threading.Event()
+    stopped = threading.Event()
+    seen: list[str] = []
+
+    def matches(ws: Workspace, key: str, term: str) -> tuple[list[exchange.Hit], bool]:
+        seen.append(key)
+        entered.set()
+        try:
+            assert release.wait(5)
+            checkpoint()
+            seen.append("continued")
+            return [], False
+        finally:
+            stopped.set()
+
+    monkeypatch.setattr(exchange, "_matches", matches)
+    try:
+        async with expensive_operation(first):
+            task = asyncio.create_task(exchange.search(manager, ids, "Agents"))
+            assert not await asyncio.to_thread(entered.wait, 0.2)
+        assert await asyncio.to_thread(entered.wait, 5)
+        task.cancel()
+        with pytest.raises(asyncio.CancelledError):
+            await task
+    finally:
+        release.set()
+    assert await asyncio.to_thread(stopped.wait, 5)
+    assert seen == [ids[0]]
+
+
+@pytest.mark.parametrize("reader", [True, False])
+async def test_queued_call_keeps_initial_context(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, reader: bool
+) -> None:
+    from collections.abc import Callable
+    from datetime import datetime
+    from unittest.mock import patch
+
+    from bundlewalker.application import agent_access, execution, reviews
+    from bundlewalker.workspace import AgentPolicy, Workspace
+
+    first = workspace_with_agents(tmp_path / "first")
+    second = workspace_with_agents(tmp_path / "second")
+    deps = ApplicationDependencies()
+    app = WorkspaceApplication(first, deps)
+
+    def unexpected_clock() -> datetime:
+        raise AssertionError("clock changed after entering the queue")
+
+    async def dispatch[T](ws: Workspace, work: Callable[[], T]) -> T:
+        assert ws == first
+        app.workspace = second
+        app.dependencies = ApplicationDependencies(clock=unexpected_clock)
+        return work()
+
+    if reader:
+        monkeypatch.setattr(agent_access, "off_event_loop", dispatch)
+        await agent_access.AgentReader(app, AgentPolicy()).read("topics/agents")
+    else:
+        monkeypatch.setattr(execution, "off_event_loop", dispatch)
+        with patch.object(reviews, "summary", return_value=None) as summary:
+            await app.pending_summary()
+            summary.assert_called_once_with(first, deps.clock)

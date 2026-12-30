@@ -49,6 +49,14 @@ before a later release makes the offline reader the default. Workspace format
 
 ### Fixed
 
+- Current and Trusted reads reject gaps in citation numbering and ambiguous
+  mixtures of numbered claims and footnotes. A concurrent change to an original
+  can require a retry.
+- A change to a page read by the model stops ingestion even if the new page
+  cannot be parsed. Expiry during preparation leaves no pending proposal.
+- The Library reloads its first page with the same filters when a stale tab
+  becomes visible. Library and Health remain available if the originals
+  directory is missing.
 - When another session replaces a proposal during preparation, BundleWalker
   refuses to present the replacement as the result of the original request.
 - Saved and unsaved questions now share the 20,000-character limit before

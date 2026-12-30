@@ -211,3 +211,22 @@ def _workspace_bytes(workspace: Workspace) -> dict[str, bytes]:
             if candidate.is_file() and not candidate.is_symlink():
                 files[candidate.relative_to(workspace.root).as_posix()] = candidate.read_bytes()
     return files
+
+
+def test_stale_historical_review_discards_without_altering_live_bytes(
+    tmp_path: Path, historical_fixtures: HistoricalFixtures
+) -> None:
+    from bundlewalker.transactions import discard_pending_review
+
+    root = historical_fixtures.materialize("v3-schema2-pending", tmp_path / "stale")
+    workspace = discover_workspace(root)
+    pending = get_pending_review(workspace)
+    assert pending is not None and pending.status.value == "pending"
+    (workspace.wiki_dir / "external.md").write_bytes(b"---\ntype: Topic\n---\nOwner edit\n")
+    before = (_tree_digest(workspace.wiki_dir), _tree_digest(workspace.raw_dir))
+    stale = get_pending_review(workspace)
+    assert stale is not None and stale.status.value == "stale"
+    assert stale.review_id == pending.review_id
+    discard_pending_review(workspace, stale.review_id)
+    assert get_pending_review(workspace) is None
+    assert (_tree_digest(workspace.wiki_dir), _tree_digest(workspace.raw_dir)) == before

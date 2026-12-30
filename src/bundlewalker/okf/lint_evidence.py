@@ -13,7 +13,7 @@ from bundlewalker.domain import LintFinding, OkfDocument, Severity
 from bundlewalker.files import path_is_file, path_is_symlink
 from bundlewalker.okf.attribution import Attribution, attribution_for
 from bundlewalker.okf.bundle import BundleInfo
-from bundlewalker.okf.citations import Reference, parse_references, read_citations
+from bundlewalker.okf.citations import Reference, numbers_match, parse_references, read_citations
 from bundlewalker.okf.findings import finding
 from bundlewalker.okf.provenance import SOURCE_RESOURCE_PREFIX, recorded_generator
 from bundlewalker.okf.references import Inventory, resolve_reference
@@ -139,7 +139,7 @@ def lint_citations(
         problems = [f"citation reference {number} is malformed" for number in malformed]
         if markers.problem is not None:
             problems.append("citation markers exceed supported numeric or count limits")
-        if not _numbers_match(markers.numbers, numbers):
+        if not numbers_match(markers.numbers, numbers):
             problems.append(
                 "citation markers do not match references: "
                 f"markers={sorted(set(markers.numbers))}, references={sorted(numbers)}"
@@ -157,13 +157,6 @@ def lint_citations(
                 problems.append(f"citation {reference.number} {problem}")
         for problem in problems:
             yield finding(Severity.ERROR, "CITATION001", problem, path)
-
-
-def _numbers_match(markers: Iterable[int], references: list[int]) -> bool:
-    """Each marker has exactly one reference and each reference a marker, counted from 1."""
-    return set(markers) == set(references) and sorted(references) == list(
-        range(1, len(references) + 1)
-    )
 
 
 def _reference_problem(

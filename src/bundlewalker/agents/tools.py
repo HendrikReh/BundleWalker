@@ -22,6 +22,7 @@ from bundlewalker.okf.graph import path_fields
 from bundlewalker.okf.repository import ConceptSummary, directory_listing
 from bundlewalker.okf.signals import document_signals
 from bundlewalker.okf.snapshot import read_snapshot
+from bundlewalker.originals import consistent_originals
 
 _MAX_LIST_ENTRIES = 50
 _MAX_SEARCH_RESULTS = 10
@@ -75,7 +76,10 @@ def list_concepts(
         path: A wiki-relative directory without an absolute path or ``..`` traversal.
     """
     try:
-        with read_snapshot(ctx.deps.repository, ctx.deps.instant()) as snapshot:
+        with (
+            consistent_originals(),
+            read_snapshot(ctx.deps.repository, ctx.deps.instant()) as snapshot,
+        ):
             docs = snapshot.documents
             listing = directory_listing(docs.values(), path)
             concepts = listing.concepts
@@ -151,7 +155,7 @@ def read_concept(
         now = ctx.deps.instant()
         support: frozenset[tuple[str, str]] = frozenset()
         if ctx.deps.current_only:
-            with read_snapshot(ctx.deps.repository, now) as snapshot:
+            with consistent_originals(), read_snapshot(ctx.deps.repository, now) as snapshot:
                 view = EvidenceView(
                     snapshot.root,
                     snapshot.documents,

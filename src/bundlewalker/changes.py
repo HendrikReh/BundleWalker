@@ -53,6 +53,7 @@ from bundlewalker.okf.repository import OkfRepository
 from bundlewalker.okf.revision import Revision, revise
 from bundlewalker.okf.tree import bundle_entries
 from bundlewalker.okf.writer import render_attribution
+from bundlewalker.originals import consistent_originals
 from bundlewalker.paths import SLUG_PATTERN, names_of_other_programs
 from bundlewalker.workspace import RawSource, Workspace
 
@@ -68,6 +69,7 @@ class ChangeValidationContext:
     source: RawSource | None = None
     revision: Revision | None = None
     current_roots: tuple[str, ...] = ()
+    clock: Callable[[], datetime] | None = None
     read_revisions: frozenset[tuple[str, str]] = frozenset()
 
 
@@ -108,6 +110,8 @@ def validate_change_set(
         try:
             live_documents = context.repository.scan()
         except OkfError as exc:
+            # A malformed edit to a read page is drift, not a correctable model output.
+            require_unchanged_reads(context.read_revisions, context.repository.get)
             raise ChangeSetError(f"cannot validate against the current wiki: {exc}") from exc
 
     require_unchanged_reads(context.read_revisions, live_documents.get)
@@ -258,6 +262,7 @@ def render_draft(
     return render_document(metadata, f"{body}\n")
 
 
+@consistent_originals()
 def build_prospective_wiki(
     workspace: Workspace,
     change_set: ChangeSet,

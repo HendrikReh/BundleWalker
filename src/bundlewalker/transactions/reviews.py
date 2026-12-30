@@ -16,6 +16,7 @@ from bundlewalker.evidence import EvidenceView
 from bundlewalker.files import path_is_dir, path_is_symlink
 from bundlewalker.okf.discovery import occupied_paths, path_key
 from bundlewalker.okf.repository import OkfRepository
+from bundlewalker.originals import consistent_originals
 from bundlewalker.transactions import disk, journal, raw_files, storage
 from bundlewalker.transactions.journal import (
     DraftRecord,
@@ -119,6 +120,7 @@ def pending_review_from_manifest(
     )
 
 
+@consistent_originals()
 def eligible_roots(
     workspace: Workspace,
     roots: tuple[str, ...],
@@ -135,7 +137,14 @@ def eligible_roots(
         view = EvidenceView(
             workspace.wiki_dir, documents, clock() if clock else datetime.now(UTC), workspace
         )
-        return all(view.check(key).reason is None for key in roots)
+        earliest = None
+        for key in roots:
+            decision = view.check(key)
+            if decision.reason is not None:
+                return False
+            if decision.expires and (earliest is None or decision.expires < earliest):
+                earliest = decision.expires
+        return earliest is None or (clock() if clock else datetime.now(UTC)) < earliest
     except (OkfError, OSError, ValueError):
         return False
 

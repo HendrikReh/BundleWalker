@@ -43,9 +43,12 @@ python -m scripts.acceptance benchmark-results/matrix --run "$attempt"
 
 The [acceptance runner](../../scripts/acceptance.py) maps A01–A09 to exact
 offline pytest selections and rejects failed, skipped or empty selections.
+A01 includes concurrent edits to originals and malformed citations. A02
+checks for evidence changes during model reads and staging. A08 discards
+a stale historical review and compares live wiki and original bytes.
 A09 sets `BUNDLEWALKER_CACHE_MIB=0` and explicitly exercises eviction as well.
-A10 checks the entire matrix. A11 exercises the packaged UI plus accessibility
-checks. A12 runs the [executable reference](../interface-reference.md) and
+A10 checks the entire matrix. A11 exercises the packaged UI and accessibility,
+including an owner edit while the Apply confirmation is open. A12 runs the [executable reference](../interface-reference.md) and
 the guide's fixed offline commands, then verifies published claims against the frozen evidence. The runner reports only counts, exit
 codes, environment and source identity. Keep temporary output, private paths,
 session URLs and provider data out of retained evidence. Live evaluations

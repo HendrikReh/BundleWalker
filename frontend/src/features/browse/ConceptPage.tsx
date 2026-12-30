@@ -158,7 +158,8 @@ function CurrentState({
       {state.trusted_reason && !state.current_reason && (
         <p>
           Trusted access unavailable (
-          {state.trusted_reason.replaceAll("_", " ")}).
+          {state.trusted_reason.replaceAll("_", " ")}).{" "}
+          {state.failure_path?.join(" → ")}
         </p>
       )}
       {state.warnings?.includes("missing_deadline") && (

@@ -27,7 +27,7 @@ from bundlewalker.okf.graph import edges_for
 from bundlewalker.okf.lint import lint_bundle
 from bundlewalker.okf.references import Inventory
 from bundlewalker.okf.signals import document_signals
-from bundlewalker.originals import checked_original
+from bundlewalker.originals import checked_original, consistent_originals
 from bundlewalker.paths import belongs_to_another_program
 from bundlewalker.workspace import Workspace
 
@@ -256,6 +256,7 @@ def readable_bundle_info(folder: Path) -> BundleInfo:
         return BundleInfo()
 
 
+@consistent_originals()
 def explore(
     root: Path, *, workspace: Workspace | None = None, as_of: datetime | None = None
 ) -> BundleView:

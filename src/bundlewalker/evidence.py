@@ -18,7 +18,7 @@ from bundlewalker.domain import OkfDocument
 from bundlewalker.errors import ChangeSetError
 from bundlewalker.okf.attribution import Binding, read_attribution
 from bundlewalker.okf.bundle import BundleInfo, read_bundle_info
-from bundlewalker.okf.citations import parse_references, read_citations
+from bundlewalker.okf.citations import numbers_match, parse_references, read_citations
 from bundlewalker.okf.current import current_target
 from bundlewalker.okf.fields import normalize_fields, parse_okf_instant
 from bundlewalker.okf.references import Inventory, resolve_reference
@@ -65,20 +65,19 @@ def _citations(doc: OkfDocument) -> tuple[tuple[Binding, str], ...] | None:
     attribution = read_attribution(doc)
     if attribution.issues or attribution.style == "mixed":
         return None
-    if attribution.style == "footnote":
-        return tuple((b, "sources.resource") for b in dict.fromkeys(attribution.bindings))
     layout = read_citations(doc.body)
     references, errors = parse_references(layout.references)
-    numbers = {ref.number for ref in references}
-    markers = layout.claim_markers(numbers)
+    numbers = [ref.number for ref in references]
+    markers = layout.claim_markers(frozenset(numbers))
     if (
         errors
         or (layout.references.strip() and not references)
         or markers.problem
-        or len(numbers) != len(references)
-        or set(markers.numbers) != numbers
+        or not numbers_match(markers.numbers, numbers)
     ):
         return None
+    if attribution.style == "footnote":
+        return tuple((b, "sources.resource") for b in dict.fromkeys(attribution.bindings))
     return tuple(
         (Binding(str(r.number), r.target, r.start_line, r.end_line), "citation") for r in references
     )

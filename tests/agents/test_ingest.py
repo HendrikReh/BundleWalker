@@ -363,7 +363,10 @@ async def test_ingestion_runner_rejects_oversized_model_output(tmp_path: Path) -
         await run_ingestion_agent(FunctionModel(respond), dependencies, source)
 
 
-async def test_ingestion_does_not_retry_output_against_changed_evidence(tmp_path: Path) -> None:
+@pytest.mark.parametrize("frontmatter", ["Topic", "["])
+async def test_ingestion_does_not_retry_output_against_changed_evidence(
+    tmp_path: Path, frontmatter: str
+) -> None:
     dependencies = _dependencies(tmp_path)
     page = dependencies.repository.root / "topics/agents.md"
     page.write_text("---\ntype: Topic\n---\nOriginal\n")
@@ -379,7 +382,7 @@ async def test_ingestion_does_not_retry_output_against_changed_evidence(tmp_path
             return ModelResponse(
                 parts=[ToolCallPart("read_concept", {"concept_id": "topics/agents"})]
             )
-        page.write_text("---\ntype: Topic\n---\nRevised\n")
+        page.write_text(f"---\ntype: {frontmatter}\n---\nRevised\n")
         draft = DraftConcept(
             operation=ChangeOperation.CREATE,
             path=f"{source.concept_id}.md",  # Ordinarily retried for its extension.

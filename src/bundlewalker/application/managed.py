@@ -8,6 +8,7 @@ import re
 import secrets
 from collections import Counter, defaultdict, deque
 from collections.abc import Callable, Iterable, Mapping
+from contextlib import nullcontext
 from dataclasses import dataclass
 from datetime import datetime
 from hashlib import sha256
@@ -37,7 +38,7 @@ from bundlewalker.okf.lint import lint_bundle
 from bundlewalker.okf.lint_pages import lint_fields, lint_footnotes
 from bundlewalker.okf.references import Inventory
 from bundlewalker.okf.signals import Signals, document_signals
-from bundlewalker.okf.snapshot import Snapshot, Stamp, consistent_tree
+from bundlewalker.okf.snapshot import Revisions, Snapshot, Stamp, consistent_tree, optional_tree
 from bundlewalker.retrieval import ranked_documents
 from bundlewalker.workspace import Workspace
 
@@ -197,7 +198,8 @@ def library(
         raise invalid("Invalid page size.")
     docs = snapshot.documents
     now = snapshot.now
-    with consistent_tree(ws.raw_dir) as raw:
+    originals = optional_tree(ws.raw_dir) if selection.current_only else nullcontext[Revisions]({})
+    with originals as raw:
         scope = revision_scope(ws, selection.model_dump_json(), snapshot.revisions, raw)
         window = (
             _Window.read(scope, now, cursor)
@@ -280,7 +282,7 @@ _REPORTS = DerivedCache[tuple[bytes, int], _Report]()
 
 
 def health(ws: Workspace, now: datetime, cursor: str | None) -> Health:
-    with consistent_tree(ws.wiki_dir) as revisions, consistent_tree(ws.raw_dir) as raw:
+    with consistent_tree(ws.wiki_dir) as revisions, optional_tree(ws.raw_dir) as raw:
         scope = revision_scope(ws, "health", revisions, raw)
         window = _Window.read(scope, now, cursor) if cursor is not None else None
         report = _REPORTS.get((scope, window.start)) if window else None

@@ -24,6 +24,8 @@ CASES = {
         "cli/test_ask.py",
     ],
     "A02": [
+        "application/test_evidence_decisions.py::test_expiry_during_staging_leaves_no_review",
+        "agents/test_ingest.py::test_ingestion_does_not_retry_output_against_changed_evidence",
         "application/test_evidence_decisions.py::test_current_model_read_rejects_late_evidence_drift",
         "workflows/test_ask.py::test_cited_revision_cannot_change_after_a_tool_read",
         "workflows/test_ingest.py::test_ingestion_rejects_revised_model_context",
