@@ -5,10 +5,12 @@
 
 import argparse
 import json
+import os
 import platform
 import subprocess
 import sys
 from pathlib import Path
+from tempfile import gettempdir
 from typing import Any
 
 from benchmarks.qualification import BROWSER, PHASES, Record, parse
@@ -16,13 +18,26 @@ from benchmarks.qualification import BROWSER, PHASES, Record, parse
 Data = dict[str, Any]
 
 
+def host_sample(directory: Path) -> dict[str, int | float]:
+    """Describe the temporary fixture volume and load without recording local paths."""
+    disk = os.statvfs(directory)
+    return {
+        "logical_cpus": os.cpu_count() or 1,
+        "load_1m": os.getloadavg()[0],
+        "block_bytes": disk.f_frsize,
+        "available_bytes": disk.f_bavail * disk.f_frsize,
+    }
+
+
 def run(module: str, *args: str) -> str:
+    print(json.dumps({"before": module, **host_sample(Path(gettempdir()))}), flush=True)
     result = subprocess.run(
         [sys.executable, "-m", "benchmarks." + module, *args],
         capture_output=True,
         text=True,
         timeout=3600,
     )
+    print(json.dumps({"after": module, **host_sample(Path(gettempdir()))}), flush=True)
     if result.returncode:
         raise ValueError(f"{module} failed")
     return result.stdout

@@ -89,6 +89,8 @@ at operation boundaries. Unit tests enforce the process-wide budget.
 
 ## Calibration and decision
 
+See the [comparison of repeated runs and rationale for each limit](evidence/2026-12-30-suite-2-calibration.md).
+
 The [policy](../../benchmarks/qualification-policy.json) contains provisional
 engineering targets. A null review always blocks qualification. Before
 changing it, compare repeated complete runs on reproducible hosts, record

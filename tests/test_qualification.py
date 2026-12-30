@@ -39,7 +39,8 @@ def evaluate(rows: list[dict[str, Any]]) -> list[str]:
 def test_review_and_complete_independent_matrix_required() -> None:
     rows = matrix()
     assert not evaluate(rows)
-    assert gate.evaluate(rows, REV, "123-1", gate.policy()) == ["unreviewed policy"]
+    pending = gate.policy().model_copy(update={"review": None})
+    assert gate.evaluate(rows, REV, "123-1", pending) == ["unreviewed policy"]
     assert evaluate(rows[:-1])
     assert evaluate([*rows, rows[0]])
     assert evaluate([*rows[:-1], rows[0]])
@@ -160,3 +161,13 @@ def test_collector_reports_only_numeric_lag_and_inventory_diagnostics() -> None:
         "max_loop_lag_ms": 3.5,
         "inventory_wait_ms": [123],
     }
+
+
+def test_host_samples_report_load_and_storage_without_paths(tmp_path: Path) -> None:
+    from benchmarks import collect
+
+    sample = collect.host_sample(tmp_path)
+    assert set(sample) == {"logical_cpus", "load_1m", "block_bytes", "available_bytes"}
+    assert sample["logical_cpus"] >= 1
+    assert sample["load_1m"] >= 0
+    assert sample["available_bytes"] >= sample["block_bytes"] > 0

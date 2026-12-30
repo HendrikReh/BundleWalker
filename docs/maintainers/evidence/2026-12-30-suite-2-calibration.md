@@ -1,0 +1,60 @@
+# Suite 2 performance policy review
+
+Review scope is the [suite 2 policy](../../../benchmarks/qualification-policy.json)
+on [PR #173](https://github.com/HendrikReh/BundleWalker/pull/173). Keep all eight
+numeric limits unchanged. A maintainer must assess the evidence and record
+approval before setting the review URL. A release decision also requires a fresh
+complete [qualification run](../qualification.md#calibration-and-decision)
+and green ordinary CI on the same revision.
+
+## Evidence and variability
+
+Each row below gives the **largest runner p95** in milliseconds for each
+operation. Each runner contributed 30 warm observations per operation, with
+one untimed prime. The p95 is observation 29 in sorted order. No observations
+were dropped and no samples were pooled across machines or revisions.
+
+| Revision and run | Search | Page open | Trusted MCP | Library | Lint |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| [1641983](https://github.com/HendrikReh/BundleWalker/actions/runs/52775481848) | 203.3 | 16.2 | 143.8 | 344 | 2,796.0 |
+| [9d2d8fc](https://github.com/HendrikReh/BundleWalker/actions/runs/52776870073) | **256.8** | 19.2 | 208.2 | 352 | 2,699.6 |
+| [5132923](https://github.com/HendrikReh/BundleWalker/actions/runs/52778840403) | 179.0 | 19.5 | 191.4 | 398 | 2,646.0 |
+
+The second run missed the search limit on macOS with Python 3.13. Its median
+was 145.7 ms and the two slowest samples were 256.826 and 307.182 ms.
+The third revision removed a duplicate single-word scan and kept both
+revision checks. Different runner loads can also affect the difference.
+At 30 samples the p95 allows one slower operation. It gives limited evidence
+about the extreme tail. Treat the runs as regression checks on a fixed workload.
+
+The 10,000-document probe used approximately 122.7 MiB on Linux and
+122.1 MiB on macOS for the measured workspace. Runners used Ubuntu 24.04
+x86_64 image 20261129.29.1 with Python 3.13.14 and 3.14.6, and macOS 15
+arm64 image 20261215.0602.1 with Python 3.13.17 and 3.14.11. The workflow
+used uv 0.11.28 and Node 22.22.3. These three historical runs did not sample
+host load or available disk space. The measurement job now logs the logical
+CPU count, one-minute load average, filesystem allocation unit and available
+bytes on the temporary volume at both boundaries of each exercise. Use the
+job logs alongside the matrix. Load includes other work and is not a direct
+measure of CPU utilization or storage latency.
+
+## Proposed limits and rationale
+
+| Check | Limit | Reason to retain it |
+| --- | ---: | --- |
+| Warm search | 250 ms | Keeps a submitted search within a quarter second. The earlier miss identified unnecessary string work. Keep this sensitivity even on slower runners. |
+| Page open | 100 ms | A narrow lookup verifies one page. This tighter budget catches regressions toward full discovery and leaves time for client rendering. |
+| Trusted MCP | 500 ms | Includes stdio transport, evidence fan-out and decoding. Several reads can occur in a single agent step. A half-second cap limits their cumulative cost. |
+| Library reload | 500 ms | Covers navigation, 100 visible summaries and keyboard focus. The highest p95 used 80% of this allowance. Keep cold bootstrap and deferred counts visible separately. |
+| Deterministic lint | 5,000 ms | A full scan validates every page and its references. Five seconds allows slower filesystems while keeping a synchronous check usable. It does not bound browser Health rendering. |
+| Derived cache | At most 256 MiB | Matches the process budget across caches. Peak sampled accounting was 139.1 MiB. Check actual process memory independently. |
+| Idle server | Below 512 MiB | Preserves a bounded resident footprint for an open desktop workspace. The largest observation was 404.3 MiB. |
+| Transaction process | Below 1 GiB | Preparation temporarily holds multiple views of a 100 MiB wiki and validates the whole proposal. Observed peak was 700.1 MiB. Enforcing the ceiling catches retained copies. |
+
+## Decision boundary
+
+Cold starts, edit preparation, and event-loop delays remain diagnostics. On
+5132923 the first Library rows took 349–1,031 ms and counts took another
+1,879–3,540 ms. The longest single browser edit preparation took 52.2 seconds.
+A warm pass cannot establish cold latency or a larger supported capacity.
+Keep the published 5,000-document envelope until the separate capacity review.
