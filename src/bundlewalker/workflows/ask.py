@@ -84,6 +84,7 @@ class AnsweredQuestion:
     answer: CitedAnswer
     read_ids: frozenset[str]
     current_only: bool = False
+    partial_ids: frozenset[str] = field(default=frozenset(), kw_only=True)
     read_revisions: frozenset[tuple[str, str]] = field(
         default=frozenset(), compare=False, kw_only=True
     )
@@ -97,6 +98,7 @@ class AnsweredSynthesisRefresh:
     read_ids: frozenset[str]
     target: OkfDocument
     current_only: bool = False
+    partial_ids: frozenset[str] = field(default=frozenset(), kw_only=True)
     read_revisions: frozenset[tuple[str, str]] = field(
         default=frozenset(), compare=False, kw_only=True
     )
@@ -149,6 +151,7 @@ async def answer_question(
         return AnsweredQuestion(
             answer=answer,
             read_ids=checked.read_ids,
+            partial_ids=checked.partial_ids,
             read_revisions=checked.read_revisions,
             current_only=current_only,
             markdown=checked.markdown,
@@ -204,6 +207,7 @@ async def answer_synthesis_refresh(
         return AnsweredSynthesisRefresh(
             answer=answer,
             read_ids=checked.read_ids,
+            partial_ids=checked.partial_ids,
             read_revisions=checked.read_revisions,
             target=target,
             current_only=current_only,
@@ -241,6 +245,7 @@ def _with_view(
 @dataclass(frozen=True, slots=True)
 class _CheckedAnswer:
     read_ids: frozenset[str]
+    partial_ids: frozenset[str]
     read_revisions: frozenset[tuple[str, str]]
     markdown: str
 
@@ -258,10 +263,13 @@ def _checked_answer(
     actual_reads = frozenset(prepared.dependencies.read_ids)
     if reported_reads != actual_reads:
         raise AgentRunError("query runner read history does not match the actual read ledger")
+    complete = prepared.dependencies.complete_ids
+    partial = actual_reads - complete
     documents = validate_cited_answer(
         answer,
         prepared.dependencies.repository,
-        actual_reads & prepared.dependencies.complete_ids,
+        complete,
+        partial_ids=partial,
         read_revisions=frozenset(
             prepared.dependencies.read_revisions | prepared.dependencies.supporting_revisions
         ),
@@ -272,7 +280,8 @@ def _checked_answer(
     )
     revisions = frozenset((key, documents[key].digest) for key in actual_reads if key in documents)
     return _CheckedAnswer(
-        prepared.dependencies.complete_ids,
+        complete,
+        partial,
         revisions | prepared.dependencies.supporting_revisions,
         render_cited_answer(answer, documents),
     )
@@ -293,6 +302,7 @@ def prepare_synthesis(
         answered.answer,
         repository,
         answered.read_ids,
+        partial_ids=answered.partial_ids,
         read_revisions=answered.read_revisions,
         current_only=answered.current_only,
         workspace=workspace,
@@ -318,7 +328,9 @@ def prepare_synthesis(
         repository=repository,
         readable_concepts=answered.read_ids,
         clock=clock,
-        current_roots=tuple(sorted(answered.read_ids)) if answered.current_only else (),
+        current_roots=tuple(sorted(answered.read_ids | answered.partial_ids))
+        if answered.current_only
+        else (),
         read_revisions=answered.read_revisions,
     )
     validate_change_set(change_set, context, live_documents=documents)
@@ -348,6 +360,7 @@ def prepare_synthesis_refresh(
         refresh.answer,
         repository,
         refresh.read_ids,
+        partial_ids=refresh.partial_ids,
         read_revisions=refresh.read_revisions,
         refreshed=refresh.target.concept_id,
         current_only=refresh.current_only,
@@ -375,7 +388,9 @@ def prepare_synthesis_refresh(
         repository=repository,
         readable_concepts=refresh.read_ids,
         clock=clock,
-        current_roots=tuple(sorted(refresh.read_ids)) if refresh.current_only else (),
+        current_roots=tuple(sorted(refresh.read_ids | refresh.partial_ids))
+        if refresh.current_only
+        else (),
         read_revisions=refresh.read_revisions,
     )
     live_documents = validate_change_set(change_set, context, live_documents=documents)

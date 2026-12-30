@@ -13,7 +13,7 @@ from pathlib import Path
 from tempfile import gettempdir
 from typing import Any
 
-from benchmarks.qualification import BROWSER, PHASES, Record, parse
+from benchmarks.qualification import BROWSER, PHASES, Record, parse, verify_installation
 
 Data = dict[str, Any]
 
@@ -144,6 +144,7 @@ def verify(revision: str) -> None:
         ["git", "status", "--porcelain", "--untracked-files=normal"]
     ):
         raise ValueError("expected a clean candidate checkout")
+    verify_installation(revision)
 
 
 def main() -> None:

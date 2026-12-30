@@ -115,6 +115,7 @@ async def _run_query_agent(
         answer,
         dependencies.repository,
         run_reads & dependencies.complete_ids,
+        partial_ids=run_reads - dependencies.complete_ids,
         read_revisions=frozenset(dependencies.read_revisions | dependencies.supporting_revisions),
         current_only=dependencies.current_only,
         workspace=dependencies.retriever.workspace,
@@ -158,6 +159,7 @@ def validate_cited_answer(
     repository: OkfRepository,
     read_ids: frozenset[str],
     *,
+    partial_ids: frozenset[str] = frozenset(),
     refreshed: str | None = None,
     read_revisions: frozenset[tuple[str, str]] = frozenset(),
     current_only: bool = False,
@@ -166,6 +168,7 @@ def validate_cited_answer(
 ) -> dict[str, OkfDocument]:
     """Reject an answer whose citations are malformed, lead nowhere or were not read.
 
+    Partially read pages must remain current but cannot authorize a whole-page citation.
     ``refreshed`` is the synthesis that the answer revises. It cannot be a source of itself.
 
     Returns the documents that the answer was checked against, for a caller that goes on from
@@ -184,7 +187,7 @@ def validate_cited_answer(
         else:
             if current_only:
                 view = EvidenceView(repository.root, documents, now or datetime.now(UTC), workspace)
-                if any(view.check(k).reason for k in read_ids):
+                if any(view.check(k).reason for k in read_ids | partial_ids):
                     raise AgentRunError(
                         "query citation is not current", reason=AgentFailure.EVIDENCE_CHANGED
                     )

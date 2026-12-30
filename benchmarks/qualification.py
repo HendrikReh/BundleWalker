@@ -6,13 +6,16 @@
 import argparse
 import json
 import math
+import sys
 from pathlib import Path
 from statistics import median
 from typing import Annotated, Any, Literal
 
 from pydantic import BaseModel, ConfigDict, Field
 
+import bundlewalker
 from benchmarks.worker import SUITE_V1_TREE_SHA256
+from bundlewalker.build import COMMIT_FILE, Commit, read_commit
 
 ENVIRONMENTS = {(os, py) for os in ("Darwin", "Linux") for py in ("3.13", "3.14")}
 TIMINGS = {"search", "open", "trusted", "library", "lint", "reader"}
@@ -85,6 +88,17 @@ class Policy(Strict):
     )
     p95_ms: dict[str, Duration]
     maximum_bytes: dict[str, Size]
+
+
+def verify_installation(revision: str) -> None:
+    """A matching version or checkout alone cannot identify an installed candidate."""
+    package = Path(bundlewalker.__file__).resolve().parent
+    if (
+        not package.is_relative_to(Path(sys.prefix).resolve())
+        or not (package / COMMIT_FILE).is_file()
+        or read_commit(package) != Commit(revision, False)
+    ):
+        raise ValueError("expected an installed candidate built from the clean checkout revision")
 
 
 def policy() -> Policy:

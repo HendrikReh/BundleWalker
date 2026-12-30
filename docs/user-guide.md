@@ -421,8 +421,12 @@ include overdue pages.
 Use `--show-evidence` or open the page in the Library to distinguish a check of the
 page itself from changes to its supporting evidence. The owner sees the reason and
 affected path when access fails. Reload after external edits. If a current-only
-proposal waits past a deadline, Apply refuses it. Discard it and prepare a fresh
-proposal after checking the relevant pages. An already accepted interrupted change
+proposal waits past a deadline, Apply refuses it. This includes pages the model
+read only in part. Reading a page in part still does not permit a whole-page
+citation. Before staging and applying a Current change, BundleWalker checks
+the proposed citations too. For example, a refresh cannot cite a page that
+already depends on the refreshed answer. Discard a stale proposal and check
+the relevant pages before preparing a new one. An already accepted interrupted change
 still finishes recovery under the original decision.
 
 Trust counts valid verification events at or after generation, including equality.
@@ -977,7 +981,11 @@ citations per page. A shared dependency can appear along several paths.
 Exceeding a limit excludes the entire root.
 
 **For browsing without writes**, choose `--read-only`. By default this
-includes drafts, unverified pages and pages past their deadlines. Both
+includes drafts, unverified pages and pages past their deadlines. Without a
+workspace policy, you can still open an eligible page when its original is
+missing or a cited page is retired. The reader omits the broken evidence
+trace. This exception does not apply to Current or verified-only searches,
+Trusted access or an explicit workspace policy. Both
 reader modes exclude deprecated and unknown lifecycle states. They expose
 only the three tools below and eligible concept resources. They cannot
 call a provider, read a pending diff, prepare changes, approve a review or

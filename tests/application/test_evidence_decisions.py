@@ -263,3 +263,186 @@ async def test_expiry_during_staging_leaves_no_review(
             )
     assert now > NOW
     assert await app.get_pending_review() is None
+
+
+@pytest.mark.parametrize("cycle", [True, False], ids=["refresh-cycle", "new-too-deep"])
+async def test_current_proposal_checks_rendered_graph(tmp_path: Path, cycle: bool) -> None:
+    from tests.runners import write_refresh_target
+
+    ws = initialize_workspace(tmp_path / "knowledge", occurred_at=NOW)
+    topic(ws, "agents", "", reviewed=False)
+    target = "syntheses/current-agent-framework"
+    write_refresh_target(ws)
+    if cycle:
+        link = reference("agents").replace("topics/agents", target)
+        topic(ws, "first", "", link, reviewed=False)
+    else:
+        # Sixteen pages are legal, adding a new Synthesis above them is not.
+        for i in range(15):
+            topic(
+                ws,
+                "first" if i == 0 else f"step-{i}",
+                "",
+                reference(f"step-{i + 1}" if i < 14 else "agents"),
+                reviewed=False,
+            )
+    regenerate_indexes(ws.wiki_dir)
+
+    async def runner(
+        model: AgentModel, deps: AgentDependencies, question: str, old: object = None
+    ) -> tuple[CitedAnswer, frozenset[str]]:
+        key = "topics/first"
+        deps.read_ids.add(key)
+        return CitedAnswer(
+            title="Decision", body="Claim [1].", citations=[Citation(number=1, concept_id=key)]
+        ), frozenset({key})
+
+    app = WorkspaceApplication(
+        ws, ApplicationDependencies(clock=lambda: NOW, query_runner=runner, refresh_runner=runner)
+    )
+    with pytest.raises(ApplicationError):
+        if cycle:
+            await app.prepare_refresh(
+                "Update?", target, explicit_model="test:model", current_only=True
+            )
+        else:
+            await app.prepare_synthesis("Why?", explicit_model="test:model", current_only=True)
+    assert await app.get_pending_review() is None
+
+
+@pytest.mark.parametrize("phase", ["staging", "acceptance"])
+async def test_expiry_while_closing_file_guards(
+    tmp_path: Path, phase: str, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from collections.abc import Generator
+    from contextlib import contextmanager
+
+    from bundlewalker.okf import snapshot
+    from bundlewalker.transactions import prepare, reviews
+    from tests.interfaces.web.test_maintenance import accept_source
+
+    ws = initialize_workspace(tmp_path / "knowledge", occurred_at=NOW)
+    _, page = accept_source(ws.root, b"test")
+    page.write_text(
+        page.read_text().replace("type: Source", "type: Source\nstale_after: 2026-01-02")
+    )
+    regenerate_indexes(ws.wiki_dir)
+    now = NOW
+
+    async def runner(
+        model: AgentModel, deps: AgentDependencies, question: str
+    ) -> tuple[CitedAnswer, frozenset[str]]:
+        key = "sources/old"
+        deps.read_ids.add(key)
+        return CitedAnswer(
+            title="Decision", body="Claim [1].", citations=[Citation(number=1, concept_id=key)]
+        ), frozenset({key})
+
+    app = WorkspaceApplication(ws, ApplicationDependencies(clock=lambda: now, query_runner=runner))
+    if phase == "staging":
+        write = prepare.journal.write_manifest
+
+        @contextmanager
+        def close_wiki(root: Path) -> Generator[snapshot.Revisions]:
+            nonlocal now
+            with snapshot.consistent_tree(root) as revisions:
+                yield revisions
+            now += timedelta(days=1)
+
+        def mark(directory: Path, manifest: prepare.Manifest) -> None:
+            write(directory, manifest)
+            monkeypatch.setattr(reviews, "consistent_tree", close_wiki)
+
+        monkeypatch.setattr(prepare.journal, "write_manifest", mark)
+        with pytest.raises(ApplicationError):
+            await app.prepare_synthesis("Why?", explicit_model="test:model", current_only=True)
+        assert await app.get_pending_review() is None
+    else:
+        p = await app.prepare_synthesis("Why?", explicit_model="test:model", current_only=True)
+        carry = commit.other_programs.carry_over
+        guard = reviews.consistent_originals
+
+        @contextmanager
+        def closing() -> Generator[None]:
+            nonlocal now
+            with guard():
+                yield
+            now += timedelta(days=1)
+
+        def mark_apply(workspace: Workspace, prospective: Path) -> None:
+            carry(workspace, prospective)
+            monkeypatch.setattr(reviews, "consistent_originals", closing)
+
+        monkeypatch.setattr(commit.other_programs, "carry_over", mark_apply)
+        with pytest.raises(ApplicationError):
+            await app.apply_review(p.review.review_id)
+        pending = await app.get_pending_review()
+        assert pending and pending.status == "stale"
+    assert now > NOW
+    assert not (ws.wiki_dir / "syntheses/decision.md").exists()
+
+
+@pytest.mark.parametrize("phase", ["answer", "staging", "pending", "original"])
+async def test_current_rechecks_partial_reads(
+    tmp_path: Path, phase: str, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from pydantic_ai import RunContext
+    from pydantic_ai.models.test import TestModel
+    from pydantic_ai.usage import RunUsage
+
+    from bundlewalker.agents.tools import read_concept
+    from bundlewalker.transactions import journal
+    from tests.interfaces.web.test_maintenance import accept_source
+
+    ws = initialize_workspace(tmp_path / "knowledge", occurred_at=NOW)
+    raw, _ = accept_source(ws.root, b"original")
+    topic(
+        ws,
+        "long",
+        "stale_after: 2026-01-02\n",
+        "a" * 65000 + "\n\n" + reference("old").replace("/topics/", "/sources/"),
+        reviewed=False,
+    )
+    topic(ws, "short", "", reviewed=False)
+    regenerate_indexes(ws.wiki_dir)
+    now = NOW
+
+    async def runner(
+        model: AgentModel, deps: AgentDependencies, question: str
+    ) -> tuple[CitedAnswer, frozenset[str]]:
+        nonlocal now
+        ctx = RunContext(deps=deps, model=TestModel(), usage=RunUsage())
+        assert read_concept(ctx, "topics/long").get("next_offset") == 64000
+        assert "digest" in read_concept(ctx, "topics/short")
+        if phase == "answer":
+            now += timedelta(days=1)
+        return CitedAnswer(
+            title="Decision",
+            body="Claim [1].",
+            citations=[Citation(number=1, concept_id="topics/short")],
+        ), frozenset(deps.read_ids)
+
+    app = WorkspaceApplication(ws, ApplicationDependencies(clock=lambda: now, query_runner=runner))
+    if phase == "staging":
+        write = journal.write_manifest
+
+        def expire(directory: Path, manifest: journal.Manifest) -> None:
+            nonlocal now
+            write(directory, manifest)
+            now += timedelta(days=1)
+
+        monkeypatch.setattr(journal, "write_manifest", expire)
+    if phase in ("answer", "staging"):
+        with pytest.raises(ApplicationError):
+            await app.prepare_synthesis("Why?", explicit_model="test:model", current_only=True)
+        assert await app.get_pending_review() is None
+    else:
+        p = await app.prepare_synthesis("Why?", explicit_model="test:model", current_only=True)
+        if phase == "original":
+            raw.unlink()
+        else:
+            now += timedelta(days=1)
+        pending = await app.get_pending_review()
+        assert pending and pending.status == "stale"
+        with pytest.raises(ApplicationError):
+            await app.apply_review(p.review.review_id)

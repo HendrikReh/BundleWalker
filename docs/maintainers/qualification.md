@@ -24,7 +24,7 @@ local rehearsal use `--run local` with the acceptance runner. A local run
 cannot qualify a release.
 
 ```bash
-uv sync --locked --no-editable
+uv sync --locked --no-editable --reinstall-package bundlewalker
 source .venv/bin/activate
 npm --prefix frontend ci
 (cd frontend && npx playwright install chromium)
@@ -32,6 +32,11 @@ revision=$(git rev-parse HEAD)
 attempt="${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}"
 python -m benchmarks.collect --revision "$revision" --run "$attempt" benchmark-results/row.json
 ```
+
+The collector and acceptance runner check the installed package's embedded
+commit before and after each run. Reinstall after switching commits even when
+the version stays the same. A missing, dirty or mismatched package revision
+invalidates the run.
 
 Download only that attempt's four JSON files into an empty directory.
 Use the same checkout and environment to rerun the gates.

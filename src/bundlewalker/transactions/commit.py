@@ -61,7 +61,9 @@ def accept_and_commit_locked(
     # Doing it here as well shows whether it can be done while the review can still wait.
     other_programs.carry_over(workspace, prospective)
     _, review = journal.authenticated_review_records(transaction_dir, manifest)
-    if not reviews.eligible_roots(workspace, review.current_roots, clock):
+    if not reviews.eligible_roots(
+        workspace, review.current_roots, clock, prospective, manifest.drafts
+    ):
         raise ReviewStaleError("pending evidence is no longer current")
     checkpoint()
     manifest = manifest.in_phase("accepted")

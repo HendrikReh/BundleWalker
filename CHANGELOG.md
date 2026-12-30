@@ -49,6 +49,14 @@ before a later release makes the offline reader the default. Workspace format
 
 ### Fixed
 
+- Current proposals check the rendered evidence graph for cycles and depth
+  limits. Partial reads retain their eligibility checks. A deadline reached
+  during final file checks prevents staging or acceptance.
+- Workspace lint detects changes across originals. Semantic lint rechecks
+  all model reads against one consistent view.
+- Ordinary read-only browsing keeps otherwise eligible pages visible without
+  a broken evidence trace when no workspace policy is set.
+- Qualification checks the installed candidate's commit against the checkout.
 - Current and Trusted reads reject gaps in citation numbering and ambiguous
   mixtures of numbered claims and footnotes. A concurrent change to an original
   can require a retry.

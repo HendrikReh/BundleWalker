@@ -361,3 +361,66 @@ async def test_semantic_lint_rejects_revised_evidence(tmp_path: Path) -> None:
     with pytest.raises(AgentRunError, match="changed"):
         await run_lint(workspace, semantic=True, explicit_model="test:model", runner=runner)
     assert get_pending_review(workspace) is None
+
+
+async def test_lint_rejects_mixed_originals(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from bundlewalker.errors import WorkspaceBusyError
+    from tests.interfaces.web.test_maintenance import accept_source
+
+    ws = _workspace(tmp_path, regenerate=False)
+    raw, page = accept_source(ws.root, b"one")
+    first = raw.with_name("first.txt")
+    raw.rename(first)
+    page.with_name("first.md").write_text(page.read_text().replace("old.txt", "first.txt"))
+    raw, page = accept_source(ws.root, b"two")
+    regenerate_indexes(ws.wiki_dir)
+    raw.write_bytes(b"bad")
+    original = Path.read_bytes
+
+    def swap(path: Path) -> bytes:
+        result = original(path)
+        if path == first:
+            first.write_bytes(b"bad")
+            raw.write_bytes(b"two")
+        return result
+
+    monkeypatch.setattr(Path, "read_bytes", swap)
+    with pytest.raises(WorkspaceBusyError):
+        await run_lint(ws, semantic=False, explicit_model=None)
+    assert original(first) == b"bad" and original(raw) == b"two"
+
+
+async def test_semantic_lint_guards_final_ledger(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from bundlewalker.domain import OkfDocument
+    from bundlewalker.errors import WorkspaceBusyError
+    from bundlewalker.okf.repository import OkfRepository
+
+    ws = _workspace(tmp_path, regenerate=False)
+    page = ws.wiki_dir / "topics/agents.md"
+    page.with_name("other.md").write_text(page.read_text().replace("Agents", "Other"))
+    regenerate_indexes(ws.wiki_dir)
+    checked: list[Path] = []
+    get = OkfRepository.get
+
+    def change(repo: OkfRepository, key: str) -> OkfDocument:
+        if len(checked) == 1:
+            checked[0].write_text(checked[0].read_text() + "Changed\n")
+        doc = get(repo, key)
+        checked.append(doc.path)
+        return doc
+
+    async def runner(
+        model: AgentModel, deps: AgentDependencies, findings: tuple[LintFinding, ...]
+    ) -> tuple[list[LintFinding], frozenset[str]]:
+        _read(deps, "topics/agents")
+        _read(deps, "topics/other")
+        monkeypatch.setattr(OkfRepository, "get", change)
+        return [], frozenset(deps.read_ids)
+
+    with pytest.raises(WorkspaceBusyError):
+        await run_lint(ws, semantic=True, explicit_model="test:model", runner=runner)
+    assert len(checked) == 2

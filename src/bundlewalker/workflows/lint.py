@@ -4,6 +4,7 @@
 from __future__ import annotations
 
 from collections.abc import Awaitable, Callable, Mapping
+from contextlib import nullcontext
 from dataclasses import dataclass
 from functools import partial
 from pathlib import Path
@@ -21,7 +22,7 @@ from bundlewalker.errors import AgentRunError, OkfError
 from bundlewalker.okf.findings import finding_order
 from bundlewalker.okf.lint import has_errors, lint_bundle
 from bundlewalker.okf.repository import OkfRepository
-from bundlewalker.okf.snapshot import consistent_tree
+from bundlewalker.okf.snapshot import consistent_tree, optional_tree
 from bundlewalker.transactions import recover_transactions
 from bundlewalker.workflows.context import (
     agent_dependencies,
@@ -86,14 +87,13 @@ async def run_lint(
             "semantic lint runner read history does not match the independent read audit"
         )
     if deterministic.dependencies.read_revisions:
-        await off_event_loop(
-            workspace,
-            partial(
-                require_unchanged_reads,
-                frozenset(deterministic.dependencies.read_revisions),
-                OkfRepository(workspace.wiki_dir).get,
-            ),
-        )
+        revisions = frozenset(deterministic.dependencies.read_revisions)
+
+        def recheck() -> None:
+            with consistent_tree(workspace.wiki_dir):
+                require_unchanged_reads(revisions, OkfRepository(workspace.wiki_dir).get)
+
+        await off_event_loop(workspace, recheck)
     validated_semantic = validate_semantic_findings(
         semantic_findings, independent_reads & deterministic.dependencies.complete_ids
     )
@@ -112,7 +112,8 @@ def _deterministic_lint(
 ) -> LintRun | _SemanticPass:
     """Lint without a model; return the finished run unless a semantic pass is to follow."""
     recover_transactions(workspace)
-    with consistent_tree(workspace.wiki_dir):
+    originals = optional_tree(workspace.raw_dir) if profile == "workspace" else nullcontext()
+    with consistent_tree(workspace.wiki_dir), originals:
         deterministic_findings = tuple(
             lint_bundle(workspace.wiki_dir, workspace)
             if profile == "workspace"

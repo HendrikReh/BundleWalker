@@ -61,6 +61,7 @@ class _Snapshot(EvidenceView):
         snapshot: Snapshot,
         *,
         current: bool = False,
+        browse: bool = False,
     ):
         root = workspace.wiki_dir
         super().__init__(
@@ -73,10 +74,21 @@ class _Snapshot(EvidenceView):
         )
         self.policy = policy
         self.current = current
+        self.browse = browse
         self._hits: dict[str, Decision] = {}
 
     def eligible(self, key: str) -> Decision:
-        return self.check(key, self.policy, current=self.current)
+        decision = self.check(key, self.policy, current=self.current)
+        # Ordinary browsing may show the page itself even when no trustworthy
+        # evidence trace can be returned. Keep the root lifecycle restriction.
+        if (
+            self.browse
+            and decision.reason
+            and key in self.signals
+            and self.signals[key].status in ("stable", "draft")
+        ):
+            return Decision()
+        return decision
 
     def result(
         self, keys: list[str], *, read: bool = False, reasons: set[str] | None = None
@@ -146,7 +158,8 @@ class _Snapshot(EvidenceView):
 class AgentReader:
     """A policy can only be strengthened by an individual read request."""
 
-    def __init__(self, app: WorkspaceApplication, policy: AgentPolicy):
+    def __init__(self, app: WorkspaceApplication, policy: AgentPolicy, *, browse: bool = False):
+        self.browse = browse
         self.app = app
         self.policy = policy
 
@@ -186,7 +199,15 @@ class AgentReader:
                 consistent_originals(),
                 read_snapshot(repository, clock(), readable=True, point=point) as snapshot,
             ):
-                result = read(_Snapshot(workspace, policy, snapshot, current=current_only))
+                result = read(
+                    _Snapshot(
+                        workspace,
+                        policy,
+                        snapshot,
+                        current=current_only,
+                        browse=self.browse and not (current_only or verified_only),
+                    )
+                )
             if identity() != before:
                 raise ApplicationError(
                     ApplicationErrorCode.WORKSPACE_ERROR, "Workspace changed during read."
@@ -236,6 +257,7 @@ def _reader(
             allow_unverified=True,
             require_source_evidence=False,
         )
+        return AgentReader(application, policy, browse=True)
     return AgentReader(application, policy) if policy is not None else None
 
 

@@ -415,3 +415,32 @@ def test_current_and_lint_reject_ambiguous_or_gapped_numbers(tmp_path: Path, mix
     assert "CITATION001" in [f.code for f in lint_bundle(ws.wiki_dir, ws)]
     view = EvidenceView(ws.wiki_dir, OkfRepository(ws.wiki_dir).scan(), NOW, ws)
     assert view.check("topics/ambiguous").reason is not None
+
+
+async def test_ordinary_browse_omits_broken_support_without_hiding_root(tmp_path: Path) -> None:
+    from tests.interfaces.web.test_maintenance import accept_source
+
+    ws = initialize_workspace(tmp_path / "docs")
+    raw, source = accept_source(ws.root, b"original")
+    source.write_text(source.read_text().replace("type: Source", "type: Source\nstatus: draft"))
+    raw.unlink()
+    topic(ws, "retired", "status: deprecated\n", reviewed=False)
+    topic(ws, "visible", "", reference("retired"), reviewed=False)
+    app = WorkspaceApplication(ws)
+    async with create_connected_server_and_client_session(
+        create_mcp_server(app, read_only=True)
+    ) as client:
+        for key in ("sources/old", "topics/visible"):
+            result = await call(client, "read_concept", concept_id=key)
+            assert result["status"] == "ok" and result["evidence"] == []
+        retired = await call(client, "read_concept", concept_id="topics/retired")
+        assert retired["status"] == "insufficient_evidence"
+        hits = await call(client, "search_concepts", query="retention")
+        assert [x["concept_id"] for x in hits["items"]] == ["topics/visible"]
+        restricted = await call(client, "search_concepts", query="retention", current_only=True)
+        assert not restricted["items"]
+        assert len((await client.list_resources()).resources) == 2
+    async with create_connected_server_and_client_session(
+        create_mcp_server(app, trusted=True)
+    ) as client:
+        assert not (await client.list_resources()).resources

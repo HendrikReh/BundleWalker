@@ -10,12 +10,14 @@ from dataclasses import dataclass
 from datetime import UTC, datetime
 from pathlib import Path
 
+from bundlewalker.changes import require_unchanged_reads
 from bundlewalker.domain import ChangeOperation, OkfDocument, ReviewKind, ReviewStatus
 from bundlewalker.errors import OkfError, TransactionError
 from bundlewalker.evidence import EvidenceView
 from bundlewalker.files import path_is_dir, path_is_symlink
 from bundlewalker.okf.discovery import occupied_paths, path_key
 from bundlewalker.okf.repository import OkfRepository
+from bundlewalker.okf.snapshot import consistent_tree
 from bundlewalker.originals import consistent_originals
 from bundlewalker.transactions import disk, journal, raw_files, storage
 from bundlewalker.transactions.journal import (
@@ -109,7 +111,9 @@ def pending_review_from_manifest(
                 staged_proposal_intact
                 and live_matches_base
                 and raw_destination_compatible
-                and _preconditions_match(workspace, manifest.drafts, review.current_roots, clock)
+                and _preconditions_match(
+                    workspace, manifest.drafts, review.current_roots, clock, prospective
+                )
             )
             else ReviewStatus.STALE
         ),
@@ -120,30 +124,40 @@ def pending_review_from_manifest(
     )
 
 
-@consistent_originals()
 def eligible_roots(
     workspace: Workspace,
     roots: tuple[str, ...],
     clock: Callable[[], datetime] | None,
+    prospective: Path,
+    drafts: tuple[DraftRecord, ...],
     *,
     documents: dict[str, OkfDocument] | None = None,
+    read_revisions: frozenset[tuple[str, str]] = frozenset(),
 ) -> bool:
     """Only prepared reviews depend on live eligibility. Recovery honors acceptance."""
     if not roots:
         return True
     try:
-        if documents is None:
-            documents = OkfRepository(workspace.wiki_dir).scan()
-        view = EvidenceView(
-            workspace.wiki_dir, documents, clock() if clock else datetime.now(UTC), workspace
-        )
-        earliest = None
-        for key in roots:
-            decision = view.check(key)
-            if decision.reason is not None:
-                return False
-            if decision.expires and (earliest is None or decision.expires < earliest):
-                earliest = decision.expires
+        with consistent_tree(workspace.wiki_dir), consistent_originals():
+            if documents is None:
+                documents = OkfRepository(workspace.wiki_dir).scan()
+            require_unchanged_reads(read_revisions, documents.get)
+            now = clock() if clock else datetime.now(UTC)
+            live = EvidenceView(workspace.wiki_dir, documents, now, workspace)
+            # Reuse the authenticated base for unchanged pages. An otherwise current
+            # refresh can introduce a cycle or exceed the depth limit in its new graph.
+            staged = OkfRepository(prospective)
+            changes = {draft.path: staged.get(draft.path) for draft in drafts}
+            rendered = EvidenceView(prospective, documents | changes, now, workspace)
+            earliest = None
+            for view, keys in ((live, roots), (rendered, (*roots, *changes))):
+                for key in keys:
+                    decision = view.check(key)
+                    if decision.reason is not None:
+                        return False
+                    if decision.expires and (earliest is None or decision.expires < earliest):
+                        earliest = decision.expires
+        # Closing either guard can outlast the earliest deadline.
         return earliest is None or (clock() if clock else datetime.now(UTC)) < earliest
     except (OkfError, OSError, ValueError):
         return False
@@ -202,6 +216,7 @@ def _preconditions_match(
     drafts: tuple[DraftRecord, ...],
     roots: tuple[str, ...],
     clock: Callable[[], datetime] | None,
+    prospective: Path,
 ) -> bool:
     try:
         live_documents = OkfRepository(workspace.wiki_dir).scan()
@@ -215,7 +230,7 @@ def _preconditions_match(
                 return False
         elif path_key(f"{draft.path}.md") in occupied:
             return False
-    return eligible_roots(workspace, roots, clock, documents=live_documents)
+    return eligible_roots(workspace, roots, clock, prospective, drafts, documents=live_documents)
 
 
 def verify_prospective(path: Path, expected_digest: str) -> None:

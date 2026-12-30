@@ -48,20 +48,27 @@ class PreparedTransaction:
     diff: str
 
 
-def _recheck_evidence(workspace: Workspace, context: ChangeValidationContext) -> None:
+def _recheck_evidence(
+    workspace: Workspace,
+    context: ChangeValidationContext,
+    prospective: Path,
+    drafts: tuple[DraftRecord, ...],
+) -> None:
     """Copying and linting can outlast a deadline or overlap an external edit."""
-    if not context.current_roots and not context.read_revisions:
+    if not context.current_roots:
+        if context.read_revisions:
+            with consistent_tree(workspace.wiki_dir):
+                require_unchanged_reads(context.read_revisions, context.repository.get)
         return
-    with consistent_tree(workspace.wiki_dir):
-        if not context.current_roots:
-            require_unchanged_reads(context.read_revisions, context.repository.get)
-            return
-        documents = context.repository.scan()
-        require_unchanged_reads(context.read_revisions, documents.get)
-        if not eligible_roots(workspace, context.current_roots, context.clock, documents=documents):
-            raise AgentRunError(
-                "query citation is not current", reason=AgentFailure.EVIDENCE_CHANGED
-            )
+    if not eligible_roots(
+        workspace,
+        context.current_roots,
+        context.clock,
+        prospective,
+        drafts,
+        read_revisions=context.read_revisions,
+    ):
+        raise AgentRunError("query citation is not current", reason=AgentFailure.EVIDENCE_CHANGED)
 
 
 def prepare_transaction_locked(
@@ -153,7 +160,7 @@ def prepare_transaction_locked(
         )
         journal.write_identity(staging_dir, identity)
         journal.write_manifest(staging_dir, manifest)
-        _recheck_evidence(workspace, context)
+        _recheck_evidence(workspace, context, staged_prospective, drafts)
         checkpoint()
         storage.publish_staged_transaction(staging_dir, transaction_dir)
         owns_staging_dir = False

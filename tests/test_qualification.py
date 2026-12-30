@@ -207,3 +207,48 @@ def test_browser_diagnostics_distinguish_server_and_ready_times() -> None:
     report = collect.diagnostics({"max_loop_lag_ms": 3.5}, log)
     assert report["server_ms"] == {"health": [80.5], "edit": [132.0], "status": [100.0, 12.5]}
     assert report["after_response_ms"] == {"health": 13, "edit": 21}
+
+
+@pytest.mark.parametrize("record", [None, "b" * 40, REV + "-dirty", REV, "editable"])
+@pytest.mark.parametrize("command", ["collect", "acceptance"])
+def test_candidate_requires_exact_installation(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, record: str | None, command: str
+) -> None:
+    import subprocess
+    import sys
+    from unittest.mock import Mock
+
+    import bundlewalker
+    from benchmarks import collect
+    from scripts import acceptance
+
+    prefix = tmp_path / "venv"
+    package = (tmp_path / "src" if record == "editable" else prefix) / "bundlewalker"
+    package.mkdir(parents=True)
+    if record:
+        (package / "_commit.txt").write_text(REV if record == "editable" else record)
+    monkeypatch.setattr(sys, "prefix", str(prefix))
+    monkeypatch.setattr(bundlewalker, "__file__", str(package / "__init__.py"))
+
+    def git(args: list[str], *, text: bool = False) -> str:
+        return REV if "rev-parse" in args else ""
+
+    monkeypatch.setattr(subprocess, "check_output", git)
+    if command == "collect":
+        if record == REV:
+            collect.verify(REV)
+        else:
+            with pytest.raises(ValueError, match="installed candidate"):
+                collect.verify(REV)
+    else:
+        monkeypatch.setattr(sys, "argv", ["acceptance", str(tmp_path), "--run", "local"])
+        monkeypatch.setattr(
+            acceptance, "fingerprint", Mock(side_effect=RuntimeError("measurement"))
+        )
+        if record == REV:
+            with pytest.raises(RuntimeError, match="measurement"):
+                acceptance.main()
+        else:
+            with pytest.raises(SystemExit) as exc:
+                acceptance.main()
+            assert exc.value.code == 2

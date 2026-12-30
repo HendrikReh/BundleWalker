@@ -14,7 +14,7 @@ import sys
 from pathlib import Path
 from typing import Any
 
-import bundlewalker
+from benchmarks.qualification import verify_installation
 
 CASES = {
     "A01": [
@@ -24,6 +24,11 @@ CASES = {
         "cli/test_ask.py",
     ],
     "A02": [
+        "application/test_evidence_decisions.py::test_current_proposal_checks_rendered_graph",
+        "application/test_evidence_decisions.py::test_expiry_while_closing_file_guards",
+        "application/test_evidence_decisions.py::test_current_rechecks_partial_reads",
+        "workflows/test_lint.py::test_lint_rejects_mixed_originals",
+        "workflows/test_lint.py::test_semantic_lint_guards_final_ledger",
         "application/test_evidence_decisions.py::test_expiry_during_staging_leaves_no_review",
         "agents/test_ingest.py::test_ingestion_does_not_retry_output_against_changed_evidence",
         "application/test_evidence_decisions.py::test_current_model_read_rejects_late_evidence_drift",
@@ -119,9 +124,11 @@ def main() -> int:
     args = parser.parse_args()
     if not re.fullmatch(r"[1-9]\d*-[1-9]\d*|local", args.run):
         parser.error("expected a run ID and attempt or local")
-    if not Path(bundlewalker.__file__).resolve().is_relative_to(Path(sys.prefix).resolve()):
-        parser.error("install with uv sync --locked --no-editable first")
     revision = subprocess.check_output(["git", "rev-parse", "HEAD"], text=True).strip()
+    try:
+        verify_installation(revision)
+    except ValueError as exc:
+        parser.error(str(exc))
     fingerprint_before = fingerprint()
     print(
         json.dumps(
@@ -204,6 +211,7 @@ def main() -> int:
         ]
         print(json.dumps({case: outcomes}), flush=True)
         failed |= not all(x["ok"] for x in outcomes)
+    verify_installation(revision)
     return int(failed or fingerprint_before != fingerprint())
 
 
