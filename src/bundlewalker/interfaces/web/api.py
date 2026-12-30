@@ -92,7 +92,7 @@ def _bounded(handler: _Handler) -> _Handler:
                     error=dto.WebErrorDetail(
                         code="cursor_expired",
                         message="This view changed or expired. Reload to continue.",
-                        retryable=True,
+                        retryable=False,
                     )
                 ).model_dump(mode="json"),
                 status_code=409,

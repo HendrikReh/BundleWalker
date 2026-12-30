@@ -43,6 +43,10 @@ export function Answer({
       {answer.citations.length === 0 ? null : (
         <section className="answer-sources">
           <h3>Sources of this answer</h3>
+          <p>
+            Page status is checked separately. These revisions may differ from
+            the pages used for this answer.
+          </p>
           <ul className="citation-list">
             {answer.citations.map(({ number, concept_id }) => {
               const cited = citations.find((c) => c.number === number);
@@ -60,7 +64,16 @@ export function Answer({
                       <Link to={page}>{concept_id}</Link>
                     )}
                     <span className="citation-lines">
-                      {item ? stateSummary(item) : null}
+                      {item ? (
+                        <>
+                          {stateSummary(item)}
+                          {" · "}
+                          <span title={item.digest}>
+                            Revision {item.digest.slice(0, 12)} · checked at{" "}
+                            {item.as_of}
+                          </span>
+                        </>
+                      ) : null}
                       {evidence.isPending ? "Reading its state…" : null}
                       {evidence.error ? "State unavailable" : null}
                       {item?.successor ? (

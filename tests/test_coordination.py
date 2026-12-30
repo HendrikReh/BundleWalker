@@ -461,3 +461,44 @@ async def test_cancel_during_lock_attempt_releases_without_entering(
     assert unlocked == ([] if blocked else attempts)
     with workspace_lock(workspace):
         pass
+
+
+def test_cancelled_worker_releases_turn_when_callers_loop_stops(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    workspace = initialize_workspace(tmp_path / "knowledge")
+    started = threading.Event()
+    resume = threading.Event()
+    real = fcntl.flock
+
+    def contend(fd: int, operation: int) -> None:
+        if operation != fcntl.LOCK_UN:
+            started.set()
+            assert resume.wait(10)
+            raise BlockingIOError
+        real(fd, operation)
+
+    monkeypatch.setattr(fcntl, "flock", contend)
+    monkeypatch.setattr(coordination_module, "LOCK_WAIT_SECONDS", 1.0)
+
+    def work() -> None:
+        with workspace_lock(workspace):
+            pytest.fail("entered canceled work")
+
+    async def cancel() -> None:
+        task = asyncio.create_task(off_event_loop(workspace, work))
+        assert await asyncio.to_thread(started.wait, 10)
+        task.cancel()
+        with pytest.raises(asyncio.CancelledError):
+            await task
+
+    loop = asyncio.new_event_loop()
+    try:
+        loop.run_until_complete(cancel())
+        resume.set()
+        # Do not pump the first loop again before making a second request.
+        assert asyncio.run(off_event_loop(workspace, lambda: True))
+    finally:
+        resume.set()
+        loop.run_until_complete(loop.shutdown_default_executor())
+        loop.close()

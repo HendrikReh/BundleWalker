@@ -42,7 +42,9 @@ def test_library_ranked_continuation(
     assert len(get(cursor=second.json()["next_cursor"]).json()["items"]) == 7
     (root / "p010.md").unlink()
     assert get(cursor=token).status_code == 409
-    assert get(cursor=token).json()["error"]["code"] == "cursor_expired"
+    error = get(cursor=token).json()["error"]
+    assert error["code"] == "cursor_expired"
+    assert not error["retryable"]
 
 
 def test_health_pages_once_and_matches_library(

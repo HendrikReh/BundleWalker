@@ -662,3 +662,31 @@ def test_scan_uses_checked_directory_for_regular_pages(
     page.write_bytes(page.read_bytes().replace(b"Python", b"Pytest"))
     current = repo.scan_readable().documents if tolerant else repo.scan()
     assert current["topics/python"].metadata.title == "Pytest"
+
+
+def test_strict_scan_stops_between_batches(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    import asyncio
+    import threading
+
+    from bundlewalker.cancellation import stop_requested
+
+    for i in range(130):
+        (tmp_path / f"{i}.md").write_text("---\ntype: Topic\ntitle: Page\n---\nBody\n")
+    original = repository_module.parse_document_bytes
+    signal = threading.Event()
+    reads = 0
+
+    def parse(path: Path, relative: Path, content: bytes) -> OkfDocument:
+        nonlocal reads
+        reads += 1
+        signal.set()
+        return original(path, relative, content)
+
+    monkeypatch.setattr(repository_module, "parse_document_bytes", parse)
+    token = stop_requested.set(signal)
+    try:
+        with pytest.raises(asyncio.CancelledError):
+            OkfRepository(tmp_path).scan()
+    finally:
+        stop_requested.reset(token)
+    assert 0 < reads <= 64

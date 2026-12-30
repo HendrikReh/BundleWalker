@@ -50,7 +50,9 @@ before a later release makes the offline reader the default. Workspace format
 ### Fixed
 
 - `ask --show-evidence` reports the revisions and evidence checked with the answer.
-- Canceled workers stop waiting for the workspace lock before starting work.
+- The browser labels separate checks of cited pages and stops retrying expired cursors.
+- Canceled workers stop waiting for the workspace lock and check for cancellation
+  between batches of pages. The next request can proceed even if the caller exits.
 - Current proposals check the rendered evidence graph for cycles and depth
   limits. Partial reads retain their eligibility checks. A deadline reached
   during final file checks prevents staging or acceptance.

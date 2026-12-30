@@ -183,10 +183,10 @@ def validate_cited_answer(
     earliest = None
     with consistent_originals(), consistent_tree(repository.root):
         documents = _answer_documents(answer, repository, read_ids, refreshed)
-        require_unchanged_reads(read_revisions, documents.get)
-        if current_only or capture_evidence is not None:
+        view = None
+        if current_only:
             view = EvidenceView(repository.root, documents, now or datetime.now(UTC), workspace)
-            for key in read_ids | partial_ids if current_only else ():
+            for key in read_ids | partial_ids:
                 decision = view.check(key)
                 if decision.reason:
                     raise AgentRunError(
@@ -194,8 +194,11 @@ def validate_cited_answer(
                     )
                 if decision.expires and (earliest is None or decision.expires < earliest):
                     earliest = decision.expires
-            if capture_evidence is not None:
-                capture_evidence(view, tuple(c.concept_id for c in answer.citations))
+        require_unchanged_reads(read_revisions, documents.get)
+        if capture_evidence is not None:
+            if view is None:
+                view = EvidenceView(repository.root, documents, now or datetime.now(UTC), workspace)
+            capture_evidence(view, tuple(c.concept_id for c in answer.citations))
     if earliest is not None and clock is not None and clock() >= earliest:
         raise AgentRunError("query citation is not current", reason=AgentFailure.EVIDENCE_CHANGED)
     return documents

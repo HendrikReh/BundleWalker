@@ -110,10 +110,16 @@ async def off_event_loop[ResultT](
     slot = None if single_page else await _acquire(workspace, _TURNS, patience)
 
     def in_turn() -> ResultT:
-        stop_requested.set(signal)
-        _PATIENCE.set(patience)
-        checkpoint()
-        return work()
+        try:
+            stop_requested.set(signal)
+            _PATIENCE.set(patience)
+            checkpoint()
+            return work()
+        finally:
+            # A cancelled caller's loop may stop before another callback runs.
+            # The worker owns the turn until it exits, even across event loops.
+            if slot is not None:
+                slot.release()
 
     # The submitted worker owns its turn until completion, even if the caller
     # disconnects. Shield the future so cancellation cannot release it early.
@@ -125,19 +131,11 @@ async def off_event_loop[ResultT](
             slot.release()
         raise
 
-    def finished(result: asyncio.Future[ResultT]) -> None:
-        if slot is not None:
-            slot.release()
+    def observe_failure(result: asyncio.Future[ResultT]) -> None:
         if not result.cancelled():
             result.exception()  # Observe failures even after caller cancellation.
 
-    # shield returns immediately for a completed future, but add_done_callback
-    # schedules its callback for a later tick. The next request can already be
-    # waiting on another loop while this one is no longer running.
-    if future.done():
-        finished(future)
-    else:
-        future.add_done_callback(finished)
+    future.add_done_callback(observe_failure)
     try:
         return await asyncio.shield(future)
     except asyncio.CancelledError:

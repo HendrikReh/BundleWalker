@@ -102,7 +102,9 @@ class OkfRepository:
         folded_paths: dict[str, str] = {}
         with scan_reader(self.root) as read:
             paths = self._document_paths(unlisted=_refuse_unlisted)
-            for path, linked in paths:
+            for i, (path, linked) in enumerate(paths):
+                if i % 64 == 0:
+                    checkpoint()
                 relative = path.relative_to(self.root)
                 try:
                     document = (

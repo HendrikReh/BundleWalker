@@ -422,7 +422,9 @@ include overdue pages.
 In this checkout, `--show-evidence` shows each cited revision's digest and the time
 the answer was checked. The evidence describes that revision even if someone
 edits or verifies the page before the answer is displayed. Open the Library to
-inspect the latest revision.
+inspect the latest revision. The browser checks the cited pages separately and
+labels each status with the revision and time it inspected. These may differ
+from the revisions used for the answer.
 
 Use `--show-evidence` or open the page in the Library to distinguish a check of the
 page itself from changes to its supporting evidence. The owner sees the reason and

@@ -56,6 +56,8 @@ CASES = {
         "application/test_audit.py",
     ],
     "A06": [
+        "okf/test_repository.py::test_strict_scan_stops_between_batches",
+        "test_coordination.py::test_cancelled_worker_releases_turn_when_callers_loop_stops",
         "test_coordination.py::test_cancel_during_lock_attempt_releases_without_entering",
         "application/test_admission.py",
         "interfaces/test_mcp_tools.py::test_cancellation_immediately_after_persistence_leaves_review_discoverable",
