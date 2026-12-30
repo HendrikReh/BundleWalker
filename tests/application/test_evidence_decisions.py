@@ -624,7 +624,7 @@ def _redirect_pending(
 
 @pytest.mark.parametrize("old_read", ["target", "dependent"])
 async def test_current_refresh_can_replace_explicitly_read_citations(
-    tmp_path: Path, old_read: str
+    tmp_path: Path, old_read: str, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     from pydantic_ai import RunContext
     from pydantic_ai.models.test import TestModel
@@ -658,10 +658,32 @@ async def test_current_refresh_can_replace_explicitly_read_citations(
     app = WorkspaceApplication(
         ws, ApplicationDependencies(clock=lambda: NOW, refresh_runner=runner)
     )
+    if old_read == "target":
+        from bundlewalker.transactions import prepare
+
+        diff = prepare.tree_diff
+
+        def overlap(old: Path, new: Path) -> str:
+            # The live file briefly matches the proposal only during diff generation.
+            live = ws.wiki_dir / f"{target}.md"
+            before = live.read_bytes()
+            try:
+                live.write_bytes((new / f"{target}.md").read_bytes())
+                return diff(old, new)
+            finally:
+                live.write_bytes(before)
+
+        monkeypatch.setattr(prepare, "tree_diff", overlap)
+
     result = await app.prepare_refresh(
         "Update", target, explicit_model="test:model", current_only=True
     )
     assert result.review
+    assert f"+++ wiki/{target}.md" in result.review.diff
+    assert any(
+        line.startswith("+") and "/topics/next.md" in line
+        for line in result.review.diff.splitlines()
+    )
     await app.apply_review(result.review.review_id)
     body = OkfRepository(ws.wiki_dir).get(target).body
     assert "/topics/next.md" in body and "/topics/agents.md" not in body

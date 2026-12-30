@@ -30,6 +30,7 @@ def bundle_entries(
     """
     pending = [os.fspath(root)]
     while pending:
+        checkpoint()
         directory = pending.pop()
         try:
             with os.scandir(directory) as listing:

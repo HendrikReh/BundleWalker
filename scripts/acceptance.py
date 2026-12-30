@@ -59,6 +59,7 @@ CASES = {
     ],
     "A06": [
         "interfaces/web/test_managed.py::test_cancel_archive_during_flat_inventory",
+        "application/test_snapshots.py::test_inventory_checks_skipped_work",
         "application/test_snapshots.py::test_library_cancels_long_batches",
         "interfaces/web/test_managed.py::test_archive_joins_writer_before_close",
         "okf/test_repository.py::test_readable_scan_stops_during_discovery",

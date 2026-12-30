@@ -118,7 +118,8 @@ def prepare_transaction_locked(
             occurred_at,
         )
         checkpoint()
-        diff = tree_diff(workspace.wiki_dir, staged_prospective)
+        # The owner must see the difference from the same base the journal binds.
+        diff = tree_diff(validation_workspace.wiki_dir, staged_prospective)
         prospective_digest = disk.tree_digest(staged_prospective)
         base_wiki_digest = disk.tree_digest(validation_workspace.wiki_dir)
         drafts = tuple(

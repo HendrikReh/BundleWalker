@@ -520,3 +520,54 @@ def test_library_cancels_long_batches(
             assert 0 < calls <= 64
         if stage in ("digest", "publish"):
             assert cache.derived_bytes() == before
+
+
+@pytest.mark.parametrize("walk", ["ignored", "snapshot", "discovery"])
+def test_inventory_checks_skipped_work(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, walk: str
+) -> None:
+    import asyncio
+    import threading
+
+    from bundlewalker.cancellation import stop_requested
+    from bundlewalker.okf import snapshot
+
+    signal = threading.Event()
+    visits = 0
+
+    if walk == "ignored":
+        for i in range(160):
+            (tmp_path / f"._{i}.md").touch()
+
+        def ignored(name: str) -> bool:
+            nonlocal visits
+            visits += 1
+            signal.set()
+            return True
+
+        monkeypatch.setattr(snapshot, "belongs_to_another_program", ignored)
+    else:
+        for i in range(160):
+            (tmp_path / str(i)).mkdir()
+        scan = os.scandir
+
+        def opened(path: str):
+            nonlocal visits
+            if Path(path).parent == tmp_path:
+                visits += 1
+                signal.set()
+            return scan(path)
+
+        monkeypatch.setattr(os, "scandir", opened)
+
+    token = stop_requested.set(signal)
+    try:
+        with pytest.raises(asyncio.CancelledError):
+            if walk == "discovery":
+                OkfRepository(tmp_path).scan_readable()
+            else:
+                with snapshot.consistent_tree(tmp_path):
+                    pytest.fail("cancelled inventory reached the reader")
+    finally:
+        stop_requested.reset(token)
+    assert 0 < visits <= 128

@@ -47,16 +47,17 @@ def _revisions(root: Path, max_entries: int | None) -> Revisions:
         result: Revisions = {"": file_stamp(info)}
         pending = [("", os.fspath(root))]
         while pending:
+            checkpoint()
             prefix, directory = pending.pop()
             try:
                 with os.scandir(directory) as entries:
-                    for entry in entries:
+                    for i, entry in enumerate(entries):
+                        if i % 128 == 0:
+                            checkpoint()
                         if belongs_to_another_program(entry.name):
                             continue
                         if max_entries is not None and len(result) > max_entries:
                             raise OkfError("too many visible bundle entries")
-                        if len(result) % 128 == 0:
-                            checkpoint()
                         name = prefix + entry.name
                         item = entry.stat(follow_symlinks=False)
                         result[name] = file_stamp(item)
