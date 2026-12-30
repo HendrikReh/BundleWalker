@@ -42,6 +42,32 @@ def repository(tmp_path: Path) -> OkfRepository:
     return OkfRepository(root)
 
 
+def test_single_word_miss_checks_each_field_only_once() -> None:
+    from bundlewalker import retrieval
+
+    checks: list[str] = []
+
+    class Text(str):
+        def __contains__(self, value: str, /) -> bool:
+            checks.append(value)
+            return super().__contains__(value)
+
+    fields = vars(retrieval)["_Fields"]("key", "Topic", "digest", "key.md", (Text(" other "),) * 4)
+    rank = vars(retrieval)["_ranked"]
+    assert list(rank([fields], "missing", None)) == []
+    assert checks == ["missing"] * 4
+
+
+def test_single_word_preserves_substrings_and_prefers_a_whole_word(tmp_path: Path) -> None:
+    root = tmp_path / "wiki"
+    write_concept(root, "topics/a", title="Agents", description="Plural")
+    write_concept(root, "topics/b", title="Agent", description="Singular")
+
+    results = LexicalRetriever(OkfRepository(root)).search(" AGENT ", concept_type=None, limit=10)
+
+    assert [item.concept_id for item in results] == ["topics/b", "topics/a"]
+
+
 def test_title_match_outranks_body_match(repository: OkfRepository) -> None:
     retriever = LexicalRetriever(repository)
 

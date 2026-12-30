@@ -70,7 +70,10 @@ must observe a single Health request, zero managed Explorer snapshots and
 a ZIP free of private workspace files. The first visit is a separate
 diagnostic because it includes bootstrap. Each visit waits separately for the
 full workspace counts before starting another navigation. The browser reports
-that additional wait as `inventory_wait_ms`. Reloads include navigation,
+that additional wait as `inventory_wait_ms`. Each measurement job logs the first
+wait followed by the 30 reload waits, alongside the snapshot probe's maximum
+event-loop delay in `max_loop_lag_ms`. These diagnostics are separate from the
+timing gates. Reloads include navigation,
 requests, rendering and the Playwright readiness check. The in-process reader
 is diagnostic. The trusted target applies to the installed MCP transport.
 

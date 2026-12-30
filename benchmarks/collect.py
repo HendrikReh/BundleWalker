@@ -62,6 +62,17 @@ def browser(log: str) -> tuple[list[float], Data, Data]:
     )
 
 
+def diagnostics(snapshot: Data, log: str) -> Data:
+    """Retain the probe's scheduling and deferred inventory costs outside the gate."""
+    waits: list[int] = []
+    for line in log.splitlines():
+        if line.startswith("{"):
+            row = json.loads(line)
+            if "inventory_wait_ms" in row:
+                waits.append(int(row["inventory_wait_ms"]))
+    return {"max_loop_lag_ms": float(snapshot["max_loop_lag_ms"]), "inventory_wait_ms": waits}
+
+
 def combine(snapshot: Data, transaction: Data, log: str, revision: str, attempt: str) -> Record:
     library, phases, sizes = browser(log)
     samples = snapshot["samples"]
@@ -120,6 +131,7 @@ def main() -> None:
     log = run("cockpit", "--profile", "probe", "--series")
     verify(args.revision)
     record = combine(snapshot, transaction, log, args.revision, args.run)
+    print(json.dumps(diagnostics(snapshot, log), allow_nan=False))
     args.output.parent.mkdir(exist_ok=True, parents=True)
     with args.output.open("x") as f:
         f.write(record.model_dump_json(indent=2) + "\n")

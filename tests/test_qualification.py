@@ -150,3 +150,13 @@ def test_gate_rejects_duplicate_fields_and_hides_bad_inputs(
     assert "sensitive" not in capsys.readouterr().out
     with pytest.raises(ValueError):
         qualification.unique([("run", "1-1"), ("run", "1-2")])
+
+
+def test_collector_reports_only_numeric_lag_and_inventory_diagnostics() -> None:
+    from benchmarks import collect
+
+    log = '{"stage":"first","ms":42}\n{"inventory_wait_ms":123,"unrelated":"ignore"}'
+    assert collect.diagnostics({"max_loop_lag_ms": 3.5}, log) == {
+        "max_loop_lag_ms": 3.5,
+        "inventory_wait_ms": [123],
+    }

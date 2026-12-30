@@ -56,6 +56,7 @@ class _Fields:
 
 def _ranked(fields: Iterable[_Fields], query: str, kind: str | None) -> Iterator[_Fields]:
     tokens = query.split()
+    word = f" {query} " if len(tokens) == 1 else None
     ranked: list[tuple[int, int, str, _Fields]] = []
     for index, item in enumerate(fields):
         if index % 64 == 0:
@@ -66,6 +67,11 @@ def _ranked(fields: Iterable[_Fields], query: str, kind: str | None) -> Iterator
         for weight, text in zip((16, 8, 4, 1), item.values, strict=True):
             if query in text:
                 phrase += weight
+                if word is not None and word in text:
+                    words += weight
+            # A whole-word hit requires a substring hit for a single token.
+            if word is not None:
+                continue
             if len(tokens) > 8:
                 vocabulary = set(text.split())
                 words += weight * sum(token in vocabulary for token in tokens)
