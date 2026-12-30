@@ -24,6 +24,7 @@ CASES = {
         "cli/test_ask.py",
     ],
     "A02": [
+        "workflows/test_ask.py::test_current_no_op_rechecks_after_render",
         "application/test_snapshots.py::test_relationships_recheck_originals",
         "application/test_evidence_decisions.py::test_current_proposal_checks_rendered_graph",
         "application/test_evidence_decisions.py::test_expiry_while_closing_file_guards",

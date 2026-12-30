@@ -1428,3 +1428,46 @@ async def test_cited_revision_cannot_change_after_a_tool_read(
                 prepare_synthesis(workspace, answered)
     assert calls == 1
     assert get_pending_review(workspace) is None
+
+
+@pytest.mark.parametrize("event", ["expiry", "lost-original"])
+def test_current_no_op_rechecks_after_render(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, event: str
+) -> None:
+    from datetime import timedelta
+
+    from tests.interfaces.web.test_maintenance import accept_source
+
+    workspace = _workspace(tmp_path)
+    raw, _ = accept_source(workspace.root, b"original")
+    target = _write_refresh_target(workspace)
+    now = NOW
+    page = workspace.wiki_dir / "topics/agents.md"
+    deadline = (now + timedelta(days=1)).date()
+    page.write_text(page.read_text().replace("---\n", f"---\nstale_after: {deadline}\n", 1))
+    answered = AnsweredSynthesisRefresh(
+        answer=CitedAnswer(
+            title="Current Agent Framework",
+            body="# Current answer\n\nAgents can use tools [1].\n",
+            citations=[Citation(number=1, concept_id="topics/agents")],
+        ),
+        read_ids=frozenset({"topics/agents"}),
+        partial_ids=frozenset({"sources/old"}),
+        current_only=True,
+        target=target,
+    )
+    render = ask_workflow.render_draft
+
+    def race(*args: Any, **kwargs: Any) -> str:
+        nonlocal now
+        result = render(*args, **kwargs)
+        if event == "expiry":
+            now += timedelta(days=2)
+        else:
+            raw.unlink()
+        return result
+
+    monkeypatch.setattr(ask_workflow, "render_draft", race)
+    with pytest.raises(AgentRunError, match="not current"):
+        prepare_synthesis_refresh(workspace, answered, occurred_at=NOW, clock=lambda: now)
+    assert get_pending_review(workspace) is None

@@ -21,7 +21,6 @@ from bundlewalker.agents.query import (
 from bundlewalker.changes import (
     ChangeValidationContext,
     render_draft,
-    require_unchanged_reads,
     validate_change_set,
 )
 from bundlewalker.coordination import off_event_loop
@@ -288,6 +287,34 @@ def _checked_answer(
     )
 
 
+def _current_roots(result: AnsweredQuestion | AnsweredSynthesisRefresh) -> tuple[str, ...]:
+    return tuple(sorted(result.read_ids | result.partial_ids)) if result.current_only else ()
+
+
+def _revalidate_answer(
+    workspace: Workspace,
+    repository: OkfRepository,
+    result: AnsweredQuestion | AnsweredSynthesisRefresh,
+    clock: Callable[[], datetime] | None,
+    occurred_at: datetime | None,
+) -> dict[str, OkfDocument]:
+    """Use one eligibility and citation check for save, refresh and equivalent answers."""
+    return validate_cited_answer(
+        result.answer,
+        repository,
+        result.read_ids,
+        partial_ids=result.partial_ids,
+        read_revisions=result.read_revisions,
+        refreshed=result.target.concept_id
+        if isinstance(result, AnsweredSynthesisRefresh)
+        else None,
+        current_only=result.current_only,
+        workspace=workspace,
+        now=clock() if result.current_only and clock else occurred_at,
+        clock=clock,
+    )
+
+
 def prepare_synthesis(
     workspace: Workspace,
     answered: AnsweredQuestion,
@@ -299,16 +326,7 @@ def prepare_synthesis(
     recover_transactions(workspace)
     validate_repository_path(workspace)
     repository = OkfRepository(workspace.wiki_dir)
-    documents = validate_cited_answer(
-        answered.answer,
-        repository,
-        answered.read_ids,
-        partial_ids=answered.partial_ids,
-        read_revisions=answered.read_revisions,
-        current_only=answered.current_only,
-        workspace=workspace,
-        now=occurred_at,
-    )
+    documents = _revalidate_answer(workspace, repository, answered, clock, occurred_at)
     slug = _available_synthesis_slug(workspace, answered.answer.title)
     draft = DraftConcept(
         operation=ChangeOperation.CREATE,
@@ -329,9 +347,7 @@ def prepare_synthesis(
         repository=repository,
         readable_concepts=answered.read_ids,
         clock=clock,
-        current_roots=tuple(sorted(answered.read_ids | answered.partial_ids))
-        if answered.current_only
-        else (),
+        current_roots=_current_roots(answered),
         read_revisions=answered.read_revisions,
     )
     validate_change_set(change_set, context, live_documents=documents)
@@ -357,17 +373,7 @@ def prepare_synthesis_refresh(
     recover_transactions(workspace)
     validate_repository_path(workspace)
     repository = OkfRepository(workspace.wiki_dir)
-    documents = validate_cited_answer(
-        refresh.answer,
-        repository,
-        refresh.read_ids,
-        partial_ids=refresh.partial_ids,
-        read_revisions=refresh.read_revisions,
-        refreshed=refresh.target.concept_id,
-        current_only=refresh.current_only,
-        workspace=workspace,
-        now=occurred_at,
-    )
+    documents = _revalidate_answer(workspace, repository, refresh, clock, occurred_at)
     description = refresh.target.metadata.description
     draft = DraftConcept(
         operation=ChangeOperation.REPLACE,
@@ -389,9 +395,7 @@ def prepare_synthesis_refresh(
         repository=repository,
         readable_concepts=refresh.read_ids,
         clock=clock,
-        current_roots=tuple(sorted(refresh.read_ids | refresh.partial_ids))
-        if refresh.current_only
-        else (),
+        current_roots=_current_roots(refresh),
         read_revisions=refresh.read_revisions,
     )
     live_documents = validate_change_set(change_set, context, live_documents=documents)
@@ -423,7 +427,7 @@ def prepare_synthesis_refresh(
         bundle=read_bundle_info(repository.root),
         inventory=Inventory.for_concepts(repository.root, live_documents),
     ):
-        _require_current_refresh_target(repository, refresh)
+        _require_current_refresh_target(workspace, repository, refresh, clock, occurred_at)
         return SynthesisAlreadyCurrent(refresh.target.concept_id)
     ensure_no_pending_review(workspace)
     return prepare_transaction(
@@ -508,15 +512,17 @@ def _validate_refresh_target_metadata(target: OkfDocument) -> None:
 
 
 def _require_current_refresh_target(
+    workspace: Workspace,
     repository: OkfRepository,
     refresh: AnsweredSynthesisRefresh,
+    clock: Callable[[], datetime] | None,
+    occurred_at: datetime | None,
 ) -> None:
     target = refresh.target
     try:
-        documents = repository.scan()
+        documents = _revalidate_answer(workspace, repository, refresh, clock, occurred_at)
     except OkfError:
         documents = {}
     current = documents.get(target.concept_id)
     if current is None or current.digest != target.digest:
         raise ChangeSetError(f"replace target has a stale base digest: {target.concept_id}")
-    require_unchanged_reads(refresh.read_revisions, documents.get)
