@@ -176,7 +176,10 @@ def ranked_documents(
     # Order the original matches first. A deprecated match passes its rank to its
     # successor. Check each distinct destination at most once, even when denied.
     seen: set[str] = set()
-    for match in _ranked(fields, normalized_query, None if current_only else concept_type):
+    matches = _ranked(fields, normalized_query, None if current_only else concept_type)
+    for index, match in enumerate(matches):
+        if index % 64 == 0:
+            checkpoint()
         key = match.key
         document = by_key[key]
         if current_only and view is not None:

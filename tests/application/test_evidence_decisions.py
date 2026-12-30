@@ -470,7 +470,17 @@ async def test_current_rechecks_partial_reads(
 
 @pytest.mark.parametrize(
     "phase",
-    ["ask", "save", "refresh", "staging", "pending", "during_apply", "after_hash", "unchanged"],
+    [
+        "ask",
+        "save",
+        "refresh",
+        "staging",
+        "pending",
+        "during_apply",
+        "after_hash",
+        "status_hash",
+        "unchanged",
+    ],
 )
 async def test_current_rechecks_legacy_resolution(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, phase: str
@@ -546,6 +556,12 @@ async def test_current_rechecks_legacy_resolution(
         assert await app.get_pending_review() is None
         return
     _redirect_pending(monkeypatch, phase, root, shadow, redirect)
+    if phase == "status_hash":
+        from bundlewalker.application import ApplicationErrorCode
+
+        with pytest.raises(ApplicationError) as changed:
+            await app.get_pending_review()
+        assert changed.value.code == ApplicationErrorCode.WORKSPACE_BUSY
     with pytest.raises(ApplicationError):
         await app.apply_review(identity)
     assert shadow.exists()
@@ -564,7 +580,7 @@ def _redirect_pending(
     """Edit before inspection, during lint handoff, or after the second base hash."""
     if phase == "pending":
         redirect()
-    elif phase == "after_hash":
+    elif phase in ("after_hash", "status_hash"):
         digest = commit.disk.materialized_tree_digest
         hashes = 0
 
@@ -573,7 +589,7 @@ def _redirect_pending(
             result = digest(source, transaction_dir)
             if source == root:
                 hashes += 1
-                if hashes == 2:
+                if hashes == (1 if phase == "status_hash" else 2):
                     redirect()
             return result
 
@@ -587,3 +603,48 @@ def _redirect_pending(
                 redirect()
 
         monkeypatch.setattr(commit.other_programs, "carry_over", redirect_before_acceptance)
+
+
+@pytest.mark.parametrize("old_read", ["target", "dependent"])
+async def test_current_refresh_can_replace_explicitly_read_citations(
+    tmp_path: Path, old_read: str
+) -> None:
+    from pydantic_ai import RunContext
+    from pydantic_ai.models.test import TestModel
+    from pydantic_ai.usage import RunUsage
+
+    from bundlewalker.agents.tools import read_concept
+    from tests.runners import write_refresh_target
+
+    ws = initialize_workspace(tmp_path / "knowledge", occurred_at=NOW)
+    target = "syntheses/current-agent-framework"
+    topic(ws, "base", "", reviewed=False)
+    topic(ws, "agents", "", reference("base"), reviewed=False)
+    topic(ws, "next", "", reviewed=False)
+    write_refresh_target(ws)
+    topic(ws, "dependent", "", reference("agents").replace("topics/agents", target), reviewed=False)
+    regenerate_indexes(ws.wiki_dir)
+
+    async def runner(
+        model: AgentModel, deps: AgentDependencies, question: str, old: object
+    ) -> tuple[CitedAnswer, frozenset[str]]:
+        ctx = RunContext(deps=deps, model=TestModel(), usage=RunUsage())
+        for key in (target if old_read == "target" else "topics/dependent", "topics/next"):
+            assert "digest" in read_concept(ctx, key)
+        assert "topics/base" in dict(deps.supporting_revisions)
+        return CitedAnswer(
+            title="Decision",
+            body="New claim [1].",
+            citations=[Citation(number=1, concept_id="topics/next")],
+        ), frozenset(deps.read_ids)
+
+    app = WorkspaceApplication(
+        ws, ApplicationDependencies(clock=lambda: NOW, refresh_runner=runner)
+    )
+    result = await app.prepare_refresh(
+        "Update", target, explicit_model="test:model", current_only=True
+    )
+    assert result.review
+    await app.apply_review(result.review.review_id)
+    body = OkfRepository(ws.wiki_dir).get(target).body
+    assert "/topics/next.md" in body and "/topics/agents.md" not in body

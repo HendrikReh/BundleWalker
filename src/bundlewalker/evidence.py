@@ -5,7 +5,7 @@
 
 import json
 from collections.abc import Callable, Iterable, Mapping
-from dataclasses import dataclass, replace
+from dataclasses import dataclass, field, replace
 from datetime import datetime
 from hashlib import sha256
 from pathlib import Path
@@ -225,6 +225,9 @@ class CurrentChecks:
     """Accumulate the earliest deadline, then check it after all file guards close."""
 
     earliest: datetime | None = None
+    _targets: dict[tuple[str, str, str], str] = field(
+        default_factory=dict[tuple[str, str, str], str], init=False
+    )
 
     def include(
         self, view: EvidenceView, keys: Iterable[str], expected: frozenset[ResolvedCitation]
@@ -234,6 +237,12 @@ class CurrentChecks:
             decision = view.check(key)
             if decision.reason is not None:
                 return False
+            # A refresh may remove a whole branch. Only references present in
+            # both graphs must still select the same page in the rendered wiki.
+            for edge in decision.resolutions:
+                reference = (edge.owner, edge.field, edge.resource)
+                if self._targets.setdefault(reference, edge.target) != edge.target:
+                    return False
             missing.difference_update(decision.resolutions)
             if decision.expires and (self.earliest is None or decision.expires < self.earliest):
                 self.earliest = decision.expires
@@ -366,11 +375,11 @@ class _Traversal:
                 raise _Denied("no_source_evidence", path)
             self.warnings.add("uncited")
         children: list[Child] = []
-        for link, field in links:
+        for link, reference_field in links:
             target = resolve_reference(
                 link.resource,
                 owner=name + ".md",
-                field=field,
+                field=reference_field,
                 bundle=self.view.bundle,
                 inventory=self.view.inventory,
             )
@@ -380,7 +389,7 @@ class _Traversal:
             if not target.target or (target.kind != "concept" and not candidate):
                 raise _Denied("unresolved_citation", path)
             child = target.target.removesuffix(".md")
-            self.resolutions.add(ResolvedCitation(name, field, link.resource, child))
+            self.resolutions.add(ResolvedCitation(name, reference_field, link.resource, child))
             children.append(
                 (link.label, child, link.start, link.end, self.visit(child, path, link))
             )

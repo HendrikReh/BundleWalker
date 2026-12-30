@@ -1345,7 +1345,7 @@ becomes available when counts arrive. If counting fails, use **Retry page
 counts**. The notice about unreadable files also depends on this check.
 
 Search looks for words in the title, ID, metadata and text of a page. It shows the ten best
-matches. **Show every match** lists the others. Choose a type to see only its pages. **More
+matches. In 0.11.0, **Show every match** lists the others. Choose a type to see only its pages. **More
 filters** narrows the list by check, review date and status. A narrow screen shows either
 the list or the page.
 

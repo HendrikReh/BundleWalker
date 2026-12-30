@@ -162,7 +162,7 @@ async def answer_question(
             read_ids=checked.read_ids,
             partial_ids=checked.partial_ids,
             read_revisions=checked.read_revisions,
-            resolutions=frozenset(prepared.dependencies.resolutions),
+            resolutions=checked.resolutions,
             current_only=current_only,
             markdown=checked.markdown,
         )
@@ -221,7 +221,7 @@ async def answer_synthesis_refresh(
             read_ids=checked.read_ids,
             partial_ids=checked.partial_ids,
             read_revisions=checked.read_revisions,
-            resolutions=frozenset(prepared.dependencies.resolutions),
+            resolutions=checked.resolutions,
             target=target,
             current_only=current_only,
             markdown=checked.markdown,
@@ -260,6 +260,7 @@ class _CheckedAnswer:
     read_ids: frozenset[str]
     partial_ids: frozenset[str]
     read_revisions: frozenset[tuple[str, str]]
+    resolutions: frozenset[ResolvedCitation]
     markdown: str
 
 
@@ -279,16 +280,16 @@ def _checked_answer(
         raise AgentRunError("query runner read history does not match the actual read ledger")
     complete = prepared.dependencies.complete_ids
     partial = actual_reads - complete
+    resolutions = frozenset(prepared.dependencies.resolutions)
+    supporting = frozenset(prepared.dependencies.supporting_revisions)
     documents = validate_cited_answer(
         answer,
         prepared.dependencies.repository,
         complete,
         partial_ids=partial,
-        resolutions=frozenset(prepared.dependencies.resolutions),
+        resolutions=resolutions,
         clock=prepared.dependencies.clock,
-        read_revisions=frozenset(
-            prepared.dependencies.read_revisions | prepared.dependencies.supporting_revisions
-        ),
+        read_revisions=frozenset(prepared.dependencies.read_revisions) | supporting,
         refreshed=refreshed,
         current_only=current_only,
         workspace=prepared.dependencies.retriever.workspace,
@@ -299,7 +300,8 @@ def _checked_answer(
     return _CheckedAnswer(
         complete,
         partial,
-        revisions | prepared.dependencies.supporting_revisions,
+        revisions | supporting,
+        resolutions,
         render_cited_answer(answer, documents),
     )
 

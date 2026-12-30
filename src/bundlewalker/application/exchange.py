@@ -90,7 +90,9 @@ def _visible(ws: Workspace, *, markdown_only: bool) -> Iterator[tuple[Path, Bina
                 raise invalid("Wiki exceeds the entry or nesting limit.")
             if "bundlewalker.toml" in files:
                 raise invalid("Nested workspace in wiki.")
-            for name in dirs + files:
+            for index, name in enumerate(dirs + files):
+                if index % 64 == 0:
+                    checkpoint()
                 if not markdown_only and (
                     not name.isprintable() or "\\" in name or ntpath.isreserved(name)
                 ):
@@ -99,11 +101,11 @@ def _visible(ws: Workspace, *, markdown_only: bool) -> Iterator[tuple[Path, Bina
                 if not (stat.S_ISDIR(kind) or stat.S_ISREG(kind)):
                     raise invalid("The wiki contains a link or special file.")
             for name in files:
+                checkpoint()
                 if markdown_only and (
                     not name.casefold().endswith(".md") or name.casefold() in RESERVED_NAMES
                 ):
                     continue
-                checkpoint()
                 source = os.open(name, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK, dir_fd=parent)
                 with os.fdopen(source, "rb") as file:
                     meta = os.fstat(source)

@@ -24,6 +24,7 @@ CASES = {
         "cli/test_ask.py",
     ],
     "A02": [
+        "application/test_evidence_decisions.py::test_current_refresh_can_replace_explicitly_read_citations",
         "application/test_evidence_decisions.py::test_current_rechecks_legacy_resolution",
         "workflows/test_ask.py::test_current_no_op_rechecks_after_render",
         "application/test_snapshots.py::test_relationships_recheck_originals",
@@ -57,6 +58,7 @@ CASES = {
         "application/test_audit.py",
     ],
     "A06": [
+        "interfaces/web/test_managed.py::test_cancel_archive_during_flat_inventory",
         "application/test_snapshots.py::test_library_cancels_long_batches",
         "interfaces/web/test_managed.py::test_archive_joins_writer_before_close",
         "okf/test_repository.py::test_strict_scan_stops_between_batches",

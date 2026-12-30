@@ -98,10 +98,6 @@ def pending_review_from_manifest(
         raw_files.raw_destination(workspace, manifest) is not RawDestination.TAKEN
     )
 
-    live_matches_base = disk.directory_exists(workspace.wiki_dir, "live wiki") and (
-        disk.materialized_tree_digest(workspace.wiki_dir, transaction_dir)
-        == identity.base_wiki_digest
-    )
     return TransactionReview(
         review_id=review.transaction_id,
         kind=review.kind,
@@ -109,10 +105,14 @@ def pending_review_from_manifest(
             ReviewStatus.PENDING
             if (
                 staged_proposal_intact
-                and live_matches_base
                 and raw_destination_compatible
                 and _preconditions_match(
-                    workspace, manifest.drafts, review.current_roots, clock, prospective
+                    workspace,
+                    manifest.drafts,
+                    review.current_roots,
+                    clock,
+                    prospective,
+                    identity.base_wiki_digest,
                 )
             )
             else ReviewStatus.STALE
@@ -131,7 +131,6 @@ def eligible_roots(
     prospective: Path,
     drafts: tuple[DraftRecord, ...],
     *,
-    documents: dict[str, OkfDocument] | None = None,
     read_revisions: frozenset[tuple[str, str]] = frozenset(),
     resolutions: frozenset[ResolvedCitation] = frozenset(),
     expected_base: str | None = None,
@@ -141,7 +140,7 @@ def eligible_roots(
         return True
     try:
         with consistent_tree(workspace.wiki_dir), consistent_originals():
-            # At Apply the authenticated base binds every path, including the absence
+            # The authenticated base binds every path, including the absence
             # of files that would shadow legacy references. Guard the hash and scan
             # together so an edit between them cannot redirect a pending citation.
             if expected_base is not None and (
@@ -149,8 +148,9 @@ def eligible_roots(
                 != expected_base
             ):
                 return False
-            if documents is None:
-                documents = OkfRepository(workspace.wiki_dir).scan()
+            documents = OkfRepository(workspace.wiki_dir).scan()
+            if expected_base is not None and not _drafts_match(workspace, drafts, documents):
+                return False
             require_unchanged_reads(read_revisions, documents.get)
             now = clock() if clock else datetime.now(UTC)
             live = EvidenceView(workspace.wiki_dir, documents, now, workspace)
@@ -162,7 +162,7 @@ def eligible_roots(
             checks = CurrentChecks()
             if not checks.include(live, roots, resolutions):
                 return False
-            if not checks.include(rendered, (*roots, *changes), resolutions):
+            if not checks.include(rendered, (*roots, *changes), frozenset()):
                 return False
         return checks.unexpired(clock or (lambda: datetime.now(UTC)))
     except (OkfError, OSError, ValueError):
@@ -223,11 +223,26 @@ def _preconditions_match(
     roots: tuple[str, ...],
     clock: Callable[[], datetime] | None,
     prospective: Path,
+    expected_base: str,
 ) -> bool:
+    if not disk.directory_exists(workspace.wiki_dir, "live wiki"):
+        return False
+    if roots:
+        return eligible_roots(
+            workspace, roots, clock, prospective, drafts, expected_base=expected_base
+        )
+    if disk.materialized_tree_digest(workspace.wiki_dir, prospective.parent) != expected_base:
+        return False
     try:
         live_documents = OkfRepository(workspace.wiki_dir).scan()
     except OkfError:
         return False
+    return _drafts_match(workspace, drafts, live_documents)
+
+
+def _drafts_match(
+    workspace: Workspace, drafts: tuple[DraftRecord, ...], live_documents: dict[str, OkfDocument]
+) -> bool:
     occupied = occupied_paths(workspace.wiki_dir)
     for draft in drafts:
         if draft.operation is ChangeOperation.REPLACE:
@@ -236,7 +251,7 @@ def _preconditions_match(
                 return False
         elif path_key(f"{draft.path}.md") in occupied:
             return False
-    return eligible_roots(workspace, roots, clock, prospective, drafts, documents=live_documents)
+    return True
 
 
 def verify_prospective(path: Path, expected_digest: str) -> None:

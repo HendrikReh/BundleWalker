@@ -450,7 +450,7 @@ def test_library_and_counts_share_only_identical_revision_work(
         assert sort.call_count == count + 2
 
 
-@pytest.mark.parametrize("stage", ["digest", "publish", "filter", "upkeep"])
+@pytest.mark.parametrize("stage", ["digest", "publish", "filter", "upkeep", "ranked"])
 def test_library_cancels_long_batches(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, stage: str
 ) -> None:
@@ -505,7 +505,11 @@ def test_library_cancels_long_batches(
                 managed.library(
                     ws,
                     snapshot,
-                    managed.Selection(status="draft", show="draft" if stage == "upkeep" else ""),
+                    managed.Selection(
+                        query="Page" if stage == "ranked" else "",
+                        status="draft",
+                        show="draft" if stage == "upkeep" else "",
+                    ),
                     100,
                     None,
                 )

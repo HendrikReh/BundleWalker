@@ -366,3 +366,44 @@ async def test_archive_joins_writer_before_close(
     assert await asyncio.to_thread(finished.wait, 10)
     assert early == [False]
     assert loop_thread not in closed
+
+
+def test_cancel_archive_during_flat_inventory(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    import asyncio
+    import io
+    import threading
+    from typing import Any
+
+    from bundlewalker.application import exchange
+    from bundlewalker.cancellation import stop_requested
+    from bundlewalker.workspace import initialize_workspace
+
+    ws = initialize_workspace(tmp_path / "knowledge")
+    for i in range(150):
+        (ws.wiki_dir / f"item-{i}.txt").write_text("ok")
+    calls = 0
+    event = threading.Event()
+    real = exchange.os.stat
+
+    def inspect(name: Any, *args: Any, **kwargs: Any):
+        nonlocal calls
+        if (
+            isinstance(name, str)
+            and name.startswith("item-")
+            and kwargs.get("dir_fd") is not None
+            and not kwargs.get("follow_symlinks", True)
+        ):
+            calls += 1
+            event.set()
+        return real(name, *args, **kwargs)
+
+    monkeypatch.setattr(exchange.os, "stat", inspect)
+    token = stop_requested.set(event)
+    try:
+        with pytest.raises(asyncio.CancelledError):
+            exchange.write_archive(ws, io.BytesIO())
+    finally:
+        stop_requested.reset(token)
+    assert 0 < calls <= 64
