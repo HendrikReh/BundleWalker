@@ -19,6 +19,19 @@ test("exchanges the bootstrap secret and opens the Library", async ({
     page.getByRole("heading", { name: "Library", level: 1 }),
   ).toBeFocused();
   await expect(page.getByRole("link", { name: "Agents" })).toBeVisible();
+  const firstResults = await page.evaluate(() => ({
+    elapsedMs: Math.round(performance.now()),
+    apiBytes: performance
+      .getEntriesByType("resource")
+      .filter((entry) => new URL(entry.name).pathname.startsWith("/api/"))
+      .reduce(
+        (sum, entry) =>
+          sum + (entry as PerformanceResourceTiming).encodedBodySize,
+        0,
+      ),
+  }));
+  expect(firstResults.apiBytes).toBeGreaterThan(0);
+  console.log("Library first results", firstResults);
 
   const skipLink = page.getByRole("link", { name: "Skip to main content" });
   await skipLink.focus();

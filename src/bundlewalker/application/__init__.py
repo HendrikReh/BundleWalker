@@ -3,6 +3,7 @@
 
 """Stable adapter-neutral application contracts and public errors."""
 
+from bundlewalker.agents.budget import capture_usage
 from bundlewalker.application.contracts import (
     DIAGNOSTIC_CHECK_CATALOG,
     MAX_CONCEPT_PAGE_SIZE,
@@ -100,5 +101,6 @@ __all__ = [
     "UpgradeResult",
     "WorkspaceApplication",
     "WorkspaceStatus",
+    "capture_usage",
     "translate_error",
 ]

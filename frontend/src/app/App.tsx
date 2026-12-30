@@ -61,9 +61,17 @@ function isSection(pathname: string, section: string): boolean {
 }
 
 export function App() {
-  const workspace = useWorkspace();
-  const pendingReview = workspace.data?.pending_review;
   const location = useLocation();
+  const startup = location.pathname === "/" || location.pathname === "/browse";
+  const workspace = useWorkspace({ refetchOnMount: true, startup });
+  const pendingReview = workspace.data?.pending_review;
+  const { data, refetch } = workspace;
+  // Library requests its counts after its first page. Other destinations
+  // (including a redirect to Review) can finish loading status immediately.
+  useEffect(() => {
+    if (!startup && data && "inventory" in data)
+      void refetch({ cancelRefetch: false });
+  }, [startup, data, refetch]);
   const mainRef = useRef<HTMLElement>(null);
   const onImportPage = isSection(location.pathname, "/ingest");
   const imports = useImportQueueController(
@@ -165,7 +173,7 @@ export function App() {
           {workspace.data && workspace.error ? (
             <RequestError error={workspace.error} />
           ) : null}
-          {workspace.data ? (
+          {workspace.data && "invalid_documents" in workspace.data ? (
             <InvalidDocumentsNotice count={workspace.data.invalid_documents} />
           ) : null}
         </header>

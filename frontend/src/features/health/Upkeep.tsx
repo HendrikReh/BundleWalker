@@ -3,33 +3,38 @@
 
 import type { ReactNode } from "react";
 
-import type { BundlePage } from "../../api/contracts";
 import type { Metric } from "../explorer/metrics";
 
 /** What a person has to look after, with the way to the pages it concerns. */
 export function Upkeep({
-  pages,
+  checked,
+  total,
+  counts,
   rows,
   renderCount,
 }: {
-  readonly pages: readonly BundlePage[];
-  readonly rows: readonly Metric[];
-  readonly renderCount: (metric: Metric, sentence: string) => ReactNode;
+  readonly checked: number;
+  readonly total: number;
+  readonly counts: Readonly<Record<string, number>>;
+  readonly rows: readonly Omit<Metric, "ids">[];
+  readonly renderCount: (
+    metric: Omit<Metric, "ids">,
+    sentence: string,
+  ) => ReactNode;
 }) {
-  const checked = pages.filter((p) => p.trust === "human-reviewed").length;
-  const open = rows.filter(({ ids }) => ids.size > 0);
+  const open = rows.filter(({ key }) => (counts[key] ?? 0) > 0);
   return (
     <>
       <div className="checked-share">
         <p>
           <strong>
-            {checked} of {pages.length}
+            {checked} of {total}
           </strong>{" "}
-          {pages.length === 1 ? "page is" : "pages are"} checked by a person
+          {total === 1 ? "page is" : "pages are"} checked by a person
         </p>
         <progress
           value={checked}
-          max={Math.max(pages.length, 1)}
+          max={Math.max(total, 1)}
           aria-label="Pages checked by a person"
         />
       </div>
@@ -39,7 +44,7 @@ export function Upkeep({
         <ul className="upkeep">
           {open.map((metric) => (
             <li key={metric.key}>
-              {renderCount(metric, metric.sentence(metric.ids.size))}
+              {renderCount(metric, metric.sentence(counts[metric.key] ?? 0))}
               <p>{metric.hint}</p>
             </li>
           ))}

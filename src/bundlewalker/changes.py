@@ -5,8 +5,8 @@ from __future__ import annotations
 
 import re
 import shutil
-from collections.abc import Iterable, Mapping
-from dataclasses import dataclass
+from collections.abc import Callable, Iterable, Mapping
+from dataclasses import dataclass, replace
 from datetime import datetime
 from pathlib import Path, PurePosixPath
 from typing import Literal
@@ -23,7 +23,8 @@ from bundlewalker.domain import (
     OkfDocument,
     OkfMetadata,
 )
-from bundlewalker.errors import ChangeSetError, OkfError
+from bundlewalker.errors import AgentFailure, AgentRunError, ChangeSetError, OkfError
+from bundlewalker.evidence import EvidenceView
 from bundlewalker.files import path_exists, path_is_dir, path_is_symlink
 from bundlewalker.okf.bundle import BundleInfo, read_bundle_info
 from bundlewalker.okf.citations import (
@@ -66,6 +67,23 @@ class ChangeValidationContext:
     readable_concepts: frozenset[str]
     source: RawSource | None = None
     revision: Revision | None = None
+    current_roots: tuple[str, ...] = ()
+    read_revisions: frozenset[tuple[str, str]] = frozenset()
+
+
+def require_unchanged_reads(
+    revisions: Iterable[tuple[str, str]], lookup: Callable[[str], OkfDocument | None]
+) -> None:
+    """Check the exact revisions returned to the model, including repeated reads."""
+    for key, digest in revisions:
+        try:
+            document = lookup(key)
+        except OkfError:
+            document = None
+        if document is None or document.digest != digest:
+            raise AgentRunError(
+                "a page read during the model run changed", reason=AgentFailure.EVIDENCE_CHANGED
+            )
 
 
 def validate_change_set(
@@ -92,6 +110,7 @@ def validate_change_set(
         except OkfError as exc:
             raise ChangeSetError(f"cannot validate against the current wiki: {exc}") from exc
 
+    require_unchanged_reads(context.read_revisions, live_documents.get)
     normalized_drafts: dict[str, DraftConcept] = {}
     folded_drafts: dict[str, str] = {}
     for draft in change_set.drafts:
@@ -251,6 +270,18 @@ def build_prospective_wiki(
     What other programs keep in the live wiki is no part of a proposal and is not copied.
     """
     live_documents = validate_change_set(change_set, context)
+    revision = context.revision
+    if context.current_roots or (revision and revision.action == "verify"):
+        view = EvidenceView(context.repository.root, live_documents, occurred_at, workspace)
+        if any(view.check(k).reason for k in context.current_roots):
+            raise AgentRunError(
+                "query citation is not current", reason=AgentFailure.EVIDENCE_CHANGED
+            )
+        if revision and revision.action == "verify":
+            binding = view.check(revision.key, bind=True)
+            if not binding.digest:
+                raise ChangeSetError("Cannot verify a page with unresolved evidence.")
+            revision = replace(revision, evidence_digest=binding.digest)
     _validate_destination_location(workspace.root, destination)
     _require_empty_destination(destination)
     _validate_copy_symlinks(workspace.wiki_dir)
@@ -276,7 +307,6 @@ def build_prospective_wiki(
             key = _normalized_draft_path(draft.path)
             if key in live_documents:
                 live_documents[key] = live_documents[key].model_copy(update={"path": target})
-            revision = context.revision
             if context.mode == "maintenance" and revision and key == revision.key:
                 target.write_text(
                     revise(live_documents[key], revision, draft.title, draft.body, occurred_at),
@@ -431,6 +461,18 @@ def _validate_mode(
             raise ChangeSetError("synthesis replacement target must be an existing Synthesis")
 
 
+def _validate_markers(concept_id: str, draft: DraftConcept) -> None:
+    citation_numbers = [citation.number for citation in draft.citations]
+    markers = _claim_markers(draft.body, concept_id, frozenset(citation_numbers))
+    marker_order = list(dict.fromkeys(markers))
+    all_numbers = sorted(set(markers) | set(citation_numbers))
+    expected = list(range(1, max(all_numbers) + 1)) if all_numbers else []
+    if all_numbers != expected or (marker_order and marker_order != expected):
+        raise ChangeSetError(f"citation numbers must be contiguous starting at 1: {concept_id}")
+    if set(markers) != set(citation_numbers) or len(citation_numbers) != len(set(citation_numbers)):
+        raise ChangeSetError(f"citation markers do not match structured citations: {concept_id}")
+
+
 def _validate_citations(
     context: ChangeValidationContext,
     normalized_drafts: dict[str, DraftConcept],
@@ -444,22 +486,24 @@ def _validate_citations(
     }
 
     for concept_id, draft in normalized_drafts.items():
-        citation_numbers = [citation.number for citation in draft.citations]
-        markers = _claim_markers(draft.body, concept_id, frozenset(citation_numbers))
-        marker_order = list(dict.fromkeys(markers))
-        all_numbers = sorted(set(markers) | set(citation_numbers))
-        expected = list(range(1, max(all_numbers) + 1)) if all_numbers else []
-        if all_numbers != expected or (marker_order and marker_order != expected):
-            raise ChangeSetError(f"citation numbers must be contiguous starting at 1: {concept_id}")
-        if set(markers) != set(citation_numbers) or len(citation_numbers) != len(
-            set(citation_numbers)
+        # Maintenance patches the existing page. Its bindings live in the Markdown
+        # and are protected by revise() and prospective lint, not a model draft.
+        if (
+            context.revision
+            and context.mode == "maintenance"
+            and context.revision.key == concept_id
         ):
-            raise ChangeSetError(
-                f"citation markers do not match structured citations: {concept_id}"
-            )
-
+            continue
+        _validate_markers(concept_id, draft)
         for citation in draft.citations:
             live_type = live_types.get(citation.concept_id)
+            if (
+                context.mode == "ingest"
+                and live_type is not None
+                and citation.concept_id not in prospective_types
+                and citation.concept_id not in context.readable_concepts
+            ):
+                raise ChangeSetError("ingestion citation must target a completely read concept")
             if context.mode == "synthesis":
                 if draft.operation is ChangeOperation.REPLACE and citation.concept_id == concept_id:
                     raise ChangeSetError(f"synthesis replacement cannot cite itself: {concept_id}")

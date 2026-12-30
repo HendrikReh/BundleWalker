@@ -1,5 +1,12 @@
 # Connect Visual Studio Code and GitHub Copilot to BundleWalker over MCP
 
+**Unreleased compatibility release.** The unconfigured examples below retain
+provider selection and direct decisions. For preparation with owner approval,
+add `"--prepare", "--allow-configured-model"` to the server's `args` array.
+Set the model and credential in the server environment, restart, and verify
+that neither decision tool appears. Copilot's tool confirmation cannot replace
+the owner's separate review. See [explicit roles](user-guide.md#explicit-mcp-roles).
+
 Use this guide after installing BundleWalker and initializing a workspace. Visual Studio Code
 starts `bundlewalker-mcp` as a local subprocess, communicates over `stdio`, and makes the bound
 workspace's tools and read-only resources available to the local GitHub Copilot agent.

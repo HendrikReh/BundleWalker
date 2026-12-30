@@ -1,0 +1,83 @@
+{
+  "base": "578e9a4c453cd55f5eac233d9812152d78150021",
+  "product_sha256": "b03776cf389b6d437b615bb234db4838684547516efc05a95f05168dda0be651",
+  "python": "3.13.5",
+  "system": "Darwin",
+  "run": "local",
+  "installation": "non-editable",
+  "live_provider": false,
+  "cases": {
+    "A01": {
+      "exit": 0,
+      "passed": 41,
+      "ok": true
+    },
+    "A02": {
+      "exit": 0,
+      "passed": 9,
+      "ok": true
+    },
+    "A03": {
+      "exit": 0,
+      "passed": 13,
+      "ok": true
+    },
+    "A04": {
+      "exit": 0,
+      "passed": 9,
+      "ok": true
+    },
+    "A05": {
+      "exit": 0,
+      "passed": 13,
+      "ok": true
+    },
+    "A06": {
+      "exit": 0,
+      "passed": 6,
+      "ok": true
+    },
+    "A07": {
+      "exit": 0,
+      "passed": 27,
+      "ok": true
+    },
+    "A08": {
+      "exit": 0,
+      "passed": 43,
+      "ok": true
+    },
+    "A09": {
+      "exit": 0,
+      "passed": 18,
+      "ok": true
+    },
+    "A10": [
+      {
+        "exit": 1,
+        "ok": false
+      }
+    ],
+    "A11": [
+      {
+        "exit": 0,
+        "ok": true
+      },
+      {
+        "exit": 0,
+        "ok": true
+      }
+    ],
+    "A12": [
+      {
+        "exit": 0,
+        "ok": true
+      },
+      {
+        "exit": 0,
+        "passed": 8,
+        "ok": true
+      }
+    ]
+  }
+}

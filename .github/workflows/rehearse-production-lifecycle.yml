@@ -72,12 +72,16 @@ jobs:
           export PATH="$VENV/bin:$PATH"
           cp "$GITHUB_WORKSPACE/scripts/rehearse_production_lifecycle.py" "$REHEARSAL_ROOT/rehearse_production_lifecycle.py"
           cd "$REHEARSAL_ROOT"
+          transition=()
+          case "$VERSION" in
+            0.12.0|0.12.0rc*) transition=(--check-mcp-transition) ;;
+          esac
           "$VENV_PYTHON" "$REHEARSAL_ROOT/rehearse_production_lifecycle.py" \
             --version "$VERSION" \
             --run-root "$REHEARSAL_ROOT" \
             --evidence-dir "$EVIDENCE_DIR" \
             --bundlewalker "$VENV/bin/bundlewalker" \
-            --bundlewalker-mcp "$VENV/bin/bundlewalker-mcp"
+            --bundlewalker-mcp "$VENV/bin/bundlewalker-mcp" "${transition[@]}"
       - name: Upload lifecycle evidence
         if: always()
         uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1

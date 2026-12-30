@@ -362,7 +362,8 @@ def test_prepare_persists_exact_review_record_and_identity(tmp_path: Path) -> No
         "created_at": NOW.isoformat(),
         "diff": prepared.diff,
         "kind": "ingestion",
-        "schema_version": 1,
+        "schema_version": 2,
+        "current_roots": [],
         "summary": prepared.summary,
         "transaction_id": prepared.transaction_id,
     }

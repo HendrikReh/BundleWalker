@@ -1,0 +1,209 @@
+# Copyright (C) 2026 Hendrik Reh
+# SPDX-License-Identifier: LicenseRef-BundleWalker-NC-1.0
+
+"""Rehearse the accepted design on an installed, non-editable candidate. Emit counts only."""
+
+import argparse
+import hashlib
+import json
+import os
+import platform
+import re
+import subprocess
+import sys
+from pathlib import Path
+from typing import Any
+
+import bundlewalker
+
+CASES = {
+    "A01": [
+        "interfaces/web/test_browse_api.py::test_current_selection_agrees_across_adapters",
+        "interfaces/test_agent_access.py",
+        "interfaces/test_mcp_stdio.py::test_offline_profiles_over_stdio",
+        "cli/test_ask.py",
+    ],
+    "A02": [
+        "application/test_evidence_decisions.py::test_current_model_read_rejects_late_evidence_drift",
+        "workflows/test_ask.py::test_cited_revision_cannot_change_after_a_tool_read",
+        "workflows/test_ingest.py::test_ingestion_rejects_revised_model_context",
+    ],
+    "A03": [
+        "application/test_evidence_decisions.py::test_material_dependency_and_reverification",
+        "interfaces/web/test_maintenance.py::test_update_preserves_original_and_redirects_after_apply",
+        "test_evidence.py",
+    ],
+    "A04": [
+        "interfaces/test_mcp_tools.py::test_handoff_does_not_authorize_resolution",
+        "interfaces/test_mcp_tools.py::test_handoff_cannot_commit_during_owner_decision",
+        "interfaces/test_mcp_tools.py::test_exact_handoff_id_and_private_events",
+        "interfaces/test_mcp_stdio.py::test_transition_profiles_over_stdio",
+        "application/test_facade.py::test_handoff_rejects_another_pending_review",
+        "test_production_lifecycle_rehearsal.py::test_harness_orchestration_passes_in_development_environment",
+    ],
+    "A05": [
+        "agents/test_query.py::test_budget_stops_before_another_request",
+        "interfaces/test_mcp_tools.py::test_model_grants_precede_context_and_never_grant_source_or_semantics",
+        "application/test_audit.py",
+    ],
+    "A06": [
+        "application/test_admission.py",
+        "interfaces/test_mcp_tools.py::test_cancellation_immediately_after_persistence_leaves_review_discoverable",
+    ],
+    "A07": [
+        "test_transaction_interruptions.py",
+        "test_transaction_crash_recovery.py",
+        "test_transaction_raw_storage.py",
+    ],
+    "A08": [
+        "test_historical_compatibility.py",
+        "test_compatibility.py",
+        "cli/test_workspace.py",
+        "test_production_lifecycle_rehearsal.py::test_harness_rehearses_a_copy_of_a_historical_workspace",
+    ],
+    "A09": [
+        "test_retrieval.py::test_cache_off_warm_evicted_or_unavailable_return_same_rankings",
+        "interfaces/test_agent_access.py",
+        "application/test_snapshots.py::test_two_roots_match_direct_search_after_eviction_edits_and_swaps",
+    ],
+}
+
+
+def fingerprint() -> str:
+    digest = hashlib.sha256()
+    paths = subprocess.check_output(
+        [
+            "git",
+            "ls-files",
+            "-co",
+            "--exclude-standard",
+            "-z",
+            "--",
+            "src",
+            "frontend",
+            "pyproject.toml",
+            "uv.lock",
+        ]
+    )
+    for name in sorted(set(paths.split(b"\0")) - {b""}):
+        file = Path(os.fsdecode(name))
+        if file.is_file():
+            digest.update(name + b"\0" + hashlib.sha256(file.read_bytes()).digest())
+    return digest.hexdigest()
+
+
+def check(case: str, command: list[str], *, pytest: bool = False) -> dict[str, Any]:
+    env = os.environ.copy()
+    if case == "A09":
+        env["BUNDLEWALKER_CACHE_MIB"] = "0"
+    result = subprocess.run(command, capture_output=True, env=env, timeout=1800)
+    outcome: dict[str, Any] = {"exit": result.returncode}
+    ok = result.returncode == 0
+    if pytest:
+        counts = re.findall(
+            rb"(\d+) (passed|failed|skipped|xfailed|xpassed|errors?)\b", result.stdout
+        )
+        passed = re.search(rb"(\d+) passed\b", result.stdout)
+        outcome["passed"] = int(passed[1]) if passed else 0
+        ok = ok and outcome["passed"] > 0 and {status for _, status in counts} == {b"passed"}
+    outcome["ok"] = ok
+    return outcome
+
+
+def main() -> int:
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("directory", type=Path)
+    parser.add_argument("--run", required=True, type=str)
+    args = parser.parse_args()
+    if not re.fullmatch(r"[1-9]\d*-[1-9]\d*|local", args.run):
+        parser.error("expected a run ID and attempt or local")
+    if not Path(bundlewalker.__file__).resolve().is_relative_to(Path(sys.prefix).resolve()):
+        parser.error("install with uv sync --locked --no-editable first")
+    revision = subprocess.check_output(["git", "rev-parse", "HEAD"], text=True).strip()
+    fingerprint_before = fingerprint()
+    print(
+        json.dumps(
+            {
+                "base": revision,
+                "product_sha256": fingerprint_before,
+                "python": platform.python_version(),
+                "system": platform.system(),
+                "run": args.run,
+            }
+        ),
+        flush=True,
+    )
+    py = sys.executable
+    failed = False
+    for case, tests in CASES.items():
+        cmd = [
+            py,
+            "-m",
+            "pytest",
+            "-o",
+            "addopts=",
+            "-q",
+            "--tb=no",
+            "-m",
+            "not eval",
+            *["tests/" + test for test in tests],
+        ]
+        result = check(case, cmd, pytest=True)
+        print(json.dumps({case: result}), flush=True)
+        failed |= not result["ok"]
+    extra = {
+        "A10": [
+            [
+                py,
+                "-m",
+                "benchmarks.qualification",
+                str(args.directory),
+                "--revision",
+                revision,
+                "--run",
+                args.run,
+            ]
+        ],
+        "A11": [
+            [
+                py,
+                "scripts/run_web_smoke.py",
+                "--",
+                "npm",
+                "--prefix",
+                "frontend",
+                "run",
+                "test:e2e",
+            ],
+            ["npm", "--prefix", "frontend", "run", "test:a11y"],
+        ],
+        "A12": [
+            [py, "-m", "scripts.check_reference"],
+            [
+                py,
+                "-m",
+                "pytest",
+                "-o",
+                "addopts=",
+                "-q",
+                "--tb=no",
+                "-m",
+                "not eval",
+                "tests/test_release_metadata.py",
+                "-k",
+                "performance_document or performance_contract or "
+                "reviewed_benchmark or active_documentation_local_links",
+            ],
+        ],
+    }
+    for case, commands in extra.items():
+        outcomes = [
+            check(case, command, pytest=command[1:3] == ["-m", "pytest"]) for command in commands
+        ]
+        print(json.dumps({case: outcomes}), flush=True)
+        failed |= not all(x["ok"] for x in outcomes)
+    return int(failed or fingerprint_before != fingerprint())
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

@@ -19,6 +19,11 @@ rebuilding them.
 - [ ] Use authenticated `git` and GitHub CLI sessions with the repository permissions required by
   the selected workflow; never create an API-token publishing secret.
 
+For modernization sign-off or an expanded capacity claim, require the
+[qualification gate](qualification.md) on the candidate and review its
+[acceptance record](evidence/2026-12-30-m7.md). Keep the current capacity
+claim during the [MCP transition](#mcp-compatibility-release).
+
 ## Release overview
 
 1. Prepare the version and release documentation on a focused branch, run the complete local gate,
@@ -39,7 +44,7 @@ rebuilding them.
 - `pyproject.toml` is the only authoritative build/runtime package-version source.
 - `bundlewalker.__version__` reads installed distribution metadata.
 - Historical `v1`, `v2`, and `v3` tags remain unchanged.
-- New tags match package versions, for example `v0.11.0` and `v0.11.1`.
+- New tags match package versions, for example `v0.12.0` and `v0.12.1`.
 - Alpha versions are rehearsed on TestPyPI; release candidates are published to production PyPI
   only through the protected production workflow.
 - A production tag is forbidden until its release-preparation pull request and complete local and
@@ -102,7 +107,7 @@ The workflow's build and publish jobs run only from `master`.
 Dispatch it with the exact version already present on `master`:
 
 ```bash
-gh workflow run publish-testpypi.yml --ref master -f version=0.11.0a1
+gh workflow run publish-testpypi.yml --ref master -f version=0.12.0a1
 ```
 
 The build, publish, and TestPyPI installation jobs must all pass. TestPyPI versions are immutable;
@@ -118,7 +123,7 @@ only the failed verification job; do not dispatch a new build or publication for
 
 Production publishing uses `publish-pypi.yml`, GitHub environment `pypi`, and a matching PyPI
 trusted publisher. The workflow starts only from a pushed `v*` tag, validates that the tag is
-exactly `v${project.version}`, and accepts only `0.11.0rcN` or final `0.11.0`. It builds one wheel and
+exactly `v${project.version}`, and accepts only `0.12.0rcN` or final `0.12.0`. It builds one wheel and
 one source archive, publishes those exact files, verifies production filenames and SHA-256
 digests, and attaches the same files to the GitHub release.
 
@@ -126,7 +131,7 @@ Before the first production upload, configure GitHub environment `pypi` with exa
 required-reviewers rule naming only GitHub user `HendrikReh`, self-review permitted, no wait timer
 or custom protection rule, custom deployment policies enabled, and protected-branch policy
 disabled. The only other protection-rule type must be the branch-policy rule, and the separate
-policy endpoint must contain exactly one tag rule `v0.11.0*` and no branch rule. Register the PyPI
+policy endpoint must contain exactly one tag rule `v0.12.0*` and no branch rule. Register the PyPI
 pending trusted publisher while signed in as `hereh`:
 
 | Field | Value |
@@ -158,27 +163,28 @@ exactly the same two filenames and SHA-256 digests. Only then rerun the original
 job with `gh run rerun "$RUN_ID" --job "$VERIFY_JOB_ID"`. Its dependent GitHub release job
 uses the retained files. Never restart the build, repeat the upload or move the tag.
 
-### Prepared 0.11.0 release
+### Prepared 0.12.0 release
 
-BundleWalker `0.11.0` adds the About dialog to the web cockpit and records the commit in the
-wheel and the source distribution. See the
-[release notes](../../CHANGELOG.md#v0110---2026-12-23). Workspace format `1` stays unchanged.
+BundleWalker `0.12.0` is the proposed MCP compatibility release. It adds
+[explicit roles and independent owner decisions](../user-guide.md#explicit-mcp-roles).
+An unconfigured launch still offers the legacy eleven tools. Keep existing
+public installation examples pinned to the published package until the
+release is available. Workspace format `1` is unchanged.
 
-During preparation, the `pypi` environment allowed only `v0.10.0*`. Before pushing the tag,
-replace that rule with `v0.11.0*` and verify the tag policy and reviewer settings above.
-GitHub rejects a deployment if the tag matches no rule.
+Verify the environment's tag rule and reviewer settings separately. The
+qualification workflow cannot authorize a production deployment.
 
-Create annotated tag `v0.11.0` only at the exact reviewed release merge commit after:
+Create annotated tag `v0.12.0` only at the exact reviewed release merge commit after:
 
 1. the release pull request's required CI and CodeQL checks pass on its exact head;
 2. the pull request is merged and local `master` equals fresh `origin/master`;
 3. `pyproject.toml`, installed metadata, `uv.lock`, changelog, and active user documentation all
-   identify exact `0.11.0`;
-4. production PyPI and GitHub do not already contain `0.11.0` or `v0.11.0`;
-5. the `pypi` environment permits only the `v0.11.0*` tag family and the trusted-publisher tuple
+   identify exact `0.12.0`;
+4. production PyPI and GitHub do not already contain `0.12.0` or `v0.12.0`;
+5. the `pypi` environment permits only the `v0.12.0*` tag family and the trusted-publisher tuple
    remains `bundlewalker/HendrikReh/BundleWalker/publish-pypi.yml/pypi`; and
 6. the merged tree passes the complete local release gate, including the production browser
-   journeys and exact `bundlewalker-0.11.0` wheel/source-archive validation.
+   journeys and exact `bundlewalker-0.12.0` wheel/source-archive validation.
 
 Push the annotated tag once. Inspect the retained build evidence, then approve only the exact
 protected `pypi` deployment for that tag and commit. Completion requires successful build,
@@ -186,9 +192,9 @@ authoritative production-PyPI checksum/install verification, and a non-prereleas
 using the same two artifacts. The installed smoke must cover `bundlewalker`, `bundlewalker-mcp`,
 `bundlewalker-web`, and the packaged browser assets.
 
-Never move, delete, reuse, or rebuild from a pushed `v0.11.0` tag. Apply the exact-set recovery
+Never move, delete, reuse, or rebuild from a pushed `v0.12.0` tag. Apply the exact-set recovery
 matrix below to the original workflow run. If a package defect is discovered after the tag is
-consumed, yank an unsafe publication when necessary and prepare a reviewed `0.11.1` patch release.
+consumed, yank an unsafe publication when necessary and prepare a reviewed `0.12.1` patch release.
 
 ### Verify the project website
 
@@ -207,6 +213,12 @@ published. Each push to `master` that touches them publishes the site at once.
 
 If only the site failed, fix the [website build](../../CONTRIBUTING.md#project-website) or rerun
 **Deploy GitHub Pages** on `master`. Leave the package publication and tag untouched.
+
+### Historical 0.11.0 release
+
+The [0.11.0 release](https://github.com/HendrikReh/BundleWalker/releases/tag/v0.11.0)
+added the About dialog and packaged build commit. See the
+[release notes](../../CHANGELOG.md#v0110---2026-12-23).
 
 ### Historical 0.10.0 release
 
@@ -378,7 +390,7 @@ Install the wheel from `dist/` in a separate environment, then rehearse with eac
 workspace. Git does not store the empty `raw/` directory of these fixtures, so create it:
 
 ```bash
-VERSION="0.11.0"
+VERSION="0.12.0"
 REHEARSAL_ROOT="$(mktemp -d)"
 export XDG_CONFIG_HOME="$REHEARSAL_ROOT/config"
 uv venv --no-config --python 3.13 "$REHEARSAL_ROOT/venv"
@@ -403,13 +415,28 @@ the newest row matches the tools of the checkout.
 
 This local run does not replace the rehearsal of the published package below.
 
+### MCP compatibility release
+
+For the unreleased transition wheel, repeat the lifecycle command with
+`--check-mcp-transition` and a fresh run root. The optional probe initializes
+a separate synthetic workspace and records `mcp_modes` for explicit roles and
+a restricted workspace. Confirm the standard discovery result still contains
+eleven names. Check `mcp_handoff` for an Apply request that survives restart
+and a separate owner Discard decision on the same review. See the
+[local rehearsal](evidence/2026-12-30-m3-transition.md) for reproduction steps.
+The production-installed workflow enables this probe for `0.12.0` and its
+release candidates. Run it against the published distribution after release.
+Record its version, date, migration instructions, tested launch configurations
+and host coverage. Keep the legacy default until a maintainer verifies the
+published release record. A checkout or local wheel cannot satisfy this gate.
+
 ## Production-installed lifecycle rehearsal
 
 After a release or release candidate is available on PyPI, dispatch the manual rehearsal from
 `master` with its exact version, `X.Y.Z` or `X.Y.ZrcN` (where `N` is a positive integer):
 
 ```bash
-gh workflow run rehearse-production-lifecycle.yml --ref master -f version=0.11.0
+gh workflow run rehearse-production-lifecycle.yml --ref master -f version=0.12.0
 ```
 
 The rehearsal passes only in all four supported environments: Ubuntu 24.04 and macOS 15, each with
@@ -417,7 +444,7 @@ Python 3.13 and Python 3.14. Windows is not supported and is not part of this ce
 matrix. The workflow artifact for each matrix job is named:
 
 ```text
-production-lifecycle-0.11.0-<os>-py<python-version>
+production-lifecycle-0.12.0-<os>-py<python-version>
 ```
 
 Download every artifact and inspect its `evidence.json` and bounded sanitized doctor-report copies

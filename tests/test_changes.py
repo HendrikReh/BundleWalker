@@ -1305,3 +1305,11 @@ def test_unchanged_topic_keeps_verification_on_ingest(tmp_path: Path) -> None:
     build_prospective_wiki(ws, _valid_ingest(source, draft), ctx, tmp_path / "changed", NOW)
     updated = (tmp_path / "changed/topics/agents.md").read_text()
     assert "Changed." in updated and "human:editor" in updated and "2026-07-15" in updated
+
+
+def test_ingestion_cannot_cite_an_unread_live_page(tmp_path: Path) -> None:
+    workspace, source, context = _ingest_context(tmp_path)
+    _write_concept(workspace, "topics/existing")
+    topic = _draft(body="Claim [1].", citations=[Citation(number=1, concept_id="topics/existing")])
+    with pytest.raises(ChangeSetError, match="completely read"):
+        validate_change_set(_valid_ingest(source, topic), context)

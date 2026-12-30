@@ -16,6 +16,7 @@ from bundlewalker.changes import ChangeValidationContext, validate_change_set
 from bundlewalker.coordination import off_event_loop
 from bundlewalker.domain import ChangeSet, ReviewKind
 from bundlewalker.okf.repository import OkfRepository
+from bundlewalker.okf.snapshot import consistent_tree
 from bundlewalker.transactions import (
     PreparedTransaction,
     ensure_no_pending_review,
@@ -99,7 +100,8 @@ async def prepare_raw_ingestion(
             source,
             model_run.dependencies.repository,
             change_set,
-            read_ids,
+            read_ids & model_run.dependencies.complete_ids,
+            frozenset(model_run.dependencies.read_revisions),
             occurred_at,
         ),
     )
@@ -115,10 +117,11 @@ def _model_run(
     recover_transactions(workspace)
     validate_repository_path(workspace)
     repository = OkfRepository(workspace.wiki_dir)
-    if _contains_source_digest(repository, source.sha256):
-        return None
-    ensure_no_pending_review(workspace)
-    return prepare_model_run(workspace, repository, explicit_model, environment)
+    with consistent_tree(repository.root):
+        if _contains_source_digest(repository, source.sha256):
+            return None
+        ensure_no_pending_review(workspace)
+        return prepare_model_run(workspace, repository, explicit_model, environment)
 
 
 def _prepare_proposal(
@@ -127,12 +130,14 @@ def _prepare_proposal(
     repository: OkfRepository,
     change_set: ChangeSet,
     read_ids: frozenset[str],
+    read_revisions: frozenset[tuple[str, str]],
     occurred_at: datetime | None,
 ) -> PreparedIngestion:
     context = ChangeValidationContext(
         mode="ingest",
         repository=repository,
         readable_concepts=read_ids,
+        read_revisions=read_revisions,
         source=source,
     )
     validate_change_set(change_set, context)

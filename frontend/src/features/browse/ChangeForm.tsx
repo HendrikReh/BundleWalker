@@ -6,7 +6,7 @@ import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { useNavigate } from "react-router";
 import type { BundlePage, WebEditRequest } from "../../api/contracts";
 import { refreshReview } from "../../api/pendingReview";
-import { apiClient } from "../../api/queries";
+import { apiClient, useLibrary } from "../../api/queries";
 import { RequestError } from "../../components/RequestError";
 import { readSourceFile } from "../ingestion/source";
 import { STATE_WORDS } from "../../components/stateWords";
@@ -160,22 +160,7 @@ export function ChangeForm({
             </select>
           </label>
           {status === "deprecated" && (
-            <label className="field">
-              Replaced by
-              <select
-                value={successor}
-                onChange={(e) => setSuccessor(e.target.value)}
-              >
-                <option value="">No replacement</option>
-                {pages
-                  .filter((p) => p.id !== page.id && p.status === "stable")
-                  .map((p) => (
-                    <option key={p.id} value={p.id}>
-                      {p.title} · {p.id}
-                    </option>
-                  ))}
-              </select>
-            </label>
+            <Successor id={page.id} value={successor} change={setSuccessor} />
           )}
           <label className="field">
             Review again by
@@ -295,6 +280,63 @@ function Impact({ page, pages, follow }: Props) {
           );
         })}
       </ul>
+    </>
+  );
+}
+
+function Successor({
+  id,
+  value,
+  change,
+}: {
+  id: string;
+  value: string;
+  change: (id: string) => void;
+}) {
+  const [query, setQuery] = useState("");
+  const found = useLibrary({ query, status: "stable" });
+  const choices =
+    found.data?.pages
+      .flatMap((p) => p.items)
+      .filter((p) => p.concept_id !== id) ?? [];
+  return (
+    <>
+      <label className="field">
+        Find a replacement
+        <input
+          type="search"
+          value={query}
+          onChange={(event) => setQuery(event.target.value)}
+        />
+      </label>
+      <label className="field">
+        Replaced by
+        <select value={value} onChange={(event) => change(event.target.value)}>
+          <option value="">No replacement</option>
+          {value && !choices.some((p) => p.concept_id === value) ? (
+            <option value={value}>{value}</option>
+          ) : null}
+          {choices.map((p) => (
+            <option key={p.concept_id} value={p.concept_id}>
+              {p.title} · {p.concept_id}
+            </option>
+          ))}
+        </select>
+      </label>
+      {found.expired ? (
+        <button type="button" onClick={() => void found.restart()}>
+          Restart results
+        </button>
+      ) : found.hasNextPage ? (
+        <button
+          type="button"
+          disabled={found.isFetching}
+          onClick={() => void found.fetchNextPage()}
+        >
+          More replacements
+        </button>
+      ) : null}
+      {found.error ? <RequestError error={found.error} /> : null}
     </>
   );
 }

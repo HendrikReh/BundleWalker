@@ -18,14 +18,23 @@ const agents = {
 beforeEach(() => {
   vi.stubGlobal("fetch", vi.fn());
   serve({
-    "/api/v1/concepts": { items: [agents], next_cursor: null },
+    "/api/v1/library": { items: [agents], next_cursor: null },
     "/api/v1/concepts/topics/agents": {
       ...agents,
       markdown: "# Agents\n\nUse tools.\n",
       digest: "a".repeat(64),
     },
     "/api/v1/explorer": bundleOf([bundlePage("topics/agents")]),
-    "/api/v1/lint": { findings: [], deterministic_has_errors: false },
+    "/api/v1/health": {
+      findings: [],
+      deterministic_has_errors: false,
+      total: 1,
+      checked: 0,
+      counts: {},
+      titles: {},
+      severities: {},
+      next_cursor: null,
+    },
   });
 });
 

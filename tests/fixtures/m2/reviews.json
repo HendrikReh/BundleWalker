@@ -1,0 +1,90 @@
+[
+  {
+    "changed_paths": [
+      "sources/example"
+    ],
+    "created_at": "2026-01-01T00:00:00+00:00",
+    "current_roots": [],
+    "diff": "--- wiki/sources/example.md\n+++ wiki/sources/example.md\n@@ -1 +1 @@\n-Old\n+New\n",
+    "kind": "ingestion",
+    "schema_version": 2,
+    "summary": "Reviewed change",
+    "transaction_id": "00000000000000000000000000000001"
+  },
+  {
+    "changed_paths": [
+      "syntheses/example"
+    ],
+    "created_at": "2026-01-01T00:00:00+00:00",
+    "current_roots": [
+      "topics/example"
+    ],
+    "diff": "--- wiki/syntheses/example.md\n+++ wiki/syntheses/example.md\n@@ -1 +1 @@\n-Old\n+New\n",
+    "kind": "synthesis",
+    "schema_version": 2,
+    "summary": "Reviewed change",
+    "transaction_id": "00000000000000000000000000000002"
+  },
+  {
+    "changed_paths": [
+      "syntheses/example"
+    ],
+    "created_at": "2026-01-01T00:00:00+00:00",
+    "current_roots": [
+      "topics/example"
+    ],
+    "diff": "--- wiki/syntheses/example.md\n+++ wiki/syntheses/example.md\n@@ -1 +1 @@\n-Old\n+New\n",
+    "kind": "refresh",
+    "schema_version": 2,
+    "summary": "Reviewed change",
+    "transaction_id": "00000000000000000000000000000003"
+  },
+  {
+    "changed_paths": [
+      "topics/example"
+    ],
+    "created_at": "2026-01-01T00:00:00+00:00",
+    "current_roots": [],
+    "diff": "--- wiki/topics/example.md\n+++ wiki/topics/example.md\n@@ -1 +1 @@\n-Old\n+New\n",
+    "kind": "edit",
+    "schema_version": 2,
+    "summary": "Reviewed change",
+    "transaction_id": "00000000000000000000000000000004"
+  },
+  {
+    "changed_paths": [
+      "topics/example"
+    ],
+    "created_at": "2026-01-01T00:00:00+00:00",
+    "current_roots": [],
+    "diff": "--- wiki/topics/example.md\n+++ wiki/topics/example.md\n@@ -1 +1 @@\n-Old\n+New\n",
+    "kind": "verify",
+    "schema_version": 2,
+    "summary": "Reviewed change",
+    "transaction_id": "00000000000000000000000000000005"
+  },
+  {
+    "changed_paths": [
+      "topics/example"
+    ],
+    "created_at": "2026-01-01T00:00:00+00:00",
+    "current_roots": [],
+    "diff": "--- wiki/topics/example.md\n+++ wiki/topics/example.md\n@@ -1 +1 @@\n-Old\n+New\n",
+    "kind": "lifecycle",
+    "schema_version": 2,
+    "summary": "Reviewed change",
+    "transaction_id": "00000000000000000000000000000006"
+  },
+  {
+    "changed_paths": [
+      "sources/example"
+    ],
+    "created_at": "2026-01-01T00:00:00+00:00",
+    "current_roots": [],
+    "diff": "--- wiki/sources/example.md\n+++ wiki/sources/example.md\n@@ -1 +1 @@\n-Old\n+New\n",
+    "kind": "source_replacement",
+    "schema_version": 2,
+    "summary": "Reviewed change",
+    "transaction_id": "00000000000000000000000000000007"
+  }
+]

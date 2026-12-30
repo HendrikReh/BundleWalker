@@ -40,6 +40,16 @@ change should begin with an explicit design decision, not an incidental implemen
 
 ## Architecture
 
+For planned changes beyond the current architecture, see the
+[modernization design](docs/superpowers/specs/2026-12-30-modernization-design.md),
+[delivery roadmap](docs/superpowers/plans/2026-12-30-modernization.md) and
+[dependency graph](docs/superpowers/plans/2026-12-30-modernization-dependencies.md).
+Use Beads for current progress. See the [local exit record](docs/maintainers/evidence/2026-12-30-m7.md)
+for outstanding release decisions. Regenerate the [interface reference](docs/interface-reference.md)
+with `uv run python -m scripts.check_reference --write` when changing commands,
+discovery, evidence policy or web schemas. Inspect the result, then run
+`uv run python -m scripts.check_reference`.
+
 | Layer | Main paths | Responsibility |
 | --- | --- | --- |
 | CLI compatibility | `src/bundlewalker/cli.py` | Re-export `app` and `main` for existing imports and the `bundlewalker` console entry point. |
@@ -51,9 +61,16 @@ change should begin with an explicit design decision, not an incidental implemen
 | Domain | `src/bundlewalker/domain.py` | Pydantic models and bounded proposal/answer/finding types |
 | Changes | `src/bundlewalker/changes.py` | Operation validation, citation validation, rendering, and prospective wiki construction |
 | OKF | `src/bundlewalker/okf/` | Document parsing/rendering, repository reads, indexes/logs/diffs, and deterministic lint |
-| Retrieval | `src/bundlewalker/retrieval.py` | Local lexical concept ranking used by read-only agent tools |
+| Retrieval | `src/bundlewalker/retrieval.py` | Disposable search fields, lexical ranking and eligibility before the result limit |
+| Evidence | `src/bundlewalker/evidence.py` | Request-scoped eligibility, supporting digests, graph budgets and failure paths |
+| Originals | `src/bundlewalker/originals.py` | Bounded reads of managed Source bytes and identity checks |
 | Transactions | `src/bundlewalker/transactions/` | Durable one-at-a-time pending reviews, staging, locked apply/discard/recovery, digest revalidation, and authenticated recovery; the docstring of the package says what each module does |
 | Workspace | `src/bundlewalker/workspace.py` | Initialization, discovery, configuration, source identities, and safe paths |
+
+The [MCP transition](docs/superpowers/specs/2026-12-30-m3-mcp-transition.md)
+keeps the legacy tool inventory for one release. Session capabilities restrict
+the advertised schemas, direct dispatch and pending resources together. Exercise
+explicit roles and installed discovery before changing the default.
 
 The write flow is `CLI or MCP -> application facade -> workflow -> agent proposal -> deterministic
 validation -> prospective tree -> durable review -> explicit apply/discard`. The model supplies a
@@ -66,16 +83,79 @@ completed or rolled back by authenticated recovery without authorizing new model
 
 The parts of the package form layers, and a module imports only from its own part and from the
 layers below it. From the outside in: interfaces, application, workflows, upgrades, backups,
-compatibility, agents and transactions, changes and retrieval, coordination, workspace, OKF,
-conventions, domain, and at the bottom build, errors, files, logs, and paths. An interface reaches
-what lies between the application and coordination through the application only.
+compatibility, agents and transactions, changes and retrieval, evidence, originals, coordination, workspace, OKF,
+conventions, domain, and at the bottom build, cancellation, errors, files, logs, and paths. An interface reaches
+the workspace and all intervening services through the application. The
+coordination helpers for CLI and server scheduling remain available to adapters.
 `tests/test_architecture.py` holds both rules and names the import that breaks one.
+
+The [evidence and review record design](docs/superpowers/specs/2026-12-30-m2-evidence-and-review-records.md)
+defines the verification extension and authenticated review schema. The same evaluator
+serves Current search, model reads, owner diagnostics and restricted review checks. An
+offline agent receives bounded reason codes. Only the owner sees rejected dependency paths.
+The frontend consumes server-resolved IDs for expanded current-only searches.
+
+The [snapshot design](docs/superpowers/specs/2026-12-30-m4-snapshots.md) defines
+the lifetime of a read. Use `okf/snapshot.py` for a consistent view of documents and
+their inventory. Finish that read before awaiting a model. Afterward, check citations
+and their revisions against a fresh view. Keep policy, time and authorization out
+of the process cache in `okf/cache.py`. Unrestricted search verifies the selected
+files again before returning summaries. A trusted read also checks its supporting graph.
+
+Use `off_event_loop` for blocking work in a server. Wait for a workspace turn before
+submitting work to the executor. Check cancellation between batches and immediately
+before publication or acceptance. An accepted transaction must finish or recover.
+The [M4 measurements](docs/maintainers/evidence/2026-12-30-m4-snapshots.md)
+explain how to compare warm and cache-disabled paths.
+
+The [managed browser design](docs/superpowers/specs/2026-12-30-m5-managed-queries.md)
+covers the Library, Health and linked pages. Keep ranking, filters and cursor
+validation in `application/managed.py`. Use `GET /api/v1/library` and
+`GET /api/v1/health` for pages of results. Bind `POST /api/v1/neighborhood`
+to the displayed digest. Use `POST /api/v1/export` for the binary ZIP.
+Keep the legacy Explorer and JSON export routes for compatibility. Standalone
+folders use their own isolated snapshot. After rebuilding the frontend, run
+the [large browser rehearsal](docs/maintainers/evidence/2026-12-30-m5-cockpit.md)
+to check production assets against a disposable workspace.
 
 Importing PydanticAI takes most of a second, far longer than everything else that a command
 imports. Only `src/bundlewalker/agents/runtime.py` and `src/bundlewalker/agents/tools.py` import
 it, and no module imports either of them at module level: the functions that build or run an
 agent import them when they are called. `tests/test_startup.py` fails when a command that runs no
 model, or a server before its first model run, imports the library.
+
+### Application services
+
+Keep the adapter-facing methods on `WorkspaceApplication`. Each call captures
+the workspace and the current `ApplicationDependencies` together. The public
+imports from `bundlewalker.application` and `application.facade` stay available.
+Use the following modules under `src/bundlewalker/application/` when extending
+a use case.
+
+| Module | Responsibility |
+| --- | --- |
+| `execution.py` | Dispatch blocking work, admit long operations and provide consistent reads. Never hold a workspace lock across a model call. |
+| `knowledge.py` and `managed.py` | Serve concept reads, relationships, evidence, search and browser queries. Keep MCP resource cursors independent of browser continuations. |
+| `reviews.py` | Present durable reviews, match a prepared ID on handoff and pass explicit owner decisions to the transaction engine. |
+| `maintenance.py` and `inspection.py` | Prepare typed revisions, verify original passages and export bundles. Capture source lines under lock and compute the difference after releasing the workspace turn. |
+| `model_operations.py` | Validate input, call the workflow with the selected runner and hand off a proposal only for a preparation request. Saving uses the answer from that same call. |
+| `access.py` and `agent_access.py` | Resolve session policy and grants, enforce reader eligibility and keep reader requests free of recovery writes. |
+| `administration.py` and `bookmarks.py` | Discover a workspace or resolve an exact bookmark, report status and manage the local list. An explicit missing target must fail. |
+| `lifecycle.py` and `diagnostics.py` | Provide the owner's CLI with compatibility checks, backup, repair, restore, upgrades and diagnostics. |
+
+Use `compare_source`, `read_passage`, `explore_bundle` or `export_bundle` in
+place of the old `inspect_bundle(callback)`. Adapters pass typed values and
+cannot supply code to run against a locked workspace. Keep presentation and
+audit hooks at the boundary.
+Workflows must remain usable without importing the application. Only the
+transaction engine stages and accepts changes or recovers journal state.
+
+Prefer a concrete function for one implementation. Add an injectable interface
+when a second implementation exists or a test needs to isolate a real dependency.
+For example, offline runners let tests observe a model request without sending
+data to a provider. Preserve lazy imports and exercise the new seam through its
+adapter, including cancellation and failure paths. Run `tests/test_architecture.py`
+and `tests/test_startup.py` with the affected suites after each extraction.
 
 ## Repository map
 

@@ -63,7 +63,8 @@ async def run_ingestion_agent(
         context = ChangeValidationContext(
             mode="ingest",
             repository=ctx.deps.repository,
-            readable_concepts=frozenset(ctx.deps.read_ids),
+            readable_concepts=ctx.deps.complete_ids,
+            read_revisions=frozenset(ctx.deps.read_revisions),
             source=source,
         )
         try:

@@ -1,0 +1,129 @@
+# Copyright (C) 2026 Hendrik Reh
+# SPDX-License-Identifier: LicenseRef-BundleWalker-NC-1.0
+
+"""Collect an isolated suite 2 row from the checked-out candidate."""
+
+import argparse
+import json
+import platform
+import subprocess
+import sys
+from pathlib import Path
+from typing import Any
+
+from benchmarks.qualification import BROWSER, PHASES, Record, parse
+
+Data = dict[str, Any]
+
+
+def run(module: str, *args: str) -> str:
+    result = subprocess.run(
+        [sys.executable, "-m", "benchmarks." + module, *args],
+        capture_output=True,
+        text=True,
+        timeout=3600,
+    )
+    if result.returncode:
+        raise ValueError(f"{module} failed")
+    return result.stdout
+
+
+def browser(log: str) -> tuple[list[float], Data, Data]:
+    lines = [json.loads(line) for line in log.splitlines() if line.startswith("{")]
+
+    def one(name: str) -> Data:
+        (match,) = (row for row in lines if name in row)
+        return match
+
+    library = [row for row in lines if row.get("stage") == "library"]
+    stages = [row for row in lines if "stage" in row and row["stage"] != "library"]
+    if (
+        one("snapshots")["snapshots"] != 0
+        or one("private")["private"] is not True
+        or one("health_requests")["health_requests"] != 1
+        or one("profile")["profile"] != "probe"
+        or not 0 < one("checked")["checked"] <= one("total")["total"]
+        or one("total")["total"] != 10020
+        or len(library) != 30
+        or len(stages) != len(BROWSER)
+        or {s["stage"] for s in stages} != BROWSER
+    ):
+        raise ValueError("incomplete cockpit")
+    return (
+        [r["ms"] for r in library],
+        {"browser_" + r["stage"]: r["ms"] for r in stages},
+        {
+            "idle_rss": one("idle_rss")["idle_rss"],
+            "browser_rss": round(one("profile")["peak_mib"] * (1 << 20)),
+            "archive": one("archive_bytes")["archive_bytes"],
+            "archive_disk": one("private")["disk_bytes"],
+            "library_payload": max(r["bytes"] for r in library),
+        },
+    )
+
+
+def combine(snapshot: Data, transaction: Data, log: str, revision: str, attempt: str) -> Record:
+    library, phases, sizes = browser(log)
+    samples = snapshot["samples"]
+    warm = snapshot["warm_ms"]
+    phases.update({k: v["ms"] for k, v in samples.items() if k in PHASES})
+    phases.update(transaction["phases"])
+    sizes.update(
+        {k: transaction[k] for k in ("transaction_rss", "transaction_disk", "trusted_payload")}
+    )
+    sizes.update(
+        cache=max(transaction["cache"], max(s["cache_bytes"] for s in samples.values())),
+        snapshot_rss=max(s["peak_rss_bytes"] for s in samples.values()),
+        workspace_disk=snapshot["workspace_disk_bytes"],
+        search_payload=samples["warm"]["response_bytes"],
+    )
+    row = {
+        "suite": 2,
+        "revision": revision,
+        "run": attempt,
+        "tree": snapshot["tree"],
+        "system": platform.system(),
+        "machine": platform.machine(),
+        "python": platform.python_version(),
+        "phases": phases,
+        "sizes": sizes,
+        "timings": {
+            "library": library,
+            "lint": transaction["lint"],
+            "trusted": transaction["trusted"],
+            "reader": warm["trusted"],
+            "search": warm["search"],
+            "open": warm["open"],
+        },
+    }
+    return parse([row], revision, attempt)[0]
+
+
+def verify(revision: str) -> None:
+    if subprocess.check_output(
+        ["git", "rev-parse", "HEAD"], text=True
+    ).strip() != revision or subprocess.check_output(
+        ["git", "status", "--porcelain", "--untracked-files=normal"]
+    ):
+        raise ValueError("expected a clean candidate checkout")
+
+
+def main() -> None:
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--revision", required=True)
+    parser.add_argument("--run", required=True)
+    parser.add_argument("output", type=Path)
+    args = parser.parse_args()
+    verify(args.revision)
+    snapshot = json.loads(run("snapshots", "--profile", "probe", "--repeat-warm"))
+    transaction = json.loads(run("maintenance"))
+    log = run("cockpit", "--profile", "probe", "--series")
+    verify(args.revision)
+    record = combine(snapshot, transaction, log, args.revision, args.run)
+    args.output.parent.mkdir(exist_ok=True, parents=True)
+    with args.output.open("x") as f:
+        f.write(record.model_dump_json(indent=2) + "\n")
+
+
+if __name__ == "__main__":
+    main()

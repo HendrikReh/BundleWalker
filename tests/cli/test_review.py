@@ -124,6 +124,7 @@ def test_review_show_apply_survives_new_cli_invocation(
 
     assert shown.exit_code == 0
     assert review_id in shown.output
+    assert "Recorded kind: synthesis" in shown.output
     assert "--- wiki/" in shown.output
     assert applied.exit_code == 0
     assert "Changes applied." in applied.output

@@ -1,0 +1,184 @@
+# Copyright (C) 2026 Hendrik Reh
+# SPDX-License-Identifier: LicenseRef-BundleWalker-NC-1.0
+
+from datetime import UTC, datetime, timedelta
+from pathlib import Path
+
+import pytest
+
+from bundlewalker.agents.common import AgentDependencies, AgentModel
+from bundlewalker.application import WorkspaceApplication
+from bundlewalker.application.errors import ApplicationError
+from bundlewalker.application.facade import ApplicationDependencies
+from bundlewalker.application.maintenance import Maintenance
+from bundlewalker.domain import Citation, CitedAnswer
+from bundlewalker.okf.derived import regenerate_indexes
+from bundlewalker.okf.repository import OkfRepository
+from bundlewalker.transactions import commit, recover_transactions
+from bundlewalker.workspace import Workspace, initialize_workspace
+from tests.interfaces.test_agent_access import reference, topic
+
+NOW = datetime(2026, 1, 1, tzinfo=UTC)
+
+
+@pytest.mark.parametrize("phase", ["pending", "during_apply", "accepted"])
+async def test_expiry_only_gates_pending_decisions(
+    tmp_path: Path, phase: str, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    ws = initialize_workspace(tmp_path / "knowledge", occurred_at=NOW)
+    topic(ws, "note", "stale_after: 2026-01-02\n", reviewed=False)
+    regenerate_indexes(ws.wiki_dir)
+    now = NOW
+    calls = 0
+
+    async def runner(
+        model: AgentModel, dependencies: AgentDependencies, question: str
+    ) -> tuple[CitedAnswer, frozenset[str]]:
+        nonlocal calls
+        calls += 1
+        dependencies.read_ids.add("topics/note")
+        return CitedAnswer(
+            title="Decision",
+            body="Claim [1].",
+            citations=[Citation(number=1, concept_id="topics/note")],
+        ), frozenset(dependencies.read_ids)
+
+    app = WorkspaceApplication(ws, ApplicationDependencies(clock=lambda: now, query_runner=runner))
+    prepared = await app.prepare_synthesis("Why?", explicit_model="test:model", current_only=True)
+    identity = prepared.review.review_id
+    target = ws.wiki_dir / "syntheses/decision.md"
+    if phase == "during_apply":
+        carry_over = commit.other_programs.carry_over
+
+        def expire(workspace: Workspace, prospective: Path) -> None:
+            nonlocal now
+            carry_over(workspace, prospective)
+            now += timedelta(days=1)
+
+        with monkeypatch.context() as patch:
+            patch.setattr(commit.other_programs, "carry_over", expire)
+            with pytest.raises(ApplicationError):
+                await app.apply_review(identity)
+        assert now > NOW
+    if phase == "accepted":
+
+        def interrupt(*args: object) -> None:
+            raise RuntimeError("interrupted")
+
+        with monkeypatch.context() as patch:
+            patch.setattr(commit, "resume_accepted_commit_locked", interrupt)
+            with pytest.raises(RuntimeError, match="interrupted"):
+                await app.apply_review(identity)
+    now += timedelta(days=1)
+    if phase == "accepted":
+        recover_transactions(ws)
+        assert target.is_file()
+    else:
+        pending = await app.get_pending_review()
+        assert pending and pending.status == "stale"
+        with pytest.raises(ApplicationError):
+            await app.apply_review(identity)
+        await app.discard_review(identity)
+        assert not target.exists()
+    assert calls == 1 and await app.get_pending_review() is None
+
+
+async def test_material_dependency_and_reverification(tmp_path: Path) -> None:
+    ws = initialize_workspace(tmp_path / "knowledge", occurred_at=NOW)
+    leaf = topic(ws, "leaf", reviewed=False)
+    topic(ws, "middle", body=reference("leaf"), reviewed=False)
+    topic(ws, "root", body=reference("middle"), reviewed=False)
+    regenerate_indexes(ws.wiki_dir)
+    app = WorkspaceApplication(ws)
+
+    async def check(key: str) -> None:
+        doc = OkfRepository(ws.wiki_dir).get(key)
+        review = await app.prepare_revision(
+            Maintenance(id=key, digest=doc.digest, action="verify", actor="alice")
+        )
+        assert review.kind == "verify"
+        assert "x-bundlewalker-evidence-v1-sha256" in review.diff
+        await app.apply_review(review.review_id)
+
+    for name in ("leaf", "middle", "root", "leaf"):
+        await check("topics/" + name)
+    assert (await app.evidence(("topics/root",))).items[0].support == "matched"
+    leaf.write_text(leaf.read_text().replace("30 days", "60 days"))
+    info = (await app.evidence(("topics/root",))).items[0]
+    assert info.support == "changed" and info.trust == "human-reviewed"
+
+
+@pytest.mark.parametrize("event", ["deadline", "edit"])
+async def test_current_model_read_rejects_late_evidence_drift(tmp_path: Path, event: str) -> None:
+    from pydantic_ai import RunContext
+    from pydantic_ai.models.test import TestModel
+    from pydantic_ai.usage import RunUsage
+
+    from bundlewalker.agents.tools import list_concepts, read_concept, search_concepts
+
+    ws = initialize_workspace(tmp_path / "knowledge", occurred_at=NOW)
+    leaf = topic(ws, "base", "stale_after: 2026-01-02\n", reviewed=False)
+    topic(ws, "linked", body=reference("base"), reviewed=False)
+    regenerate_indexes(ws.wiki_dir)
+    now = NOW
+    called = 0
+    observed: list[bool] = []
+
+    async def runner(
+        model: AgentModel, dependencies: AgentDependencies, question: str
+    ) -> tuple[CitedAnswer, frozenset[str]]:
+        nonlocal now, called
+        called += 1
+        ctx = RunContext(deps=dependencies, model=TestModel(), usage=RunUsage())
+        assert "digest" in read_concept(ctx, "topics/linked")
+        if event == "deadline":
+            now += timedelta(days=1)
+            observed.extend(
+                [
+                    search_concepts(ctx, "linked") == [],
+                    list_concepts(ctx, "topics") == [],
+                    "error" in read_concept(ctx, "topics/linked"),
+                ]
+            )
+        else:
+            leaf.write_text(leaf.read_text().replace("30 days", "60 days"))
+        return CitedAnswer(
+            title="Decision",
+            body="Claim [1].",
+            citations=[Citation(number=1, concept_id="topics/linked")],
+        ), frozenset(dependencies.read_ids)
+
+    app = WorkspaceApplication(ws, ApplicationDependencies(clock=lambda: now, query_runner=runner))
+    with pytest.raises(ApplicationError):
+        await app.prepare_synthesis("Why?", explicit_model="test:model", current_only=True)
+    assert all(observed)
+    assert called == 1 and await app.get_pending_review() is None
+
+
+async def test_lost_original_blocks_pending_synthesis(tmp_path: Path) -> None:
+    from tests.interfaces.web.test_maintenance import accept_source
+
+    ws = initialize_workspace(tmp_path / "knowledge", occurred_at=NOW)
+    raw, _ = accept_source(ws.root, b"original\n")
+    regenerate_indexes(ws.wiki_dir)
+
+    async def runner(
+        model: AgentModel, dependencies: AgentDependencies, question: str
+    ) -> tuple[CitedAnswer, frozenset[str]]:
+        dependencies.read_ids.add("sources/old")
+        return CitedAnswer(
+            title="Decision",
+            body="Claim [1].",
+            citations=[Citation(number=1, concept_id="sources/old")],
+        ), frozenset(dependencies.read_ids)
+
+    app = WorkspaceApplication(ws, ApplicationDependencies(clock=lambda: NOW, query_runner=runner))
+    prepared = await app.prepare_synthesis("Why?", explicit_model="test:model", current_only=True)
+    identity = prepared.review.review_id
+    raw.unlink()
+    pending = await app.get_pending_review()
+    assert pending and pending.status == "stale"
+    with pytest.raises(ApplicationError):
+        await app.apply_review(identity)
+    await app.discard_review(identity)
+    assert not (ws.wiki_dir / "syntheses/decision.md").exists()

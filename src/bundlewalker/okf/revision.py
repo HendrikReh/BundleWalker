@@ -18,7 +18,7 @@ from bundlewalker.okf.editing import authenticated_text, mapping, page_parts, pa
 from bundlewalker.okf.fields import items, normalize_fields, parse_okf_instant
 from bundlewalker.okf.frontmatter import parse_frontmatter
 from bundlewalker.okf.provenance import format_timestamp, generated_record
-from bundlewalker.okf.signals import CONTENT_DIGEST, content_digest
+from bundlewalker.okf.signals import CONTENT_DIGEST, EVIDENCE_DIGEST, content_digest
 
 
 @dataclass(frozen=True)
@@ -30,6 +30,7 @@ class Revision:
     status: str = ""
     deadline: str | None = None
     successor: str = ""
+    evidence_digest: str | None = None
 
 
 def _check_evidence(doc: OkfDocument, body: str) -> None:
@@ -81,6 +82,8 @@ def _updated(
                 raise ChangeSetError("Cannot verify a future or unknown revision.")
         event = generated_record(by=actor, at=now)
         event[CONTENT_DIGEST] = content_digest(doc.concept_id, values, body)
+        if revision.evidence_digest is not None:
+            event[EVIDENCE_DIGEST] = revision.evidence_digest
         values["verified"] = [*items(values.get("verified")), event]
         return
     if not title.strip() or not body.strip() or "\n" in title or "\r" in title:

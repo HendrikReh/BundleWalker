@@ -13,6 +13,7 @@ from pathlib import Path, PurePosixPath
 
 from pydantic import ValidationError
 
+from bundlewalker.cancellation import checkpoint
 from bundlewalker.changes import ChangeValidationContext, build_prospective_wiki
 from bundlewalker.domain import ChangeSet, ReviewKind
 from bundlewalker.errors import TransactionError
@@ -74,7 +75,9 @@ def prepare_transaction_locked(
         owns_staging_dir = True
         disk.sync_directory(scratch_root)
         validation_workspace = Workspace(root=validation_root, config=workspace.config)
+        checkpoint()
         _stage_validation_workspace(workspace, validation_workspace, raw_source)
+        checkpoint()
         build_prospective_wiki(
             validation_workspace,
             change_set,
@@ -82,6 +85,7 @@ def prepare_transaction_locked(
             staged_prospective,
             occurred_at,
         )
+        checkpoint()
         diff = tree_diff(workspace.wiki_dir, staged_prospective)
         prospective_digest = disk.tree_digest(staged_prospective)
         base_wiki_digest = disk.tree_digest(validation_workspace.wiki_dir)
@@ -91,6 +95,7 @@ def prepare_transaction_locked(
         )
         review = ReviewRecord(
             schema_version=journal.REVIEW_SCHEMA_VERSION,
+            current_roots=context.current_roots,
             transaction_id=transaction_id,
             kind=kind,
             summary=change_set.summary,
@@ -126,6 +131,7 @@ def prepare_transaction_locked(
         )
         journal.write_identity(staging_dir, identity)
         journal.write_manifest(staging_dir, manifest)
+        checkpoint()
         storage.publish_staged_transaction(staging_dir, transaction_dir)
         owns_staging_dir = False
     except (OSError, ValidationError) as exc:

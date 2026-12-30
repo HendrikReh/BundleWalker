@@ -168,9 +168,19 @@ change the wiki, approve proposals or call a model. The MCP host may still
 send results to its own model. A workspace policy can further restrict what
 `--read-only` returns.
 
-To prepare or resolve proposals, start the standard server with
-`bundlewalker-mcp --workspace /absolute/path/to/workspace`. It exposes
-eleven tools unless the workspace requires a reader.
+**0.12.0 compatibility preview.** This checkout retains the eleven-tool default.
+The published 0.11.0 package already supports `--read-only` and `--trusted`.
+To let a host propose a Synthesis using the owner's
+configured model, launch `bundlewalker-mcp --workspace /absolute/path/to/workspace
+--prepare --allow-configured-model`. Use `--full-access` in place of
+`--prepare` to let the host inspect pending reviews and request an owner
+decision. Inspect the complete diff in the CLI or cockpit and decide there.
+See [model grants and migration](docs/user-guide.md#explicit-mcp-roles).
+
+**Compatibility warning.** The 0.11.0 standard launch without a role exposes
+eleven tools unless the workspace requires a reader. It can select providers,
+apply reviews and discard them. This launch remains available and deprecated
+during the transition. Choose a role explicitly before upgrading.
 
 **What happens when a page changes?** Suppose you verified a page that
 requires two copies of each photo. Someone edits the Markdown outside

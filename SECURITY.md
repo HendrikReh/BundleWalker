@@ -52,6 +52,12 @@ its source chain. Reviewer IDs are self-declared and anyone with write
 access can change the files. A matching digest cannot establish authorship
 or factual accuracy. Restrict the host's other tools and file access separately.
 
+In the unreleased MCP transition, an unconfigured process retains direct
+review decisions and model access. Use [explicit roles](docs/user-guide.md#explicit-mcp-roles)
+for a separate owner decision. Keep the owner CLI, browser session, provider
+settings and launch command outside the agent's control. Optional operational
+history is local to the account and cannot prove who acted.
+
 The [workspace manager](docs/user-guide.md#manage-workspace-bookmarks) gives the authenticated
 local browser access to saved paths and the ability to add and open existing workspace folders.
 The manager can also initialize a workspace on disk. A user

@@ -7,9 +7,11 @@ import {
   useMutation,
   useQueries,
   useQuery,
+  useQueryClient,
 } from "@tanstack/react-query";
 
-import { ApiClient } from "./client";
+import type { WebLibraryRequest } from "./contracts";
+import { ApiClient, ApiError } from "./client";
 
 export const apiClient = new ApiClient();
 
@@ -55,37 +57,47 @@ export function useAbout() {
   });
 }
 
-/**
- * The snapshot of the whole wiki, with every text and every link in it.
- *
- * It can be large, so a page asks for it only if it needs more than one concept at once.
- */
-export function useBundle(enabled = true) {
-  return useQuery({
-    queryKey: ["explorer"],
-    queryFn: () => apiClient.explore(),
-    enabled,
-    refetchOnWindowFocus: false,
+/** Never replay an old chain of cursors on refresh. Replace it with one new first page. */
+function usePages<T extends { readonly next_cursor: string | null }>(
+  queryKey: readonly unknown[],
+  load: (cursor: string | null) => Promise<T>,
+) {
+  const client = useQueryClient();
+  const result = useInfiniteQuery({
+    queryKey,
+    initialPageParam: null as string | null,
+    queryFn: ({ pageParam }) => load(pageParam),
+    getNextPageParam: (page) => page.next_cursor ?? undefined,
     retry: false,
-    gcTime: 60_000,
+    gcTime: 0,
+    refetchOnWindowFocus: false,
+    refetchOnReconnect: false,
   });
+  const expired =
+    result.error instanceof ApiError && result.error.code === "cursor_expired";
+  return {
+    ...result,
+    expired,
+    restart: () => client.resetQueries({ queryKey, exact: true }),
+  };
+}
+
+export function useLibrary(selection: WebLibraryRequest) {
+  return usePages([...queryKeys.concepts, selection], (cursor) =>
+    apiClient.library(selection, cursor),
+  );
 }
 
 export function useWorkspace(
-  options: { readonly refetchOnMount: boolean } = { refetchOnMount: true },
+  options: { readonly refetchOnMount: boolean; readonly startup?: boolean } = {
+    refetchOnMount: true,
+  },
 ) {
   return useQuery({
     ...workspaceQuery,
+    queryFn: ({ client, queryKey }) =>
+      apiClient.workspace(options.startup && !client.getQueryData(queryKey)),
     refetchOnMount: options.refetchOnMount,
-  });
-}
-
-export function useConceptPages() {
-  return useInfiniteQuery({
-    queryKey: queryKeys.concepts,
-    initialPageParam: null as string | null,
-    queryFn: ({ pageParam }) => apiClient.concepts({ cursor: pageParam }),
-    getNextPageParam: (lastPage) => lastPage.next_cursor ?? undefined,
   });
 }
 
@@ -138,11 +150,7 @@ export function useAsk() {
 
 /** The checks that need no model. */
 export function useChecks() {
-  return useQuery({
-    queryKey: queryKeys.lint,
-    queryFn: () => apiClient.lint({ semantic: false, model: null }),
-    refetchOnWindowFocus: false,
-  });
+  return usePages(queryKeys.lint, (cursor) => apiClient.health(cursor));
 }
 
 /** The same checks and the advice of a model. */

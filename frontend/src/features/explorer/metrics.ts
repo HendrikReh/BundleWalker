@@ -1,12 +1,12 @@
 // Copyright (C) 2026 Hendrik Reh
 // SPDX-License-Identifier: LicenseRef-BundleWalker-NC-1.0
 
-import type { BundlePage } from "../../api/contracts";
+import type { BundlePage, Metric as MetricKey } from "../../api/contracts";
 
 /** The pages that have something in common that a person may want to act on. */
 export interface Metric {
   /** Stands in the address of the filtered Library. */
-  readonly key: string;
+  readonly key: Exclude<MetricKey, "">;
   readonly label: string;
   /** The same as a statement about so many pages. */
   readonly sentence: (count: number) => string;
@@ -44,9 +44,18 @@ export function metrics({
   readonly pages: readonly BundlePage[];
 }): readonly Metric[] {
   const outdated = outdatedPages(pages);
-  const rows: readonly (Omit<Metric, "ids"> & {
-    readonly match: (page: BundlePage) => boolean;
-  })[] = [
+  return definitions(outdated).map(({ match, ...row }) => ({
+    ...row,
+    ids: new Set(pages.filter(match).map((p) => p.id)),
+  }));
+}
+function definitions(outdated: ReadonlySet<string>): readonly (Omit<
+  Metric,
+  "ids"
+> & {
+  readonly match: (page: BundlePage) => boolean;
+})[] {
+  return [
     {
       key: "outdated-evidence",
       label: "Cites an overdue or retired page",
@@ -109,8 +118,8 @@ export function metrics({
       match: (p) => p.status === "deprecated",
     },
   ];
-  return rows.map(({ match, ...row }) => ({
-    ...row,
-    ids: new Set(pages.filter(match).map((p) => p.id)),
-  }));
 }
+
+export const upkeepLabels: readonly Omit<Metric, "ids">[] = definitions(
+  new Set(),
+);

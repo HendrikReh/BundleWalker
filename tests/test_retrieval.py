@@ -126,3 +126,57 @@ def test_blank_query_returns_no_results(repository: OkfRepository) -> None:
     retriever = LexicalRetriever(repository)
 
     assert retriever.search(" \n ", concept_type=None, limit=10) == []
+
+
+def test_policy_runs_once_in_rank_order_until_enough_hits(repository: OkfRepository) -> None:
+    from bundlewalker.retrieval import search_documents
+
+    examined: list[str] = []
+
+    def accept(key: str) -> bool:
+        examined.append(key)
+        return key != "topics/typed-agents"
+
+    docs = repository.scan().values()
+    result = search_documents(docs, "typed agents", None, 1, eligible=accept)
+    assert [doc.concept_id for doc in result] == ["topics/python"]
+    assert examined == ["topics/typed-agents", "topics/python"]
+
+
+def test_cache_off_warm_evicted_or_unavailable_return_same_rankings(
+    repository: OkfRepository, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from bundlewalker.okf import cache
+    from bundlewalker.retrieval import search_readable
+
+    def results():
+        return [
+            search_readable(repository, q, kind, 2)
+            for q, kind in [
+                ("typed AGENTS", None),
+                ("stable signal", None),
+                ("tools", "Entity"),
+                ("agents", "Topic"),
+                ("straße", None),
+                ("agent", None),
+            ]
+        ]
+
+    monkeypatch.setattr(cache, "_shared", cache.BoundedCache[tuple[object, object], object](0))
+    direct = results()
+    assert cache.derived_bytes() == 0
+    for budget in (512, 1 << 20):
+        monkeypatch.setattr(
+            cache, "_shared", cache.BoundedCache[tuple[object, object], object](budget)
+        )
+        assert results() == results() == direct
+        assert cache.derived_bytes() <= budget
+    assert cache.derived_bytes() > 0
+    cache.clear_derived()
+    assert cache.derived_bytes() == 0
+
+    def unavailable(key: Path) -> str:
+        raise MemoryError
+
+    monkeypatch.setattr("bundlewalker.retrieval._INDEXES.get", unavailable)
+    assert search_readable(repository, "typed AGENTS", None, 2) == direct[0]

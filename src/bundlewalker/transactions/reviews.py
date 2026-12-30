@@ -5,12 +5,14 @@
 
 from __future__ import annotations
 
+from collections.abc import Callable
 from dataclasses import dataclass
 from datetime import UTC, datetime
 from pathlib import Path
 
-from bundlewalker.domain import ChangeOperation, ReviewKind, ReviewStatus
+from bundlewalker.domain import ChangeOperation, OkfDocument, ReviewKind, ReviewStatus
 from bundlewalker.errors import OkfError, TransactionError
+from bundlewalker.evidence import EvidenceView
 from bundlewalker.files import path_is_dir, path_is_symlink
 from bundlewalker.okf.discovery import occupied_paths, path_key
 from bundlewalker.okf.repository import OkfRepository
@@ -63,15 +65,20 @@ def pending_manifest_locked(
 def get_pending_review_locked(
     workspace: Workspace,
     transactions_root: Path,
+    clock: Callable[[], datetime] | None = None,
 ) -> TransactionReview | None:
     pending = pending_manifest_locked(workspace, transactions_root)
-    return None if pending is None else pending_review_from_manifest(workspace, *pending)
+    return (
+        None if pending is None else pending_review_from_manifest(workspace, *pending, clock=clock)
+    )
 
 
 def pending_review_from_manifest(
     workspace: Workspace,
     transaction_dir: Path,
     manifest: Manifest,
+    *,
+    clock: Callable[[], datetime] | None = None,
 ) -> TransactionReview:
     try:
         identity, review = journal.authenticated_review_records(transaction_dir, manifest)
@@ -92,10 +99,6 @@ def pending_review_from_manifest(
         disk.materialized_tree_digest(workspace.wiki_dir, transaction_dir)
         == identity.base_wiki_digest
     )
-    preconditions_match = live_matches_base and _draft_preconditions_match(
-        workspace,
-        manifest.drafts,
-    )
     return TransactionReview(
         review_id=review.transaction_id,
         kind=review.kind,
@@ -104,8 +107,8 @@ def pending_review_from_manifest(
             if (
                 staged_proposal_intact
                 and live_matches_base
-                and preconditions_match
                 and raw_destination_compatible
+                and _preconditions_match(workspace, manifest.drafts, review.current_roots, clock)
             )
             else ReviewStatus.STALE
         ),
@@ -114,6 +117,27 @@ def pending_review_from_manifest(
         changed_paths=review.changed_paths,
         created_at=review.created_at,
     )
+
+
+def eligible_roots(
+    workspace: Workspace,
+    roots: tuple[str, ...],
+    clock: Callable[[], datetime] | None,
+    *,
+    documents: dict[str, OkfDocument] | None = None,
+) -> bool:
+    """Only prepared reviews depend on live eligibility. Recovery honors acceptance."""
+    if not roots:
+        return True
+    try:
+        if documents is None:
+            documents = OkfRepository(workspace.wiki_dir).scan()
+        view = EvidenceView(
+            workspace.wiki_dir, documents, clock() if clock else datetime.now(UTC), workspace
+        )
+        return all(view.check(key).reason is None for key in roots)
+    except (OkfError, OSError, ValueError):
+        return False
 
 
 def _unreadable_review(transaction_dir: Path, manifest: Manifest) -> TransactionReview:
@@ -164,9 +188,11 @@ def _staged_proposal_is_intact(
     return True
 
 
-def _draft_preconditions_match(
+def _preconditions_match(
     workspace: Workspace,
     drafts: tuple[DraftRecord, ...],
+    roots: tuple[str, ...],
+    clock: Callable[[], datetime] | None,
 ) -> bool:
     try:
         live_documents = OkfRepository(workspace.wiki_dir).scan()
@@ -180,7 +206,7 @@ def _draft_preconditions_match(
                 return False
         elif path_key(f"{draft.path}.md") in occupied:
             return False
-    return True
+    return eligible_roots(workspace, roots, clock, documents=live_documents)
 
 
 def verify_prospective(path: Path, expected_digest: str) -> None:

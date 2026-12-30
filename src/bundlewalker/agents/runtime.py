@@ -12,11 +12,13 @@ agent import them when they are called, and a command that runs no model never p
 
 from __future__ import annotations
 
+import asyncio
 import re
 from collections.abc import Callable
 from typing import cast
 
-from pydantic_ai import Agent, ModelRetry, ToolOutput
+from pydantic_ai import Agent, ModelRetry, RunContext, ToolOutput
+from pydantic_ai.capabilities import AbstractCapability
 from pydantic_ai.exceptions import (
     ModelAPIError,
     ModelConnectionError,
@@ -24,9 +26,14 @@ from pydantic_ai.exceptions import (
     ModelRequestRejectedError,
     ModelRequestTimeout,
     UnexpectedModelBehavior,
+    UsageLimitExceeded,
     UserError,
 )
+from pydantic_ai.messages import ModelMessagesTypeAdapter, ModelResponse, ToolCallPart
+from pydantic_ai.models import ModelRequestContext
+from pydantic_ai.usage import RunUsage, UsageLimits
 
+from bundlewalker.agents.budget import exhausted, report_usage
 from bundlewalker.agents.common import AgentDependencies, AgentModel
 from bundlewalker.agents.tools import read_tools
 from bundlewalker.errors import (
@@ -100,6 +107,43 @@ def build_agent[AgentT](model: object, factory: Callable[[], AgentT]) -> AgentT:
     raise error
 
 
+class _Budget(AbstractCapability[AgentDependencies]):
+    """Charge the full history on every attempt, including tool and retry messages."""
+
+    requests: int = 0
+    tools: int = 0
+    context_bytes: int = 0
+
+    async def prepare_model_request(
+        self, ctx: RunContext[AgentDependencies], request_context: ModelRequestContext
+    ) -> ModelRequestContext:
+        limits = ctx.deps.limits
+        size = len(ModelMessagesTypeAdapter.dump_json(request_context.messages))
+        if (
+            self.requests >= limits.requests
+            or size > limits.request_bytes
+            or self.context_bytes + size > limits.context_bytes
+        ):
+            raise exhausted()
+        self.requests += 1
+        self.context_bytes += size
+        return request_context
+
+    async def after_model_request(
+        self,
+        ctx: RunContext[AgentDependencies],
+        *,
+        request_context: ModelRequestContext,
+        response: ModelResponse,
+    ) -> ModelResponse:
+        # Charge the entire batch before executing any parallel calls.
+        batch = sum(isinstance(part, ToolCallPart) for part in response.parts)
+        if self.tools + batch > ctx.deps.limits.tools:
+            raise exhausted()
+        self.tools += batch
+        return response
+
+
 async def run_agent[OutputT](
     agent: Agent[AgentDependencies, OutputT],
     prompt: str,
@@ -116,14 +160,45 @@ async def run_agent[OutputT](
     without cause or context.
     """
     error: BundleWalkerError
+    usage = RunUsage()
+    budget = _Budget()
+    limits = dependencies.limits
+    deadline = asyncio.timeout(limits.seconds)
     try:
-        result = await agent.run(prompt, deps=dependencies)
+        async with deadline:
+            result = await agent.run(
+                prompt,
+                deps=dependencies,
+                usage=usage,
+                capabilities=[budget],
+                usage_limits=UsageLimits(
+                    request_limit=limits.requests, tool_calls_limit=limits.tools
+                ),
+            )
+    except UsageLimitExceeded:
+        error = exhausted()
     except UserError:
         error = AgentConfigurationError(_cannot_use(model, "the agent library refused the run"))
     except Exception as exc:  # noqa: BLE001 - a provider package may raise anything
-        error = AgentRunError(f"{failure} ({_failure_label(exc)})", reason=_failure_kind(exc))
+        if deadline.expired() or (
+            isinstance(exc, AgentRunError) and exc.reason == AgentFailure.BUDGET_EXHAUSTED
+        ):
+            error = exhausted()
+        else:
+            error = AgentRunError(f"{failure} ({_failure_label(exc)})", reason=_failure_kind(exc))
     else:
-        return result.output
+        if not deadline.expired():
+            return result.output
+        error = exhausted()
+    finally:
+        report_usage(
+            requests=budget.requests,
+            tools=budget.tools,
+            context_bytes=budget.context_bytes,
+            input_tokens=usage.input_tokens,
+            output_tokens=usage.output_tokens,
+            unmeasured_requests=usage.unmeasured_requests,
+        )
     raise error
 
 
@@ -183,6 +258,8 @@ def _failure_kind(error: Exception) -> AgentFailure:
     used and a request that the library knows to be hopeless and never sends. So what is left
     for the general type at the end is an error the library cannot place any better.
     """
+    if isinstance(error, AgentRunError) and error.reason == AgentFailure.EVIDENCE_CHANGED:
+        return AgentFailure.EVIDENCE_CHANGED
     if isinstance(error, ModelHTTPError):
         status = _status_code(error)
         if status in {401, 403}:

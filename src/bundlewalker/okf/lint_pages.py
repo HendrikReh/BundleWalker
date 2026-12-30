@@ -3,20 +3,62 @@
 
 """Lint rules for the pages of a bundle: whether they parse, their fields and their links."""
 
-from collections.abc import Iterable, Iterator, Mapping
+import os
+import stat
+from collections.abc import Callable, Generator, Iterable, Iterator, Mapping
+from contextlib import ExitStack, contextmanager
+from pathlib import Path
 
+from bundlewalker.cancellation import checkpoint
 from bundlewalker.domain import ConceptType, LintFinding, OkfDocument, Severity
-from bundlewalker.errors import OkfError
+from bundlewalker.errors import InvalidDocumentError, OkfError
+from bundlewalker.files import open_directory_below
 from bundlewalker.okf.attribution import read_attribution
 from bundlewalker.okf.bundle import BundleInfo
 from bundlewalker.okf.computations import computation_state
 from bundlewalker.okf.discovery import NonConcept
-from bundlewalker.okf.documents import RESERVED_NAMES, parse_document
+from bundlewalker.okf.documents import RESERVED_NAMES, parse_document_bytes
 from bundlewalker.okf.fields import items, normalize_fields, parse_okf_instant
 from bundlewalker.okf.findings import finding
 from bundlewalker.okf.graph import references_for
 from bundlewalker.okf.references import Inventory
 from bundlewalker.okf.tree import BundleEntry, BundleTree
+
+
+@contextmanager
+def _page_reader(root: Path) -> Generator[Callable[[BundleEntry], OkfDocument]]:
+    """Reuse only the current checked parent. Each regular file is opened and read anew."""
+    with ExitStack() as stack:
+        current: Path | None = None
+        directory: int
+
+        def read(page: BundleEntry) -> OkfDocument:
+            nonlocal current, directory
+            relative = Path(page.relative)
+            if relative.is_absolute() or ".." in relative.parts or relative.name != page.path.name:
+                raise InvalidDocumentError("document escapes bundle", page.path)
+            parent = relative.parent
+            if parent != current:
+                stack.close()
+                current = None
+                directory = stack.enter_context(open_directory_below(root, parent.parts, OkfError))
+                current = parent
+            try:
+                fd = os.open(
+                    relative.name, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK, dir_fd=directory
+                )
+                try:
+                    if not stat.S_ISREG(os.fstat(fd).st_mode):
+                        raise InvalidDocumentError("not a regular document", page.path)
+                    with os.fdopen(fd, "rb", closefd=False) as stream:
+                        content = stream.read()
+                finally:
+                    os.close(fd)
+            except OSError as exc:
+                raise InvalidDocumentError("cannot read document", page.path) from exc
+            return parse_document_bytes(page.path, relative, content)
+
+        yield read
 
 
 def parse_documents(
@@ -31,28 +73,29 @@ def parse_documents(
     documents: dict[str, OkfDocument] = {}
     findings: list[LintFinding] = []
     folded_ids: dict[str, str] = {}
-    for page in pages:
-        try:
-            document = (
-                parse_document(page.path, tree.root, exact_names=True)
-                if exact
-                else parse_document(page.path, tree.root)
-            )
-        except NonConcept:
-            message = "Markdown without a concept type"
-            findings.append(finding(Severity.WARNING, "OKF002", message, page.relative))
-            continue
-        except OkfError as exc:
-            message = str(exc).replace(str(page.path), page.relative)
-            findings.append(finding(Severity.ERROR, "OKF001", message, page.relative))
-            continue
-        folded_id = document.concept_id.casefold()
-        if not exact and (previous := folded_ids.get(folded_id)):
-            message = f"case-folded concept path collision: {previous} and {document.concept_id}"
-            findings.append(finding(Severity.ERROR, "OKF001", message, page.relative))
-        else:
-            folded_ids[folded_id] = document.concept_id
-        documents[page.relative] = document
+    with _page_reader(tree.root) as read:
+        for index, page in enumerate(pages):
+            if index % 64 == 0:
+                checkpoint()
+            try:
+                document = read(page)
+            except NonConcept:
+                message = "Markdown without a concept type"
+                findings.append(finding(Severity.WARNING, "OKF002", message, page.relative))
+                continue
+            except OkfError as exc:
+                message = str(exc).replace(str(page.path), page.relative)
+                findings.append(finding(Severity.ERROR, "OKF001", message, page.relative))
+                continue
+            folded_id = document.concept_id.casefold()
+            if not exact and (previous := folded_ids.get(folded_id)):
+                message = (
+                    f"case-folded concept path collision: {previous} and {document.concept_id}"
+                )
+                findings.append(finding(Severity.ERROR, "OKF001", message, page.relative))
+            else:
+                folded_ids[folded_id] = document.concept_id
+            documents[page.relative] = document
     in_order = sorted(documents.items(), key=lambda item: item[1].concept_id)
     return dict(in_order), findings
 

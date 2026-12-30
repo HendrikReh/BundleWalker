@@ -205,6 +205,8 @@ def _find_heading(body: str, reading: MarkdownReading) -> tuple[int, tuple[int, 
     closed has taken in everything below it, the heading and the references with it. A body
     like that was divided at the line before Markdown was consulted, and still is.
     """
+    if _HEADING not in body:
+        return None
     passed_over: list[tuple[int, tuple[int, int]]] = []
     line = 0
     position = 0

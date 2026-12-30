@@ -15,8 +15,10 @@ from pydantic import AnyUrl
 
 from bundlewalker.application import WorkspaceApplication
 from bundlewalker.errors import ConfigurationError
+from bundlewalker.evidence import EvidenceView
 from bundlewalker.interfaces.mcp import create_mcp_server
 from bundlewalker.okf.documents import parse_document
+from bundlewalker.okf.repository import OkfRepository
 from bundlewalker.okf.revision import Revision, revise
 from bundlewalker.workspace import Workspace, discover_workspace, initialize_workspace
 
@@ -153,6 +155,26 @@ async def test_verified_original_required_for_whole_chain(tmp_path: Path) -> Non
         "policy",
         body="30 days [1].\n\n# Citations\n\n[1] [Record](/sources/record.md) — raw lines 1-1",
     )
+    # A legacy human check on a dependent cannot prove which supporting revision was seen.
+    docs = OkfRepository(ws.wiki_dir).scan()
+    view = EvidenceView(ws.wiki_dir, docs, NOW, ws)
+    from bundlewalker.workspace import AgentPolicy
+
+    assert view.check("topics/policy", AgentPolicy()).reason == "support_unknown"
+    for key in ("topics/policy", "topics/native"):
+        docs = OkfRepository(ws.wiki_dir).scan()
+        support_digest = EvidenceView(ws.wiki_dir, docs, NOW, ws).check(key, bind=True).digest
+        assert support_digest
+        doc = docs[key]
+        doc.path.write_text(
+            revise(
+                doc,
+                Revision(key, "verify", actor="alice", evidence_digest=support_digest),
+                "",
+                "",
+                NOW,
+            )
+        )
     app = configure(ws, "\n[agent_policy]\n")
     async with create_connected_server_and_client_session(create_mcp_server(app)) as client:
         read = await call(client, "read_concept", concept_id="topics/policy")
@@ -231,6 +253,7 @@ def reference(name: str, suffix: str = "") -> str:
     ("body", "reason"),
     [
         (reference("policy"), "cycle_or_limit"),
+        ("Claim.\n\n# Citations\n\n[broken](/topics/policy.md)", "invalid_citations"),
         (reference("missing"), "unresolved_citation"),
         (reference("expired"), "stale"),
         (reference("fresh", " - raw lines 1-2"), "invalid_span"),
@@ -279,3 +302,18 @@ async def test_relocation_future_checks_and_expiry_are_fail_closed(tmp_path: Pat
             "missing_or_invalid_deadline"
         ]
         assert (await call(client, "search_concepts", query="unrelated"))["reasons"] == ["no_match"]
+
+
+async def test_current_rechecks_every_branch_before_limiting(tmp_path: Path) -> None:
+    ws = initialize_workspace(tmp_path / "workspace")
+    topic(ws, "obsolete", "stale_after: 2000-01-01\n")
+    topic(ws, "other", "", reviewed=False)
+    topic(ws, "bad", body=reference("obsolete"))
+    topic(ws, "loop", body=reference("loop"))
+    topic(ws, "missing", body=reference("gone"))
+    app = WorkspaceApplication(ws)
+    found = await app.search_concepts("retention", current_only=True, limit=1)
+    assert [item.concept_id for item in found.items] == ["topics/other"]
+    info = (await app.evidence(("topics/bad",))).items[0]
+    assert info.current_reason == "stale"
+    assert info.failure_path == ("topics/bad", "topics/obsolete")

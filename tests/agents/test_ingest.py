@@ -30,7 +30,7 @@ from bundlewalker.domain import (
     ConceptType,
     DraftConcept,
 )
-from bundlewalker.errors import AgentRunError
+from bundlewalker.errors import AgentFailure, AgentRunError
 from bundlewalker.okf.repository import OkfRepository
 from bundlewalker.retrieval import LexicalRetriever
 from bundlewalker.workspace import discover_workspace, initialize_workspace, load_raw_source
@@ -361,3 +361,39 @@ async def test_ingestion_runner_rejects_oversized_model_output(tmp_path: Path) -
 
     with pytest.raises(AgentRunError, match="could not produce a proposal"):
         await run_ingestion_agent(FunctionModel(respond), dependencies, source)
+
+
+async def test_ingestion_does_not_retry_output_against_changed_evidence(tmp_path: Path) -> None:
+    dependencies = _dependencies(tmp_path)
+    page = dependencies.repository.root / "topics/agents.md"
+    page.write_text("---\ntype: Topic\n---\nOriginal\n")
+    input_path = tmp_path / "notes.txt"
+    input_path.write_text("Evidence.\n")
+    source = load_raw_source(input_path, discover_workspace(dependencies.repository.root))
+    calls = 0
+
+    def respond(_messages: list[ModelMessage], info: AgentInfo) -> ModelResponse:
+        nonlocal calls
+        calls += 1
+        if calls == 1:
+            return ModelResponse(
+                parts=[ToolCallPart("read_concept", {"concept_id": "topics/agents"})]
+            )
+        page.write_text("---\ntype: Topic\n---\nRevised\n")
+        draft = DraftConcept(
+            operation=ChangeOperation.CREATE,
+            path=f"{source.concept_id}.md",  # Ordinarily retried for its extension.
+            type=ConceptType.SOURCE,
+            title="Notes",
+            description="Source notes.",
+            body="# Notes\n",
+        )
+        proposal = ChangeSet(summary="Notes", source_sha256=source.sha256, drafts=[draft])
+        return ModelResponse(
+            parts=[ToolCallPart(info.output_tools[0].name, proposal.model_dump(mode="json"))]
+        )
+
+    with pytest.raises(AgentRunError) as caught:
+        await run_ingestion_agent(FunctionModel(respond), dependencies, source)
+    assert calls == 2
+    assert caught.value.reason == AgentFailure.EVIDENCE_CHANGED

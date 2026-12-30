@@ -77,10 +77,16 @@ export function ProposalWorkbench({
           <div className="proposal-facts">
             <h1>Review proposal</h1>
             <p>
-              {review.kind.charAt(0).toUpperCase() + review.kind.slice(1)},
-              prepared <CreatedAt value={review.created_at} />. The checks found
-              no errors.
+              Prepared <CreatedAt value={review.created_at} />.
+              {review.status === "pending" && " The checks found no errors."}
             </p>
+            {review.status === "stale" && (
+              <p role="alert">
+                This proposal is stale and cannot be applied. The workspace or
+                staged changes could no longer be verified. Inspect the diff,
+                then discard the proposal and prepare a new one.
+              </p>
+            )}
           </div>
           <p className="proposal-title">{review.summary}</p>
         </div>
@@ -168,6 +174,8 @@ export function ProposalWorkbench({
             </>
           )}
           <dl className="proposal-ids">
+            <dt>Recorded kind</dt>
+            <dd>{review.kind}</dd>
             <dt>Review ID</dt>
             <dd>
               <code>{review.review_id}</code>

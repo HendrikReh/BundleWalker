@@ -20,6 +20,8 @@ const checks: Readonly<Record<keyof typeof examples, Check<unknown>>> = {
   error: contracts.isWebErrorResponse,
   ingestion_duplicate: contracts.isWebIngestionResponse,
   ingestion_pending: contracts.isWebIngestionResponse,
+  health: contracts.isWebHealthResponse,
+  neighborhood: contracts.isWebNeighborhoodResponse,
   lint: contracts.isWebLintResponse,
   mutation: contracts.isWebMutationResponse,
   refresh_current: contracts.isWebRefreshResponse,
@@ -27,6 +29,7 @@ const checks: Readonly<Record<keyof typeof examples, Check<unknown>>> = {
   review: contracts.isWebReviewResponse,
   search: contracts.isWebSearchResponse,
   synthesis: contracts.isWebSynthesisResponse,
+  workspace_start: contracts.isWebWorkspaceStartResponse,
   workspace: contracts.isWebWorkspaceResponse,
   workspace_pending: contracts.isWebWorkspaceResponse,
 };
@@ -71,7 +74,9 @@ describe("checks of what the server sends", () => {
     // Any types may be counted, so that of one type may be missing.
     const stillRight = hasCounts(example)
       ? [{ ...example, concept_counts: {} }]
-      : [];
+      : example === examples.health
+        ? [{ ...examples.health, counts: {} }]
+        : [];
     expect(accepted).toEqual(stillRight);
   });
 

@@ -1,0 +1,152 @@
+# Copyright (C) 2026 Hendrik Reh
+# SPDX-License-Identifier: LicenseRef-BundleWalker-NC-1.0
+
+from pathlib import Path
+from typing import Any
+
+import pytest
+
+from benchmarks import qualification as gate
+from benchmarks.worker import SUITE_V1_TREE_SHA256
+
+REV = "a" * 40
+
+
+def matrix() -> list[dict[str, Any]]:
+    return [
+        {
+            "suite": 2,
+            "revision": REV,
+            "run": "123-1",
+            "system": os,
+            "python": py + ".1",
+            "machine": "arm64",
+            "tree": SUITE_V1_TREE_SHA256["probe"],
+            "timings": {name: [1.0] * 30 for name in gate.TIMINGS},
+            "phases": dict.fromkeys(gate.PHASES, 2.0),
+            "sizes": dict.fromkeys(gate.SIZES, 123),
+        }
+        for os, py in gate.ENVIRONMENTS
+    ]
+
+
+def evaluate(rows: list[dict[str, Any]]) -> list[str]:
+    return gate.evaluate(
+        rows, REV, "123-1", gate.policy().model_copy(update={"review": "synthetic"})
+    )
+
+
+def test_review_and_complete_independent_matrix_required() -> None:
+    rows = matrix()
+    assert not evaluate(rows)
+    assert gate.evaluate(rows, REV, "123-1", gate.policy()) == ["unreviewed policy"]
+    assert evaluate(rows[:-1])
+    assert evaluate([*rows, rows[0]])
+    assert evaluate([*rows[:-1], rows[0]])
+    rows[0]["run"] = "123-2"
+    with pytest.raises(ValueError):
+        evaluate(rows)
+
+
+@pytest.mark.parametrize(
+    ("key", "value"),
+    [
+        ("revision", "b" * 40),
+        ("tree", "wrong"),
+        ("metadata", "private"),
+        ("python", "3.12.0"),
+        ("suite", 1),
+        ("phases", {}),
+        ("sizes", {}),
+    ],
+)
+def test_unusable_or_mixed_evidence(key: str, value: object) -> None:
+    rows = matrix()
+    rows[0][key] = value
+    with pytest.raises(ValueError):
+        gate.parse(rows, REV, "123-1")
+
+
+def test_recompute_nearest_rank_and_enforce_memory() -> None:
+    rows = matrix()
+    samples = rows[0]["timings"]["library"]
+    samples[0] = 501.0
+    assert not evaluate(rows)
+    samples[1] = 501.0
+    assert evaluate(rows)
+    samples[0] = 1.0
+    rows[0]["sizes"]["idle_rss"] = 512 << 20
+    assert evaluate(rows)
+    rows[0]["sizes"]["idle_rss"] = 1
+    rows[0]["sizes"]["cache"] = (256 << 20) + 1
+    assert evaluate(rows)
+
+
+@pytest.mark.parametrize("samples", [[1.0] * 29, [0.0] * 30, [float("nan")] * 30, [True] * 30])
+def test_missing_or_invalid_observations(samples: list[float]) -> None:
+    rows = matrix()
+    rows[0]["timings"]["trusted"] = samples
+    with pytest.raises(ValueError):
+        gate.parse(rows, REV, "123-1")
+
+
+def test_cockpit_requires_whole_journey_and_private_export() -> None:
+    import json
+
+    from benchmarks.collect import browser
+
+    rows: list[dict[str, Any]] = [{"stage": s, "ms": 42} for s in gate.BROWSER]
+    rows.extend([{"stage": "library", "ms": 5, "bytes": 410}] * 30)
+    rows.extend(
+        [
+            {"idle_rss": 100},
+            {"health_requests": 1, "profile": "probe", "peak_mib": 10},
+            {"checked": 21, "total": 10020},
+            {"snapshots": 0},
+            {"archive_bytes": 200},
+            {"private": True, "disk_bytes": 456},
+        ]
+    )
+
+    def read() -> list[float]:
+        return browser("\n".join(map(json.dumps, rows)))[0]
+
+    assert read() == [5] * 30
+    rows[-1]["private"] = False
+    with pytest.raises(ValueError):
+        read()
+    rows[-1]["private"] = True
+    rows.pop(0)
+    with pytest.raises(ValueError):
+        read()
+
+
+def test_acceptance_rejects_empty_failed_or_skipped_selections(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    import subprocess
+    from unittest.mock import Mock
+
+    from scripts.acceptance import check
+
+    for output, expected in [(b"", False), (b"1 passed, 1 skipped", False), (b"2 passed", True)]:
+        result = subprocess.CompletedProcess(["pytest"], 0, stdout=output)
+        monkeypatch.setattr(subprocess, "run", Mock(return_value=result))
+        assert check("A09", ["pytest"], pytest=True)["ok"] == expected
+
+
+def test_gate_rejects_duplicate_fields_and_hides_bad_inputs(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    import sys
+
+    from benchmarks import qualification
+
+    monkeypatch.setattr(sys, "argv", ["gate", str(tmp_path), "--revision", REV, "--run", "123-1"])
+    assert qualification.main() == 1
+    assert "incomplete matrix" in capsys.readouterr().out
+    (tmp_path / "row.json").write_text('{"tree":"sensitive","tree":"other"}')
+    assert qualification.main() == 1
+    assert "sensitive" not in capsys.readouterr().out
+    with pytest.raises(ValueError):
+        qualification.unique([("run", "1-1"), ("run", "1-2")])

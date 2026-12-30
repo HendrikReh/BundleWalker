@@ -16,17 +16,18 @@ import yaml
 
 from bundlewalker.domain import OkfDocument
 from bundlewalker.errors import ChangeSetError
-from bundlewalker.okf.cache import BoundedCache
+from bundlewalker.okf.cache import DerivedCache
 from bundlewalker.okf.editing import authenticated_text, page_parts
 from bundlewalker.okf.fields import FieldView, items, normalize_fields, parse_okf_instant, text
 from bundlewalker.okf.frontmatter import CoreDumper, parse_frontmatter
 from bundlewalker.okf.markdown import text_key
 
 CONTENT_DIGEST = "x-bundlewalker-content-sha256"
+EVIDENCE_DIGEST = "x-bundlewalker-evidence-v1-sha256"
 
 # Computing one parses the front matter and dumps the page as YAML. The digests are remembered
 # by concept, by the bytes of the file and by the body. Costs are estimated bytes of memory.
-_CONTENT_DIGESTS = BoundedCache[tuple[str, str, bytes], str](budget=16 * 1024 * 1024)
+_CONTENT_DIGESTS = DerivedCache[tuple[str, str, bytes], str]()
 
 
 def content_digest(key: str, values: Mapping[str, object], body: str) -> str:
@@ -38,7 +39,7 @@ def content_digest(key: str, values: Mapping[str, object], body: str) -> str:
     return sha256(canonical.encode()).hexdigest()
 
 
-def _current_content_digest(document: OkfDocument) -> str:
+def material_digest(document: OkfDocument) -> str:
     """Return the content digest of a page that is still on disk as it was read."""
     # Checked each time: a changed revision must not be confirmed from memory.
     text = authenticated_text(document)
@@ -58,7 +59,7 @@ def document_signals(document: OkfDocument, *, now: datetime) -> Signals:
     if any(CONTENT_DIGEST in event for event in fields.verified):
         # An unreadable or changed revision cannot substantiate a bound check.
         with suppress(ChangeSetError, OSError, ValueError, RecursionError, yaml.YAMLError):
-            digest = _current_content_digest(document)
+            digest = material_digest(document)
     return evaluate(fields, now=now, digest=digest)
 
 

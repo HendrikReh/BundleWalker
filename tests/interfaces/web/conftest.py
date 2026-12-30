@@ -46,8 +46,8 @@ class AuthenticatedWebClient:
         self.csrf_token = session.csrf_token
         self.expected_origin = EXPECTED_ORIGIN
 
-    def get(self, path: str) -> Response:
-        return self._client.get(path)
+    def get(self, path: str, *, headers: Mapping[str, str] | None = None) -> Response:
+        return self._client.get(path, headers=headers)
 
     def post(
         self,

@@ -10,7 +10,6 @@ import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
 import { AppRoutes } from "../../app/routes";
 import { queryKeys } from "../../api/queries";
 import { MarkdownContent } from "../../components/MarkdownContent";
-import { bundleOf, bundlePage } from "../../test/bundle";
 import { jsonResponse } from "../../test/responses";
 
 const workspaceWithoutReview = {
@@ -87,7 +86,7 @@ function searches(): readonly string[] {
   return vi
     .mocked(fetch)
     .mock.calls.map(([input]) => String(input))
-    .filter((address) => address.includes("/concepts/search"));
+    .filter((address) => address.includes("/library?query="));
 }
 
 function concept(
@@ -159,7 +158,9 @@ test("submits a lexical search exactly once", async () => {
   vi.mocked(fetch)
     .mockResolvedValueOnce(jsonResponse(workspaceWithoutReview))
     .mockResolvedValueOnce(jsonResponse({ items: [], next_cursor: null }))
-    .mockResolvedValueOnce(jsonResponse({ items: [agents] }));
+    .mockResolvedValueOnce(
+      jsonResponse({ items: [agents], next_cursor: null }),
+    );
   const user = userEvent.setup();
   renderRoutes();
 
@@ -172,7 +173,7 @@ test("submits a lexical search exactly once", async () => {
   await screen.findByRole("link", { name: "Agents" });
   const searchCalls = vi
     .mocked(fetch)
-    .mock.calls.filter(([url]) => String(url).includes("/concepts/search"));
+    .mock.calls.filter(([url]) => String(url).includes("/library?query="));
   expect(searchCalls).toHaveLength(1);
   expect(String(searchCalls[0]?.[0])).toContain("query=agents");
 });
@@ -183,10 +184,19 @@ test("narrows a search to the chosen type", async () => {
       ...workspaceWithoutReview,
       concept_counts: { Topic: 1, Entity: 2, Synthesis: 1 },
     },
-    "/api/v1/concepts": { items: [], next_cursor: null },
-    "/api/v1/concepts/search?query=tools": { items: [tools, agents] },
-    "/api/v1/concepts/search?query=tools&type=Entity": { items: [tools] },
-    "/api/v1/concepts/search?query=tools&type=Topic": { items: [agents] },
+    "/api/v1/library": { items: [], next_cursor: null },
+    "/api/v1/library?query=tools": {
+      items: [tools, agents],
+      next_cursor: null,
+    },
+    "/api/v1/library?query=tools&type=Entity": {
+      items: [tools],
+      next_cursor: null,
+    },
+    "/api/v1/library?query=tools&type=Topic": {
+      items: [agents],
+      next_cursor: null,
+    },
   });
   const user = userEvent.setup();
   renderRoutes();
@@ -210,9 +220,9 @@ test("narrows a search to the chosen type", async () => {
   await user.selectOptions(type, "Topic");
   await screen.findByText("1 match for “tools” in Topics");
   expect(searches()).toEqual([
-    "/api/v1/concepts/search?query=tools",
-    "/api/v1/concepts/search?query=tools&type=Entity",
-    "/api/v1/concepts/search?query=tools&type=Topic",
+    "/api/v1/library?query=tools",
+    "/api/v1/library?query=tools&type=Entity",
+    "/api/v1/library?query=tools&type=Topic",
   ]);
 });
 
@@ -222,9 +232,9 @@ test("drops a chosen type that the workspace no longer has", async () => {
       ...workspaceWithoutReview,
       concept_counts: { Entity: 1, Topic: 1 },
     },
-    "/api/v1/concepts": { items: [], next_cursor: null },
-    "/api/v1/explorer": bundleOf([bundlePage("entities/tools")]),
-    "/api/v1/concepts/search?query=agents": { items: [] },
+    "/api/v1/library": { items: [], next_cursor: null },
+    "/api/v1/library?type=Entity": { items: [tools], next_cursor: null },
+    "/api/v1/library?query=agents": { items: [], next_cursor: null },
   };
   serve(answers);
   const user = userEvent.setup();
@@ -253,7 +263,7 @@ test("drops a chosen type that the workspace no longer has", async () => {
   );
   await user.click(screen.getByRole("button", { name: "Search" }));
   await screen.findByText("No pages match “agents”.");
-  expect(searches()).toEqual(["/api/v1/concepts/search?query=agents"]);
+  expect(searches()).toEqual(["/api/v1/library?query=agents"]);
 });
 
 test("announces the initial concept page while it is loading", async () => {
@@ -295,7 +305,7 @@ test("announces a submitted concept search while it is loading", async () => {
   expect(screen.getByRole("status").textContent).toContain("Searching pages");
   expect(screen.queryByRole("link", { name: "Agents" })).toBeNull();
 
-  resolveSearch(jsonResponse({ items: [] }));
+  resolveSearch(jsonResponse({ items: [], next_cursor: null }));
   await screen.findByText("No pages match “missing”.");
 });
 
@@ -303,7 +313,7 @@ test("distinguishes an empty workspace from a search with no matches", async () 
   const empty = { ...workspaceWithoutReview, concept_counts: {} };
   serve({
     "/api/v1/workspace": empty,
-    "/api/v1/concepts": { items: [], next_cursor: null },
+    "/api/v1/library": { items: [], next_cursor: null },
   });
   const { unmount } = renderRoutes();
   await screen.findByText(/^This workspace has no pages yet\./u);
@@ -317,8 +327,8 @@ test("distinguishes an empty workspace from a search with no matches", async () 
 
   serve({
     "/api/v1/workspace": workspaceWithoutReview,
-    "/api/v1/concepts": { items: [agents], next_cursor: null },
-    "/api/v1/concepts/search?query=robots": { items: [] },
+    "/api/v1/library": { items: [agents], next_cursor: null },
+    "/api/v1/library?query=robots": { items: [], next_cursor: null },
   });
   const user = userEvent.setup();
   renderRoutes();
@@ -354,7 +364,7 @@ test("appends later concept pages without duplicate entries", async () => {
 test("opens a hierarchical concept beside the list", async () => {
   serve({
     "/api/v1/workspace": workspaceWithoutReview,
-    "/api/v1/concepts": { items: [tools, agents], next_cursor: null },
+    "/api/v1/library": { items: [tools, agents], next_cursor: null },
     "/api/v1/concepts/topics/agents": concept(
       agents,
       "# Agents\n\nAgents can use tools.",
@@ -381,7 +391,7 @@ test("opens a hierarchical concept beside the list", async () => {
 test("groups the concepts by type in the order in which they come", async () => {
   serve({
     "/api/v1/workspace": workspaceWithoutReview,
-    "/api/v1/concepts": {
+    "/api/v1/library": {
       items: [
         tools,
         { ...tools, concept_id: "recipes/bread", type: "Recipe" },
@@ -405,8 +415,11 @@ test("groups the concepts by type in the order in which they come", async () => 
 test("keeps a search and its order while its results are read", async () => {
   serve({
     "/api/v1/workspace": workspaceWithoutReview,
-    "/api/v1/concepts": { items: [tools, agents], next_cursor: null },
-    "/api/v1/concepts/search?query=agent": { items: [agents, tools] },
+    "/api/v1/library": { items: [tools, agents], next_cursor: null },
+    "/api/v1/library?query=agent": {
+      items: [agents, tools],
+      next_cursor: null,
+    },
     "/api/v1/concepts/topics/agents": concept(agents, "Text.\n"),
     "/api/v1/concepts/entities/tools": concept(tools, "Text.\n"),
   });
@@ -440,7 +453,7 @@ test("keeps a search and its order while its results are read", async () => {
 test("puts the citations beside the text and leads each marker to its own", async () => {
   serve({
     "/api/v1/workspace": workspaceWithoutReview,
-    "/api/v1/concepts": { items: [], next_cursor: null },
+    "/api/v1/library": { items: [], next_cursor: null },
     "/api/v1/concepts/topics/agents": concept(
       agents,
       "# Agents\n\nAgents use [Tools](/entities/tools.md) [1], see `x[1]` and " +
@@ -479,7 +492,7 @@ test("puts the citations beside the text and leads each marker to its own", asyn
 test("leaves a citation section of another form in the text", async () => {
   serve({
     "/api/v1/workspace": workspaceWithoutReview,
-    "/api/v1/concepts": { items: [], next_cursor: null },
+    "/api/v1/library": { items: [], next_cursor: null },
     "/api/v1/concepts/topics/agents": concept(
       agents,
       "A claim [1].\n\n# Citations\n\n[1] [Notes](/sources/a.md)\n[2] A book.\n",
@@ -504,7 +517,7 @@ test("shows the metadata of a concept apart from its text", async () => {
     "sources:\n- id: '1'\n  resource: /sources/notes.md";
   serve({
     "/api/v1/workspace": workspaceWithoutReview,
-    "/api/v1/concepts": { items: [], next_cursor: null },
+    "/api/v1/library": { items: [], next_cursor: null },
     "/api/v1/concepts/syntheses/what-the-notes-say": {
       concept_id: "syntheses/what-the-notes-say",
       type: "Synthesis",
@@ -536,7 +549,7 @@ test("shows the metadata of a concept apart from its text", async () => {
 test("closes the metadata again on the next concept", async () => {
   serve({
     "/api/v1/workspace": workspaceWithoutReview,
-    "/api/v1/concepts": { items: [], next_cursor: null },
+    "/api/v1/library": { items: [], next_cursor: null },
     "/api/v1/concepts/topics/agents": concept(
       agents,
       "---\ntitle: Agents\n---\n[Tools](/entities/tools.md)\n",
@@ -564,7 +577,7 @@ test("closes the metadata again on the next concept", async () => {
 test("leaves out what a concept does not say about itself", async () => {
   serve({
     "/api/v1/workspace": workspaceWithoutReview,
-    "/api/v1/concepts": { items: [], next_cursor: null },
+    "/api/v1/library": { items: [], next_cursor: null },
     "/api/v1/concepts/topics/agents": concept(
       { ...agents, description: "", tags: [] },
       "# Agents\n\nAgents can use tools.",
@@ -705,7 +718,7 @@ test("renders a bounded request error instead of raw response text", async () =>
 test("uses a matching relationship digest for relative links and keeps footnotes", async () => {
   serve({
     "/api/v1/workspace": workspaceWithoutReview,
-    "/api/v1/concepts": { items: [], next_cursor: null },
+    "/api/v1/library": { items: [], next_cursor: null },
     "/api/v1/concepts/topics/agents": concept(
       agents,
       "[Related](../entities/tools.md#api) [^p]\n\n[^p]: Note.",
@@ -733,4 +746,42 @@ test("uses a matching relationship digest for relative links and keeps footnotes
     ).toBe("/browse/entities/tools#api"),
   );
   expect(container.querySelector(".footnotes")?.textContent).toContain("Note.");
+});
+
+test("opens Library before deferred inventory and loads exact counts later", async () => {
+  let finish!: (response: Response) => void;
+  const full = new Promise<Response>((resolve) => {
+    finish = resolve;
+  });
+  vi.mocked(fetch).mockImplementation((input, init) => {
+    if (input === "/api/v1/workspace") {
+      if (new Headers(init?.headers).get("Prefer") === "return=minimal")
+        return Promise.resolve(
+          jsonResponse({
+            display_name: "knowledge",
+            config_version: 1,
+            pending_review: null,
+            csrf_token: "csrf-token",
+            inventory: "deferred",
+          }),
+        );
+      return full;
+    }
+    return Promise.resolve(
+      jsonResponse({ items: [agents], next_cursor: null }),
+    );
+  });
+  renderRoutes("/");
+  await screen.findByRole("link", { name: "Agents" });
+  expect(screen.queryByText(/0 pages/)).toBeNull();
+  expect(screen.getByRole("combobox", { name: "Type" })).toHaveProperty(
+    "disabled",
+    true,
+  );
+  finish(jsonResponse(workspaceWithoutReview));
+  await screen.findByRole("list", { name: "Pages by type" });
+  expect(screen.getByRole("combobox", { name: "Type" })).toHaveProperty(
+    "disabled",
+    false,
+  );
 });

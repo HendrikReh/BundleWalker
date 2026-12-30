@@ -254,3 +254,38 @@ def test_an_edit_made_after_the_review_was_found_pending_is_still_caught(
     assert edited.is_file()
     assert _new_concepts(prepared.workspace) == ["topics/edited-meanwhile"]
     assert get_pending_review(prepared.workspace) is None
+
+
+def test_restricted_review_shares_one_scan_for_drafts_and_evidence(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from bundlewalker.domain import CitedAnswer
+    from bundlewalker.workflows.ask import AnsweredQuestion, prepare_synthesis
+
+    initial = _prepare(tmp_path / "knowledge")
+    ws = initial.workspace
+    apply_pending_review(ws, initial.transaction_id)
+    key = "topics/grounding"
+    prepared = prepare_synthesis(
+        ws,
+        AnsweredQuestion(
+            CitedAnswer(
+                title="Summary",
+                body="A claim [1].",
+                citations=[Citation(number=1, concept_id=key)],
+            ),
+            frozenset({key}),
+            current_only=True,
+        ),
+        occurred_at=NOW,
+    )
+    passes = _Passes(monkeypatch)
+    review = get_pending_review(ws, clock=lambda: NOW)
+    assert review and review.status is ReviewStatus.PENDING
+    assert passes.counts["scan"] == 1
+    counts = passes.during(
+        lambda: apply_pending_review(ws, prepared.transaction_id, clock=lambda: NOW)
+    )
+    # A fresh check after lint closes the interval before the irreversible decision.
+    assert counts["scan"] == 2

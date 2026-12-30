@@ -344,3 +344,20 @@ async def test_semantic_lint_refuses_symlinked_protected_context_before_runner(
         )
 
     assert calls == 0
+
+
+async def test_semantic_lint_rejects_revised_evidence(tmp_path: Path) -> None:
+    workspace = _workspace(tmp_path, regenerate=True)
+
+    async def runner(
+        model: AgentModel,
+        dependencies: AgentDependencies,
+        findings: tuple[LintFinding, ...],
+    ) -> tuple[list[LintFinding], frozenset[str]]:
+        _read(dependencies, "topics/agents")
+        (workspace.wiki_dir / "topics/agents.md").write_text("---\ntype: Topic\n---\nRevised")
+        return [], frozenset(dependencies.read_ids)
+
+    with pytest.raises(AgentRunError, match="changed"):
+        await run_lint(workspace, semantic=True, explicit_model="test:model", runner=runner)
+    assert get_pending_review(workspace) is None

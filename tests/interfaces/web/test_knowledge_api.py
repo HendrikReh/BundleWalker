@@ -169,6 +169,9 @@ async def test_a_failed_model_call_reports_its_kind_and_whether_to_retry(
         _dependencies: AgentDependencies,
         _question: str,
     ) -> tuple[CitedAnswer, frozenset[str]]:
+        from bundlewalker.agents.budget import report_usage
+
+        report_usage(requests=1, tools=0)
         raise AgentRunError("provider said private-token", reason=reason)
 
     application.dependencies = ApplicationDependencies(
@@ -182,6 +185,8 @@ async def test_a_failed_model_call_reports_its_kind_and_whether_to_retry(
     )
 
     assert response.status_code == 502
+    assert response.headers["X-BundleWalker-Usage"] == "requests=1, tools=0"
+    assert "X-BundleWalker-Usage" not in authenticated_client.get("/api/v1/review").headers
     assert response.json()["error"] == {
         "code": "model_failed",
         "message": message,

@@ -12,7 +12,7 @@ import secrets
 import subprocess
 import sys
 import tempfile
-from collections.abc import Sequence
+from collections.abc import Callable, Sequence
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import cast
@@ -64,14 +64,14 @@ def main(argv: Sequence[str] | None = None) -> None:
     separator = arguments.index("--")
     if separator != 0 or separator + 1 == len(arguments):
         raise SystemExit("usage: run_web_smoke.py -- COMMAND [ARG ...]")
-    raise SystemExit(asyncio.run(_run_smoke(arguments[separator + 1 :])))
+    raise SystemExit(asyncio.run(run_smoke(arguments[separator + 1 :], _create_workspace)))
 
 
-async def _run_smoke(command: Sequence[str]) -> int:
+async def run_smoke(command: Sequence[str], create_workspace: Callable[[Path], Workspace]) -> int:
     with tempfile.TemporaryDirectory(prefix="bundlewalker-web-smoke-") as temporary:
         temporary_root = Path(temporary)
         os.environ["XDG_CONFIG_HOME"] = str(temporary_root / "settings")
-        workspace = _create_workspace(temporary_root / "knowledge")
+        workspace = create_workspace(temporary_root / "knowledge")
         initialize_workspace(temporary_root / "research", occurred_at=_NOW)
         application = WorkspaceApplication(workspace, _dependencies())
         listener = bind_loopback_socket()

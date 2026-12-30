@@ -74,7 +74,7 @@ async def run_semantic_lint_agent(
         failure="semantic lint agent could not produce findings",
     )
     run_reads = frozenset(dependencies.read_ids).difference(previous_reads)
-    return validate_semantic_findings(output, run_reads), run_reads
+    return validate_semantic_findings(output, run_reads & dependencies.complete_ids), run_reads
 
 
 def validate_semantic_findings(

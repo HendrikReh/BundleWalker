@@ -29,3 +29,7 @@ Your proposal must:
 
 Do not propose indexes, logs, raw paths, deletions, renames, convention changes, or files
 outside the allowed concept categories. Deterministic application code owns those concerns.
+
+A read returns at most 64,000 body characters. If `next_offset` is present and non-null,
+continue `read_concept` with that offset and the original digest as `revision`.
+Read every window before citing a page. Raw source line numbers are separate from page offsets.

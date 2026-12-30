@@ -15,14 +15,13 @@ from typing import Any, Literal, TypedDict
 from pydantic_ai import RunContext
 
 from bundlewalker.agents.common import AgentDependencies, metadata_for_agent
-from bundlewalker.errors import OkfError, UsageError
-from bundlewalker.okf.bundle import read_bundle_info
-from bundlewalker.okf.current import current_target
+from bundlewalker.errors import OkfError, UsageError, WorkspaceBusyError
+from bundlewalker.evidence import EvidenceView
 from bundlewalker.okf.documents import document_links
 from bundlewalker.okf.graph import path_fields
-from bundlewalker.okf.references import Inventory
-from bundlewalker.okf.repository import ConceptSummary
+from bundlewalker.okf.repository import ConceptSummary, directory_listing
 from bundlewalker.okf.signals import document_signals
+from bundlewalker.okf.snapshot import read_snapshot
 
 _MAX_LIST_ENTRIES = 50
 _MAX_SEARCH_RESULTS = 10
@@ -54,6 +53,8 @@ class ReadResult(TypedDict):
     links: list[str]
     digest: str
     truncated: bool
+    offset: int
+    next_offset: int | None
     structured_references: list[tuple[str, str]]
     signals: dict[str, str]
 
@@ -74,18 +75,21 @@ def list_concepts(
         path: A wiki-relative directory without an absolute path or ``..`` traversal.
     """
     try:
-        listing = ctx.deps.repository.children(path)
-        concepts = listing.concepts
-        if ctx.deps.current_only:
-            docs = ctx.deps.repository.scan()
-            bundle = read_bundle_info(ctx.deps.repository.root)
-            inventory = Inventory.for_concepts(ctx.deps.repository.root, docs)
-            actuals = dict.fromkeys(
-                current_target(s.concept_id, documents=docs, bundle=bundle, inventory=inventory)
-                for s in concepts
-            )
-            concepts = tuple(ConceptSummary.from_document(docs[k]) for k in actuals if k)
-    except OkfError as exc:
+        with read_snapshot(ctx.deps.repository, ctx.deps.instant()) as snapshot:
+            docs = snapshot.documents
+            listing = directory_listing(docs.values(), path)
+            concepts = listing.concepts
+            if ctx.deps.current_only:
+                view = EvidenceView(
+                    snapshot.root,
+                    docs,
+                    snapshot.now,
+                    ctx.deps.retriever.workspace,
+                    inventory=snapshot.inventory(),
+                )
+                actuals = dict.fromkeys(view.current_match(s.concept_id) for s in concepts)
+                concepts = tuple(ConceptSummary.from_document(docs[k]) for k in actuals if k)
+    except (OkfError, WorkspaceBusyError) as exc:
         return _tool_error(exc)
 
     entries: list[DirectoryEntry | ConceptEntry] = [
@@ -114,11 +118,13 @@ def search_concepts(
     bounded_limit = min(limit, _MAX_SEARCH_RESULTS)
     try:
         summaries = (
-            ctx.deps.retriever.search(query, type, bounded_limit, current_only=True)
+            ctx.deps.retriever.search(
+                query, type, bounded_limit, current_only=True, now=ctx.deps.instant()
+            )
             if ctx.deps.current_only
             else ctx.deps.retriever.search(query, type, bounded_limit)
         )
-    except (OkfError, UsageError) as exc:
+    except (OkfError, UsageError, WorkspaceBusyError) as exc:
         return _tool_error(exc)
     return [_summary_entry(summary) for summary in summaries]
 
@@ -126,6 +132,8 @@ def search_concepts(
 def read_concept(
     ctx: RunContext[AgentDependencies],
     concept_id: str,
+    offset: int = 0,
+    revision: str | None = None,
 ) -> ConceptReadResult:
     """Read one safe wiki concept, capped at 64,000 body characters.
 
@@ -135,26 +143,43 @@ def read_concept(
     Args:
         ctx: The current agent run context.
         concept_id: A wiki-relative concept ID without ``.md``, absolute paths, or traversal.
+        offset: Zero-based character position. Follow next_offset until the whole page is read.
+        revision: The first result's digest, required for continuations. Only complete reads
+            may be cited.
     """
     try:
-        document = ctx.deps.repository.get(concept_id)
+        now = ctx.deps.instant()
+        support: frozenset[tuple[str, str]] = frozenset()
         if ctx.deps.current_only:
-            docs = ctx.deps.repository.scan()
-            actual = current_target(
-                concept_id,
-                documents=docs,
-                bundle=read_bundle_info(ctx.deps.repository.root),
-                inventory=Inventory.for_concepts(ctx.deps.repository.root, docs),
-            )
-            if not actual:
-                return ToolError(error="no current concept")
-            document = docs[actual]
-    except OkfError as exc:
+            with read_snapshot(ctx.deps.repository, now) as snapshot:
+                view = EvidenceView(
+                    snapshot.root,
+                    snapshot.documents,
+                    now,
+                    ctx.deps.retriever.workspace,
+                    inventory=snapshot.inventory(),
+                )
+                actual, decision = view.resolve_current(concept_id)
+                if actual is None:
+                    return ToolError(error="no current concept")
+                document = snapshot.documents[actual]
+                support = decision.revisions
+        else:
+            document = ctx.deps.repository.get(concept_id)
+    except (OkfError, WorkspaceBusyError) as exc:
         return _tool_error(exc)
 
     try:
-        body = document.body[:_MAX_BODY_CHARACTERS]
-        signals = document_signals(document, now=ctx.deps.as_of)
+        key = document.concept_id
+        if type(offset) is not int or offset < 0 or (offset and offset >= len(document.body)):
+            return ToolError(error="invalid read offset")
+        if (revision is not None and revision != document.digest) or (
+            offset and (key, revision) not in ctx.deps.read_revisions
+        ):
+            return ToolError(error="continuation requires the original read digest")
+        body = document.body[offset : offset + _MAX_BODY_CHARACTERS]
+        end = offset + len(body)
+        signals = document_signals(document, now=now)
         result = ReadResult(
             structured_references=[
                 (field, path[:4096]) for field, path in list(path_fields(document))[:100]
@@ -169,13 +194,16 @@ def read_concept(
             body=body,
             links=list(document_links(document)),
             digest=document.digest,
-            truncated=len(document.body) > len(body),
+            truncated=len(document.body) > end,
+            offset=offset,
+            next_offset=end if end < len(document.body) else None,
         )
         json.dumps(result, ensure_ascii=True, allow_nan=False)
     except (TypeError, ValueError, RecursionError):
         return ToolError(error=f"concept could not be serialized: {concept_id}")
 
-    ctx.deps.read_ids.add(document.concept_id)
+    ctx.deps.record(key, document.digest, offset, end, len(document.body))
+    ctx.deps.supporting_revisions.update(support)
     return result
 
 
@@ -193,5 +221,7 @@ def _summary_entry(summary: ConceptSummary) -> ConceptEntry:
     )
 
 
-def _tool_error(exc: OkfError | UsageError) -> ToolError:
+def _tool_error(exc: OkfError | UsageError | WorkspaceBusyError) -> ToolError:
+    if isinstance(exc, WorkspaceBusyError):
+        return ToolError(error="Workspace changed. Retry the read.")
     return ToolError(error=str(exc))

@@ -5,8 +5,11 @@
 
 from __future__ import annotations
 
+from collections.abc import Callable
+from datetime import datetime
 from pathlib import Path
 
+from bundlewalker.cancellation import checkpoint
 from bundlewalker.domain import Severity
 from bundlewalker.errors import ReviewLintError, ReviewStaleError, TransactionError
 from bundlewalker.files import path_exists, path_is_dir, path_is_symlink
@@ -36,13 +39,16 @@ def accept_and_commit_locked(
     workspace: Workspace,
     transaction_dir: Path,
     manifest: Manifest,
+    *,
+    clock: Callable[[], datetime] | None = None,
 ) -> None:
     """Make the last checks on a pending review, accept it, and carry the commit out.
 
     The caller has just found the review pending: under the lock it still holds, the staged
     proposal, the live wiki and the live concepts all matched what was reviewed. They are not
-    read a second time before the review is accepted. The commit reads the proposal again
-    before the swap and the replaced wiki after it.
+    hashed again before acceptance. For a restricted proposal, recheck the evidence after
+    lint, since a deadline can pass while the lock is held. The commit reads the proposal
+    again before the swap and the replaced wiki after it.
     """
     prospective, _backup = journal.wiki_paths(transaction_dir)
     live_wiki.validate_configured_wiki(workspace)
@@ -54,6 +60,10 @@ def accept_and_commit_locked(
     # The commit carries over what other programs keep in the wiki right before the swap.
     # Doing it here as well shows whether it can be done while the review can still wait.
     other_programs.carry_over(workspace, prospective)
+    _, review = journal.authenticated_review_records(transaction_dir, manifest)
+    if not reviews.eligible_roots(workspace, review.current_roots, clock):
+        raise ReviewStaleError("pending evidence is no longer current")
+    checkpoint()
     manifest = manifest.in_phase("accepted")
     journal.write_manifest(transaction_dir, manifest)
     try:

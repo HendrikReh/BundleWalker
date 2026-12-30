@@ -18,7 +18,12 @@ from bundlewalker.agents.query import (
     run_refresh_query_agent,
     validate_cited_answer,
 )
-from bundlewalker.changes import ChangeValidationContext, render_draft, validate_change_set
+from bundlewalker.changes import (
+    ChangeValidationContext,
+    render_draft,
+    require_unchanged_reads,
+    validate_change_set,
+)
 from bundlewalker.coordination import off_event_loop
 from bundlewalker.domain import (
     ChangeOperation,
@@ -44,6 +49,7 @@ from bundlewalker.okf.equivalence import equivalent_content
 from bundlewalker.okf.provenance import GENERATED_FIELD, recorded_generator
 from bundlewalker.okf.references import Inventory
 from bundlewalker.okf.repository import OkfRepository
+from bundlewalker.okf.snapshot import consistent_tree
 from bundlewalker.paths import SLUG_PATTERN, slugify
 from bundlewalker.transactions import (
     PreparedTransaction,
@@ -78,6 +84,9 @@ class AnsweredQuestion:
     answer: CitedAnswer
     read_ids: frozenset[str]
     current_only: bool = False
+    read_revisions: frozenset[tuple[str, str]] = field(
+        default=frozenset(), compare=False, kw_only=True
+    )
     markdown: str = field(default="", compare=False)
     """The answer as Markdown, from the pages that it was checked against."""
 
@@ -88,6 +97,9 @@ class AnsweredSynthesisRefresh:
     read_ids: frozenset[str]
     target: OkfDocument
     current_only: bool = False
+    read_revisions: frozenset[tuple[str, str]] = field(
+        default=frozenset(), compare=False, kw_only=True
+    )
     markdown: str = field(default="", compare=False)
     """The answer as Markdown, from the pages that it was checked against."""
 
@@ -105,6 +117,7 @@ async def answer_question(
     environment: Mapping[str, str] | None = None,
     current_only: bool = False,
     as_of: datetime | None = None,
+    clock: Callable[[], datetime] | None = None,
     runner: QueryRunner | None = None,
 ) -> AnsweredQuestion:
     """Recover interrupted persistence, then run and validate one cited query.
@@ -115,20 +128,28 @@ async def answer_question(
 
     def model_run() -> ModelRun:
         repository = _open_repository(workspace, question)
-        # An answer cites the wiki, so every document must be valid before a model is asked.
-        repository.scan()
-        prepared = prepare_model_run(workspace, repository, explicit_model, environment)
-        return _with_view(prepared, current_only, as_of)
+        with consistent_tree(repository.root):
+            # An answer cites the wiki, so every document must be valid before a model is asked.
+            repository.scan()
+            prepared = prepare_model_run(workspace, repository, explicit_model, environment)
+            return _with_view(prepared, current_only, as_of, clock)
 
     prepared = await off_event_loop(workspace, model_run)
     selected_runner = runner if runner is not None else run_query_agent
     answer, reported_reads = await selected_runner(prepared.model, prepared.dependencies, question)
 
     def answered() -> AnsweredQuestion:
-        checked = _checked_answer(prepared, answer, reported_reads, current_only=current_only)
+        checked = _checked_answer(
+            prepared,
+            answer,
+            reported_reads,
+            current_only=current_only,
+            now=clock() if current_only and clock else as_of,
+        )
         return AnsweredQuestion(
             answer=answer,
             read_ids=checked.read_ids,
+            read_revisions=checked.read_revisions,
             current_only=current_only,
             markdown=checked.markdown,
         )
@@ -145,6 +166,7 @@ async def answer_synthesis_refresh(
     environment: Mapping[str, str] | None = None,
     current_only: bool = False,
     as_of: datetime | None = None,
+    clock: Callable[[], datetime] | None = None,
     runner: RefreshQueryRunner | None = None,
 ) -> AnsweredSynthesisRefresh:
     """Recover, validate one refresh target, then run one cited revision query.
@@ -155,10 +177,11 @@ async def answer_synthesis_refresh(
 
     def model_run() -> tuple[ModelRun, OkfDocument]:
         repository = _open_repository(workspace, question)
-        target = _load_refresh_target(repository, concept_id)
-        ensure_no_pending_review(workspace)
-        prepared = prepare_model_run(workspace, repository, explicit_model, environment)
-        return _with_view(prepared, current_only, as_of), target
+        with consistent_tree(repository.root):
+            target = _load_refresh_target(repository, concept_id)
+            ensure_no_pending_review(workspace)
+            prepared = prepare_model_run(workspace, repository, explicit_model, environment)
+            return _with_view(prepared, current_only, as_of, clock), target
 
     prepared, target = await off_event_loop(workspace, model_run)
     selected_runner = runner if runner is not None else run_refresh_query_agent
@@ -175,11 +198,13 @@ async def answer_synthesis_refresh(
             answer,
             reported_reads,
             refreshed=target.concept_id,
+            now=clock() if current_only and clock else as_of,
             current_only=current_only,
         )
         return AnsweredSynthesisRefresh(
             answer=answer,
             read_ids=checked.read_ids,
+            read_revisions=checked.read_revisions,
             target=target,
             current_only=current_only,
             markdown=checked.markdown,
@@ -196,9 +221,18 @@ def _open_repository(workspace: Workspace, question: str) -> OkfRepository:
     return OkfRepository(workspace.wiki_dir)
 
 
-def _with_view(prepared: ModelRun, current_only: bool, as_of: datetime | None) -> ModelRun:
+def _with_view(
+    prepared: ModelRun,
+    current_only: bool,
+    as_of: datetime | None,
+    clock: Callable[[], datetime] | None,
+) -> ModelRun:
     """Set which pages the tools of a run show, and the time that freshness is judged at."""
     prepared.dependencies.current_only = current_only
+    if current_only:
+        prepared.dependencies.clock = clock
+        if clock is None and as_of is None:
+            prepared.dependencies.clock = lambda: datetime.now(UTC)
     if as_of is not None:
         prepared.dependencies.as_of = as_of
     return prepared
@@ -207,6 +241,7 @@ def _with_view(prepared: ModelRun, current_only: bool, as_of: datetime | None) -
 @dataclass(frozen=True, slots=True)
 class _CheckedAnswer:
     read_ids: frozenset[str]
+    read_revisions: frozenset[tuple[str, str]]
     markdown: str
 
 
@@ -217,6 +252,7 @@ def _checked_answer(
     *,
     refreshed: str | None = None,
     current_only: bool,
+    now: datetime | None,
 ) -> _CheckedAnswer:
     """Validate what a runner returned, and render it from the same reading of the wiki."""
     actual_reads = frozenset(prepared.dependencies.read_ids)
@@ -225,11 +261,21 @@ def _checked_answer(
     documents = validate_cited_answer(
         answer,
         prepared.dependencies.repository,
-        actual_reads,
+        actual_reads & prepared.dependencies.complete_ids,
+        read_revisions=frozenset(
+            prepared.dependencies.read_revisions | prepared.dependencies.supporting_revisions
+        ),
         refreshed=refreshed,
         current_only=current_only,
+        workspace=prepared.dependencies.retriever.workspace,
+        now=now,
     )
-    return _CheckedAnswer(actual_reads, render_cited_answer(answer, documents))
+    revisions = frozenset((key, documents[key].digest) for key in actual_reads if key in documents)
+    return _CheckedAnswer(
+        prepared.dependencies.complete_ids,
+        revisions | prepared.dependencies.supporting_revisions,
+        render_cited_answer(answer, documents),
+    )
 
 
 def prepare_synthesis(
@@ -243,7 +289,13 @@ def prepare_synthesis(
     validate_repository_path(workspace)
     repository = OkfRepository(workspace.wiki_dir)
     documents = validate_cited_answer(
-        answered.answer, repository, answered.read_ids, current_only=answered.current_only
+        answered.answer,
+        repository,
+        answered.read_ids,
+        read_revisions=answered.read_revisions,
+        current_only=answered.current_only,
+        workspace=workspace,
+        now=occurred_at,
     )
     slug = _available_synthesis_slug(workspace, answered.answer.title)
     draft = DraftConcept(
@@ -264,6 +316,8 @@ def prepare_synthesis(
         mode="synthesis",
         repository=repository,
         readable_concepts=answered.read_ids,
+        current_roots=tuple(sorted(answered.read_ids)) if answered.current_only else (),
+        read_revisions=answered.read_revisions,
     )
     validate_change_set(change_set, context, live_documents=documents)
     ensure_no_pending_review(workspace)
@@ -291,8 +345,11 @@ def prepare_synthesis_refresh(
         refresh.answer,
         repository,
         refresh.read_ids,
+        read_revisions=refresh.read_revisions,
         refreshed=refresh.target.concept_id,
         current_only=refresh.current_only,
+        workspace=workspace,
+        now=occurred_at,
     )
     description = refresh.target.metadata.description
     draft = DraftConcept(
@@ -314,6 +371,8 @@ def prepare_synthesis_refresh(
         mode="synthesis",
         repository=repository,
         readable_concepts=refresh.read_ids,
+        current_roots=tuple(sorted(refresh.read_ids)) if refresh.current_only else (),
+        read_revisions=refresh.read_revisions,
     )
     live_documents = validate_change_set(change_set, context, live_documents=documents)
 
@@ -344,7 +403,7 @@ def prepare_synthesis_refresh(
         bundle=read_bundle_info(repository.root),
         inventory=Inventory.for_concepts(repository.root, live_documents),
     ):
-        _require_current_refresh_target(repository, refresh.target)
+        _require_current_refresh_target(repository, refresh)
         return SynthesisAlreadyCurrent(refresh.target.concept_id)
     ensure_no_pending_review(workspace)
     return prepare_transaction(
@@ -430,11 +489,14 @@ def _validate_refresh_target_metadata(target: OkfDocument) -> None:
 
 def _require_current_refresh_target(
     repository: OkfRepository,
-    target: OkfDocument,
+    refresh: AnsweredSynthesisRefresh,
 ) -> None:
+    target = refresh.target
     try:
-        current = repository.scan().get(target.concept_id)
+        documents = repository.scan()
     except OkfError:
-        current = None
+        documents = {}
+    current = documents.get(target.concept_id)
     if current is None or current.digest != target.digest:
         raise ChangeSetError(f"replace target has a stale base digest: {target.concept_id}")
+    require_unchanged_reads(refresh.read_revisions, documents.get)

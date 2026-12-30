@@ -5,12 +5,13 @@
 
 from __future__ import annotations
 
-from collections.abc import Generator
+from collections.abc import Callable, Generator
 from contextlib import contextmanager
 from dataclasses import dataclass
 from datetime import datetime
 from pathlib import Path
 
+from bundlewalker.cancellation import checkpoint
 from bundlewalker.changes import ChangeValidationContext
 from bundlewalker.coordination import workspace_lock
 from bundlewalker.domain import ChangeSet, ReviewKind, ReviewStatus
@@ -62,14 +63,18 @@ def prepare_transaction(
         )
 
 
-def apply_pending_review(workspace: Workspace, review_id: str) -> None:
+def apply_pending_review(
+    workspace: Workspace, review_id: str, *, clock: Callable[[], datetime] | None = None
+) -> None:
     """Apply the current durable review selected by its opaque identity."""
     with workspace_lock(workspace):
         transaction_dir, manifest = _require_pending_manifest_locked(workspace, review_id)
-        review = reviews.pending_review_from_manifest(workspace, transaction_dir, manifest)
+        review = reviews.pending_review_from_manifest(
+            workspace, transaction_dir, manifest, clock=clock
+        )
         if review.status is ReviewStatus.STALE:
             raise ReviewStaleError(f"pending review is stale: {review_id}")
-        commit.accept_and_commit_locked(workspace, transaction_dir, manifest)
+        commit.accept_and_commit_locked(workspace, transaction_dir, manifest, clock=clock)
 
 
 def discard_pending_review(workspace: Workspace, review_id: str) -> None:
@@ -81,6 +86,7 @@ def discard_pending_review(workspace: Workspace, review_id: str) -> None:
     """
     with workspace_lock(workspace):
         transaction_dir, _ = _require_pending_manifest_locked(workspace, review_id)
+        checkpoint()
         storage.cleanup_transaction(workspace, transaction_dir)
 
 
@@ -93,14 +99,16 @@ def recover_transactions(workspace: Workspace) -> None:
         recovery.recover_transactions_locked(workspace, transactions_root)
 
 
-def get_pending_review(workspace: Workspace) -> TransactionReview | None:
+def get_pending_review(
+    workspace: Workspace, *, clock: Callable[[], datetime] | None = None
+) -> TransactionReview | None:
     """Return the workspace's durable pending review, including live staleness."""
     transactions_root = workspace.root.joinpath(*journal.TRANSACTIONS_PATH.parts)
     if not path_exists(transactions_root):
         return None
     with workspace_lock(workspace):
         recovery.recover_transactions_locked(workspace, transactions_root)
-        return reviews.get_pending_review_locked(workspace, transactions_root)
+        return reviews.get_pending_review_locked(workspace, transactions_root, clock)
 
 
 def ensure_no_pending_review(workspace: Workspace) -> None:

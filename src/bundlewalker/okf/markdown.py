@@ -22,7 +22,7 @@ from markdown_it import MarkdownIt
 from markdown_it.token import Token
 from mdit_py_plugins.footnote import footnote_plugin
 
-from bundlewalker.okf.cache import BoundedCache
+from bundlewalker.okf.cache import DerivedCache
 
 MAX_NUMBERS_OF_A_KIND = 4_096
 """How many bracketed numbers in the text, and how many outside it, one reading records."""
@@ -91,7 +91,7 @@ class MarkdownReading:
     last_block: LastBlock | None
 
 
-_READINGS = BoundedCache[bytes, MarkdownReading](budget=32 * 1024 * 1024)
+_READINGS = DerivedCache[bytes, MarkdownReading]()
 
 
 def read_markdown(markdown: str) -> MarkdownReading:
@@ -119,7 +119,7 @@ class Footnotes:
 
 
 _NO_FOOTNOTES = Footnotes()
-_FOOTNOTES = BoundedCache[bytes, Footnotes](budget=16 * 1024 * 1024)
+_FOOTNOTES = DerivedCache[bytes, Footnotes]()
 
 
 def read_footnotes(markdown: str) -> Footnotes:
@@ -139,7 +139,7 @@ def read_footnotes(markdown: str) -> Footnotes:
     return footnotes
 
 
-_COMPUTATION_BLOCKS = BoundedCache[bytes, int](budget=1024 * 1024)
+_COMPUTATION_BLOCKS = DerivedCache[bytes, int]()
 
 
 def computation_blocks(markdown: str) -> int:

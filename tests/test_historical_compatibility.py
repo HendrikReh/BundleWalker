@@ -16,7 +16,7 @@ from bundlewalker.backups import (
 from bundlewalker.compatibility import CompatibilityStatus, inspect_workspace
 from bundlewalker.errors import ConfigurationError
 from bundlewalker.okf.repository import OkfRepository
-from bundlewalker.transactions import get_pending_review, recover_transactions
+from bundlewalker.transactions import apply_pending_review, get_pending_review, recover_transactions
 from bundlewalker.workspace import Workspace, discover_workspace
 from tests.historical_fixtures import HistoricalFixtures, copy_file_representation
 
@@ -120,11 +120,17 @@ def test_v3_pending_review_remains_pending(
     root = historical_fixtures.materialize("v3-schema2-pending", tmp_path / "pending")
     workspace = discover_workspace(root)
 
+    record = next((root / ".bundlewalker/transactions").glob("*/review.json"))
+    before = record.read_bytes()
+    staged = _tree_digest(record.parent / "prospective-wiki")
     pending = get_pending_review(workspace)
+    assert record.read_bytes() == before
 
     assert pending is not None
     assert pending.kind.value == "ingestion"
     assert pending.status.value == "pending"
+    apply_pending_review(workspace, pending.review_id)
+    assert _tree_digest(workspace.wiki_dir) == staged
 
 
 def test_static_provenance_pins_release_commits(

@@ -89,6 +89,14 @@ _AGENT_FAILURES = {
         "the model provider could not be reached; check the network connection",
         True,
     ),
+    AgentFailure.BUDGET_EXHAUSTED: (
+        "Model run limit reached. Reduce the input or scope before retrying.",
+        False,
+    ),
+    AgentFailure.EVIDENCE_CHANGED: (
+        "A page changed during the model run. Review it before trying again.",
+        False,
+    ),
     AgentFailure.OUTPUT_REJECTED: (
         "the model did not return a usable result; try again or use another model",
         True,

@@ -12,12 +12,9 @@ export function Export() {
   const [asking, setAsking] = useState(false);
   const download = useMutation({
     mutationFn: async () => {
-      const { archive } = await apiClient.exportBundle();
-      const bytes = Uint8Array.from(atob(archive), (c) => c.charCodeAt(0));
+      const archive = await apiClient.exportBundle();
       const link = document.createElement("a");
-      const url = URL.createObjectURL(
-        new Blob([bytes], { type: "application/zip" }),
-      );
+      const url = URL.createObjectURL(archive);
       link.href = url;
       link.download = "okf-bundle.zip";
       link.click();

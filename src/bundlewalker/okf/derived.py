@@ -135,11 +135,11 @@ def tree_diff(old: Path, new: Path) -> str:
             tofile=new_name,
             lineterm="\n",
         )
-        chunks.extend(_terminate_diff_chunk(chunk) for chunk in diff_chunks)
+        chunks.extend(terminate_diff_chunk(chunk) for chunk in diff_chunks)
     return "".join(chunks)
 
 
-def _terminate_diff_chunk(chunk: str) -> str:
+def terminate_diff_chunk(chunk: str) -> str:
     if chunk.endswith(("\n", "\r")):
         return chunk
     return f"{chunk}\n\\ No newline at end of file\n"

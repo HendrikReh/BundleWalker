@@ -9,7 +9,7 @@ import { useWorkspace } from "../../api/queries";
 import { encodeConceptRoute } from "../../routing/conceptRoute";
 import { ChangeForm } from "./ChangeForm";
 import { isRefreshEligibleConcept, refreshPathForConcept } from "./refresh";
-import { WithSnapshot } from "./WithSnapshot";
+import { WithNeighborhood } from "./WithNeighborhood";
 
 type Action = WebEditRequest["action"];
 
@@ -66,7 +66,7 @@ export function PageActions({
         ) : null}
       </div>
       {active === null ? null : (
-        <WithSnapshot id={concept_id} digest={digest}>
+        <WithNeighborhood view={active} id={concept_id} digest={digest}>
           {(page, pages) =>
             active === "version" && page.status === "deprecated" ? (
               <p className="notice notice--info">
@@ -84,7 +84,7 @@ export function PageActions({
               />
             )
           }
-        </WithSnapshot>
+        </WithNeighborhood>
       )}
     </>
   );

@@ -1,0 +1,36 @@
+{
+  "read-only": [
+    "concept_evidence",
+    "read_concept",
+    "search_concepts"
+  ],
+  "trusted": [
+    "concept_evidence",
+    "read_concept",
+    "search_concepts"
+  ],
+  "prepare": [
+    "ask",
+    "concept_evidence",
+    "lint",
+    "prepare_refresh",
+    "prepare_synthesis",
+    "search_concepts"
+  ],
+  "full-access": [
+    "ask",
+    "concept_evidence",
+    "get_pending_review",
+    "lint",
+    "prepare_refresh",
+    "prepare_synthesis",
+    "request_review_decision",
+    "search_concepts",
+    "workspace_status"
+  ],
+  "restricted": [
+    "concept_evidence",
+    "read_concept",
+    "search_concepts"
+  ]
+}

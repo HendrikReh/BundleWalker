@@ -5,6 +5,7 @@ import { screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
 
+import { jsonResponse } from "../../test/responses";
 import {
   bundleLink,
   bundleOf,
@@ -47,13 +48,29 @@ const answers = {
     ...WORKSPACE,
     concept_counts: { Topic: 2, Entity: 1 },
   },
-  "/api/v1/concepts": {
+  "/api/v1/library": {
     items: [summary("alpha"), summary("beta"), summary("gamma", "Entity")],
     next_cursor: null,
   },
   "/api/v1/concepts/alpha": concept("alpha"),
   "/api/v1/concepts/beta": concept("beta"),
-  "/api/v1/explorer": snapshot,
+  "/api/v1/neighborhood": {
+    pages: snapshot.pages,
+    issues: [],
+    truncated: false,
+  },
+  "/api/v1/library?type=Entity": {
+    items: [summary("gamma", "Entity")],
+    next_cursor: null,
+  },
+  "/api/v1/library?trust=unverified": {
+    items: [summary("beta")],
+    next_cursor: null,
+  },
+  "/api/v1/library?show=overdue": {
+    items: [summary("gamma", "Entity")],
+    next_cursor: null,
+  },
 };
 
 beforeEach(() => {
@@ -107,13 +124,14 @@ test("ten results are the best ten, and every match is one step away", async () 
   const many = Array.from({ length: 12 }, (_, i) => `note-${i}`);
   serve({
     ...answers,
-    "/api/v1/concepts/search?query=text": {
+    "/api/v1/library?query=text": {
       items: many.slice(0, 10).map((id) => summary(id)),
+      next_cursor: "next",
     },
-    "/api/v1/explorer": bundleOf([
-      ...many.map((id) => bundlePage(id)),
-      bundlePage("other", { body: "Nothing." }),
-    ]),
+    "/api/v1/library?query=text&cursor=next": {
+      items: many.slice(10).map((id) => summary(id)),
+      next_cursor: null,
+    },
   });
   const user = userEvent.setup();
   renderCockpit();
@@ -123,7 +141,7 @@ test("ten results are the best ten, and every match is one step away", async () 
   );
 
   await screen.findByText("The 10 best matches for “text”");
-  await user.click(screen.getByRole("button", { name: "Show every match" }));
+  await user.click(screen.getByRole("button", { name: "Show more matches" }));
 
   await waitFor(() => expect(listed()).toHaveLength(12));
   expect(screen.getByText("12 matches for “text”")).toBeTruthy();
@@ -132,7 +150,10 @@ test("ten results are the best ten, and every match is one step away", async () 
 test("emptying the search field brings the whole list back", async () => {
   serve({
     ...answers,
-    "/api/v1/concepts/search?query=beta": { items: [summary("beta")] },
+    "/api/v1/library?query=beta": {
+      items: [summary("beta")],
+      next_cursor: null,
+    },
   });
   const user = userEvent.setup();
   renderCockpit();
@@ -149,7 +170,7 @@ test("an empty workspace gets the steps to its first answer", async () => {
   serve({
     ...answers,
     "/api/v1/workspace": { ...WORKSPACE, concept_counts: {} },
-    "/api/v1/concepts": { items: [], next_cursor: null },
+    "/api/v1/library": { items: [], next_cursor: null },
   });
   renderCockpit();
 
@@ -171,6 +192,9 @@ test("a page says its state in words, without the snapshot of the bundle", async
           freshness: "stale",
           status: "deprecated",
           successor: "beta",
+          support: "changed",
+          current_reason: "not_stable",
+          failure_path: ["alpha", "beta"],
         }),
       ],
     },
@@ -178,6 +202,8 @@ test("a page says its state in words, without the snapshot of the bundle", async
   renderCockpit("/browse/alpha");
 
   const state = await screen.findByRole("list", { name: "State of this page" });
+  expect(screen.getByText(/Supporting evidence has changed/)).toBeTruthy();
+  expect(screen.getByText(/alpha → beta/)).toBeTruthy();
   expect(
     within(state)
       .getAllByRole("listitem")
@@ -265,4 +291,99 @@ test("a waiting proposal takes the place of the actions", async () => {
 
   await screen.findByRole("link", { name: "Decide on the waiting proposal" });
   expect(screen.queryByRole("button", { name: "Verify" })).toBeNull();
+});
+
+test("current-only survives expansion and filters on resolved pages", async () => {
+  const many = Array.from({ length: 11 }, (_, i) => "text-" + i);
+  const hits = {
+    items: many.slice(0, 10).map((id) => summary(id)),
+    next_cursor: "next",
+  };
+  serve({
+    ...answers,
+    "/api/v1/library?query=text": hits,
+    "/api/v1/library?query=text&current_only=true": hits,
+    "/api/v1/library?query=text&current_only=true&cursor=next": {
+      items: [summary("text-10"), summary("new", "Entity")],
+      next_cursor: null,
+    },
+    "/api/v1/library?query=text&type=Entity&current_only=true": {
+      items: [summary("new", "Entity")],
+      next_cursor: null,
+    },
+    "/api/v1/library?query=text&type=Entity&current_only=true&status=draft": {
+      items: [],
+      next_cursor: null,
+    },
+  });
+  const user = userEvent.setup();
+  renderCockpit();
+  await user.type(await screen.findByRole("searchbox"), "text{Enter}");
+  const current = () =>
+    screen.getByRole("checkbox", { name: "Use current sources only" });
+  await user.click(
+    await screen.findByRole("checkbox", { name: "Use current sources only" }),
+  );
+  await user.click(
+    await screen.findByRole("button", { name: "Show more matches" }),
+  );
+  await waitFor(() =>
+    expect(listed()).toEqual([...many.map((id) => id.toUpperCase()), "NEW"]),
+  );
+  expect((current() as HTMLInputElement).checked).toBe(true);
+  await user.selectOptions(
+    screen.getByRole("combobox", { name: "Type" }),
+    "Entity",
+  );
+  await waitFor(() => expect(listed()).toEqual(["NEW"]));
+  await user.click(screen.getByRole("button", { name: "More filters" }));
+  await user.selectOptions(
+    screen.getByRole("combobox", { name: "Status" }),
+    "draft",
+  );
+  await screen.findByText(/No pages match/);
+  expect(listed()).toEqual([]);
+  expect(requestsTo("/api/v1/explorer")).toHaveLength(0);
+});
+
+test("an expired page is replaced with one fresh filtered request", async () => {
+  const user = userEvent.setup();
+  const path = "/api/v1/library?query=agents&current_only=true";
+  serve({
+    ...answers,
+    "/api/v1/library?query=agents": {
+      items: [summary("alpha")],
+      next_cursor: null,
+    },
+    [path]: { items: [summary("old")], next_cursor: "expired" },
+    [path + "&cursor=expired"]: jsonResponse(
+      {
+        error: {
+          code: "cursor_expired",
+          message: "Refresh",
+          retryable: true,
+          review_id: null,
+          diagnostic_id: null,
+        },
+      },
+      409,
+    ),
+  });
+  renderCockpit();
+  await user.type(await screen.findByRole("searchbox"), "agents{Enter}");
+  await user.click(
+    await screen.findByRole("checkbox", { name: "Use current sources only" }),
+  );
+  await user.click(
+    await screen.findByRole("button", { name: "Show more matches" }),
+  );
+  const restart = await screen.findByRole("button", {
+    name: "Restart results",
+  });
+  expect(listed()).toEqual([]);
+  serve({ ...answers, [path]: { items: [summary("new")], next_cursor: null } });
+  await user.click(restart);
+  await waitFor(() => expect(listed()).toEqual(["NEW"]));
+  expect(requestsTo(path)).toHaveLength(2);
+  expect(requestsTo(path + "&cursor=expired")).toHaveLength(1);
 });

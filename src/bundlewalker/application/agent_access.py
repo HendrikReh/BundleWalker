@@ -4,49 +4,31 @@
 """Offline agent reads, evaluated against a single set of documents per request."""
 
 from collections.abc import Callable
-from dataclasses import dataclass, replace
-from datetime import datetime
+from dataclasses import replace
 from typing import Literal
 
 from pydantic import BaseModel, ConfigDict
 
+from bundlewalker.application.access import Access, ProviderGrants
 from bundlewalker.application.contracts import ConceptPage, ConceptSummaryResult
 from bundlewalker.application.errors import ApplicationError, ApplicationErrorCode, public_errors
-from bundlewalker.application.explorer import original
-from bundlewalker.application.facade import (
-    WorkspaceApplication,
+from bundlewalker.application.facade import WorkspaceApplication
+from bundlewalker.application.knowledge import (
     concept_summary,
     cursor_start,
     encode_cursor,
     validate_public_concept_id,
 )
 from bundlewalker.coordination import off_event_loop
-from bundlewalker.domain import OkfDocument
-from bundlewalker.okf.attribution import Binding, read_attribution
-from bundlewalker.okf.bundle import read_bundle_info
-from bundlewalker.okf.citations import parse_references, read_citations
+from bundlewalker.evidence import Decision, EvidencePath, EvidenceView
 from bundlewalker.okf.editing import authenticated_text
 from bundlewalker.okf.provenance import format_timestamp
-from bundlewalker.okf.references import Inventory, resolve_reference
 from bundlewalker.okf.repository import OkfRepository
-from bundlewalker.okf.signals import Signals, document_signals
+from bundlewalker.okf.snapshot import Snapshot, read_snapshot
 from bundlewalker.retrieval import search_documents
 from bundlewalker.transactions import TransactionDiagnosticStatus, inspect_transaction_state
 from bundlewalker.workflows.context import validate_repository_path
 from bundlewalker.workspace import AgentPolicy, Workspace
-
-_MAX_DEPTH = 16
-_MAX_EDGES = 64
-
-
-class EvidencePath(BaseModel):
-    model_config = ConfigDict(extra="forbid", frozen=True)
-
-    path: tuple[str, ...]
-    revisions: tuple[str, ...]
-    source_sha256: str
-    start_line: int | None
-    end_line: int | None
 
 
 class AgentHit(ConceptSummaryResult):
@@ -70,137 +52,30 @@ class AgentResult(BaseModel):
     evidence: tuple[EvidencePath, ...] = ()
 
 
-def _rejection(signals: Signals, policy: AgentPolicy) -> str | None:
-    if signals.status != "stable" and not (policy.allow_drafts and signals.status == "draft"):
-        return "not_stable"
-    if not policy.allow_unverified and not signals.bound:
-        return "unverified" if signals.trust == "unverified" else "unbound_verification"
-    if policy.require_human_verification and signals.trust != "human-reviewed":
-        return "human_verification_required"
-    if policy.require_freshness and signals.freshness != "fresh":
-        return "stale" if signals.freshness == "stale" else "missing_or_invalid_deadline"
-    return None
-
-
-def _citations(doc: OkfDocument) -> tuple[tuple[Binding, str], ...] | None:
-    """Only citations attached to claims can confer evidence. Never follow arbitrary links."""
-    attribution = read_attribution(doc)
-    if attribution.issues or attribution.style == "mixed":
-        return None
-    if attribution.style == "footnote":
-        return tuple((b, "sources.resource") for b in dict.fromkeys(attribution.bindings))
-    layout = read_citations(doc.body)
-    references, errors = parse_references(layout.references)
-    numbers = {ref.number for ref in references}
-    markers = layout.claim_markers(numbers)
-    if (
-        errors
-        or markers.problem
-        or len(numbers) != len(references)
-        or set(markers.numbers) != numbers
-    ):
-        return None
-    return tuple(
-        (Binding(str(r.number), r.target, r.start_line, r.end_line), "citation") for r in references
-    )
-
-
-@dataclass(frozen=True)
-class _Decision:
-    reason: str | None = None
-    evidence: tuple[EvidencePath, ...] = ()
-
-
-class _Snapshot:
-    """Check all branches of a bounded citation tree without redirecting superseded evidence."""
-
-    def __init__(self, workspace: Workspace, policy: AgentPolicy, now: datetime):
-        self.workspace = workspace
-        self.policy = policy
-        self.now = now
-        root = workspace.wiki_dir
-        self.docs = OkfRepository(root).scan_readable().documents
-        self.bundle = read_bundle_info(root)
-        self.inventory = Inventory.for_concepts(root, self.docs)
-        self.signals: dict[str, Signals] = {}
-        self.originals: dict[str, tuple[str, int] | None] = {}
-
-    def _source(
+class _Snapshot(EvidenceView):
+    def __init__(
         self,
-        doc: OkfDocument,
-        path: tuple[str, ...],
-        span: Binding | None,
-        paths: list[EvidencePath],
-    ) -> str | None:
-        name = doc.concept_id
-        if name not in self.originals:
-            try:
-                content, checksum = original(self.workspace, name, doc.digest)
-                self.originals[name] = (checksum, len(content.splitlines()))
-            except ApplicationError:
-                self.originals[name] = None
-        original_info = self.originals[name]
-        if original_info is None:
-            return "source_integrity"
-        digest, count = original_info
-        if span and span.end is not None and span.end > count:
-            return "invalid_span"
-        paths.append(
-            EvidencePath(
-                path=path,
-                revisions=tuple(self.docs[k].digest for k in path),
-                source_sha256=digest,
-                start_line=span.start if span else None,
-                end_line=span.end if span else None,
-            )
+        workspace: Workspace,
+        policy: AgentPolicy,
+        snapshot: Snapshot,
+        *,
+        current: bool = False,
+    ):
+        root = workspace.wiki_dir
+        super().__init__(
+            root,
+            snapshot.documents,
+            snapshot.now,
+            workspace,
+            inventory=snapshot.inventory(),
+            lookup=snapshot.lookup,
         )
-        return None
+        self.policy = policy
+        self.current = current
+        self._hits: dict[str, Decision] = {}
 
-    def check(self, key: str, *, trace: bool = False) -> _Decision:
-        paths: list[EvidencePath] = []
-        budget = _MAX_EDGES
-
-        def visit(name: str, seen: tuple[str, ...], span: Binding | None = None) -> str | None:
-            nonlocal budget
-            budget -= 1
-            if name in seen or len(seen) >= _MAX_DEPTH or budget < 0:
-                return "cycle_or_limit"
-            doc = self.docs.get(name)
-            if doc is None:
-                return "unavailable"
-            if name not in self.signals:
-                self.signals[name] = document_signals(doc, now=self.now)
-            if reason := _rejection(self.signals[name], self.policy):
-                return reason
-            if not (trace or self.policy.require_source_evidence):
-                return None
-            path = (*seen, name)
-            if doc.metadata.type == "Source":
-                return self._source(doc, path, span, paths)
-            if span and span.start is not None:
-                return "invalid_span"
-            citations = _citations(doc)
-            if not citations:
-                return "no_source_evidence" if citations == () else "invalid_citations"
-            for link, field in citations:
-                target = resolve_reference(
-                    link.resource,
-                    owner=name + ".md",
-                    field=field,
-                    bundle=self.bundle,
-                    inventory=self.inventory,
-                )
-                if target.kind != "concept" or target.target is None:
-                    return "unresolved_citation"
-                if reason := visit(target.target.removesuffix(".md"), path, link):
-                    return reason
-            return None
-
-        reason = visit(key, ())
-        if reason and trace and not self.policy.require_source_evidence and key in self.signals:
-            paths.clear()
-            reason = _rejection(self.signals[key], self.policy)
-        return _Decision(reason, tuple(paths) if not reason else ())
+    def eligible(self, key: str) -> Decision:
+        return self.check(key, self.policy, current=self.current)
 
     def result(
         self, keys: list[str], *, read: bool = False, reasons: set[str] | None = None
@@ -210,7 +85,7 @@ class _Snapshot:
         evidence: tuple[EvidencePath, ...] = ()
         markdown = None
         for key in keys:
-            decision = self.check(key, trace=read)
+            decision = self._hits.get(key) or self.eligible(key)
             if decision.reason:
                 denied.add(decision.reason)
                 continue
@@ -241,24 +116,24 @@ class _Snapshot:
 
     def search(self, query: str, kind: str | None, limit: int) -> AgentResult:
         # Filter before the result cap so higher-scoring rejected hits cannot hide eligible ones.
-        allowed: list[OkfDocument] = []
         reasons: set[str] = set()
-        for key, doc in self.docs.items():
-            if not search_documents([doc], query, kind, 1):
-                continue
-            decision = self.check(key)
-            if decision.reason is None:
-                allowed.append(doc)
-            else:
+
+        def allowed(key: str) -> bool:
+            decision = self.eligible(key)
+            if decision.reason:
                 reasons.add(decision.reason)
-        hits = search_documents(allowed, query, kind, limit)
+                return False
+            self._hits[key] = decision
+            return True
+
+        hits = search_documents(self.docs.values(), query, kind, limit, eligible=allowed)
         return self.result([hit.concept_id for hit in hits], reasons=reasons if not hits else None)
 
     def page(self, cursor: str | None) -> ConceptPage:
         keys = sorted(self.docs)
         selected: list[ConceptSummaryResult] = []
         for key in keys[cursor_start(keys, cursor) :]:
-            if self.check(key).reason is None:
+            if self.eligible(key).reason is None:
                 if len(selected) == 100:
                     return ConceptPage(
                         items=tuple(selected), next_cursor=encode_cursor(selected[-1].concept_id)
@@ -280,6 +155,7 @@ class AgentReader:
         *,
         verified_only: bool = False,
         current_only: bool = False,
+        point: bool = False,
     ) -> T:
         policy = self.policy
         if verified_only:
@@ -304,7 +180,11 @@ class AgentReader:
             # A reader never creates a lock file, writes journals or runs recovery.
             # Applying a review swaps the entire wiki. Reject an overlapping swap.
             before = identity()
-            result = read(_Snapshot(workspace, policy, self.app.dependencies.clock()))
+            repository = OkfRepository(workspace.wiki_dir)
+            with read_snapshot(
+                repository, self.app.dependencies.clock(), readable=True, point=point
+            ) as snapshot:
+                result = read(_Snapshot(workspace, policy, snapshot, current=current_only))
             if identity() != before:
                 raise ApplicationError(
                     ApplicationErrorCode.WORKSPACE_ERROR, "Workspace changed during read."
@@ -337,4 +217,43 @@ class AgentReader:
 
     async def read(self, key: str) -> AgentResult:
         validate_public_concept_id(key)
-        return await self._read(lambda s: s.result([key], read=True))
+        return await self._read(lambda s: s.result([key], read=True), point=True)
+
+
+def _reader(
+    application: WorkspaceApplication, read_only: bool, trusted: bool
+) -> AgentReader | None:
+    policy = application.workspace.config.agent_policy
+    if trusted:
+        policy = AgentPolicy()
+    elif read_only and policy is None:
+        policy = AgentPolicy(
+            require_human_verification=False,
+            require_freshness=False,
+            allow_drafts=True,
+            allow_unverified=True,
+            require_source_evidence=False,
+        )
+    return AgentReader(application, policy) if policy is not None else None
+
+
+def resolve_access(
+    application: WorkspaceApplication,
+    read_only: bool,
+    trusted: bool,
+    prepare: bool,
+    full_access: bool,
+    grants: ProviderGrants | None,
+) -> tuple[AgentReader | None, Access]:
+    if sum((read_only or trusted, prepare, full_access)) > 1:
+        raise ValueError("Choose only one MCP role.")
+    if grants is not None and not (prepare or full_access):
+        raise ValueError("Model grants require --prepare or --full-access.")
+    reader = _reader(application, read_only, trusted)
+    if reader:
+        access = Access("reader")
+    elif prepare or full_access:
+        access = Access("prepare" if prepare else "full", grants or ProviderGrants())
+    else:
+        access = Access("legacy")
+    return reader, access

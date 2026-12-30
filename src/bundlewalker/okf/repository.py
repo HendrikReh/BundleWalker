@@ -10,6 +10,7 @@ from dataclasses import dataclass
 from enum import Enum, auto
 from pathlib import Path, PurePosixPath
 
+from bundlewalker.cancellation import checkpoint
 from bundlewalker.domain import OkfDocument
 from bundlewalker.errors import InvalidDocumentError, OkfError
 from bundlewalker.files import path_is_dir, path_is_file, path_is_symlink
@@ -124,7 +125,9 @@ class OkfRepository:
             relative = directory.relative_to(self.root).as_posix()
             skipped.append(SkippedDocument(relative, _UNLISTED))
 
-        for path in sorted(self._document_paths(unlisted=skip_directory)):
+        for i, path in enumerate(sorted(self._document_paths(unlisted=skip_directory))):
+            if i % 64 == 0:
+                checkpoint()
             relative = path.relative_to(self.root).as_posix()
             try:
                 document = parse_document(path, self.root)
@@ -247,17 +250,22 @@ class OkfRepository:
 
     def children(self, directory: str = "") -> DirectoryListing:
         """List the directories and the concepts directly below a directory, from one scan."""
-        parent = _concept_directory(directory)
-        directories: set[str] = set()
-        concepts: list[ConceptSummary] = []
-        for document in self.scan().values():
-            document_parent = PurePosixPath(document.concept_id).parent
-            if document_parent == parent:
-                concepts.append(ConceptSummary.from_document(document))
-            elif document_parent.is_relative_to(parent):
-                next_level = document_parent.relative_to(parent).parts[0]
-                directories.add((parent / next_level).as_posix())
-        return DirectoryListing(tuple(sorted(directories)), tuple(concepts))
+        return directory_listing(self.scan().values(), directory)
+
+
+def directory_listing(documents: Iterable[OkfDocument], directory: str) -> DirectoryListing:
+    """List children from the very same documents used for eligibility checks."""
+    parent = _concept_directory(directory)
+    directories: set[str] = set()
+    concepts: list[ConceptSummary] = []
+    for document in documents:
+        document_parent = PurePosixPath(document.concept_id).parent
+        if document_parent == parent:
+            concepts.append(ConceptSummary.from_document(document))
+        elif document_parent.is_relative_to(parent):
+            next_level = document_parent.relative_to(parent).parts[0]
+            directories.add((parent / next_level).as_posix())
+    return DirectoryListing(tuple(sorted(directories)), tuple(concepts))
 
 
 def _refuse_unlisted(directory: Path) -> None:

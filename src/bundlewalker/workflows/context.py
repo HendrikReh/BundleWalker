@@ -11,6 +11,7 @@ from contextlib import AbstractContextManager, contextmanager, suppress
 from dataclasses import dataclass
 from pathlib import Path
 
+from bundlewalker.agents.budget import RunLimits, exhausted, selected
 from bundlewalker.agents.common import AgentDependencies, AgentModel, resolve_model
 from bundlewalker.errors import WorkspaceError
 from bundlewalker.files import open_directory_below
@@ -42,13 +43,15 @@ def prepare_model_run(
 
 def chosen_model(explicit_model: str | None, environment: Mapping[str, str] | None) -> str:
     """Resolve a model against the given environment, or that of the process without one."""
-    return resolve_model(explicit_model, environment if environment is not None else os.environ)
+    model = resolve_model(explicit_model, environment if environment is not None else os.environ)
+    selected(model)
+    return model
 
 
 def agent_dependencies(workspace: Workspace, repository: OkfRepository) -> AgentDependencies:
     return AgentDependencies(
         repository=repository,
-        retriever=LexicalRetriever(repository),
+        retriever=LexicalRetriever(repository, workspace),
         conventions=read_context(
             workspace, workspace.config.conventions_file, "workspace conventions"
         ),
@@ -120,7 +123,11 @@ def read_context(workspace: Workspace, relative_path: str, description: str) -> 
     with _open_workspace_file(workspace, parts, description) as descriptor:
         try:
             chunks: list[bytes] = []
-            while chunk := os.read(descriptor, 65_536):
+            remaining = RunLimits().request_bytes
+            while chunk := os.read(descriptor, min(65_536, remaining + 1)):
+                remaining -= len(chunk)
+                if remaining < 0:
+                    raise exhausted()
                 chunks.append(chunk)
         except OSError as exc:
             raise WorkspaceError(f"could not read {description}") from exc

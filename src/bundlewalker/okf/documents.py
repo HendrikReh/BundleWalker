@@ -12,7 +12,7 @@ from pydantic import ValidationError
 
 from bundlewalker.domain import OkfDocument, OkfMetadata
 from bundlewalker.errors import InvalidDocumentError, OkfError
-from bundlewalker.okf.cache import BoundedCache
+from bundlewalker.okf.cache import DerivedCache
 from bundlewalker.okf.discovery import NonConcept
 from bundlewalker.okf.fields import items
 from bundlewalker.okf.frontmatter import (
@@ -31,7 +31,7 @@ RESERVED_NAMES = frozenset({"index.md", "log.md"})
 # cached apart: YAML and Markdown parsing are what reading a wiki spends its time on, and one
 # command reads the same documents many times. Costs are estimated bytes of memory. What is
 # read out of a body is kept where bodies are parsed, in ``markdown``.
-_METADATA_BY_FRONTMATTER = BoundedCache[str, OkfMetadata](budget=64 * 1024 * 1024)
+_METADATA_BY_FRONTMATTER = DerivedCache[str, OkfMetadata]()
 
 
 def concept_path(root: Path, concept_id: str) -> Path:
@@ -86,6 +86,11 @@ def parse_document(path: Path, root: Path, *, exact_names: bool = False) -> OkfD
         content = path.read_bytes()
     except OSError as exc:
         raise InvalidDocumentError("cannot read document", path) from exc
+    return parse_document_bytes(path, relative, content)
+
+
+def parse_document_bytes(path: Path, relative: Path, content: bytes) -> OkfDocument:
+    """Parse bytes already read through a checked directory descriptor."""
     try:
         text = content.decode("utf-8")
     except UnicodeDecodeError as exc:

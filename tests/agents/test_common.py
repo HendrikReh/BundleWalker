@@ -76,7 +76,7 @@ def dependencies(tmp_path: Path) -> AgentDependencies:
         "entities/large",
         concept_type="Entity",
         title="Large body",
-        body="x" * 64_001,
+        body="x" * 90_000,
     )
     repository = OkfRepository(root)
     return AgentDependencies(
@@ -497,3 +497,36 @@ def test_occupied_successor_blocks_legacy_fallback(dependencies: AgentDependenci
     assert list_concepts(ctx, "retired") == []
     assert "error" in read_concept(ctx, "retired/old")
     assert not dependencies.read_ids
+
+
+def test_window_coverage_requires_one_revision_and_no_gaps(dependencies: AgentDependencies) -> None:
+    ctx = _context(dependencies)
+    key = "entities/large"
+    first = read_concept(ctx, key)
+    assert "digest" in first
+    digest = first["digest"]
+    assert not dependencies.covered(key, digest)
+    assert "error" in read_concept(ctx, key, offset=64000, revision="wrong")
+    read_concept(ctx, key, offset=1, revision=digest)
+    assert not dependencies.covered(key, digest)
+    read_concept(ctx, key, offset=64002, revision=digest)
+    assert not dependencies.covered(key, digest)
+    read_concept(ctx, key, offset=64000, revision=digest)
+    assert dependencies.covered(key, digest)
+
+
+def test_current_directory_and_eligibility_share_one_scan(
+    dependencies: AgentDependencies, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    dependencies.current_only = True
+    scans = 0
+    original = OkfRepository.scan
+
+    def counted(repo: OkfRepository) -> dict[str, OkfDocument]:
+        nonlocal scans
+        scans += 1
+        return original(repo)
+
+    monkeypatch.setattr(OkfRepository, "scan", counted)
+    assert isinstance(list_concepts(_context(dependencies), "topics"), list)
+    assert scans == 1

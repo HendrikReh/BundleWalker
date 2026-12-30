@@ -139,6 +139,29 @@ def _install_runner(monkeypatch: pytest.MonkeyPatch, calls: list[str]) -> None:
     monkeypatch.setattr(ask_workflow, "run_query_agent", fake_runner)
 
 
+def test_usage_is_opt_in_and_kept_off_standard_output(
+    cli_workspace: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from bundlewalker.agents.budget import report_usage
+
+    async def counted(
+        model: AgentModel, dependencies: AgentDependencies, question: str
+    ) -> tuple[CitedAnswer, frozenset[str]]:
+        report_usage(requests=2, tools=3)
+        dependencies.read_ids.add("topics/agents")
+        return _answer(), frozenset({"topics/agents"})
+
+    monkeypatch.setattr(ask_workflow, "run_query_agent", counted)
+    monkeypatch.delenv("BUNDLEWALKER_USAGE", raising=False)
+    args = ["ask", "How do agents use tools?", "--model", "test:model"]
+    default = runner.invoke(app, args)
+    enabled = runner.invoke(app, args, env={"BUNDLEWALKER_USAGE": "1"})
+    assert default.exit_code == enabled.exit_code == 0
+    assert default.stdout == enabled.stdout
+    assert "Model usage" not in default.output
+    assert enabled.stderr == "Model usage requests=2, tools=3\n"
+
+
 def test_plain_ask_prints_answer_and_citations_without_writing(
     cli_workspace: Path,
     monkeypatch: pytest.MonkeyPatch,

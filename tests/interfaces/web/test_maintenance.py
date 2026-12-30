@@ -57,6 +57,7 @@ def test_verification_edit_and_lifecycle_are_separate_reviews(
     payload = request(page, "verify", actor="alice")
     first = client.post_json(EDIT, payload)
     assert first.status_code == 200
+    assert first.json()["kind"] == "verify"
     assert "human:alice" in first.json()["diff"]
     assert client.post_json(EDIT, payload).status_code == 409
     assert page.read_bytes() == before
@@ -83,6 +84,7 @@ def test_verification_edit_and_lifecycle_are_separate_reviews(
         request(page, "edit", actor="bob", title="Revised", body="# Revised\n\nBetter notes.\n"),
     )
     assert edit.status_code == 200
+    assert edit.json()["kind"] == "edit"
     resolve(client, edit.json())
     assert "x-team: {label: atlas}" in page.read_text()
     assert "Better notes." in page.read_text()
@@ -101,6 +103,7 @@ def test_verification_edit_and_lifecycle_are_separate_reviews(
         ),
     )
     assert life.status_code == 200
+    assert life.json()["kind"] == "lifecycle"
     resolve(client, life.json())
     assert "superseded_by: /entities/tools.md" in page.read_text()
     assert "2026-01-02" in page.read_text()
@@ -135,6 +138,7 @@ def test_update_preserves_original_and_redirects_after_apply(
     assert client.get("/api/v1/review").json() is None
     prepared = client.post_json(EDIT, payload)
     assert prepared.status_code == 200
+    assert prepared.json()["kind"] == "source_replacement"
     assert len(prepared.json()["changed_paths"]) == 2
     assert "deprecated" not in old.read_text()
     assert list(raw.parent.iterdir()) == [raw]
@@ -180,3 +184,70 @@ def test_comparing_sources_is_bounded(
         payload = request(page, "version", source_name="next.txt", content=content)
         for endpoint in (COMPARE, EDIT):
             assert authenticated_client.post_json(endpoint, payload).status_code == 422
+
+
+@pytest.mark.parametrize(
+    ("before", "after"),
+    [
+        (b"old", "new"),
+        (b"old", "new\n"),
+        (b"old\n", "new"),
+        (b"old\n", "new\n"),
+        (b"same", "same\n"),
+        (b"old\r\n", "new\r\n"),
+    ],
+)
+def test_source_preview_separates_unterminated_lines(
+    authenticated_client: AuthenticatedWebClient, tmp_path: Path, before: bytes, after: str
+) -> None:
+    raw, page = accept_source(tmp_path / "knowledge", before)
+    preview = authenticated_client.post_json(
+        COMPARE, request(page, "version", source_name="next.txt", content=after)
+    )
+
+    def terminated(value: str) -> str:
+        return value if value.endswith("\n") else value + "\n\\ No newline at end of file\n"
+
+    assert preview.json()["diff"].endswith(
+        "-" + terminated(before.decode()) + "+" + terminated(after)
+    )
+    assert raw.read_bytes() == before
+
+
+async def test_typed_source_comparison_and_passage(application: WorkspaceApplication) -> None:
+    _, page = accept_source(application.workspace.root, b"before\nsecond\n")
+    change = maintenance.Maintenance.model_validate(
+        request(page, "version", source_name="next.txt", content="after\nsecond\n")
+    )
+    assert "-before\n+after\n" in await application.compare_source(change)
+    original = await application.read_passage(change.id, change.digest, 1, 1)
+    assert original.lines == ("before", "second")
+    assert await application.get_pending_review() is None
+
+
+@pytest.mark.parametrize("native", [False, True])
+def test_reviewed_edits_keep_citation_bindings(
+    authenticated_client: AuthenticatedWebClient, tmp_path: Path, native: bool
+) -> None:
+    page = tmp_path / "knowledge/wiki/topics/agents.md"
+    fields = "sources:\n  - id: ref\n    resource: /entities/tools.md\n" if native else ""
+    citation = (
+        "[^ref]\n\n[^ref]: Tools\n"
+        if native
+        else "[1]\n\n# Citations\n\n[1] [Tools](/entities/tools.md)\n"
+    )
+    page.write_text(
+        f"---\ntype: Topic\ntitle: Agents\nx-owner: example\n{fields}---\nEarlier {citation}"
+    )
+
+    def edit(body: str):
+        return authenticated_client.post_json(
+            EDIT, request(page, "edit", actor="owner", title="Agents", body=body)
+        )
+
+    assert edit("Lost binding.\n").status_code == 422
+    proposal = edit("Revised " + citation)
+    assert proposal.status_code == 200
+    resolve(authenticated_client, proposal.json())
+    assert page.read_text().endswith("Revised " + citation)
+    assert "x-owner: example" in page.read_text()

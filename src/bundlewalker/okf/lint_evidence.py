@@ -11,7 +11,7 @@ from typing import Protocol
 
 from bundlewalker.domain import LintFinding, OkfDocument, Severity
 from bundlewalker.files import path_is_file, path_is_symlink
-from bundlewalker.okf.attribution import read_attribution
+from bundlewalker.okf.attribution import Attribution, attribution_for
 from bundlewalker.okf.bundle import BundleInfo
 from bundlewalker.okf.citations import Reference, parse_references, read_citations
 from bundlewalker.okf.findings import finding
@@ -129,9 +129,11 @@ def lint_citations(
     documents: Mapping[str, OkfDocument], line_counts: Mapping[str, int], inventory: Inventory
 ) -> Iterator[LintFinding]:
     for path, document in documents.items():
-        yield from _lint_attribution(document, inventory, line_counts)
         layout = read_citations(document.body)
         references, malformed = parse_references(layout.references)
+        yield from _lint_attribution(
+            document, inventory, line_counts, attribution_for(document, layout, references)
+        )
         numbers = [reference.number for reference in references]
         markers = layout.claim_markers(cited=frozenset(numbers))
         problems = [f"citation reference {number} is malformed" for number in malformed]
@@ -183,9 +185,11 @@ def _reference_problem(
 
 
 def _lint_attribution(
-    document: OkfDocument, inventory: Inventory, line_counts: Mapping[str, int]
+    document: OkfDocument,
+    inventory: Inventory,
+    line_counts: Mapping[str, int],
+    attribution: Attribution,
 ) -> Iterator[LintFinding]:
-    attribution = read_attribution(document)
     owner = document.concept_id + ".md"
     managed = (recorded_generator(document.metadata) or "").startswith("bundlewalker/")
     for issue in attribution.issues:

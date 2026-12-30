@@ -125,10 +125,15 @@ async def test_semantic_lint_agent_has_the_strict_read_only_contract(tmp_path: P
         assert code in instructions
 
 
+@pytest.mark.parametrize("partial", [False, True])
 async def test_semantic_runner_frames_context_and_accepts_only_read_evidence(
     tmp_path: Path,
+    partial: bool,
 ) -> None:
     dependencies = _dependencies(tmp_path)
+    if partial:
+        with (dependencies.repository.root / "topics/agents.md").open("a") as page:
+            page.write("x" * 64_001)
     expected = _finding()
     captured: dict[str, str] = {}
     calls = 0
@@ -162,6 +167,11 @@ async def test_semantic_runner_frames_context_and_accepts_only_read_evidence(
                 )
             ]
         )
+
+    if partial:
+        with pytest.raises(AgentRunError, match="was not read"):
+            await run_semantic_lint_agent(FunctionModel(respond), dependencies, _signals())
+        return
 
     findings, read_ids = await run_semantic_lint_agent(
         FunctionModel(respond),

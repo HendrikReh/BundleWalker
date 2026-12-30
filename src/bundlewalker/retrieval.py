@@ -3,32 +3,84 @@
 
 from __future__ import annotations
 
-from collections.abc import Iterable
+import stat
+import sys
+from collections.abc import Callable, Iterable, Iterator, Mapping
+from contextlib import suppress
 from dataclasses import dataclass
+from datetime import UTC, datetime
+from pathlib import Path
+from types import MappingProxyType
 
+from bundlewalker.cancellation import checkpoint
 from bundlewalker.domain import OkfDocument
-from bundlewalker.errors import UsageError
-from bundlewalker.okf.bundle import BundleInfo, read_bundle_info
+from bundlewalker.errors import OkfError, UsageError, WorkspaceBusyError
+from bundlewalker.evidence import EvidenceView
+from bundlewalker.okf.cache import DerivedCache, derived_limit
 from bundlewalker.okf.current import current_target
-from bundlewalker.okf.references import Inventory
+from bundlewalker.okf.documents import parse_document
 from bundlewalker.okf.repository import ConceptSummary, OkfRepository
-
-_FIELD_WEIGHTS = {
-    "title": 16,
-    "description": 8,
-    "tags_path": 4,
-    "body": 1,
-}
+from bundlewalker.okf.snapshot import Stamp, consistent_tree, read_snapshot
+from bundlewalker.workspace import Workspace
 
 
 @dataclass(frozen=True, slots=True)
-class _Score:
-    phrase: int
-    tokens: int
+class _Fields:
+    key: str
+    kind: str
+    digest: str
+    relative: str
+    values: tuple[str, ...]
+
+    @classmethod
+    def of(cls, doc: OkfDocument) -> _Fields:
+        values = (
+            doc.metadata.title or "",
+            doc.metadata.description or "",
+            " ".join((*doc.metadata.tags, doc.concept_id)),
+            doc.body,
+        )
+        return cls(
+            doc.concept_id,
+            doc.metadata.type,
+            doc.digest,
+            doc.concept_id + doc.path.suffix,
+            tuple(" " + _normalize(text) + " " for text in values),
+        )
+
+    def cost(self) -> int:
+        return 768 + sum(
+            sys.getsizeof(text) for text in (*self.values, self.key, self.kind, self.relative)
+        )
+
+
+def _ranked(fields: Iterable[_Fields], query: str, kind: str | None) -> Iterator[_Fields]:
+    tokens = query.split()
+    ranked: list[tuple[int, int, str, _Fields]] = []
+    for index, item in enumerate(fields):
+        if index % 64 == 0:
+            checkpoint()
+        if kind is not None and item.kind != kind:
+            continue
+        phrase = words = 0
+        for weight, text in zip((16, 8, 4, 1), item.values, strict=True):
+            if query in text:
+                phrase += weight
+            if len(tokens) > 8:
+                vocabulary = set(text.split())
+                words += weight * sum(token in vocabulary for token in tokens)
+            else:
+                words += weight * sum(f" {token} " in text for token in tokens)
+        if phrase or words:
+            ranked.append((-phrase, -words, item.key, item))
+    ranked.sort(key=lambda hit: hit[:3])
+    for _, _, _, match in ranked:
+        yield match
 
 
 class LexicalRetriever:
-    def __init__(self, repository: OkfRepository) -> None:
+    def __init__(self, repository: OkfRepository, workspace: Workspace | None = None) -> None:
+        self.workspace = workspace
         self.repository = repository
 
     def search(
@@ -38,20 +90,29 @@ class LexicalRetriever:
         limit: int,
         *,
         current_only: bool = False,
+        now: datetime | None = None,
     ) -> list[ConceptSummary]:
         _require_search_limit(limit)
         if not _normalize(query):
             return []
-        docs = self.repository.scan()
-        return search_documents(
-            docs.values(),
-            query,
-            concept_type,
-            limit,
-            current_only=current_only,
-            inventory=Inventory.for_concepts(self.repository.root, docs) if current_only else None,
-            bundle=read_bundle_info(self.repository.root) if current_only else None,
-        )
+        with read_snapshot(self.repository, now or datetime.now(UTC)) as snapshot:
+            docs = snapshot.documents
+            return search_documents(
+                docs.values(),
+                query,
+                concept_type,
+                limit,
+                current_only=current_only,
+                view=EvidenceView(
+                    snapshot.root,
+                    docs,
+                    snapshot.now,
+                    self.workspace,
+                    inventory=snapshot.inventory(),
+                )
+                if current_only
+                else None,
+            )
 
 
 def search_documents(
@@ -61,43 +122,71 @@ def search_documents(
     limit: int,
     *,
     current_only: bool = False,
-    bundle: BundleInfo | None = None,
-    inventory: Inventory | None = None,
+    view: EvidenceView | None = None,
+    eligible: Callable[[str], bool] | None = None,
 ) -> list[ConceptSummary]:
     """Rank ``documents`` against ``query`` and return the best ``limit`` of them."""
+    from itertools import islice
+
     _require_search_limit(limit)
+    return [
+        ConceptSummary.from_document(doc)
+        for doc in islice(
+            ranked_documents(
+                documents,
+                query,
+                concept_type,
+                current_only=current_only,
+                view=view,
+                eligible=eligible,
+            ),
+            limit,
+        )
+    ]
+
+
+def ranked_documents(
+    documents: Iterable[OkfDocument],
+    query: str,
+    concept_type: str | None,
+    *,
+    current_only: bool = False,
+    view: EvidenceView | None = None,
+    eligible: Callable[[str], bool] | None = None,
+) -> Iterator[OkfDocument]:
+    """Yield distinct eligible destinations in lexical order before any caller's cap."""
     normalized_query = _normalize(query)
     if not normalized_query:
-        return []
-    query_tokens = normalized_query.split()
+        return
 
-    docs: dict[str, OkfDocument] = {}
-    ranked: list[tuple[_Score, str, ConceptSummary]] = []
-    for document in documents:
-        if current_only:
-            docs[document.concept_id] = document
-        elif concept_type is not None and document.metadata.type != concept_type:
-            continue
-        score = _score_document(document, normalized_query, query_tokens)
-        if score.phrase == 0 and score.tokens == 0:
-            continue
-        ranked.append((score, document.concept_id, ConceptSummary.from_document(document)))
-
-    ranked.sort(key=lambda item: (-item[0].phrase, -item[0].tokens, item[1]))
-    if not current_only:
-        return [summary for _, _, summary in ranked[:limit]]
-    if inventory is None:
+    if current_only and view is None:
         raise UsageError("current search requires the bundle inventory")
-    results: dict[str, ConceptSummary] = {}
-    for _, key, _ in ranked:
-        actual = current_target(
-            key, documents=docs, bundle=bundle or BundleInfo(), inventory=inventory
-        )
-        if actual and (concept_type is None or docs[actual].metadata.type == concept_type):
-            results[actual] = ConceptSummary.from_document(docs[actual])
-            if len(results) == limit:
-                break
-    return list(results.values())
+    by_key = {doc.concept_id: doc for doc in documents}
+    fields = (_Fields.of(doc) for doc in by_key.values())
+    # Order the original matches first. A deprecated match passes its rank to its
+    # successor. Check each distinct destination at most once, even when denied.
+    seen: set[str] = set()
+    for match in _ranked(fields, normalized_query, None if current_only else concept_type):
+        key = match.key
+        document = by_key[key]
+        if current_only and view is not None:
+            actual = current_target(
+                key, documents=view.docs, bundle=view.bundle, inventory=view.inventory
+            )
+            if actual is None:
+                continue
+            document = view.docs[actual]
+        key = document.concept_id
+        if key in seen:
+            continue
+        seen.add(key)
+        if concept_type is not None and document.metadata.type != concept_type:
+            continue
+        if current_only and view is not None and view.check(key).reason:
+            continue
+        if eligible and not eligible(key):
+            continue
+        yield document
 
 
 def _require_search_limit(limit: int) -> None:
@@ -105,27 +194,109 @@ def _require_search_limit(limit: int) -> None:
         raise UsageError("search limit must be between 1 and 10")
 
 
-def _score_document(
-    document: OkfDocument,
-    query: str,
-    query_tokens: list[str],
-) -> _Score:
-    fields = {
-        "title": _normalize(document.metadata.title or ""),
-        "description": _normalize(document.metadata.description or ""),
-        "tags_path": _normalize(" ".join((*document.metadata.tags, document.concept_id))),
-        "body": _normalize(document.body),
-    }
-    phrase_score = 0
-    token_score = 0
-    for field_name, text in fields.items():
-        weight = _FIELD_WEIGHTS[field_name]
-        if query in text:
-            phrase_score += weight
-        field_tokens = set(text.split())
-        token_score += weight * sum(token in field_tokens for token in query_tokens)
-    return _Score(phrase=phrase_score, tokens=token_score)
-
-
 def _normalize(value: str) -> str:
     return " ".join(value.casefold().split())
+
+
+@dataclass(frozen=True, slots=True)
+class _Index:
+    revisions: Mapping[str, Stamp | None]
+    fields: Mapping[str, _Fields]
+
+    def cost(self) -> int:
+        return (
+            1024
+            + sum(512 + sys.getsizeof(name) for name in self.revisions)
+            + sum(item.cost() for item in self.fields.values())
+        )
+
+    def reconcile(self, root: Path, revisions: dict[str, Stamp | None]) -> _Index | None:
+        if self.revisions == revisions:
+            return self
+        # A membership change or directory replacement can change which spelling
+        # wins a collision. Re-run discovery instead of trying to infer the winner.
+        if self.revisions.keys() != revisions.keys():
+            return None
+        updated = dict(self.fields)
+        for name, info in revisions.items():
+            if self.revisions[name] == info:
+                continue
+            if name not in updated or not info or not stat.S_ISREG(info[2]):
+                return None
+            checkpoint()
+            updated[name] = _Fields.of(parse_document(root / name, root))
+        return _Index(MappingProxyType(revisions), MappingProxyType(updated))
+
+
+_INDEXES = DerivedCache[Path, _Index]()
+
+
+def _reconcile(root: Path, revisions: dict[str, Stamp | None]) -> tuple[_Index | None, bool]:
+    try:
+        index = _INDEXES.get(root)
+        if isinstance(index, _Index):
+            current = index.reconcile(root, revisions)
+            return current, current is not index
+    except (MemoryError, OkfError, OSError, ValueError):
+        return None, False
+    return None, True
+
+
+def _fits(revisions: Mapping[str, Stamp | None]) -> bool:
+    # Avoid constructing a second copy of oversized bodies or following links
+    # whose targets could change without changing this directory's inventory.
+    remaining = derived_limit()
+    for name, info in revisions.items():
+        if info is None or stat.S_ISLNK(info[2]):
+            return False
+        remaining -= 512
+        if name.casefold().endswith(".md"):
+            remaining -= info[3]
+        if remaining < 0:
+            return False
+    return True
+
+
+def search_readable(
+    repository: OkfRepository, query: str, concept_type: str | None, limit: int
+) -> list[ConceptSummary]:
+    """Accelerate only unrestricted discovery. Never cache returned or authorized pages."""
+    _require_search_limit(limit)
+    normalized = _normalize(query)
+    if not normalized:
+        return []
+    root = repository.root
+    with consistent_tree(root) as revisions:
+        index, publish = _reconcile(root, revisions)
+        if index is None:
+            bundle = repository.scan_readable()
+            documents = bundle.documents.values()
+            if not publish or bundle.skipped or not _fits(revisions):
+                return search_documents(documents, query, concept_type, limit)
+            fields: dict[str, _Fields] = {}
+            for doc in documents:
+                checkpoint()
+                item = _Fields.of(doc)
+                fields[item.relative] = item
+            index = _Index(MappingProxyType(revisions), MappingProxyType(fields))
+
+        results: list[ConceptSummary] = []
+        for hit in _ranked(index.fields.values(), normalized, concept_type):
+            # File stamps select candidates only. A matching hit must still come
+            # from the exact contained revision and be readable by this process.
+            try:
+                doc = parse_document(root / hit.relative, root)
+            except OkfError as exc:
+                raise WorkspaceBusyError("workspace changed during search") from exc
+            if doc.digest != hit.digest or doc.concept_id != hit.key:
+                raise WorkspaceBusyError("workspace changed during search")
+            results.append(ConceptSummary.from_document(doc))
+            if len(results) == limit:
+                break
+
+    if publish:
+        # Publish only complete projections after the closing revision check.
+        checkpoint()
+        with suppress(MemoryError, OSError, ValueError):
+            _INDEXES.put(root, index, index.cost())
+    return results

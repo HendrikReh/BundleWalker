@@ -12,7 +12,7 @@ from socket import create_connection, socket
 import pytest
 from starlette.applications import Starlette
 
-from bundlewalker.application import ApplicationError, ApplicationErrorCode
+from bundlewalker.application import ApplicationError, ApplicationErrorCode, administration
 from bundlewalker.coordination import prompt_thread_switches
 from bundlewalker.errors import ConfigurationError
 from bundlewalker.interfaces.web import server as server_module
@@ -74,7 +74,7 @@ async def test_serve_web_discovers_explicit_workspace_before_opening_browser(
         events.append("open")
         return True
 
-    monkeypatch.setattr(server_module, "discover_workspace", tracked_discovery)
+    monkeypatch.setattr(administration, "discover_workspace", tracked_discovery)
 
     await serve_web(
         workspace.root,

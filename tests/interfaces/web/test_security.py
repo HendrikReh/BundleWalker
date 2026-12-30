@@ -312,6 +312,7 @@ async def test_the_parts_of_a_mutation_are_passed_on_as_one() -> None:
             {"type": "http.request", "body": b"{", "more_body": True},
             {"type": "http.request", "more_body": True},
             {"type": "http.request", "body": b"}"},
+            {"type": "http.disconnect"},
         ]
     )
 

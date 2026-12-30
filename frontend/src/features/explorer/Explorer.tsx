@@ -26,7 +26,7 @@ export default function Explorer({ onClose }: { onClose: () => void }) {
   });
   const query = useQuery({
     queryKey: ["folder", path],
-    queryFn: () => apiClient.explore(path),
+    queryFn: () => apiClient.explore(path ?? ""),
     enabled: !!path,
     refetchOnWindowFocus: false,
     retry: false,

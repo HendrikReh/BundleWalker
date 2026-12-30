@@ -14,7 +14,7 @@ import json
 import math
 import sys
 from base64 import urlsafe_b64encode
-from collections.abc import Mapping
+from collections.abc import Callable, Mapping
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
 from importlib import import_module, resources
@@ -22,6 +22,7 @@ from typing import TYPE_CHECKING, Any, cast
 
 from pydantic_core import to_jsonable_python
 
+from bundlewalker.agents.budget import RunLimits
 from bundlewalker.domain import OkfMetadata
 from bundlewalker.errors import ConfigurationError
 from bundlewalker.okf.repository import OkfRepository
@@ -46,6 +47,42 @@ class AgentDependencies:
     read_ids: set[str] = field(default_factory=set[str])
     current_only: bool = False
     as_of: datetime = field(default_factory=lambda: datetime.now(UTC))
+    clock: Callable[[], datetime] | None = None
+    limits: RunLimits = field(default_factory=RunLimits)
+    # Retain both revisions if the same page changes between successful tool reads.
+    read_revisions: set[tuple[str, str]] = field(default_factory=set[tuple[str, str]])
+    supporting_revisions: set[tuple[str, str]] = field(default_factory=set[tuple[str, str]])
+    passages: dict[tuple[str, str], list[tuple[int, int]]] = field(
+        default_factory=dict[tuple[str, str], list[tuple[int, int]]]
+    )
+    lengths: dict[tuple[str, str], int] = field(default_factory=dict[tuple[str, str], int])
+
+    def instant(self) -> datetime:
+        """One evaluation time per tool request, including calls during a long model run."""
+        return self.clock() if self.clock else self.as_of
+
+    def record(self, key: str, digest: str, start: int, end: int, length: int) -> None:
+        revision = key, digest
+        self.read_ids.add(key)
+        self.read_revisions.add(revision)
+        self.lengths[revision] = length
+        ranges = self.passages.setdefault(revision, [])
+        merged: list[tuple[int, int]] = []
+        for left, right in sorted([*ranges, (start, end)]):
+            if merged and left <= merged[-1][1]:
+                merged[-1] = (merged[-1][0], max(right, merged[-1][1]))
+            else:
+                merged.append((left, right))
+        self.passages[revision] = merged
+
+    def covered(self, key: str, digest: str) -> bool:
+        revision = key, digest
+        return revision in self.lengths and self.passages[revision] == [(0, self.lengths[revision])]
+
+    @property
+    def complete_ids(self) -> frozenset[str]:
+        incomplete = {k for k, d in self.read_revisions if not self.covered(k, d)}
+        return frozenset(self.read_ids - incomplete)
 
 
 def resolve_model(explicit_model: str | None, environment: Mapping[str, str]) -> str:

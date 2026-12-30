@@ -83,11 +83,15 @@ class ChangeOperation(StrEnum):
 
 
 class ReviewKind(StrEnum):
-    """What a review proposes: the changes of a source, a new Synthesis, or a refreshed one."""
+    """The operation recorded when a proposal was prepared."""
 
     INGESTION = "ingestion"
     SYNTHESIS = "synthesis"
     REFRESH = "refresh"
+    EDIT = "edit"
+    VERIFY = "verify"
+    LIFECYCLE = "lifecycle"
+    SOURCE_REPLACEMENT = "source_replacement"
 
 
 class ReviewStatus(StrEnum):
