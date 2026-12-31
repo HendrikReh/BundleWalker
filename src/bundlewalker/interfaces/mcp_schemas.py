@@ -4,6 +4,7 @@
 """Static, transport-independent MCP tool schemas."""
 
 from dataclasses import dataclass
+from typing import Literal
 
 from mcp.types import ToolAnnotations
 from pydantic import BaseModel, ConfigDict, Field
@@ -129,6 +130,15 @@ class ReviewIdInput(BaseModel):
     review_id: str = Field(pattern=r"^[0-9a-f]{32}$")
 
 
+class HandoffInput(ReviewIdInput):
+    action: Literal["apply", "discard"]
+
+
+class HandoffResult(HandoffInput):
+    owner_required: Literal[True] = True
+    status: Literal["pending", "stale"]
+
+
 @dataclass(frozen=True, slots=True)
 class ToolSpec:
     """Static metadata shared by MCP server registration and dispatch."""
@@ -164,6 +174,19 @@ _RESOLVE_REVIEW = ToolAnnotations(
     destructiveHint=True,
     idempotentHint=False,
     openWorldHint=False,
+)
+
+
+HANDOFF_SPEC = ToolSpec(
+    name="request_review_decision",
+    title="Request an owner decision",
+    description=(
+        "Return instructions for the owner to inspect this exact review. "
+        "Does not decide or send a notification."
+    ),
+    input_model=HandoffInput,
+    output_model=HandoffResult,
+    annotations=_READ_ONLY_CLOSED_WORLD,
 )
 
 

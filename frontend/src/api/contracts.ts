@@ -24,6 +24,19 @@ export type ConventionsStyle =
   | "software-agent"
   | "research-agent";
 
+export type Metric =
+  | ""
+  | "outdated-evidence"
+  | "overdue"
+  | "past-checks"
+  | "draft"
+  | "unchecked"
+  | "no-sources"
+  | "retired";
+
+export type View =
+  "connections" | "evidence" | "edit" | "version" | "lifecycle" | "verify";
+
 export interface WebAddBookmarkRequest {
   readonly path: string;
   readonly name?: string | null;
@@ -100,9 +113,26 @@ export interface WebIngestionRequest {
   readonly model?: string | null;
 }
 
+export interface WebLibraryRequest {
+  readonly query?: string;
+  readonly type?: string;
+  readonly current_only?: boolean;
+  readonly sort?: "rank" | "title" | "id";
+  readonly status?: "" | "stable" | "draft" | "deprecated" | "unknown";
+  readonly trust?: "" | "human-reviewed" | "machine-confirmed" | "unverified";
+  readonly freshness?: "" | "fresh" | "stale" | "unknown" | "malformed";
+  readonly show?: Metric;
+}
+
 export interface WebLintRequest {
   readonly semantic?: boolean;
   readonly model?: string | null;
+}
+
+export interface WebNeighborhoodRequest {
+  readonly id: string;
+  readonly digest: string;
+  readonly view: View;
 }
 
 export interface WebPassageRequest {
@@ -160,6 +190,7 @@ export const isBundleLink: Check<BundleLink> = objectOf({
 });
 
 export interface BundlePage {
+  readonly current_id?: string | null;
   readonly id: string;
   readonly type: string;
   readonly title: string;
@@ -179,6 +210,7 @@ export interface BundlePage {
 }
 
 export const isBundlePage: Check<BundlePage> = objectOf({
+  current_id: anyOf(isString, isNull),
   id: isString,
   type: isString,
   title: isString,
@@ -198,6 +230,12 @@ export const isBundlePage: Check<BundlePage> = objectOf({
 });
 
 export interface EvidenceItem {
+  readonly support?: string;
+  readonly current_reason?: string | null;
+  readonly trusted_reason?: string | null;
+  readonly failure_path?: readonly string[];
+  readonly warnings?: readonly string[];
+  readonly expires?: string | null;
   readonly concept_id: string;
   readonly digest: string;
   readonly trust: string;
@@ -212,6 +250,12 @@ export interface EvidenceItem {
 }
 
 export const isEvidenceItem: Check<EvidenceItem> = objectOf({
+  support: isString,
+  current_reason: anyOf(isString, isNull),
+  trusted_reason: anyOf(isString, isNull),
+  failure_path: arrayOf(isString),
+  warnings: arrayOf(isString),
+  expires: anyOf(isString, isNull),
   concept_id: isString,
   digest: isString,
   trust: isString,
@@ -270,12 +314,23 @@ export const isRelationship: Check<Relationship> = objectOf({
   end: anyOf(isNumber, isNull),
 });
 
-export type ReviewKind = "ingestion" | "synthesis" | "refresh";
+export type ReviewKind =
+  | "ingestion"
+  | "synthesis"
+  | "refresh"
+  | "edit"
+  | "verify"
+  | "lifecycle"
+  | "source_replacement";
 
 export const isReviewKind: Check<ReviewKind> = oneOf(
   "ingestion",
   "synthesis",
   "refresh",
+  "edit",
+  "verify",
+  "lifecycle",
+  "source_replacement",
 );
 
 export type ReviewStatus = "pending" | "stale";
@@ -533,6 +588,48 @@ export const isWebExportResponse: Check<WebExportResponse> = objectOf({
   archive: isString,
 });
 
+export interface WebLintFinding {
+  readonly origin: FindingOrigin;
+  readonly severity: Severity;
+  readonly code: string;
+  readonly message: string;
+  readonly path: string | null;
+  readonly evidence_paths: readonly string[];
+  readonly remediation: string | null;
+}
+
+export const isWebLintFinding: Check<WebLintFinding> = objectOf({
+  origin: isFindingOrigin,
+  severity: isSeverity,
+  code: isString,
+  message: isString,
+  path: anyOf(isString, isNull),
+  evidence_paths: arrayOf(isString),
+  remediation: anyOf(isString, isNull),
+});
+
+export interface WebHealthResponse {
+  readonly findings: readonly WebLintFinding[];
+  readonly deterministic_has_errors: boolean;
+  readonly total: number;
+  readonly checked: number;
+  readonly counts: Readonly<Record<string, number>>;
+  readonly severities: Readonly<Record<string, number>>;
+  readonly titles: Readonly<Record<string, string>>;
+  readonly next_cursor: string | null;
+}
+
+export const isWebHealthResponse: Check<WebHealthResponse> = objectOf({
+  findings: arrayOf(isWebLintFinding),
+  deterministic_has_errors: isBoolean,
+  total: isNumber,
+  checked: isNumber,
+  counts: recordOf(isNumber),
+  severities: recordOf(isNumber),
+  titles: recordOf(isString),
+  next_cursor: anyOf(isString, isNull),
+});
+
 export interface WebReviewResponse {
   readonly review_id: string;
   readonly kind: ReviewKind;
@@ -569,26 +666,6 @@ export const isWebIngestionResponse: Check<WebIngestionResponse> = anyOf(
   isWebPendingIngestionResponse,
 );
 
-export interface WebLintFinding {
-  readonly origin: FindingOrigin;
-  readonly severity: Severity;
-  readonly code: string;
-  readonly message: string;
-  readonly path: string | null;
-  readonly evidence_paths: readonly string[];
-  readonly remediation: string | null;
-}
-
-export const isWebLintFinding: Check<WebLintFinding> = objectOf({
-  origin: isFindingOrigin,
-  severity: isSeverity,
-  code: isString,
-  message: isString,
-  path: anyOf(isString, isNull),
-  evidence_paths: arrayOf(isString),
-  remediation: anyOf(isString, isNull),
-});
-
 export interface WebLintResponse {
   readonly findings: readonly WebLintFinding[];
   readonly deterministic_has_errors: boolean;
@@ -608,6 +685,19 @@ export const isWebMutationResponse: Check<WebMutationResponse> = objectOf({
   review_id: isString,
   status: oneOf("applied", "discarded"),
 });
+
+export interface WebNeighborhoodResponse {
+  readonly pages: readonly BundlePage[];
+  readonly issues: readonly BundleIssue[];
+  readonly truncated: boolean;
+}
+
+export const isWebNeighborhoodResponse: Check<WebNeighborhoodResponse> =
+  objectOf({
+    pages: arrayOf(isBundlePage),
+    issues: arrayOf(isBundleIssue),
+    truncated: isBoolean,
+  });
 
 export interface WebOpenBookmarkResponse {
   readonly key: string;
@@ -718,3 +808,20 @@ export const isWebWorkspaceResponse: Check<WebWorkspaceResponse> = objectOf({
   invalid_documents: isNumber,
   csrf_token: isString,
 });
+
+export interface WebWorkspaceStartResponse {
+  readonly display_name: string;
+  readonly config_version: number;
+  readonly inventory: "deferred";
+  readonly pending_review: WebPendingReviewSummary | null;
+  readonly csrf_token: string;
+}
+
+export const isWebWorkspaceStartResponse: Check<WebWorkspaceStartResponse> =
+  objectOf({
+    display_name: isString,
+    config_version: isNumber,
+    inventory: oneOf("deferred"),
+    pending_review: anyOf(isWebPendingReviewSummary, isNull),
+    csrf_token: isString,
+  });

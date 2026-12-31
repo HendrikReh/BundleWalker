@@ -111,6 +111,8 @@ class AgentFailure(StrEnum):
     REQUEST_REJECTED = "request_rejected"
     PROVIDER_FAILED = "provider_failed"
     PROVIDER_UNREACHABLE = "provider_unreachable"
+    BUDGET_EXHAUSTED = "budget_exhausted"
+    EVIDENCE_CHANGED = "evidence_changed"
     OUTPUT_REJECTED = "output_rejected"
     UNKNOWN = "unknown"
 

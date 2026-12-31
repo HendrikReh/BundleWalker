@@ -239,6 +239,12 @@ def _examples() -> dict[str, object]:
                 ),
             ),
         ),
+        "workspace_start": contracts.WebWorkspaceStartResponse(
+            display_name="knowledge",
+            config_version=3,
+            pending_review=None,
+            csrf_token="fixture-csrf-token",
+        ),
         "workspace": to_web_workspace(
             WorkspaceStatus(
                 display_name="knowledge",
@@ -261,6 +267,17 @@ def _examples() -> dict[str, object]:
                 ),
             ),
             csrf_token="fixture-csrf-token",
+        ),
+        "neighborhood": contracts.WebNeighborhoodResponse(pages=(), issues=(), truncated=False),
+        "health": contracts.WebHealthResponse(
+            total=1,
+            checked=0,
+            counts={"unchecked": 1},
+            severities={},
+            titles={},
+            findings=(),
+            deterministic_has_errors=False,
+            next_cursor=None,
         ),
         "concept_page": to_web_concept_page(ConceptPage(items=(summary,), next_cursor="page-2")),
         "concept": to_web_concept(

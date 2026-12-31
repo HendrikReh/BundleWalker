@@ -8,7 +8,7 @@ import { Link } from "react-router";
 
 import type { WebSynthesisResponse } from "../../api/contracts";
 import { confirmReview } from "../../api/pendingReview";
-import { useAsk, usePrepareSynthesis } from "../../api/queries";
+import { useAsk, usePrepareSynthesis, useWorkspace } from "../../api/queries";
 import { Answer } from "../../components/Answer";
 import { OperationProgress } from "../../components/OperationProgress";
 import { RequestError } from "../../components/RequestError";
@@ -19,6 +19,7 @@ const MAX_QUESTION_CHARACTERS = 20_000;
 /** Ask the wiki. An answer is only read, or it becomes the draft of a page. */
 export function AskPage() {
   const queryClient = useQueryClient();
+  const pending = useWorkspace({ refetchOnMount: false }).data?.pending_review;
   const [question, setQuestion] = useState("");
   const [currentOnly, setCurrentOnly] = useState(false);
   const [model, setModel] = useState("");
@@ -47,7 +48,7 @@ export function AskPage() {
   }
 
   function prepareDraft() {
-    if (busy || prepared !== null || !question.trim()) return;
+    if (busy || pending || prepared !== null || !question.trim()) return;
     setLatest("draft");
     draft.mutate(request(), {
       onSuccess: (result) => {
@@ -114,7 +115,9 @@ export function AskPage() {
           </button>
           <button
             type="button"
-            disabled={busy || prepared !== null || !question.trim()}
+            disabled={
+              busy || !!pending || prepared !== null || !question.trim()
+            }
             onClick={prepareDraft}
           >
             Ask and draft a page

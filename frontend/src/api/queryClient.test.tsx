@@ -12,6 +12,7 @@ import { act, renderHook, waitFor } from "@testing-library/react";
 import type { PropsWithChildren } from "react";
 import { afterEach, expect, test, vi } from "vitest";
 
+import { apiClient, useLibrary } from "./queries";
 import { ApiError } from "./client";
 import { createQueryClient } from "./queryClient";
 
@@ -166,4 +167,54 @@ test("a tab that becomes visible again asks for the current state", async () => 
   await act(() => vi.advanceTimersByTimeAsync(0));
 
   expect(queryFn).toHaveBeenCalledTimes(2);
+});
+
+test("Library retries a busy read only once", async () => {
+  vi.useFakeTimers();
+  const load = vi
+    .spyOn(apiClient, "library")
+    .mockRejectedValue(serverError("workspace_busy", true));
+  try {
+    const { result } = renderHook(() => useLibrary({}), { wrapper: cockpit() });
+    await act(() => vi.advanceTimersByTimeAsync(60000));
+    expect(result.current.isError).toBe(true);
+    expect(load).toHaveBeenCalledTimes(2);
+  } finally {
+    load.mockRestore();
+  }
+});
+
+test("visibility reloads only the first filtered Library page", async () => {
+  vi.useFakeTimers();
+  const load = vi
+    .spyOn(apiClient, "library")
+    .mockResolvedValueOnce({ items: [], next_cursor: "second" })
+    .mockResolvedValueOnce({ items: [], next_cursor: null })
+    .mockResolvedValue({ items: [], next_cursor: "new" });
+  try {
+    const selection = { query: "agents", current_only: true };
+    const { result } = renderHook(() => useLibrary(selection), {
+      wrapper: cockpit(),
+    });
+    await act(() => vi.advanceTimersByTimeAsync(10));
+    await act(async () => {
+      await result.current.fetchNextPage();
+    });
+    await act(() => vi.advanceTimersByTimeAsync(10));
+    expect(result.current.data?.pages).toHaveLength(2);
+    act(() => focusManager.setFocused(false));
+    await act(() => vi.advanceTimersByTimeAsync(2000));
+    act(() => focusManager.setFocused(true));
+    await act(() => vi.advanceTimersByTimeAsync(10));
+    expect(load.mock.calls).toEqual([
+      [selection, null],
+      [selection, "second"],
+      [selection, null],
+    ]);
+    expect(result.current.data?.pages).toEqual([
+      { items: [], next_cursor: "new" },
+    ]);
+  } finally {
+    load.mockRestore();
+  }
 });

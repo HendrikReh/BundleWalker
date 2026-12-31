@@ -16,6 +16,8 @@ from mcp.client.stdio import StdioServerParameters, stdio_client
 from benchmarks.contracts import SampleObservation, ScenarioName
 from benchmarks.fixtures import GeneratedFixture
 
+# Release A deliberately keeps the legacy measurement comparable. Explicit roles
+# are exercised separately by the installed lifecycle probe and the role fixture.
 EXPECTED_TOOL_NAMES = (
     "apply_review",
     "ask",

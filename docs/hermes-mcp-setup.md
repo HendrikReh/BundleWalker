@@ -1,5 +1,12 @@
 # Connect Hermes Agent to BundleWalker over MCP
 
+**Unreleased compatibility release.** The unconfigured examples below retain
+provider selection and direct decisions. For owner approval, append
+`--prepare --allow-configured-model` to the server command, forward the
+owner's configured model and provider credential, and reload Hermes. Check
+that `apply_review` and `discard_review` are absent. Grant source ingestion
+and semantic lint separately. See [explicit roles](user-guide.md#explicit-mcp-roles).
+
 Use this specialist guide after you have initialized a BundleWalker workspace and confirmed that
 Hermes runs on the same machine. It covers only Hermes-specific registration, tool selection,
 credential forwarding, reload, troubleshooting, and removal for one local `stdio` connection.

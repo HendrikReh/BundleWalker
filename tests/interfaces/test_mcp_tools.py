@@ -1523,3 +1523,292 @@ async def test_the_pending_review_reads_the_same_as_tool_and_as_resource(
     assert isinstance(called.content[0], types.TextContent)
     assert isinstance(read.contents[0], types.TextResourceContents)
     assert called.content[0].text == read.contents[0].text
+
+
+@pytest.mark.parametrize("configured", [True, False])
+async def test_model_grants_precede_context_and_never_grant_source_or_semantics(
+    application: WorkspaceApplication, monkeypatch: pytest.MonkeyPatch, configured: bool
+) -> None:
+    from bundlewalker.application.access import ProviderGrants
+    from bundlewalker.workflows import context
+
+    grants = (
+        ProviderGrants(configured="test:model")
+        if configured
+        else ProviderGrants(models=frozenset({"test:model"}))
+    )
+    server = create_mcp_server(application, prepare=True, grants=grants)
+    async with create_connected_server_and_client_session(server) as session:
+        question = {"question": "What do agents use?"}
+        reads: list[bool] = []
+
+        def block(*args: object) -> str:
+            reads.append(True)
+            raise AssertionError
+
+        with monkeypatch.context() as patch:
+            patch.setattr(context, "read_context", block)
+            for name, args in [
+                ("ask", {**question, "model": "other:model"}),
+                ("ask", {**question, "model": "test:model"} if configured else question),
+                ("lint", {"semantic": True, "model": "test:model"}),
+                (
+                    "prepare_ingestion",
+                    {"source_name": "x.txt", "content": "private", "model": "test:model"},
+                ),
+            ]:
+                result = await session.call_tool(name, args)
+                assert result.isError and "private" not in str(result)
+            assert not reads
+        allowed = await session.call_tool(
+            "ask", question if configured else {**question, "model": "test:model"}
+        )
+        assert not allowed.isError
+        assert not (await session.call_tool("lint", {})).isError
+
+
+async def test_handoff_does_not_authorize_resolution(
+    application_with_pending_review: WorkspaceApplication,
+) -> None:
+    app = application_with_pending_review
+    pending = await app.get_pending_review()
+    assert pending
+    args = {"review_id": pending.review_id, "action": "apply"}
+    name = "request_review_decision"
+    async with create_connected_server_and_client_session(
+        create_mcp_server(app, full_access=True)
+    ) as session:
+        assert (await session.call_tool(name, {**args, "review_id": "0" * 32})).isError
+        assert (await session.call_tool(name, {**args, "approved": True})).isError
+        assert not (await session.call_tool(name, args)).isError
+    restarted = WorkspaceApplication(app.workspace)
+    assert (await restarted.get_pending_review()) == pending
+    (app.workspace.wiki_dir / "topics/agents.md").write_text("---\ntype: Topic\n---\nChanged\n")
+    async with create_connected_server_and_client_session(
+        create_mcp_server(restarted, full_access=True)
+    ) as session:
+        assert (await session.call_tool(name, args)).isError
+        assert not (await session.call_tool(name, {**args, "action": "discard"})).isError
+        assert await restarted.get_pending_review()
+        await restarted.discard_review(pending.review_id)
+        assert (await session.call_tool(name, args)).isError
+
+
+async def test_exact_handoff_id_and_private_events(
+    application: WorkspaceApplication, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from bundlewalker.application import audit
+    from bundlewalker.application.access import ProviderGrants
+
+    monkeypatch.setenv("BUNDLEWALKER_AUDIT", "1")
+    monkeypatch.setenv("XDG_STATE_HOME", str(tmp_path / "local"))
+    server = create_mcp_server(
+        application, full_access=True, grants=ProviderGrants(configured="test:model")
+    )
+    async with create_connected_server_and_client_session(server) as session:
+        question = {"question": "What do agents use?"}
+        first = await session.call_tool("prepare_synthesis", question)
+        assert not first.isError
+        review = await application.get_pending_review()
+        assert review
+        args = {"review_id": review.review_id, "action": "discard"}
+        assert not (await session.call_tool("request_review_decision", args)).isError
+        await application.discard_review(review.review_id)
+        assert not (await session.call_tool("prepare_synthesis", question)).isError
+        second = await application.get_pending_review()
+        assert second and second.review_id != review.review_id
+        assert (await session.call_tool("request_review_decision", args)).isError
+        assert (await session.call_tool("apply_review", {"review_id": second.review_id})).isError
+        assert await application.get_pending_review() == second
+    events = audit.history()
+    assert events[0].model_id and events[0].interface == "mcp"
+    assert events[1].decision is None and events[1].review_id == review.review_id
+    assert events[2].decision == "discard" and events[2].interface == "cli"
+    assert events[-1].outcome == "denied"
+    for private in [
+        "What do agents use?",
+        "test:model",
+        "topics/agents",
+        "Agents can",
+        str(tmp_path),
+    ]:
+        assert private not in str(events)
+
+
+async def test_discovery_only_offers_granted_disclosures(application: WorkspaceApplication) -> None:
+    from bundlewalker.application.access import ProviderGrants
+
+    explicit = create_mcp_server(
+        application, prepare=True, grants=ProviderGrants(models=frozenset({"test:model"}))
+    )
+    async with create_connected_server_and_client_session(explicit) as session:
+        tools = {t.name: t for t in (await session.list_tools()).tools}
+        assert set(tools["lint"].inputSchema["properties"]) == set()
+        assert tools["lint"].annotations and tools["lint"].annotations.openWorldHint is False
+        assert "model" in tools["ask"].inputSchema["required"]
+        assert tools["ask"].inputSchema["properties"]["model"]["enum"] == ["test:model"]
+    async with create_connected_server_and_client_session(
+        create_mcp_server(application)
+    ) as session:
+        tools = {t.name: t for t in (await session.list_tools()).tools}
+        assert "model" not in tools["ask"].inputSchema["required"]
+        assert "semantic" in tools["lint"].inputSchema["properties"]
+
+
+async def test_handoff_cannot_commit_during_owner_decision(
+    application_with_pending_review: WorkspaceApplication, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    import asyncio
+
+    from bundlewalker.application import ReviewResult
+
+    app = application_with_pending_review
+    pending = await app.get_pending_review()
+    assert pending
+    started = asyncio.Event()
+    release = asyncio.Event()
+    original = app.get_pending_review
+
+    async def delayed() -> ReviewResult | None:
+        started.set()
+        await release.wait()
+        return await original()
+
+    monkeypatch.setattr(app, "get_pending_review", delayed)
+    async with create_connected_server_and_client_session(
+        create_mcp_server(app, full_access=True)
+    ) as session:
+        task = asyncio.create_task(
+            session.call_tool(
+                "request_review_decision", {"review_id": pending.review_id, "action": "apply"}
+            )
+        )
+        await asyncio.wait_for(started.wait(), timeout=10)
+        await app.discard_review(pending.review_id)
+        release.set()
+        assert (await task).isError
+        assert await original() is None
+        assert not (app.workspace.wiki_dir / "syntheses/agent-tools.md").exists()
+
+
+async def test_granted_run_exposes_counts_and_no_raw_provider_content(tmp_path: Path) -> None:
+    from pydantic_ai.messages import ModelMessage, ModelResponse, ToolCallPart
+    from pydantic_ai.models.function import AgentInfo, FunctionModel
+
+    from bundlewalker.agents.query import run_query_agent
+    from bundlewalker.application.access import ProviderGrants
+
+    calls = 0
+
+    def respond(messages: list[ModelMessage], info: AgentInfo) -> ModelResponse:
+        nonlocal calls
+        calls += 1
+        if calls == 1:
+            return ModelResponse(
+                parts=[ToolCallPart(tool_name="read_concept", args={"concept_id": "topics/agents"})]
+            )
+        return ModelResponse(
+            parts=[
+                ToolCallPart(
+                    tool_name=info.output_tools[0].name,
+                    args=agents_answer().model_dump(mode="json"),
+                )
+            ]
+        )
+
+    async def query(
+        model: QueryAgentModel, dependencies: AgentDependencies, question: str
+    ) -> tuple[CitedAnswer, frozenset[str]]:
+        assert model == "test:allowed"
+        return await run_query_agent(FunctionModel(respond), dependencies, question)
+
+    application = WorkspaceApplication(
+        _workspace(tmp_path), ApplicationDependencies(query_runner=query)
+    )
+    server = create_mcp_server(
+        application, prepare=True, grants=ProviderGrants(configured="test:allowed")
+    )
+    async with create_connected_server_and_client_session(server) as session:
+        result = await session.call_tool("ask", {"question": "synthetic private question"})
+        assert not result.isError and result.meta
+        counts = result.meta["bundlewalker/usage"]
+        assert counts["requests"] == calls == 2
+        assert counts["input_tokens"] > 0 and counts["output_tokens"] > 0
+        assert all(isinstance(n, int) for n in counts.values())
+        assert "synthetic private" not in str(result.meta)
+
+
+async def test_ingestion_and_semantic_grants_are_independent(
+    application: WorkspaceApplication,
+) -> None:
+    from bundlewalker.application.access import ProviderGrants
+
+    args = {"source_name": "notes.txt", "content": "evidence\n"}
+    for source in (False, True):
+        grants = ProviderGrants(configured="test:model", source=source, semantic=not source)
+        server = create_mcp_server(application, prepare=True, grants=grants)
+        async with create_connected_server_and_client_session(server) as session:
+            lint = await session.call_tool("lint", {"semantic": True})
+            assert lint.isError == source
+            ingested = await session.call_tool("prepare_ingestion", args)
+            assert ingested.isError != source
+            assert bool(await application.get_pending_review()) == source
+            assert not tree_bytes(application.workspace.raw_dir)
+
+
+async def test_run_exhaustion_never_stages_or_restarts(tmp_path: Path) -> None:
+    from pydantic_ai.messages import ModelMessage, ModelResponse, ToolCallPart
+    from pydantic_ai.models.function import AgentInfo, FunctionModel
+
+    from bundlewalker.agents.budget import RunLimits
+    from bundlewalker.agents.query import run_query_agent
+    from bundlewalker.application.access import ProviderGrants
+
+    calls = 0
+
+    def respond(messages: list[ModelMessage], info: AgentInfo) -> ModelResponse:
+        nonlocal calls
+        calls += 1
+        return ModelResponse(
+            parts=[ToolCallPart(tool_name="read_concept", args={"concept_id": "topics/agents"})]
+        )
+
+    async def query(
+        model: QueryAgentModel, dependencies: AgentDependencies, question: str
+    ) -> tuple[CitedAnswer, frozenset[str]]:
+        dependencies.limits = RunLimits(requests=1)
+        return await run_query_agent(FunctionModel(respond), dependencies, question)
+
+    application = WorkspaceApplication(
+        _workspace(tmp_path), ApplicationDependencies(query_runner=query)
+    )
+    server = create_mcp_server(
+        application, prepare=True, grants=ProviderGrants(configured="test:allowed")
+    )
+    async with create_connected_server_and_client_session(server) as session:
+        result = await session.call_tool(
+            "prepare_synthesis", {"question": "synthetic private question"}
+        )
+        assert result.isError and result.structuredContent
+        error = result.structuredContent["error"]
+        assert not error["retryable"] and "limit" in error["message"]
+        assert result.meta and result.meta["bundlewalker/usage"]["requests"] == 1
+        assert calls == 1 and await application.get_pending_review() is None
+
+
+async def test_deterministic_search_reports_start_and_completion(
+    application: WorkspaceApplication,
+) -> None:
+    events: list[float] = []
+
+    async def progress(progress: float, total: float | None, message: str | None) -> None:
+        events.append(progress)
+
+    async with create_connected_server_and_client_session(
+        create_mcp_server(application)
+    ) as session:
+        result = await session.call_tool(
+            "search_concepts", {"query": "agents"}, progress_callback=progress
+        )
+    assert not result.isError
+    assert events == [0.0, 1.0]

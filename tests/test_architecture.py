@@ -31,18 +31,20 @@ LAYERS: tuple[frozenset[str], ...] = (
     frozenset({"compatibility"}),
     frozenset({"agents", "transactions"}),
     frozenset({"changes", "retrieval"}),
+    frozenset({"evidence"}),
+    frozenset({"originals"}),
     frozenset({"coordination"}),
     frozenset({"workspace"}),
     frozenset({"okf"}),
     frozenset({"conventions"}),
     frozenset({"domain"}),
-    frozenset({"build", "convention_presets", "errors", "files", "logs", "paths"}),
+    frozenset({"build", "cancellation", "convention_presets", "errors", "files", "logs", "paths"}),
     frozenset({""}),
 )
 # An interface turns requests into calls of the application and its results into output. It
 # reaches the layers between the application and these parts through the application only.
 OPEN_TO_INTERFACES = frozenset(
-    {"application", "conventions", "coordination", "domain", "errors", "logs", "paths", "workspace"}
+    {"application", "conventions", "coordination", "domain", "errors", "logs", "paths"}
 )
 MODEL_LIBRARY = "pydantic_ai"
 # The modules that import the model library where they start: see bundlewalker.agents.runtime.
@@ -184,3 +186,83 @@ def test_only_the_runtime_of_the_agents_imports_the_model_library() -> None:
     # A module that imported one of them where it starts would bring the library into every
     # command, the ones that run no model too.
     assert at_the_start == []
+
+
+def test_only_the_review_service_decides_pending_reviews() -> None:
+    decisions = {"apply_pending_review", "discard_pending_review"}
+    for module, path in _modules().items():
+        if (
+            _part(module) not in {"application", "interfaces"}
+            or module == "bundlewalker.application.reviews"
+        ):
+            continue
+        tree = ast.parse(path.read_text())
+        for node in ast.walk(tree):
+            if isinstance(node, ast.ImportFrom) and node.module == "bundlewalker.transactions":
+                assert not decisions.intersection(alias.name for alias in node.names), module
+            if isinstance(node, ast.Attribute):
+                assert node.attr not in decisions, module
+
+
+def test_adapters_cannot_submit_workspace_callbacks() -> None:
+    from bundlewalker.application import WorkspaceApplication
+
+    assert not hasattr(WorkspaceApplication, "inspect_bundle")
+    for module, path in _modules().items():
+        if _part(module) == "interfaces":
+            tree = ast.parse(path.read_text())
+            for node in ast.walk(tree):
+                if isinstance(node, ast.Attribute):
+                    assert node.attr not in {"inspect_bundle", "source_versions"}, module
+
+
+def test_model_workflows_are_behind_application_operations() -> None:
+    users = {
+        found.module
+        for found in _imports()
+        if _part(found.module) == "application"
+        and found.target
+        in {
+            "bundlewalker.workflows.ask",
+            "bundlewalker.workflows.ingest",
+            "bundlewalker.workflows.lint",
+        }
+    }
+    assert users == {
+        "bundlewalker.application.execution",
+        "bundlewalker.application.model_operations",
+    }
+
+
+def test_facade_only_composes_application_services() -> None:
+    forbidden = [
+        str(found)
+        for found in _within_the_package(_imports())
+        if found.module == "bundlewalker.application.facade"
+        and _part(found.target) != "application"
+    ]
+    assert forbidden == []
+
+
+def test_owner_administration_is_not_exposed_to_servers() -> None:
+    owner_only = {"LifecycleApplication", "DiagnosticsApplication"}
+    for module, path in _modules().items():
+        if _part(module) != "interfaces" or module == "bundlewalker.interfaces.cli":
+            continue
+        tree = ast.parse(path.read_text())
+        for name, _line, _when in _imported_names(tree):
+            assert name.rsplit(".", 1)[-1] not in owner_only, module
+            assert not name.startswith(
+                ("bundlewalker.application.lifecycle", "bundlewalker.application.diagnostics")
+            ), module
+        for node in ast.walk(tree):
+            if isinstance(node, ast.Attribute):
+                assert node.attr not in owner_only, module
+
+
+def test_public_facade_and_dependencies_remain_importable() -> None:
+    from bundlewalker import application
+    from bundlewalker.application import facade
+
+    assert application.WorkspaceApplication is facade.WorkspaceApplication
+    assert application.ApplicationDependencies is facade.ApplicationDependencies

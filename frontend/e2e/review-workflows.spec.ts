@@ -1,6 +1,8 @@
 // Copyright (C) 2026 Hendrik Reh
 // SPDX-License-Identifier: LicenseRef-BundleWalker-NC-1.0
 
+import { join } from "node:path";
+import { writeFileSync, readFileSync, unlinkSync } from "node:fs";
 import { execFileSync } from "node:child_process";
 
 import AxeBuilder from "@axe-core/playwright";
@@ -269,4 +271,36 @@ test("continues after discard and cancels only the files behind an open review",
   await expect(
     page.getByRole("listitem").filter({ hasText: "autumn.md" }),
   ).toContainText("Cancelled");
+});
+
+test("a proposal that becomes stale during confirmation preserves the owner's edit", async ({
+  page,
+}) => {
+  await preparePaste(page, "stale-confirm.md");
+  await page
+    .getByRole("button", { name: "Apply proposal", exact: true })
+    .click();
+  const dialog = page.getByRole("dialog", { name: "Apply this proposal?" });
+  await expect(dialog).toBeVisible();
+  const edit = join(
+    smokeState.workspace,
+    "wiki",
+    "topics",
+    "external-stale.md",
+  );
+  const contents = "---\ntype: Topic\n---\nOwner edit\n";
+  writeFileSync(edit, contents, { flag: "wx" });
+  try {
+    await dialog.getByRole("button", { name: "Apply", exact: true }).click();
+    await expect(page.getByText(/proposal is stale/i)).toBeVisible();
+    await expect(dialog).not.toBeVisible();
+    await expect(
+      page.getByRole("button", { name: "Apply proposal", exact: true }),
+    ).toBeDisabled();
+    await decide(page, "Discard");
+    await expect(page.getByRole("heading", { name: "Library" })).toBeVisible();
+    expect(readFileSync(edit, "utf8")).toBe(contents);
+  } finally {
+    unlinkSync(edit);
+  }
 });

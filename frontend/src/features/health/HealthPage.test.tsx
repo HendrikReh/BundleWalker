@@ -6,7 +6,6 @@ import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
 
 import type { WebLintFinding } from "../../api/contracts";
-import { bundleLink, bundleOf, bundlePage } from "../../test/bundle";
 import { renderCockpit, requestsTo, serve } from "../../test/cockpit";
 import { jsonResponse } from "../../test/responses";
 
@@ -23,25 +22,24 @@ function finding(values: Partial<WebLintFinding>): WebLintFinding {
   };
 }
 
-const snapshot = bundleOf([
-  bundlePage("topics/agents", { title: "Agents" }),
-  bundlePage("topics/tools", { title: "Tools", trust: "unverified" }),
-  bundlePage("topics/old", { title: "Old", freshness: "stale" }),
-  bundlePage("topics/guide", {
-    title: "Guide",
-    links: [bundleLink("citation", "topics/old", "1")],
-  }),
-]);
-
 function answer(...findings: readonly WebLintFinding[]) {
   return {
     findings,
+    total: 4,
+    checked: 3,
+    counts: { "outdated-evidence": 1, overdue: 1 },
+    titles: { "topics/agents.md": "Agents", "topics/tools.md": "Tools" },
+    next_cursor: null,
+    severities: {
+      error: findings.filter((f) => f.severity === "error").length,
+      warning: findings.filter((f) => f.severity === "warning").length,
+    },
     deterministic_has_errors: findings.some((f) => f.severity === "error"),
   };
 }
 
 function serveHealth(lint: unknown) {
-  serve({ "/api/v1/explorer": snapshot, "/api/v1/lint": lint });
+  serve({ "/api/v1/health": lint, "/api/v1/lint": lint });
 }
 
 const sentRequests = () =>
@@ -57,7 +55,9 @@ test("checks once on opening and asks no model", async () => {
   renderCockpit("/health");
 
   await screen.findByText("No problems found.");
-  expect(sentRequests()).toEqual([{ semantic: false, model: null }]);
+  expect(sentRequests()).toEqual([]);
+  expect(requestsTo("/api/v1/health")).toHaveLength(1);
+  expect(requestsTo("/api/v1/explorer")).toHaveLength(0);
 });
 
 test("puts errors first, one group for each problem, with its pages as links", async () => {
@@ -133,9 +133,7 @@ test("a model is asked only by its own button, once at a time", async () => {
   const button = screen.getByRole("button", { name: "Check with a model" });
   await user.click(button);
   await user.click(button);
-  expect(sentRequests().slice(1)).toEqual([
-    { semantic: true, model: "test:model" },
-  ]);
+  expect(sentRequests()).toEqual([{ semantic: true, model: "test:model" }]);
 
   resolve(
     jsonResponse(
@@ -185,4 +183,24 @@ test("a failed check says so and can be repeated", async () => {
   await waitFor(() =>
     expect(screen.getByText("No problems found.")).toBeTruthy(),
   );
+});
+
+test("refresh drops continuation pages and requests one report", async () => {
+  const user = userEvent.setup();
+  serve({
+    "/api/v1/health": { ...answer(finding({})), next_cursor: "second" },
+    "/api/v1/health?cursor=second": answer(
+      finding({ code: "LATE", message: "Another issue." }),
+    ),
+  });
+  renderCockpit("/health");
+  await user.click(
+    await screen.findByRole("button", { name: "Load more findings" }),
+  );
+  await screen.findByText("Another issue.");
+  serveHealth(answer());
+  await user.click(screen.getByRole("button", { name: "Check again" }));
+  await screen.findByText("No problems found.");
+  expect(requestsTo("/api/v1/health")).toHaveLength(2);
+  expect(requestsTo("/api/v1/health?cursor=second")).toHaveLength(1);
 });

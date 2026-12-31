@@ -698,6 +698,11 @@ def test_only_a_plain_environment_variable_name_is_ever_relayed(variable: str | 
             "the model did not return a usable result; try again or use another model",
             True,
         ),
+        (
+            AgentFailure.EVIDENCE_CHANGED,
+            "A page changed during the model run. Review it before trying again.",
+            False,
+        ),
         (AgentFailure.UNKNOWN, "model-backed operation failed", True),
     ],
 )

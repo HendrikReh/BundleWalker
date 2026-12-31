@@ -83,7 +83,7 @@ function FromExplorer() {
 }
 
 function DefaultRoute() {
-  const workspace = useWorkspace();
+  const workspace = useWorkspace({ refetchOnMount: false });
   if (workspace.data === undefined && workspace.error)
     return (
       <PageRequestError title="Workspace unavailable" error={workspace.error} />

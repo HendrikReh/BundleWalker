@@ -37,7 +37,7 @@ const synthesis = {
   },
 };
 
-function renderAsk() {
+function renderAsk(route = "/ask") {
   const queryClient = new QueryClient({
     defaultOptions: {
       queries: { retry: false },
@@ -46,7 +46,7 @@ function renderAsk() {
   });
   return render(
     <QueryClientProvider client={queryClient}>
-      <MemoryRouter initialEntries={["/ask"]}>
+      <MemoryRouter initialEntries={[route]}>
         <AppRoutes />
       </MemoryRouter>
     </QueryClientProvider>,
@@ -60,6 +60,93 @@ beforeEach(() => {
 afterEach(() => {
   vi.unstubAllGlobals();
 });
+
+test.each([
+  ["/ask", "/api/v1/syntheses", "Question", "Ask and draft a page"],
+  [
+    "/refresh/syntheses/agent-framework",
+    "/api/v1/refreshes",
+    "What should change?",
+    "Prepare proposal",
+  ],
+])(
+  "shows a review that went stale at publication on %s",
+  async (route, endpoint, label, action) => {
+    let published = false;
+    let inspected = false;
+    const stale = {
+      ...synthesis.review,
+      kind: route === "/ask" ? "synthesis" : "refresh",
+      status: "stale",
+    };
+    vi.mocked(fetch).mockImplementation(async (input) => {
+      const path = String(input);
+      if (path === "/api/v1/workspace") {
+        return jsonResponse({
+          ...workspace,
+          pending_review: published
+            ? {
+                review_id: reviewId,
+                kind: stale.kind,
+                status: stale.status,
+                summary: stale.summary,
+              }
+            : null,
+        });
+      }
+      if (path === "/api/v1/concepts/syntheses/agent-framework") {
+        return jsonResponse({
+          concept_id: "syntheses/agent-framework",
+          type: "Synthesis",
+          title: "Agent framework",
+          description: "An answer.",
+          tags: [],
+          markdown: "Original",
+          digest: "a".repeat(64),
+        });
+      }
+      if (path === endpoint) {
+        published = true;
+        return jsonResponse(
+          {
+            error: {
+              code: "review_stale",
+              message: "review is stale",
+              retryable: false,
+              review_id: null,
+              diagnostic_id: null,
+            },
+          },
+          409,
+        );
+      }
+      if (path === "/api/v1/review") {
+        inspected = published;
+        return jsonResponse(stale);
+      }
+      throw new Error("Unexpected request");
+    });
+    const user = userEvent.setup();
+    renderAsk(route);
+    await user.type(
+      await screen.findByRole("textbox", { name: label }),
+      "Use evidence",
+    );
+    await user.click(
+      screen.getByRole("checkbox", { name: "Use current sources only" }),
+    );
+    const submit = screen.getByRole("button", { name: action });
+    await user.click(submit);
+    await screen.findByText("review is stale");
+    const link = await screen.findByRole("link", { name: "Open the proposal" });
+    expect(link.getAttribute("href")).toBe("/review/" + reviewId);
+    expect(inspected).toBe(true);
+    expect(submit).toHaveProperty("disabled", true);
+    expect(
+      screen.queryByRole("heading", { name: synthesis.answer.title }),
+    ).toBeNull();
+  },
+);
 
 test("drafting a page is a request of its own and does not ask twice", async () => {
   let workspaceCalls = 0;

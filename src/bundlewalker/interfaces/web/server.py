@@ -20,13 +20,13 @@ from starlette.applications import Starlette
 
 from bundlewalker import __version__
 from bundlewalker.application import ApplicationError, WorkspaceApplication, translate_error
+from bundlewalker.application.administration import Workspace, web_target
 from bundlewalker.coordination import prompt_thread_switches
-from bundlewalker.errors import BundleWalkerError, WorkspaceError
+from bundlewalker.errors import BundleWalkerError
 from bundlewalker.interfaces.web.app import create_web_app
 from bundlewalker.interfaces.web.assets import validate_web_assets
 from bundlewalker.interfaces.web.security import BrowserSessionStore
 from bundlewalker.logs import debug_requested, enable_debug_log
-from bundlewalker.workspace import Workspace, discover_workspace
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -64,18 +64,8 @@ async def serve_web(
     server_factory: ServerFactory | None = None,
 ) -> None:
     """Launch the manager only when implicit discovery finds no workspace."""
-    try:
-        workspace = (
-            workspace_path
-            if isinstance(workspace_path, Workspace)
-            else discover_workspace(workspace_path)
-        )
-    except WorkspaceError:
-        if workspace_path is not None:
-            raise
-        application = None
-    else:
-        application = WorkspaceApplication(workspace)
+    workspace = web_target(workspace_path)
+    application = WorkspaceApplication(workspace) if workspace is not None else None
     web_assets = validate_web_assets()
     listener = bind_loopback_socket()
     sessions: BrowserSessionStore | None = None

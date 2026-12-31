@@ -262,6 +262,12 @@ class RelationshipResult(BaseModel):
 
 
 class EvidenceItem(BaseModel):
+    support: str = "unknown"
+    current_reason: str | None = None
+    trusted_reason: str | None = None
+    failure_path: tuple[str, ...] = ()
+    warnings: tuple[str, ...] = ()
+    expires: str | None = None
     model_config = ConfigDict(extra="forbid", frozen=True, strict=True)
     concept_id: str
     digest: str

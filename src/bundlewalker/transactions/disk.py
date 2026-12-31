@@ -11,6 +11,7 @@ import shutil
 import tempfile
 from contextlib import suppress
 from pathlib import Path
+from typing import NamedTuple
 
 from bundlewalker import files
 from bundlewalker.errors import TransactionError
@@ -24,7 +25,18 @@ class _TreeContainsSymlinkError(TransactionError):
     """A tree that was to be hashed where it is holds a symbolic link."""
 
 
-def copy_tree_materialized(source: Path, destination: Path) -> None:
+class Link(NamedTuple):
+    path: str
+    target_digest: str
+
+
+def link_state(root: Path, name: str) -> Link:
+    """Bind the literal target without putting private filesystem paths in a review."""
+    target = os.fsencode(os.readlink(root / name))
+    return Link(name, hashlib.sha256(target).hexdigest())
+
+
+def copy_tree_materialized(source: Path, destination: Path) -> tuple[Link, ...]:
     """Copy a tree with every symbolic link replaced by what it points to.
 
     What another program keeps in the tree is not copied.
@@ -32,14 +44,17 @@ def copy_tree_materialized(source: Path, destination: Path) -> None:
     if path_is_symlink(source) or not path_is_dir(source):
         raise TransactionError(f"workspace tree is not a regular directory: {source}")
     resolved_source = source.resolve(strict=False)
+    links: list[Link] = []
     try:
-        for _, entry in _tree_entries(source):
+        for relative, entry in _tree_entries(source):
             if entry.is_symlink():
+                links.append(link_state(source, relative))
                 target = Path(entry.path).resolve(strict=True)
                 if not target.is_relative_to(resolved_source):
                     raise TransactionError(f"workspace symlink escapes its tree: {entry.path}")
         destination.parent.mkdir(parents=True, exist_ok=True)
         shutil.copytree(source, destination, symlinks=False, ignore=names_of_other_programs)
+        return tuple(links)
     except (OSError, RuntimeError) as exc:
         raise TransactionError(f"could not stage workspace tree: {source}") from exc
 
@@ -103,13 +118,17 @@ def _tree_entries(root: Path) -> list[tuple[str, os.DirEntry[str]]]:
 
 
 def materialized_tree_digest(source: Path, transaction_dir: Path) -> str:
-    """Return the identity of a tree as if every symbolic link in it were what it points to.
+    return materialized_tree_state(source, transaction_dir)[0]
+
+
+def materialized_tree_state(source: Path, transaction_dir: Path) -> tuple[str, tuple[Link, ...]]:
+    """Return the materialized digest and the paths of the links it flattens.
 
     A tree without links is its own materialized form and is hashed where it is. Only a tree
     that holds a link is copied first, with the links followed.
     """
     try:
-        return tree_digest(source)
+        return tree_digest(source), ()
     except _TreeContainsSymlinkError:
         pass
     scratch_parent = transaction_dir if path_is_dir(transaction_dir) else transaction_dir.parent
@@ -124,8 +143,8 @@ def materialized_tree_digest(source: Path, transaction_dir: Path) -> str:
         raise TransactionError("could not create tree identity staging") from exc
     try:
         materialized = scratch / "tree"
-        copy_tree_materialized(source, materialized)
-        return tree_digest(materialized)
+        links = copy_tree_materialized(source, materialized)
+        return tree_digest(materialized), links
     finally:
         _remove_tree_if_safe(scratch)
 

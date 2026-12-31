@@ -6,12 +6,7 @@ import { Link, useNavigate, useParams, useSearchParams } from "react-router";
 
 import { useQuery } from "@tanstack/react-query";
 import { encodeConceptRoute } from "../../routing/conceptRoute";
-import {
-  apiClient,
-  evidenceQuery,
-  useBundle,
-  useConcept,
-} from "../../api/queries";
+import { apiClient, evidenceQuery, useConcept } from "../../api/queries";
 import type { WebConceptResponse } from "../../api/contracts";
 import type { Citation } from "../../components/citations";
 import { citationId, readCitations } from "../../components/citations";
@@ -26,7 +21,7 @@ import { Verification } from "../explorer/Verification";
 import { splitFrontmatter } from "./frontmatter";
 import { PageActions } from "./PageActions";
 import { metadataTimestamp } from "./timestamp";
-import { WithSnapshot } from "./WithSnapshot";
+import { WithNeighborhood } from "./WithNeighborhood";
 
 const UPDATED_FORMAT = new Intl.DateTimeFormat(undefined, {
   dateStyle: "medium",
@@ -134,16 +129,46 @@ function CurrentState({
       </p>
     );
   return (
-    <PageState
-      {...state}
-      replacement={
-        state.successor ? (
-          <Link to={`/browse/${encodeConceptRoute(state.successor)}`}>
-            {state.successor}
-          </Link>
-        ) : null
-      }
-    />
+    <>
+      <PageState
+        {...state}
+        replacement={
+          state.successor ? (
+            <Link to={`/browse/${encodeConceptRoute(state.successor)}`}>
+              {state.successor}
+            </Link>
+          ) : null
+        }
+      />
+      {state.support === "changed" && (
+        <p role="status">
+          Supporting evidence has changed. Check this page again.
+        </p>
+      )}
+      {state.support === "unknown" && state.trust === "human-reviewed" && (
+        <p>Earlier checks have no confirmed evidence history.</p>
+      )}
+      {state.current_reason && (
+        <p>
+          Excluded from current results (
+          {state.current_reason.replaceAll("_", " ")}).{" "}
+          {state.failure_path?.join(" → ")}
+        </p>
+      )}
+      {state.trusted_reason && !state.current_reason && (
+        <p>
+          Trusted access unavailable (
+          {state.trusted_reason.replaceAll("_", " ")}).{" "}
+          {state.failure_path?.join(" → ")}
+        </p>
+      )}
+      {state.warnings?.includes("missing_deadline") && (
+        <p>A review date is missing in the evidence chain.</p>
+      )}
+      {state.warnings?.includes("uncited") && (
+        <p>The evidence chain includes a note without citations.</p>
+      )}
+    </>
   );
 }
 
@@ -249,7 +274,7 @@ function ConnectionsView({
 }) {
   const navigate = useNavigate();
   return (
-    <WithSnapshot id={concept_id} digest={digest}>
+    <WithNeighborhood view="connections" id={concept_id} digest={digest}>
       {(page, pages) => (
         <Graph
           key={page.id}
@@ -260,7 +285,7 @@ function ConnectionsView({
           }
         />
       )}
-    </WithSnapshot>
+    </WithNeighborhood>
   );
 }
 
@@ -270,10 +295,9 @@ function EvidenceView({
   readonly concept: WebConceptResponse;
 }) {
   const navigate = useNavigate();
-  const issues = useBundle().data?.issues ?? [];
   return (
-    <WithSnapshot id={concept_id} digest={digest}>
-      {(page, pages) => (
+    <WithNeighborhood view="evidence" id={concept_id} digest={digest}>
+      {(page, pages, issues) => (
         <div className="evidence-view" key={page.id}>
           <Verification
             page={page}
@@ -288,7 +312,7 @@ function EvidenceView({
           />
         </div>
       )}
-    </WithSnapshot>
+    </WithNeighborhood>
   );
 }
 

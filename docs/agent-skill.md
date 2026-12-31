@@ -1,5 +1,9 @@
 # Give your agent a local wiki
 
+Keep the explicit reader flag when upgrading. The unreleased
+[compatibility launch](user-guide.md#explicit-mcp-roles) without a role
+can still call providers and decide reviews. The lookup skill needs neither.
+
 Use the [BundleWalker skill](../.agents/skills/bundlewalker/SKILL.md) with
 the [trusted MCP reader](user-guide.md#trusted-agent-access).
 The skill teaches the agent how to check and cite a claim. The local server

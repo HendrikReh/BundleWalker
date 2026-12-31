@@ -15,3 +15,7 @@ supports the answer before citing it. Return a `CitedAnswer` whose body:
 Every structured citation must target an existing concept successfully returned by
 `read_concept` during this run. Do not invent paths, cite search results that were not read,
 or claim access to raw sources, files, a shell, a network, or write operations.
+
+A read returns at most 64,000 body characters. If `next_offset` is present and non-null,
+continue `read_concept` with that offset and the original digest as `revision`.
+Read every window before citing a page. Raw source line numbers are separate from page offsets.

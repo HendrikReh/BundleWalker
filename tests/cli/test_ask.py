@@ -139,6 +139,29 @@ def _install_runner(monkeypatch: pytest.MonkeyPatch, calls: list[str]) -> None:
     monkeypatch.setattr(ask_workflow, "run_query_agent", fake_runner)
 
 
+def test_usage_is_opt_in_and_kept_off_standard_output(
+    cli_workspace: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from bundlewalker.agents.budget import report_usage
+
+    async def counted(
+        model: AgentModel, dependencies: AgentDependencies, question: str
+    ) -> tuple[CitedAnswer, frozenset[str]]:
+        report_usage(requests=2, tools=3)
+        dependencies.read_ids.add("topics/agents")
+        return _answer(), frozenset({"topics/agents"})
+
+    monkeypatch.setattr(ask_workflow, "run_query_agent", counted)
+    monkeypatch.delenv("BUNDLEWALKER_USAGE", raising=False)
+    args = ["ask", "How do agents use tools?", "--model", "test:model"]
+    default = runner.invoke(app, args)
+    enabled = runner.invoke(app, args, env={"BUNDLEWALKER_USAGE": "1"})
+    assert default.exit_code == enabled.exit_code == 0
+    assert default.stdout == enabled.stdout
+    assert "Model usage" not in default.output
+    assert enabled.stderr == "Model usage requests=2, tools=3\n"
+
+
 def test_plain_ask_prints_answer_and_citations_without_writing(
     cli_workspace: Path,
     monkeypatch: pytest.MonkeyPatch,
@@ -216,12 +239,13 @@ def test_ask_save_decline_discards_review_without_second_model_call(
 
     result = runner.invoke(
         app,
-        ["ask", "How do agents use tools?", "--model", "test:model", "--save"],
+        ["ask", "How do agents use tools?", "--model", "test:model", "--save", "--show-evidence"],
         input=confirmation,
     )
 
     assert result.exit_code == 0, result.output
     assert "Agents can use tools [1]." in result.output
+    assert "[1] unverified" in result.output
     assert "Saved synthesis: Agent Tool Use" in result.output
     assert "--- wiki/" in result.output and "+++ wiki/" in result.output
     assert "No changes applied." in result.output
@@ -396,12 +420,14 @@ def test_ask_refresh_decline_or_interruption_discards_replacement(
             "test:model",
             "--refresh",
             target.concept_id,
+            "--show-evidence",
         ],
         input=confirmation,
     )
 
     assert result.exit_code == 0, result.output
     assert "Current evidence supports tool use [1]." in result.output
+    assert "[1] unverified" in result.output
     assert "Refreshed synthesis: Updated Agent Framework" in result.output
     assert "--- wiki/syntheses/current-agent-framework.md" in result.output
     assert "+++ wiki/syntheses/current-agent-framework.md" in result.output
@@ -581,3 +607,47 @@ def test_ask_refresh_validation_precedes_pending_review_through_cli(
     current = get_pending_review(workspace)
     assert current is not None
     assert current.review_id == pending.review_id
+
+
+@pytest.mark.parametrize("current_only", [True, False])
+def test_evidence_matches_answer_even_after_page_is_edited_and_verified(
+    cli_workspace: Path, monkeypatch: pytest.MonkeyPatch, current_only: bool
+) -> None:
+    from typing import Any
+
+    import typer
+
+    from bundlewalker.okf.documents import document_digest
+    from tests.interfaces.test_agent_access import verify
+
+    _install_runner(monkeypatch, [])
+    ws = discover_workspace(cli_workspace)
+    page = ws.wiki_dir / "topics/agents.md"
+    original = document_digest(page.read_bytes())
+    echo = typer.echo
+
+    def after_answer(message: Any = None, **kwargs: Any) -> None:
+        echo(message, **kwargs)
+        if "Agents can use tools" in str(message):
+            page.write_text(page.read_text().replace("can use", "cannot use"))
+            verify(ws, page)
+
+    monkeypatch.setattr(typer, "echo", after_answer)
+    result = runner.invoke(
+        app,
+        [
+            "ask",
+            "What can agents do?",
+            "--model",
+            "test:model",
+            "--show-evidence",
+            *(["--current-only"] if current_only else []),
+        ],
+        catch_exceptions=False,
+    )
+    assert result.exit_code == 0, result.output
+    assert "cannot use" in page.read_text()
+    assert "[1] unverified" in result.output
+    assert original in result.output
+    assert "checked at" in result.output
+    assert "human-reviewed" not in result.output

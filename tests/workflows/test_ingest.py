@@ -506,3 +506,35 @@ if marker.exists():
     assert result.returncode == 0, result.stderr
     assert "regular file" in result.stdout
     assert not marker.exists()
+
+
+async def test_ingestion_rejects_revised_model_context(tmp_path: Path) -> None:
+    from pydantic_ai import RunContext
+    from pydantic_ai.models.test import TestModel
+    from pydantic_ai.usage import RunUsage
+
+    from bundlewalker.agents.tools import read_concept
+    from bundlewalker.errors import AgentRunError
+    from bundlewalker.okf.derived import regenerate_indexes
+
+    workspace = initialize_workspace(tmp_path / "knowledge", occurred_at=NOW)
+    page = workspace.wiki_dir / "topics/agents.md"
+    page.write_text("---\ntype: Topic\n---\nOriginal")
+    regenerate_indexes(workspace.wiki_dir)
+    source_path = tmp_path / "source.txt"
+    source_path.write_text("first\nsecond\n")
+
+    async def runner(
+        model: AgentModel,
+        dependencies: AgentDependencies,
+        source: RawSource,
+    ) -> tuple[ChangeSet, frozenset[str]]:
+        ctx = RunContext(deps=dependencies, model=TestModel(), usage=RunUsage())
+        assert "digest" in read_concept(ctx, "topics/agents")
+        page.write_text(page.read_text().replace("Original", "Revised"))
+        return await _valid_runner(model, dependencies, source)
+
+    with pytest.raises(AgentRunError, match="changed"):
+        await prepare_ingestion(workspace, source_path, explicit_model="test:model", runner=runner)
+    assert get_pending_review(workspace) is None
+    assert not list(workspace.raw_dir.iterdir())

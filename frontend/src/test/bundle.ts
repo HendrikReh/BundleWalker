@@ -17,6 +17,7 @@ export function bundlePage(
 ): BundlePage {
   return {
     id,
+    current_id: values.status && values.status !== "stable" ? null : id,
     type: "Topic",
     title: id.toUpperCase(),
     body: `Text of ${id}.`,
@@ -66,6 +67,12 @@ export function evidenceItem(
 ): EvidenceItem {
   return {
     concept_id: id,
+    support: "leaf",
+    current_reason: null,
+    trusted_reason: null,
+    failure_path: [],
+    warnings: [],
+    expires: null,
     digest: DIGEST,
     trust: "unverified",
     current: 0,

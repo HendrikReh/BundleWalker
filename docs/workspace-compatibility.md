@@ -23,12 +23,27 @@ Durable workspace data and temporary transaction data are versioned independentl
 | --- | --- | --- |
 | `bundlewalker.toml` | Workspace format `1` | Format `1` is readable, writable, backup-capable, and restorable. It is the only supported workspace format. |
 | Transaction manifest | Schema `2` | Authenticated schema-1 transaction states can be recovered where their phase permits, but a schema-1 proposal cannot continue as a durable pending review. |
-| Durable review record | Schema `1` | Schema `1` remains readable with its authenticated identity digest. |
+| Durable review record | Schema `2` in the unreleased checkout | Schema `1` remains readable with its authenticated identity digest. Older records keep their original kind and exact staged bytes. |
 | OKF Markdown | OKF v0.3, bounded producer | Reads are permissive but bounded: representable unknown metadata and non-empty unknown concept types are preserved. Pages and bundles written as OKF v0.1 by earlier releases stay valid. |
 
 Every released `v1`, `v2`, and `v3` durable workspace used workspace format `1`. Portable backups
 exclude transaction manifests and durable review records because `.bundlewalker/` is temporary,
 private coordination state.
+
+### Unreleased review and evidence extensions
+
+Before switching to an older binary, use the preparing version to complete recovery
+and apply or discard any pending review. Older binaries cannot interpret the new
+review schema and may treat a pending review as damaged. Keep the current binary
+available until the workspace has no pending or interrupted operation. The transaction
+manifest remains at schema 2. A review record has its own independent version.
+
+The new record authenticates seven distinct operation kinds and stores the concept
+IDs that must still satisfy Current at acceptance. Older reviews keep their recorded
+classification and have no inferred policy. A new verification event can include
+`x-bundlewalker-evidence-v1-sha256` alongside the page digest. Older readers ignore
+the new field and can overstate trust after a supporting page changes. Opening a
+workspace never backfills verification history. See the [extension design](superpowers/specs/2026-12-30-m2-evidence-and-review-records.md).
 
 ### Optional MCP policy in BundleWalker 0.9.0
 

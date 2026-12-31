@@ -38,6 +38,24 @@ async def test_blocking_work_for_a_workspace_leaves_the_event_loop(tmp_path: Pat
     assert worker != threading.get_ident()
 
 
+async def test_completed_work_releases_its_turn_before_the_next_request(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    workspace = initialize_workspace(tmp_path / "knowledge")
+    loop = asyncio.get_running_loop()
+    monkeypatch.setattr(coordination_module, "LOCK_WAIT_SECONDS", 0.0)
+
+    def already_done(_pool: object, run: Callable[..., str], *args: object) -> asyncio.Future[str]:
+        future = loop.create_future()
+        future.set_result(run(*args))
+        return future
+
+    monkeypatch.setattr(loop, "run_in_executor", already_done)
+    assert await off_event_loop(workspace, lambda: "first") == "first"
+    # No intervening event-loop tick to run a deferred release callback.
+    assert await off_event_loop(workspace, lambda: "next") == "next"
+
+
 async def test_work_queued_behind_a_busy_workspace_gives_up_together(
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
@@ -396,3 +414,91 @@ def _assert_lock_descriptor_closed_once(
     with pytest.raises(OSError) as raised:
         original_fstat(opened[0])
     assert raised.value.errno == errno.EBADF
+
+
+@pytest.mark.parametrize("blocked", [True, False])
+async def test_cancel_during_lock_attempt_releases_without_entering(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, blocked: bool
+) -> None:
+    workspace = initialize_workspace(tmp_path / "knowledge")
+    started = threading.Event()
+    resume = threading.Event()
+    entered = threading.Event()
+    real = fcntl.flock
+    attempts: list[int] = []
+    unlocked: list[int] = []
+
+    def contend(fd: int, operation: int) -> None:
+        if operation == fcntl.LOCK_UN:
+            unlocked.append(fd)
+        else:
+            attempts.append(fd)
+            if len(attempts) == 1:
+                started.set()
+                assert resume.wait(10)
+                if blocked:
+                    raise BlockingIOError
+        real(fd, operation)
+
+    def work() -> None:
+        with workspace_lock(workspace):
+            entered.set()
+
+    monkeypatch.setattr(fcntl, "flock", contend)
+    task = asyncio.create_task(off_event_loop(workspace, work))
+    try:
+        assert await asyncio.to_thread(started.wait, 10)
+        task.cancel()
+        with pytest.raises(asyncio.CancelledError):
+            await task
+    finally:
+        resume.set()
+
+    # The next worker can take the same local turn without another lock attempt.
+    assert await asyncio.wait_for(off_event_loop(workspace, lambda: True), 2)
+    assert not entered.is_set()
+    assert len(attempts) == 1
+    assert unlocked == ([] if blocked else attempts)
+    with workspace_lock(workspace):
+        pass
+
+
+def test_cancelled_worker_releases_turn_when_callers_loop_stops(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    workspace = initialize_workspace(tmp_path / "knowledge")
+    started = threading.Event()
+    resume = threading.Event()
+    real = fcntl.flock
+
+    def contend(fd: int, operation: int) -> None:
+        if operation != fcntl.LOCK_UN:
+            started.set()
+            assert resume.wait(10)
+            raise BlockingIOError
+        real(fd, operation)
+
+    monkeypatch.setattr(fcntl, "flock", contend)
+    monkeypatch.setattr(coordination_module, "LOCK_WAIT_SECONDS", 1.0)
+
+    def work() -> None:
+        with workspace_lock(workspace):
+            pytest.fail("entered canceled work")
+
+    async def cancel() -> None:
+        task = asyncio.create_task(off_event_loop(workspace, work))
+        assert await asyncio.to_thread(started.wait, 10)
+        task.cancel()
+        with pytest.raises(asyncio.CancelledError):
+            await task
+
+    loop = asyncio.new_event_loop()
+    try:
+        loop.run_until_complete(cancel())
+        resume.set()
+        # Do not pump the first loop again before making a second request.
+        assert asyncio.run(off_event_loop(workspace, lambda: True))
+    finally:
+        resume.set()
+        loop.run_until_complete(loop.shutdown_default_executor())
+        loop.close()

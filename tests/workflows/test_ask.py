@@ -1350,3 +1350,124 @@ async def test_staging_rechecks_current_citations(tmp_path: Path, refresh: bool)
         with pytest.raises(AgentRunError, match="not current"):
             prepare_synthesis(workspace, result)
     assert get_pending_review(workspace) is None
+
+
+@pytest.mark.parametrize("phase", ["answer", "reread", "save", "refresh", "locked", "no-op"])
+async def test_cited_revision_cannot_change_after_a_tool_read(
+    tmp_path: Path, phase: str, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from pydantic_ai import RunContext
+    from pydantic_ai.models.test import TestModel
+    from pydantic_ai.usage import RunUsage
+
+    from bundlewalker.agents.tools import read_concept
+
+    workspace = _workspace(tmp_path)
+    page = workspace.wiki_dir / "topics" / "agents.md"
+    calls = 0
+
+    def change() -> None:
+        page.write_text(page.read_text().replace("can use", "cannot use"))
+
+    async def runner(
+        model: AgentModel,
+        dependencies: AgentDependencies,
+        question: str,
+        target: OkfDocument | None = None,
+    ) -> tuple[CitedAnswer, frozenset[str]]:
+        nonlocal calls
+        calls += 1
+        ctx = RunContext(deps=dependencies, model=TestModel(), usage=RunUsage())
+        assert "digest" in read_concept(ctx, "topics/agents")
+        if phase in ("answer", "reread"):
+            change()
+            if phase == "reread":
+                read_concept(ctx, "topics/agents")
+        if phase == "no-op":
+            return CitedAnswer(
+                title="Current Agent Framework",
+                body="# Current answer\n\nAgents can use tools [1].\n",
+                citations=[Citation(number=1, concept_id="topics/agents")],
+            ), frozenset(dependencies.read_ids)
+        return _answer(), frozenset(dependencies.read_ids)
+
+    if phase == "locked":
+        prepare = ask_workflow.prepare_transaction
+
+        def edit_before_lock(*args: Any, **kwargs: Any) -> PreparedTransaction:
+            change()
+            return prepare(*args, **kwargs)
+
+        monkeypatch.setattr(ask_workflow, "prepare_transaction", edit_before_lock)
+    if phase == "no-op":
+        render = ask_workflow.render_draft
+
+        def edit_after_render(*args: Any, **kwargs: Any) -> str:
+            result = render(*args, **kwargs)
+            change()
+            return result
+
+        monkeypatch.setattr(ask_workflow, "render_draft", edit_after_render)
+
+    with pytest.raises(AgentRunError, match="changed"):
+        if phase in ("refresh", "no-op"):
+            target = _write_refresh_target(workspace)
+            refreshed = await answer_synthesis_refresh(
+                workspace, "Update", target.concept_id, explicit_model="test:model", runner=runner
+            )
+            if phase == "refresh":
+                change()
+            prepare_synthesis_refresh(workspace, refreshed)
+        else:
+            answered = await answer_question(
+                workspace, "How?", explicit_model="test:model", runner=runner
+            )
+            if phase == "save":
+                change()
+            if phase in ("save", "locked"):
+                prepare_synthesis(workspace, answered)
+    assert calls == 1
+    assert get_pending_review(workspace) is None
+
+
+@pytest.mark.parametrize("event", ["expiry", "lost-original"])
+def test_current_no_op_rechecks_after_render(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, event: str
+) -> None:
+    from datetime import timedelta
+
+    from tests.interfaces.web.test_maintenance import accept_source
+
+    workspace = _workspace(tmp_path)
+    raw, _ = accept_source(workspace.root, b"original")
+    target = _write_refresh_target(workspace)
+    now = NOW
+    page = workspace.wiki_dir / "topics/agents.md"
+    deadline = (now + timedelta(days=1)).date()
+    page.write_text(page.read_text().replace("---\n", f"---\nstale_after: {deadline}\n", 1))
+    answered = AnsweredSynthesisRefresh(
+        answer=CitedAnswer(
+            title="Current Agent Framework",
+            body="# Current answer\n\nAgents can use tools [1].\n",
+            citations=[Citation(number=1, concept_id="topics/agents")],
+        ),
+        read_ids=frozenset({"topics/agents"}),
+        partial_ids=frozenset({"sources/old"}),
+        current_only=True,
+        target=target,
+    )
+    render = ask_workflow.render_draft
+
+    def race(*args: Any, **kwargs: Any) -> str:
+        nonlocal now
+        result = render(*args, **kwargs)
+        if event == "expiry":
+            now += timedelta(days=2)
+        else:
+            raw.unlink()
+        return result
+
+    monkeypatch.setattr(ask_workflow, "render_draft", race)
+    with pytest.raises(AgentRunError, match="not current"):
+        prepare_synthesis_refresh(workspace, answered, occurred_at=NOW, clock=lambda: now)
+    assert get_pending_review(workspace) is None

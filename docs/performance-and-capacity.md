@@ -124,6 +124,24 @@ The harness uses synthetic content and allowlisted metadata only. It does not co
 content, credentials, environment-variable names or values, or unrelated host and filesystem
 details. Publishing locally collected evidence remains an explicit maintainer decision.
 
+## Local interaction measurements
+
+The [December interaction baseline](maintainers/evidence/2026-12-30-interaction-baseline.md)
+records startup, repeated searches, external edits, reads after apply, evidence traversal
+and the first usable Library results. It includes a separate offline probe for comparing
+changes during development. The [M2 evidence comparison](maintainers/evidence/2026-12-30-m2-evidence-reads.md)
+records paired local measurements and review scan counts. The [M4 snapshot comparison](maintainers/evidence/2026-12-30-m4-snapshots.md)
+covers search with and without caching, trusted reads, external edits, directory
+replacement and overlapping reads on both supported systems. The
+[M5 browser rehearsal](maintainers/evidence/2026-12-30-m5-cockpit.md) measures
+production browser journeys, response sizes and temporary storage on a synthetic
+10,000-document fixture with additional evidence pages. The reviewed capacity
+and its measurement protocol remain unchanged.
+
+The [M7 local record](maintainers/evidence/2026-12-30-m7.md) separates
+development measurements from [suite 2 qualification](maintainers/qualification.md).
+The 10,000-document profile remains experimental.
+
 ## Reproduction
 
 `benchmarks` is a maintainer and developer harness available from a repository checkout. It is

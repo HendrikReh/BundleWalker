@@ -205,6 +205,8 @@ def _find_heading(body: str, reading: MarkdownReading) -> tuple[int, tuple[int, 
     closed has taken in everything below it, the heading and the references with it. A body
     like that was divided at the line before Markdown was consulted, and still is.
     """
+    if _HEADING not in body:
+        return None
     passed_over: list[tuple[int, tuple[int, int]]] = []
     line = 0
     position = 0
@@ -280,3 +282,10 @@ def _bounded_positive_int(digits: str, maximum: int, max_digits: int) -> int | N
 
 def _shortened(digits: str) -> str:
     return digits if len(digits) <= _MAX_NUMBER_DIGITS else f"{digits[:3]}..."
+
+
+def numbers_match(markers: Iterable[int], references: list[int]) -> bool:
+    """Each marker has exactly one reference and each reference a marker, counted from 1."""
+    return set(markers) == set(references) and sorted(references) == list(
+        range(1, len(references) + 1)
+    )

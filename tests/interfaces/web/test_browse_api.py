@@ -224,3 +224,105 @@ def test_concept_responses_do_not_expose_server_paths(
         "digest",
     }
     assert "resource_uri" not in response.text
+
+
+async def test_current_selection_agrees_across_adapters(
+    application: WorkspaceApplication,
+    authenticated_client: AuthenticatedWebClient,
+) -> None:
+    from mcp.shared.memory import create_connected_server_and_client_session
+    from pydantic_ai import RunContext
+    from pydantic_ai.models.test import TestModel
+    from pydantic_ai.usage import RunUsage
+
+    from bundlewalker.agents.common import AgentDependencies
+    from bundlewalker.agents.tools import search_concepts
+    from bundlewalker.interfaces.mcp import create_mcp_server
+    from bundlewalker.okf.repository import OkfRepository
+    from bundlewalker.retrieval import LexicalRetriever
+    from tests.interfaces.test_agent_access import call, reference, topic
+
+    ws = application.workspace
+    topic(ws, "a", "stale_after: 2000-01-01\n")
+    topic(ws, "b", body=reference("a"))
+    topic(ws, "c", body=reference("missing"))
+    topic(ws, "d", "", reviewed=False)
+    expected = ["topics/d"]
+    web = authenticated_client.get(
+        "/api/v1/concepts/search?query=retention&current_only=true&limit=1"
+    )
+    assert [item["concept_id"] for item in web.json()["items"]] == expected
+    pages = authenticated_client.get("/api/v1/explorer").json()["pages"]
+    assert [
+        p["current_id"] for p in pages if "Retention" in p["title"] and p["current_id"]
+    ] == expected
+
+    topic(
+        ws,
+        "retired",
+        "status: deprecated\nsuperseded_by: /topics/d.md\n",
+        "archiveword",
+        reviewed=False,
+    )
+    redirected = authenticated_client.get(
+        "/api/v1/concepts/search?query=archiveword&current_only=true"
+    )
+    assert [item["concept_id"] for item in redirected.json()["items"]] == expected
+    async with create_connected_server_and_client_session(
+        create_mcp_server(application, read_only=True)
+    ) as client:
+        for query in ("retention", "archiveword"):
+            hits = await call(client, "search_concepts", query=query, current_only=True, limit=1)
+            assert [item["concept_id"] for item in hits["items"]] == expected
+        direct = await call(client, "read_concept", concept_id="topics/retired")
+        assert direct["status"] == "insufficient_evidence"
+
+    repo = OkfRepository(ws.wiki_dir)
+    deps = AgentDependencies(repo, LexicalRetriever(repo, ws), "", "", current_only=True)
+    ctx = RunContext(deps=deps, model=TestModel(), usage=RunUsage())
+    for query in ("retention", "archiveword"):
+        results = search_concepts(ctx, query, limit=1)
+        assert isinstance(results, list)
+        assert [item["concept_id"] for item in results] == expected
+
+
+def test_minimal_workspace_precedes_inventory(
+    authenticated_client: AuthenticatedWebClient, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from bundlewalker.okf.repository import OkfRepository
+
+    def unexpected(*args: object) -> None:
+        raise AssertionError("startup scanned the entire wiki")
+
+    monkeypatch.setattr(OkfRepository, "scan_readable", unexpected)
+    response = authenticated_client.get("/api/v1/workspace", headers={"Prefer": "return=minimal"})
+    assert response.status_code == 200
+    assert response.json() == {
+        "display_name": "knowledge",
+        "config_version": 1,
+        "inventory": "deferred",
+        "pending_review": None,
+        "csrf_token": authenticated_client.csrf_token,
+    }
+    assert authenticated_client.get("/api/v1/library").status_code == 200
+
+
+def test_minimal_workspace_keeps_owner_handoff(
+    application: WorkspaceApplication, authenticated_client: AuthenticatedWebClient
+) -> None:
+    prepared = prepare_synthesis(
+        application.workspace,
+        AnsweredQuestion(
+            answer=CitedAnswer(
+                title="Existing proposal",
+                body="Agents can use tools [1].",
+                citations=[Citation(number=1, concept_id="topics/agents")],
+            ),
+            read_ids=frozenset({"topics/agents"}),
+        ),
+    )
+    response = authenticated_client.get("/api/v1/workspace", headers={"Prefer": "return=minimal"})
+    assert "concept_counts" not in response.json()
+    pending = response.json()["pending_review"]
+    assert pending["review_id"] == prepared.transaction_id and "diff" not in pending
+    assert pending == authenticated_client.get("/api/v1/workspace").json()["pending_review"]

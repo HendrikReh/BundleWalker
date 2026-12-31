@@ -6,6 +6,7 @@ from __future__ import annotations
 from collections.abc import Generator
 from contextlib import contextmanager
 from datetime import UTC, datetime
+from pathlib import Path
 from typing import Any
 
 import pytest
@@ -18,6 +19,7 @@ from bundlewalker.application import ApplicationDependencies, WorkspaceApplicati
 from bundlewalker.domain import Citation, CitedAnswer
 from bundlewalker.interfaces.web.app import create_web_app
 from bundlewalker.interfaces.web.security import BrowserSessionStore
+from tests.interfaces.web.conftest import AuthenticatedWebClient
 
 BOOTSTRAP_SECRET = "correct-secret"
 EXPECTED_HOST = "127.0.0.1:43123"
@@ -248,3 +250,19 @@ async def test_mcp_prepared_review_is_resolved_through_web(
     assert shown["review_id"] == prepared.review.review_id
     assert applied.json()["status"] == "applied"
     assert await mcp_application.get_pending_review() is None
+
+
+def test_owner_web_audit_omits_request_and_session(
+    authenticated_client: AuthenticatedWebClient, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from bundlewalker.application import audit
+
+    monkeypatch.setenv("XDG_STATE_HOME", str(tmp_path / "local"))
+    monkeypatch.setenv("BUNDLEWALKER_AUDIT", "1")
+    identifier = "a" * 32
+    result = authenticated_client.post_json(f"/api/v1/reviews/{identifier}/discard", {})
+    assert result.status_code in {404, 409}
+    (event,) = audit.history()
+    assert event.review_id == identifier and event.interface == "web" and event.outcome == "failed"
+    assert event.decision == "discard"
+    assert authenticated_client.csrf_token not in event.model_dump_json()

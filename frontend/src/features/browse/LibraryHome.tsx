@@ -16,6 +16,20 @@ export function LibraryHome() {
   const workspace = useWorkspace({ refetchOnMount: false });
   const { showType } = useOutletContext<LibraryContext>();
   if (workspace.data === undefined) return null;
+  if ("inventory" in workspace.data) {
+    return (
+      <div className="library-home">
+        <h2>{workspace.data.display_name}</h2>
+        {workspace.error ? (
+          <button type="button" onClick={() => void workspace.refetch()}>
+            Retry page counts
+          </button>
+        ) : (
+          <p role="status">Counting pages…</p>
+        )}
+      </div>
+    );
+  }
   const counts = Object.entries(workspace.data.concept_counts);
   const total = counts.reduce((sum, [, count]) => sum + count, 0);
   return (

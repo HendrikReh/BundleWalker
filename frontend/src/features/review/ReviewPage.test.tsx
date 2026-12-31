@@ -128,7 +128,7 @@ test("shows what is proposed and only whole-proposal resolution controls", async
     await screen.findByRole("heading", { name: "Review proposal" }),
   ).toBeTruthy();
   expect(screen.getByText(/checks found no errors/).textContent).toMatch(
-    /^Ingestion, prepared .+\. The checks found no errors\.$/,
+    /^Prepared .+\. The checks found no errors\.$/,
   );
   expect(screen.getByText("Integrate browser notes")).toBeTruthy();
   expect(screen.getByText("wiki/sources/browser-notes.md")).toBeTruthy();
@@ -270,7 +270,7 @@ test("invalidates exact authoritative queries before navigating after success", 
     ["concept-search"],
     ["concept-evidence"],
     ["relationships"],
-    ["explorer"],
+    ["neighborhood"],
     queryKeys.lint,
   ]);
   finishInvalidation();
@@ -828,4 +828,58 @@ describe("the proposal", () => {
       "No line changes in topics/agents",
     );
   });
+});
+
+test.each(["initial", "dialog", "conflict"])(
+  "blocks stale Apply on %s and permits discard",
+  async (when) => {
+    let stale = when === "initial";
+    const updated = { ...review, status: "stale" };
+    vi.mocked(fetch).mockImplementation(async (path) => {
+      if (path === "/api/v1/workspace") return jsonResponse(workspace);
+      if (path === "/api/v1/review")
+        return jsonResponse(stale ? updated : review);
+      if (path === `/api/v1/reviews/${reviewId}/apply`) {
+        stale = true;
+        return errorResponse("review_stale", "Review is stale");
+      }
+      throw new Error("Unexpected request");
+    });
+    const user = userEvent.setup();
+    const { queryClient } = renderReview();
+    const apply = await screen.findByRole("button", { name: "Apply proposal" });
+    if (!stale) {
+      await user.click(apply);
+      if (when === "dialog")
+        queryClient.setQueryData(queryKeys.review, updated);
+      else await confirmWith(user, "Apply");
+    }
+    await screen.findByText(/proposal is stale/i);
+    expect(screen.queryByText(/checks found no errors/i)).toBeNull();
+    expect(screen.queryByRole("dialog")).toBeNull();
+    expect((apply as HTMLButtonElement).disabled).toBe(true);
+    await user.click(apply);
+    expect(sentDecisions()).toHaveLength(when === "conflict" ? 1 : 0);
+    await user.click(screen.getByRole("button", { name: "Discard proposal" }));
+    expect(
+      screen.getByRole("dialog", { name: "Discard this proposal?" }),
+    ).toBeTruthy();
+  },
+);
+
+test.each([
+  ["refresh", "Verify topics/example"],
+  ["refresh", "Edit topics/example"],
+  ["refresh", "Update lifecycle for topics/example"],
+  ["ingestion", "Replace source sources/example"],
+])("shows the recorded %s kind separately from %s", async (kind, summary) => {
+  vi.mocked(fetch)
+    .mockResolvedValueOnce(jsonResponse(workspace))
+    .mockResolvedValueOnce(jsonResponse({ ...review, kind, summary }));
+  renderReview();
+  await screen.findByText(summary);
+  expect(screen.queryByText(/^(Refresh|Ingestion), prepared/)).toBeNull();
+  expect(
+    screen.getByText("Recorded kind").nextElementSibling?.textContent,
+  ).toBe(kind);
 });

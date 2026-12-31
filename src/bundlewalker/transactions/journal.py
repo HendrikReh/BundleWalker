@@ -48,7 +48,7 @@ from bundlewalker.transactions.plan import Phase
 from bundlewalker.workspace import PRIVATE_DIRECTORY, Workspace
 
 SCHEMA_VERSION = 2
-REVIEW_SCHEMA_VERSION = 1
+REVIEW_SCHEMA_VERSION = 2
 TRANSACTIONS_PATH = PurePosixPath(PRIVATE_DIRECTORY, "transactions")
 MANIFEST_NAME = "manifest.json"
 IDENTITY_NAME = "identity.json"
@@ -158,7 +158,8 @@ class ReviewRecord(BaseModel):
 
     model_config = ConfigDict(extra="forbid", frozen=True, strict=True)
 
-    schema_version: Literal[1]
+    schema_version: Literal[1, 2]
+    current_roots: Annotated[tuple[str, ...], AfterValidator(_unique_concept_ids)] = ()
     transaction_id: Annotated[str, Field(pattern=REVIEW_ID.pattern)]
     kind: ReviewKind
     summary: Annotated[str, Field(min_length=1, max_length=MAX_CHANGESET_SUMMARY_CHARACTERS)]
@@ -169,6 +170,21 @@ class ReviewRecord(BaseModel):
         AfterValidator(_unique_concept_ids),
     ]
     created_at: Annotated[datetime, PlainSerializer(datetime.isoformat)]
+
+    @model_validator(mode="after")
+    def check_schema(self) -> Self:
+        if self.schema_version == 1:
+            if "current_roots" in self.model_fields_set or self.kind not in (
+                ReviewKind.INGESTION,
+                ReviewKind.SYNTHESIS,
+                ReviewKind.REFRESH,
+            ):
+                raise ValueError("invalid legacy review")
+        elif "current_roots" not in self.model_fields_set or (
+            self.current_roots and self.kind not in (ReviewKind.SYNTHESIS, ReviewKind.REFRESH)
+        ):
+            raise ValueError("invalid review prerequisites")
+        return self
 
 
 def authenticated_review_records(

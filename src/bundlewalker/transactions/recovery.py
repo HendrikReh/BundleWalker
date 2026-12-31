@@ -16,7 +16,12 @@ from bundlewalker.errors import TransactionError
 from bundlewalker.files import path_exists, path_is_symlink
 from bundlewalker.transactions import commit, disk, journal, raw_files, storage, swap
 from bundlewalker.transactions.commit import ReviewReopenedError
-from bundlewalker.transactions.journal import Identity, IncompleteManifestError, Manifest
+from bundlewalker.transactions.journal import (
+    Identity,
+    IncompleteManifestError,
+    Manifest,
+    ReviewRecord,
+)
 from bundlewalker.transactions.plan import Step, plan_legacy_recovery, plan_recovery
 from bundlewalker.workspace import Workspace
 
@@ -112,11 +117,11 @@ def recover_transaction(
         ):
             raise TransactionError("manifest identities do not match transaction identity")
         if manifest.schema_version == journal.SCHEMA_VERSION:
-            journal.load_matching_review(transaction_dir, manifest, identity)
-            _recover_accepted_transaction(workspace, transaction_dir, manifest, identity)
+            review = journal.load_matching_review(transaction_dir, manifest, identity)
+            _recover_accepted_transaction(workspace, transaction_dir, manifest, identity, review)
             return
         phase = manifest.phase
-    trees = swap.observe_trees(workspace, transaction_dir, identity)
+    trees = swap.observe_trees(workspace, transaction_dir, identity, None)
     swap.settle_swap(workspace, transaction_dir, plan_legacy_recovery(phase, trees))
 
 
@@ -150,11 +155,12 @@ def _recover_accepted_transaction(
     transaction_dir: Path,
     manifest: Manifest,
     identity: Identity,
+    review: ReviewRecord,
 ) -> None:
     """Settle the interrupted commit of an accepted review."""
     if manifest.phase == "accepted":
         raw_files.verify_pending_raw_payload(transaction_dir, manifest)
-    trees = swap.observe_trees(workspace, transaction_dir, identity)
+    trees = swap.observe_trees(workspace, transaction_dir, identity, review)
     plan = plan_recovery(manifest.phase, trees, raw_files.raw_destination(workspace, manifest))
     match plan:
         case Step.RESUME:

@@ -4,8 +4,93 @@ All notable BundleWalker releases are recorded here.
 
 ## [Unreleased]
 
+## [v0.12.0] - In preparation
+
+This compatibility release introduces explicit MCP roles. Configure each host
+before a later release makes the offline reader the default. Workspace format
+`1` and the reviewed capacity remain unchanged.
+
+### Added
+
+- Explicit MCP preparation and owner handoff roles with separate grants for model
+  selection, inline source transmission and semantic lint. The unconfigured
+  eleven-tool launch remains available during the compatibility release.
+- Model runs enforce request, tool, elapsed time and context limits. Clients can
+  inspect usage counts. Optional local audit history supports inspection and deletion.
+
+### Deprecated
+
+- Starting MCP without a role or workspace policy still allows model use and direct
+  review decisions. [Choose a role](docs/user-guide.md#explicit-mcp-roles) before
+  the default changes in a later release.
+
+### Changed
+
+- The Library can show its first results while type counts load. Deterministic lint
+  reads pages through checked directories and shares parsed citations across checks.
+- The managed Library loads up to 100 summaries at a time and keeps your filters
+  as you browse. Health pages through a single report. Evidence and Connections
+  load linked pages on demand.
+- Managed downloads now include up to 512 MiB of visible wiki files. Searches
+  across workspaces read one workspace at a time. Standalone folder limits
+  stay the same.
+- Repeated searches reuse an in-memory index. Set `BUNDLEWALKER_CACHE_MIB=0`
+  to disable caching. Reads that detect a concurrent edit can ask you to retry.
+- Long operations queue per workspace. MCP clients can also request progress
+  for search, evidence checks and deterministic lint.
+- Current-only queries validate supporting pages and managed originals. The Library and
+  command line explain missing deadlines, exclusions and changes to supporting evidence.
+- Human checks bind supporting revisions. Trusted access requires a new check on a
+  dependent page if the earlier evidence is unknown or has changed.
+- Model reads can continue through long pages. A whole-page citation requires complete
+  coverage of one revision.
+- New reviews identify seven operations and recheck current-only evidence before
+  acceptance. Resolve pending work before downgrading. Older reviews remain readable.
+
 ### Fixed
 
+- Apply and recovery check for symbolic links added, removed or redirected
+  after acceptance of a new review, even when the file contents are identical.
+  A missing link target leaves the stale review available for inspection and discard.
+- Current save and refresh withhold the answer if the newly created review
+  has already gone stale. The review remains available to inspect and discard.
+- `ask --show-evidence` reports the revisions and evidence checked with the answer.
+- Current answers and reviews reject citations redirected by a newly added page
+  in an older wiki, even when both possible targets are still eligible.
+- Library filtering and revision checks stop between batches on cancellation.
+  A disconnected ZIP download lets its writer finish cleanup before closing the file.
+- The browser labels separate checks of cited pages and stops retrying expired cursors.
+- Canceled workers stop waiting for the workspace lock and check for cancellation
+  between batches of pages. The next request can proceed even if the caller exits.
+- Current proposals check the rendered evidence graph for cycles and depth
+  limits. Partial reads retain their eligibility checks. A deadline reached
+  during final file checks prevents staging or acceptance.
+- Workspace lint detects changes across originals. Semantic lint rechecks
+  all model reads against one consistent view.
+- Ordinary read-only browsing keeps otherwise eligible pages visible without
+  a broken evidence trace when no workspace policy is set.
+- The browser verifies cited line ranges against a consistent set of originals.
+- Default read-only MCP Current search follows eligible local successors.
+- Qualification checks the installed candidate's commit against the clean checkout.
+- Current and Trusted reads reject gaps in citation numbering and ambiguous
+  mixtures of numbered claims and footnotes. A concurrent change to an original
+  can require a retry.
+- A change to a page read by the model stops ingestion even if the new page
+  cannot be parsed. Expiry during preparation leaves no pending proposal.
+- The Library reloads its first page with the same filters when a stale tab
+  becomes visible. Library and Health remain available if the originals
+  directory is missing.
+- When another session replaces a proposal during preparation, BundleWalker
+  refuses to present the replacement as the result of the original request.
+- Saved and unsaved questions now share the 20,000-character limit before
+  a model is called.
+- Review explains stale proposals and disables Apply even if a confirmation was open.
+  It shows the saved summary and keeps the recorded kind in the details so maintenance
+  actions no longer look like model requests.
+- Library search keeps **Use current sources only** when you expand or filter matches.
+- Source comparisons separate changed lines and mark missing final line breaks.
+- Model-backed workflows reject changed page revisions, including edits between answering
+  a question and preparing its Synthesis or refresh.
 - The Evidence view of a page no longer scrolls sideways on a phone. The digest of an original
   text, and other long text without spaces, now breaks to fit the page.
 
@@ -552,7 +637,8 @@ Follow [workspace compatibility](docs/workspace-compatibility.md) before downgra
 - Added configurable conventions and presets for personal, agent, software, and research knowledge
   workspaces.
 
-[Unreleased]: https://github.com/HendrikReh/BundleWalker/compare/v0.11.0...HEAD
+[Unreleased]: https://github.com/HendrikReh/BundleWalker/compare/v0.12.0...HEAD
+[v0.12.0]: https://github.com/HendrikReh/BundleWalker/compare/v0.11.0...v0.12.0
 [v0.11.0]: https://github.com/HendrikReh/BundleWalker/compare/v0.10.0...v0.11.0
 [v0.10.0]: https://github.com/HendrikReh/BundleWalker/compare/v0.9.0...v0.10.0
 [v0.9.0]: https://github.com/HendrikReh/BundleWalker/compare/v0.8.0...v0.9.0

@@ -4,6 +4,9 @@ BundleWalker is a local-first tool that turns a source bundle into a navigable k
 This guide is the canonical operational reference for every supported CLI, MCP, and local-web
 workflow, including review, recovery, lifecycle management, and troubleshooting.
 
+For the unreleased checkout, the [generated interface reference](interface-reference.md)
+lists installed commands, MCP capabilities, browser routes and evidence decisions.
+
 ## Choose your path
 
 - **First-time users:** follow the [personal-workbook tutorial](tutorial.md) for a guided,
@@ -274,12 +277,29 @@ uv run --project "$PROJECT_ROOT" bundlewalker ask \
   'What evidence supports review before persistence?'
 ```
 
+**Unreleased checkout.** Questions for `ask` and `ask --save` and instructions for
+`ask --refresh` are limited to 20,000 characters. Longer input fails before a model
+is called.
+
 Plain `ask` is model-backed. It does not propose or persist new model output and opens no review
 prompt. Before querying, however, it may complete or roll back an already-reviewed interrupted
 transaction. The query can search and read live concepts, and a read ledger records which concepts
 it actually opened. The returned Markdown answer is accepted only when every citation targets an
 existing concept in that ledger. Query answers cite concepts, not raw-source line spans; raw line
 spans belong to ingestion-created evidence citations.
+
+**Unreleased checkout.** Each successful model read records the page ID and a digest of the
+revision returned. BundleWalker checks those revisions before returning an answer and again
+when preparing a Synthesis or refresh. Reading a changed page a second time cannot erase
+the earlier read. If a revision no longer matches, the operation stops without opening a
+review or calling the model again. Check the latest pages before rerunning. Ingestion and
+semantic lint also check the pages the model opened.
+
+Each model read returns up to 64,000 body characters. The model continues from
+`next_offset` with the same revision digest. Repeated or overlapping windows count
+only once. To cite a whole page, the model must cover its entire body without gaps.
+A raw line reference identifies evidence in the original file and cannot fill a
+gap in the page read. The producer limit remains 128,000 body characters.
 
 After any recovery, the command prints the validated answer and citations without persisting the
 answer as knowledge. A missing model is a configuration error; an invalid or unread citation is a
@@ -387,11 +407,45 @@ It reports broken local links as warnings. It does not inspect the private raw s
 default lint and all reviews still enforce workspace integrity. Use `--semantic` separately.
 
 Use `bundlewalker ask --current-only --show-evidence "What changed?"` to restrict citations to
-stable concepts and inspect their evidence. Current-only follows local deprecated successors
-and excludes drafts, unknown statuses and cycles. It does not exclude stale concepts. Without
-the option historical concepts remain searchable. The browser has corresponding checkboxes
-and a Show evidence control. Only an actual read of the final concept authorizes a citation.
-If the file changed after you opened the page, reload it to see evidence for the new contents.
+stable concepts and inspect their evidence. Without the option historical concepts remain
+searchable. Current search, including the default `--read-only` MCP reader,
+can follow a local replacement for a retired match. A citation still
+points to the version the author named. Review and update that claim explicitly.
+
+**Unreleased checkout.** Current checks every branch of the cited evidence.
+If a relative citation starts pointing to a different page while the model
+works, retry the question. This can happen in older wikis when someone adds
+a file beside a page whose citation previously resolved from the wiki root.
+An affected pending review becomes stale and can be discarded.
+
+Drafts,
+retired pages, unknown states, elapsed or malformed deadlines, broken or ambiguous
+citations, invalid original line ranges, cycles and missing or altered originals exclude
+the result. A missing deadline or an uncited note produces a warning. A stable,
+unverified page can still qualify. In 0.11.0, current-only checks lifecycle and may
+include overdue pages.
+
+In this checkout, `--show-evidence` shows each cited revision's digest and the time
+the answer was checked. The evidence describes that revision even if someone
+edits or verifies the page before the answer is displayed. Open the Library to
+inspect the latest revision. The browser checks the cited pages separately and
+labels each status with the revision and time it inspected. These may differ
+from the revisions used for the answer.
+
+Use `--show-evidence` or open the page in the Library to distinguish a check of the
+page itself from changes to its supporting evidence. The owner sees the reason and
+affected path when access fails. Reload after external edits. If a current-only
+proposal waits past a deadline, Apply refuses it. This includes pages the model
+read only in part. Reading a page in part still does not permit a whole-page
+citation. Before staging and applying a Current change, BundleWalker checks
+the proposed citations too. For example, a refresh cannot cite a page that
+already depends on the refreshed answer.
+
+If evidence expires just after a Current save or refresh creates a review,
+BundleWalker reports a stale review and withholds the answer. You can still
+inspect the diff. Discard the stale review and check the relevant pages before
+trying again. If you already accepted the change, recovery honors that decision
+even if the evidence expires later.
 
 Trust counts valid verification events at or after generation, including equality.
 Future checks and mismatched content digests
@@ -487,6 +541,26 @@ uv run bundlewalker workspace status ./knowledge
 The report includes the installed BundleWalker version, workspace format, compatibility status,
 readable and writable decisions, and whether an upgrade path is registered. Check it before backup
 or upgrade and after every restore.
+
+### Rehearse a restore offline
+
+With the commands installed, start in an empty temporary directory. This example
+creates a fresh workspace, checks it, writes a backup beside it and verifies that
+the restored copy opens independently. No provider or existing workspace is needed.
+
+<!-- qualification-example -->
+```bash
+bundlewalker init example
+cd example
+bundlewalker lint
+bundlewalker workspace status
+bundlewalker workspace backup ../example.zip
+bundlewalker workspace restore ../example.zip ../restored
+bundlewalker workspace status ../restored
+```
+
+Both status reports should show workspace format 1. Keep the original and the
+restored copy separate when rehearsing with real data.
 
 ### Create a verified workspace backup
 
@@ -755,9 +829,125 @@ inputs, tool selection, approval prompts, resources, logs, restart, and removal.
 [MCP host compatibility record](mcp-compatibility.md) identifies the exact certified versions,
 operations observed through the host, platform coverage, and provider-dependent gaps.
 
+### Explicit MCP roles
+
+**0.12.0 compatibility preview.** Run `bundlewalker-mcp --help` on the installed
+binary first. BundleWalker 0.11.0 has the two reader flags. The additional roles
+and grants below require the newer binary.
+
+| Owner's choice | What the host can do |
+| --- | --- |
+| `--trusted` or `--read-only` | Use [three offline tools](#reader-tools) and eligible concept resources. No recovery, provider use or pending review access. |
+| `--prepare` | Search and inspect concept evidence, read concept resources and run deterministic lint. Add a model grant to ask questions and prepare Syntheses and refreshes. The caller receives the diff of its own proposal. |
+| `--full-access` | Also inspect workspace status, read the pending review tool and resource, and request a decision. Only the owner applies or discards. |
+| No role and no workspace policy | Deprecated legacy access. All eleven standard tools, including model choice, Apply and Discard. |
+
+An `[agent_policy]` table forces an offline reader even with preparation grants.
+`--trusted` always enforces the strict preset. Reader and preparation roles cannot
+be combined. Choose one server role per process and restart after changing grants.
+Treat the host's shell, browser control, file access and launch settings separately.
+An agent that controls the owner's account can exercise the owner's privileges.
+
+For example, to prepare a Synthesis using the owner's `BUNDLEWALKER_MODEL` value,
+set that variable in the server environment and start the process with
+
+```bash
+bundlewalker-mcp --workspace WORKSPACE --prepare --allow-configured-model
+```
+
+This permits sending questions, conventions, the root index, requested pages,
+tool results and refresh targets to the provider. Keep model access off if the
+wiki or its metadata includes information the provider must not receive.
+`--allow-source` governs new inline ingestion input. Model access already permits
+reading existing Source pages and other wiki text.
+
+| Additional launch flag | Permission |
+| --- | --- |
+| `--allow-configured-model` | Use the configured model captured at launch when the request omits `model`. Startup fails if it is missing. |
+| `--allow-model ID` | Accept that exact explicit model ID. Repeat to allow several choices. The host can see the list. An override requires this grant even when it names the configured model. |
+| `--allow-source` | Permit `prepare_ingestion` and disclosure of a new inline source to an approved model. |
+| `--allow-semantic` | Permit `lint` with `semantic: true`, including deterministic findings and model reads. |
+
+Source and semantic permissions each need a model grant. Without either model
+grant the explicit roles expose no model operations. Inspect the schemas returned
+by `tools/list` after startup. Do not put credentials in model IDs or command arguments.
+
+For independent approval, have the owner open the cockpit or run
+`bundlewalker review show` in the bound workspace. Compare the full diff and ID.
+The full-access tool `request_review_decision` accepts exactly `review_id` and
+`action` (`apply` or `discard`). It returns those values, the current status
+and `owner_required: true`. It sends no notification and grants no authority.
+The pending review itself persists through restarts. The owner chooses
+`bundlewalker review apply REVIEW_ID` or `bundlewalker review discard REVIEW_ID`.
+If the ID changes, inspect the new review from the beginning. A stale proposal
+can only be discarded. A missing pending review does not tell the host which
+decision the owner made.
+
+**Migration.** Existing unconfigured clients retain direct decisions for this
+compatibility release. Explicitly configure each host now. After this release
+ships and its migration is verified, a later release will default to the offline
+reader. Scripts relying on direct decisions need a separate owner step.
+
+### Model run limits and usage
+
+In the unreleased checkout, a provider-backed run has 180 seconds, 16 model
+request attempts and 48 tool calls, including structured output calls. The two
+validation retries share these limits. BundleWalker caps serialized model message
+history at 4 MiB per attempt and 16 MiB across attempts. It counts repeated history
+and tool results again each time they are sent. The byte counts measure message
+context before provider encoding. Transport retries inside a provider SDK and
+provider billing can differ. Cancellation is best effort. A limit stops the run
+without an automatic restart. Inspect pending state before retrying an interrupted
+preparation.
+
+Set `BUNDLEWALKER_USAGE=1` for CLI usage on standard error. MCP returns
+`_meta["bundlewalker/usage"]` and the local web API sends `X-BundleWalker-Usage`
+when a model run reports counts. These include requests, tools, context bytes,
+input and output tokens and unmeasured requests. Missing provider measurements
+cannot establish zero cost.
+
+### Private audit history
+
+**Unreleased checkout.** History is off by default. Set `BUNDLEWALKER_AUDIT=1`
+in each participating owner's process environment. Run `bundlewalker audit show`
+to see local JSON lines or `bundlewalker audit clear` to delete the account's
+recorded events across all workspaces. Unset the variable to stop recording.
+These commands work outside a workspace. The MCP server cannot read or delete history.
+
+History records time in Unix seconds, interface, operation, outcome, review ID and
+decision when applicable, plus a SHA-256 fingerprint of the selected model ID.
+It covers model operations, lint, maintenance, decision requests and decisions.
+A request is distinct from an owner decision. The log excludes prompts, source
+text, answers, credentials, paths and provider responses. It is an operational
+record, not proof of identity. Audit failures warn on standard error without
+changing the decision or recovery.
+
+Files live under `$XDG_STATE_HOME/bundlewalker/audit/` or
+`~/.local/state/bundlewalker/audit/`, outside workspaces, backups, exports and
+support reports. Writes and inspection drop events at 30 days and retain at
+most 10 MiB. No background process runs when BundleWalker is closed.
+
+### Workspace reads and cancellation
+
+In the unreleased version, a long model or maintenance request can wait for
+another request on the same workspace. You can still open a page during a scan.
+If you see `workspace_busy`, try the read again when the other operation or
+external edit has finished. After interrupting a preparation, inspect the pending
+review before retrying. An interrupted client can miss the response to a successful
+preparation. Once you accept a review, recovery can finish or roll back the work.
+
+Repeated searches can reuse parsed content and search fields in memory. All workspaces
+in one process share an estimated 256 MiB cache budget. Set `BUNDLEWALKER_CACHE_MIB`
+before starting BundleWalker to reduce it. Use a whole number of MiB, or `0` to disable
+caching. Values above 256 use 256. Negative or invalid values disable caching.
+The budget covers retained cache entries only. Total process memory can be higher.
+There is no index file to maintain. Evidence checks still use current pages, originals
+and review deadlines.
+
 ### Standard server
 
-Use the standard server to prepare or resolve proposals. Unless a workspace
+The standard server is the 0.11.0 launch and the deprecated compatibility
+path in the unreleased checkout. Unless a workspace
 policy requires a reader, it exposes all eleven tools. Replace `WORKSPACE`
 with the absolute path to the folder containing `bundlewalker.toml`.
 
@@ -801,11 +991,19 @@ claim through eligible pages to a managed Source and checks its original
 against the recorded SHA-256. A changed or missing original blocks access
 to the dependent answer. A generic hyperlink never counts as a citation.
 The reader rejects broken chains, cycles, invalid source ranges and trees
-over 16 levels or 64 visited nodes per root. It never silently redirects
-a citation to a different source version.
+beyond the traversal limits. It never silently redirects a citation to a
+different source version. Version 0.11.0 limits traversal to 16 levels and
+64 visits per root. The unreleased checkout allows 16 pages per path,
+256 distinct pages and 1,024 examined edges per root, with up to 100 direct
+citations per page. A shared dependency can appear along several paths.
+Exceeding a limit excludes the entire root.
 
 **For browsing without writes**, choose `--read-only`. By default this
-includes drafts, unverified pages and pages past their deadlines. Both
+includes drafts, unverified pages and pages past their deadlines. Without a
+workspace policy, you can still open an eligible page when its original is
+missing or a cited page is retired. The reader omits the broken evidence
+trace. This exception does not apply to Current or verified-only searches,
+Trusted access or an explicit workspace policy. Both
 reader modes exclude deprecated and unknown lifecycle states. They expose
 only the three tools below and eligible concept resources. They cannot
 call a provider, read a pending diff, prepare changes, approve a review or
@@ -862,11 +1060,25 @@ Once bound checks exist, earlier unbound events count as history.
 Reviewer IDs are self-declared. Anyone who can write the files can replace a
 digest. This check detects drift and cannot prove authorship or factual accuracy.
 
+**Unreleased checkout.** Verify also writes `x-bundlewalker-evidence-v1-sha256`.
+It binds the complete supporting graph, including cited versions, line ranges and
+original identities. Changing a supporting claim can invalidate trusted access
+even when the page itself still has a matching human check. Adding a reviewer
+alone preserves existing bindings. A legacy dependent check with no evidence
+baseline remains visible. Verify it again before using it for trusted access.
+A leaf with an existing valid content binding needs no historical dependency
+baseline.
+
+If the reader reports `support_unknown` or `support_changed`, inspect each affected
+branch from the Source back to the page. Confirm the original, correct any obsolete
+claims and verify each affected page. A successful check on one branch cannot
+compensate for a failure on another.
+
 #### Reader tools
 
 | Tool | Inputs | What to use |
 | --- | --- | --- |
-| `search_concepts` | `query`, optional `concept_type`, `limit` (1–10), `verified_only`, `current_only` | Ranked eligible summaries. Set `verified_only` to require a content-bound human check and `current_only` to exclude drafts. |
+| `search_concepts` | `query`, optional `concept_type`, `limit` (1–10), `verified_only`, `current_only` | Ranked eligible summaries. Set `verified_only` to require a content-bound human check and `current_only` to require current evidence in the unreleased checkout. |
 | `read_concept` | `concept_id` | Markdown, current trust signals and checked paths to source digests with cited line ranges when available. Private raw bytes stay local. |
 | `concept_evidence` | `concept_ids` (1–100) | Eligible page summaries and digests for a batch. Check returned IDs before assuming every page qualified. |
 
@@ -886,8 +1098,8 @@ A matching digest alone cannot establish that a claim follows from a source.
 
 ### Resources and review lifecycle
 
-This section and the [tool reference](#tool-reference) describe the standard
-server. Reader modes expose only [reader tools](#reader-tools) and eligible
+This section and the [tool reference](#tool-reference) describe the legacy standard
+server. For independent decisions see [explicit MCP roles](#explicit-mcp-roles). Reader modes expose only [reader tools](#reader-tools) and eligible
 concept resources.
 
 The server exposes Markdown concept resources through the template
@@ -902,7 +1114,7 @@ A wiki file that is not a valid OKF document is left out of resource listings an
 left out in `invalid_documents`, and the `lint` tool names each one. See
 [A wiki file is not a valid OKF document](#a-wiki-file-is-not-a-valid-okf-document).
 
-The required write sequence is:
+The legacy standard server uses this sequence.
 
 ```text
 prepare_ingestion | prepare_synthesis | prepare_refresh
@@ -919,8 +1131,10 @@ pre-model exception: it may still return `duplicate` while an unrelated review i
 creates no review and calls no provider. A stale review remains inspectable but cannot apply; an
 incorrect ID leaves the pending review untouched. Explicit discard is the way to free the slot.
 
-MCP progress is deliberately coarse: model-backed question and preparation calls, and semantic
-lint, may send one start and one completion notification when the client provides a progress token.
+With a progress token, clients may receive one notification at the start and one on
+success for model-backed questions, preparation and semantic lint. The unreleased
+version also reports progress for `search_concepts`, `concept_evidence` and deterministic
+`lint` on the standard server. The three-tool reader sends no progress notifications.
 Cancellation before persistence leaves no review or accepted source. If
 cancellation reaches the client after persistence, the durable review remains discoverable through
 the pending-review tool, resource, or CLI recovery commands; inspect it before choosing apply or
@@ -1129,10 +1343,32 @@ the source code.
 
 #### Read pages in the Library
 
+In the 0.12.0 checkout the cockpit checks for a pending review before opening
+the Library. You can open pages while the server counts them. The type filter
+becomes available when counts arrive. If counting fails, use **Retry page
+counts**. The notice about unreadable files also depends on this check.
+
 Search looks for words in the title, ID, metadata and text of a page. It shows the ten best
-matches; **Show every match** lists the others. Choose a type to see only its pages. **More
-filters** narrows the list by check, review date and status. **Use current sources only** leaves
-out pages that rest on outdated knowledge. A narrow screen shows either the list or the page.
+matches. In 0.11.0, **Show every match** lists the others. Choose a type to see only its pages. **More
+filters** narrows the list by check, review date and status. A narrow screen shows either
+the list or the page.
+
+**Use current sources only** limits a search to stable pages. A retired match can lead to
+a stable replacement, even when the replacement has a different title. Drafts, unknown
+statuses and replacement chains that loop or lead nowhere drop out. In the unreleased
+checkout, the server also checks the supporting pages and originals, including review
+deadlines. Current pages can still lack human verification. See
+[trusted agent access](#trusted-agent-access).
+
+**Unreleased checkout.** Search starts with the ten best matches. Choose **Show more
+matches** for up to 100 more, then **Load more** to continue. The unfiltered Library
+starts with 100 pages. The server keeps your type, filters and current-only restriction
+as you continue. Filters apply to the replacement page. For example, choosing a draft
+status with current-only enabled gives no matches.
+
+After an edit or a server restart, the Library may ask you to **Restart results**.
+This starts from the first page with the same search and filters. Results expire after
+five minutes and can expire sooner when a review comes due in a filtered search.
 
 Under the title of a page you see whether a person or a tool checked it, whether its review
 is due, and whether it is a draft or retired. A retired page links to its replacement.
@@ -1150,6 +1386,11 @@ Each page has three views:
   Source and its original with their recorded SHA-256 before it returns numbered lines. A cited
   range includes nearby context. An answer links here with **Trace evidence**.
 
+**Unreleased checkout.** Connections and Evidence show up to 100 pages including
+the open page, 16 levels and 100 links per displayed page. If a network is larger,
+a notice explains how to continue from a linked page. Reload if the open page has
+changed before using these views.
+
 #### Check the health of the wiki
 
 Health runs the deterministic checks of `bundlewalker lint` when you open it. **Check again**
@@ -1162,6 +1403,11 @@ repeats them.
   Library.
 - **Ask a model for suggestions** looks for contradictions, gaps and outdated claims. It reads
   the wiki, changes nothing and may incur a charge.
+
+**Unreleased checkout.** Health shows totals for the whole report and up to 100
+findings at a time. Choose **Load more findings** to continue or **Check again**
+if the report expires. A model check is optional and its suggestions do not change
+the deterministic result.
 
 ### Explore an OKF bundle
 
@@ -1196,6 +1442,13 @@ source summaries. Extract it and open the resulting folder with **Read a folder*
 the content before sharing it. Use the CLI backup command to preserve private originals,
 configuration and other workspace data.
 
+**Unreleased checkout.** A managed download can contain up to 512 MiB before
+compression, with up to 50,000 visible entries and 64 directory levels. BundleWalker
+prepares the ZIP in private temporary storage and checks for changes before delivery.
+Links, special files, nested workspaces and nonportable names can prevent export.
+A download above the standalone reader limits cannot be reopened as a single
+standalone folder.
+
 #### Maintain a concept
 
 Open a Source, Topic, Entity or Synthesis in the Library. The actions stand under its title.
@@ -1220,6 +1473,8 @@ While a proposal is waiting, the page links to it instead of offering the action
   conflicts. Applying creates a new Source and original, deprecates the previous
   Source and points it at its successor. Existing citations keep their old targets.
   Follow up with a separate edit or a refresh of an eligible Synthesis.
+  In the unreleased checkout, the comparison marks a missing final line break with
+  `\ No newline at end of file` so you can see a change to the line ending alone.
 - **Refresh** revises an eligible Synthesis with a model from your instruction. An already
   current result creates no proposal.
 
@@ -1230,6 +1485,11 @@ bookmarks and enter a word or phrase. **Search pages** searches title, concept I
 and body text locally. Results are grouped by workspace with up to 50 hits in each.
 A page whose title or concept ID is the search text comes first.
 Unavailable entries are reported. Select a hit to open that page in its own cockpit.
+
+**Unreleased checkout.** Search reads one workspace at a time. Each can have up
+to 512 MiB of searchable Markdown, with at most 64 MiB in one page. The managed
+entry and depth limits also apply. If a workspace cannot be read, the others
+still return their matches.
 
 ### Preview a PDF or web page
 
@@ -1281,8 +1541,21 @@ Any pending proposal remains in the workspace for review.
 
 ### Inspect and resolve the exact proposal
 
-Review displays the proposal kind, summary, changed pages, opaque review ID, and complete persisted
-diff. It opens one page of the proposal at a time, and each page in two ways:
+Review displays the summary, changed pages, opaque review ID and complete persisted diff.
+Use the summary and diff to identify the operation. In older reviews, Verify, Edit and
+Status and review date share `refresh` with Synthesis refresh. Adding a new Source
+version shares `ingestion` with importing a source. The original classification is preserved.
+
+New reviews in the unreleased checkout distinguish `ingestion`, `synthesis`, `refresh`,
+`edit`, `verify`, `lifecycle` and `source_replacement`. Resolve the review before
+[downgrading](workspace-compatibility.md#supported-artifacts).
+
+**Unreleased checkout.** Review shows the stored value under **Recorded kind** and uses
+the proposal summary as the description. If the proposal becomes stale, Review explains
+why Apply is unavailable and closes any open Apply confirmation. You can still inspect
+the diff and discard the proposal. Prepare a fresh proposal against the latest workspace.
+
+Review opens one page of the proposal at a time. Each page has two views.
 
 - **As a page** shows the page as it would be, with the changes marked in its text. Every changed
   part has a label, such as `Reworded` or `Added`, so nothing depends on color. The view states
@@ -1650,6 +1923,7 @@ kind of failure; it never repeats a provider response, which could quote your so
 | `the model provider reported a server error; try again later` | Run the command again later. If you set a custom provider address, check it: an answer that is not JSON, for example from a proxy, is reported like this too. |
 | `the model provider could not be reached; check the network connection` | Check connectivity, proxy settings, and any custom provider address. |
 | `the model did not return a usable result; try again or use another model` | The answer was empty, or it did not pass BundleWalker's validation within its retries. Run the command again or choose a more capable model. |
+| `A page changed during the model run. Review it before trying again.` | In the unreleased checkout, check for edits to pages read by the model and run the operation again. |
 | `model-backed operation failed` | The failure could not be classified. |
 
 MCP tool errors and the web cockpit report the same messages.
@@ -1751,6 +2025,17 @@ what had happened by then:
 | `the apply failed and was undone; prepare the change again` | The wiki is as it was before, and the review is gone. |
 | `the raw source could not be stored, and the review is still pending` | The wiki is as it was before. Apply the same review again. |
 | `live wiki changed during swap` | Somebody edited the wiki at that moment. It is as they left it, and the review is gone. Prepare the change again. |
+
+A new review lists symbolic links that Apply will replace with regular files.
+The target fingerprints follow in the same order. Older reviews can check
+only the link information they recorded. A broken link can make a review
+stale. You can still inspect the diff and discard it.
+
+If both copies were edited during a swap, you may see
+`the displaced wiki changed during rollback`. Recovery stops and keeps both
+copies. Stop other writers and preserve the entire workspace, including
+`.bundlewalker/`, before comparing the live wiki with the displaced copy in
+the transaction directory. Keep both until you have reconciled the edits.
 
 Where the line names a reason, such as `No space left on device`, remove that cause first. After any
 other detail, `review show` tells whether the review is still pending, and `wiki/log.md` has an

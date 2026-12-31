@@ -526,7 +526,15 @@ def test_unexpected_phase_failure_is_safe_and_skips_later_phases() -> None:
 def test_harness_orchestration_passes_in_development_environment(
     tmp_path: Path, rehearse: Callable[..., tuple[int, dict[str, Any]]]
 ) -> None:
-    exit_code, evidence = rehearse()
+    exit_code, evidence = rehearse("--check-mcp-transition")
+    assert evidence["mcp_handoff"] == {
+        "request": "apply",
+        "survived_restart": True,
+        "owner_decision": "discard",
+    }
+    assert evidence["mcp_modes"] == json.loads(
+        (Path(__file__).parent / "fixtures/m3/mcp-modes.json").read_text()
+    )
 
     run_root = tmp_path / "run"
     evidence_dir = run_root / "evidence"

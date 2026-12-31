@@ -3,17 +3,32 @@
 
 """Exchange visible wiki content, keeping source files and workspace state local."""
 
+import asyncio
+import ntpath
+import os
+import stat
 from base64 import b64encode
+from collections.abc import Iterator
+from functools import partial
 from io import BytesIO
 from pathlib import Path
+from typing import BinaryIO
 from zipfile import ZIP_DEFLATED, ZipFile
 
 from pydantic import BaseModel
 
 from bundlewalker.application.bookmarks import WorkspaceManager
 from bundlewalker.application.errors import ApplicationError
-from bundlewalker.application.explorer import documents, invalid, snapshot
-from bundlewalker.files import path_is_file
+from bundlewalker.application.explorer import invalid, snapshot
+from bundlewalker.cancellation import checkpoint
+from bundlewalker.coordination import expensive_operation, off_event_loop
+from bundlewalker.domain import OkfDocument
+from bundlewalker.errors import BundleWalkerError, OkfError
+from bundlewalker.files import open_directory_below, path_is_file
+from bundlewalker.okf.documents import RESERVED_NAMES, parse_document_bytes
+from bundlewalker.okf.snapshot import consistent_tree
+from bundlewalker.paths import belongs_to_another_program
+from bundlewalker.workspace import Workspace
 
 _MAX_HITS = 50
 """How many hits one workspace contributes. One more is kept to tell that there are others."""
@@ -48,11 +63,114 @@ def export(root: Path) -> str:
     return b64encode(output.getvalue()).decode("ascii")
 
 
-def search(manager: WorkspaceManager, ids: list[str], query: str) -> Results:
+MAX_MANAGED_BYTES = 512 * 1024 * 1024
+MAX_MANAGED_ENTRIES = 50_000
+BLOCK = 256 * 1024
+
+
+def _raise(error: OSError) -> None:
+    raise error
+
+
+def _visible_names(names: list[str]) -> Iterator[str]:
+    for i, name in enumerate(names):
+        if i % 64 == 0:
+            checkpoint()
+        if not belongs_to_another_program(name):
+            yield name
+
+
+def _visible(ws: Workspace, *, markdown_only: bool) -> Iterator[tuple[Path, BinaryIO, int]]:
+    """One regular file at a time. Never reopen a validated path by name."""
+    with open_directory_below(
+        ws.root, Path(ws.config.wiki_dir).parts, lambda _: invalid("Cannot open wiki.")
+    ) as fd:
+        remaining = MAX_MANAGED_BYTES
+        entries = MAX_MANAGED_ENTRIES
+        for base, dirs, files, parent in os.fwalk(
+            ".", dir_fd=fd, follow_symlinks=False, onerror=_raise
+        ):
+            checkpoint()
+            dirs[:] = sorted(_visible_names(dirs))
+            files = sorted(_visible_names(files))
+            entries -= len(dirs) + len(files)
+            if entries < 0 or len(Path(base).parts) > 64:
+                raise invalid("Wiki exceeds the entry or nesting limit.")
+            if "bundlewalker.toml" in files:
+                raise invalid("Nested workspace in wiki.")
+            for index, name in enumerate(dirs + files):
+                if index % 64 == 0:
+                    checkpoint()
+                if not markdown_only and (
+                    not name.isprintable() or "\\" in name or ntpath.isreserved(name)
+                ):
+                    raise invalid("Rename non-portable file names before export.")
+                kind = os.stat(name, dir_fd=parent, follow_symlinks=False).st_mode
+                if not (stat.S_ISDIR(kind) or stat.S_ISREG(kind)):
+                    raise invalid("The wiki contains a link or special file.")
+            for name in files:
+                checkpoint()
+                if markdown_only and (
+                    not name.casefold().endswith(".md") or name.casefold() in RESERVED_NAMES
+                ):
+                    continue
+                source = os.open(name, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK, dir_fd=parent)
+                with os.fdopen(source, "rb") as file:
+                    meta = os.fstat(source)
+                    if not stat.S_ISREG(meta.st_mode) or meta.st_nlink != 1:
+                        raise invalid("Choose regular files without links.")
+                    remaining -= meta.st_size
+                    if remaining < 0:
+                        raise invalid("Wiki exceeds the managed size limit.")
+                    yield Path(base) / name, file, meta.st_size
+
+
+def write_archive(ws: Workspace, output: BinaryIO) -> None:
+    """Write a private ZIP in fixed-size chunks and verify the source tree before delivery."""
+    try:
+        with (
+            consistent_tree(ws.wiki_dir, max_entries=MAX_MANAGED_ENTRIES),
+            ZipFile(output, "w", compression=ZIP_DEFLATED) as archive,
+        ):
+            for relative, file, size in _visible(ws, markdown_only=False):
+                with archive.open(relative.as_posix(), "w") as target:
+                    while size:
+                        checkpoint()
+                        data = file.read(min(size, BLOCK))
+                        if not data:
+                            raise invalid("File changed during export.")
+                        target.write(data)
+                        size -= len(data)
+                    if file.read(1):
+                        raise invalid("File changed during export.")
+        output.seek(0)
+    except (OkfError, OSError, ValueError, RecursionError) as error:
+        raise invalid("Cannot export the wiki. Check its files and available storage.") from error
+
+
+def _documents(ws: Workspace) -> Iterator[OkfDocument]:
+    for relative, file, size in _visible(ws, markdown_only=True):
+        if size > 64 * 1024 * 1024:
+            raise invalid("Page exceeds the search size limit.")
+        data = file.read(size + 1)
+        if len(data) != size:
+            raise invalid("Page changed during search.")
+        try:
+            yield parse_document_bytes(ws.wiki_dir / relative, relative, data)
+        except OkfError:
+            continue
+
+
+def _search_one(ws: Workspace, key: str, term: str) -> tuple[list[Hit], bool]:
+    with consistent_tree(ws.wiki_dir, max_entries=MAX_MANAGED_ENTRIES):
+        return _matches(ws, key, term)
+
+
+async def search(manager: WorkspaceManager, ids: list[str], query: str) -> Results:
     term = query.strip().casefold()
     if not term or len(set(ids)) != len(ids):
         raise invalid("Choose distinct workspaces and enter search text.")
-    items = {item.id: item for item in manager.entries()}
+    items = {item.id: item for item in await asyncio.to_thread(manager.entries)}
     unavailable: list[str] = []
     hits: list[Hit] = []
     truncated = False
@@ -62,9 +180,10 @@ def search(manager: WorkspaceManager, ids: list[str], query: str) -> Results:
             unavailable.append(key)
             continue
         try:
-            with snapshot(item.workspace().wiki_dir) as root:
-                selected, more = _matches(root, key, term)
-        except ApplicationError:
+            ws = await asyncio.to_thread(item.workspace)
+            async with expensive_operation(ws):
+                selected, more = await off_event_loop(ws, partial(_search_one, ws, key, term))
+        except (ApplicationError, BundleWalkerError, OSError, ValueError, RecursionError):
             unavailable.append(key)
         else:
             hits.extend(selected)
@@ -72,7 +191,7 @@ def search(manager: WorkspaceManager, ids: list[str], query: str) -> Results:
     return Results(hits=tuple(hits), unavailable=tuple(unavailable), truncated=truncated)
 
 
-def _matches(root: Path, bookmark: str, term: str) -> tuple[list[Hit], bool]:
+def _matches(ws: Workspace, bookmark: str, term: str) -> tuple[list[Hit], bool]:
     """Return the first hits of one workspace, and whether there are more.
 
     A page whose title or ID is the term comes first, wherever it is in the workspace. So the
@@ -80,7 +199,7 @@ def _matches(root: Path, bookmark: str, term: str) -> tuple[list[Hit], bool]:
     """
     exact: list[Hit] = []
     others: list[Hit] = []
-    for doc in documents(root):
+    for doc in _documents(ws):
         title = doc.metadata.title or doc.concept_id
         is_exact = term in (doc.concept_id.casefold(), title.casefold())
         found = exact if is_exact else others

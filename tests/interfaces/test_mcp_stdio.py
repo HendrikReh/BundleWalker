@@ -269,8 +269,16 @@ def test_main_serves_with_prompt_thread_switches_and_puts_the_setting_back(
         prompt = sys.getswitchinterval()
     while_serving: list[float] = []
 
-    async def serve(_application: WorkspaceApplication, *, read_only: bool, trusted: bool) -> None:
-        assert not read_only and not trusted
+    async def serve(
+        _application: WorkspaceApplication,
+        *,
+        read_only: bool,
+        trusted: bool,
+        prepare: bool,
+        full_access: bool,
+        grants: object,
+    ) -> None:
+        assert not read_only and not trusted and not prepare and not full_access and grants is None
         while_serving.append(sys.getswitchinterval())
 
     monkeypatch.setattr(mcp_module, "serve_stdio", serve)
@@ -376,3 +384,76 @@ async def test_offline_profiles_over_stdio(tmp_path: Path, flag: str) -> None:
                 flag == "--trusted"
             )
             assert bool((await session.list_resources()).resources) == (flag == "--read-only")
+
+
+@pytest.mark.parametrize("role", ["--prepare", "--full-access"])
+@pytest.mark.parametrize("restricted", [False, True])
+async def test_transition_profiles_over_stdio(
+    workspace_with_pending_review: tuple[Workspace, str, str], role: str, restricted: bool
+) -> None:
+    ws, identity, _ = workspace_with_pending_review
+    if restricted:
+        with (ws.root / "bundlewalker.toml").open("a") as out:
+            out.write("\n[agent_policy]\n")
+    params = _parameters(workspace=ws)
+    params.args.extend([role, "--allow-model", "test:approved", "--allow-source"])
+    full = role == "--full-access" and not restricted
+    expected = {"search_concepts", "concept_evidence"}
+    if restricted:
+        expected.add("read_concept")
+    else:
+        expected.update(
+            {"lint", "ask", "prepare_ingestion", "prepare_synthesis", "prepare_refresh"}
+        )
+    if full:
+        expected.update({"workspace_status", "get_pending_review", "request_review_decision"})
+    async with stdio_client(params) as (read, write), ClientSession(read, write) as session:
+        await session.initialize()
+        tools = (await session.list_tools()).tools
+        assert {t.name for t in tools} == expected
+        assert all(t.annotations and not t.annotations.destructiveHint for t in tools)
+        uris = {str(r.uri) for r in (await session.list_resources()).resources}
+        pending_uri = "bundlewalker://review/pending"
+        assert (pending_uri in uris) == full
+        if not full:
+            from mcp.shared.exceptions import McpError
+
+            with pytest.raises(McpError):
+                await session.read_resource(AnyUrl(pending_uri))
+        for tool in ("apply_review", "discard_review"):
+            assert (await session.call_tool(tool, {"review_id": identity})).isError
+        handoff = await session.call_tool(
+            "request_review_decision", {"review_id": identity, "action": "apply"}
+        )
+        assert handoff.isError != full
+        if full:
+            assert handoff.structuredContent and handoff.structuredContent["owner_required"] is True
+        pending = get_pending_review(ws)
+        assert pending and pending.review_id == identity
+
+
+@pytest.mark.parametrize(
+    "args",
+    [
+        ["--trusted", "--prepare"],
+        ["--read-only", "--full-access"],
+        ["--prepare", "--full-access"],
+        ["--allow-configured-model"],
+        ["--prepare", "--allow-source"],
+        ["--prepare", "--allow-semantic"],
+        ["--full-access", "--allow-configured-model"],
+        ["--prepare", "--allow-model", " "],
+    ],
+)
+def test_conflicting_grants_stop_before_discovery(
+    args: list[str], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.delenv("BUNDLEWALKER_MODEL", raising=False)
+
+    def unexpected(*args: object) -> None:
+        pytest.fail("unexpected discovery")
+
+    monkeypatch.setattr(mcp_module, "discover_workspace", unexpected)
+    with pytest.raises(SystemExit) as failure:
+        mcp_module.main(args)
+    assert failure.value.code == 2

@@ -4,10 +4,17 @@
 """Read native attribution by exact ID. Display text never supplies provenance."""
 
 from collections import Counter
+from collections.abc import Iterable
 from dataclasses import dataclass
 
 from bundlewalker.domain import MAX_CITATION_LINE, OkfDocument
-from bundlewalker.okf.citations import MAX_MARKERS, parse_references, read_citations
+from bundlewalker.okf.citations import (
+    MAX_MARKERS,
+    CitationLayout,
+    Reference,
+    parse_references,
+    read_citations,
+)
 from bundlewalker.okf.editing import mapping
 from bundlewalker.okf.fields import normalize_fields, text
 from bundlewalker.okf.markdown import read_footnotes
@@ -45,6 +52,14 @@ def _binding(label: str, entry: dict[str, object]) -> Binding | None:
 
 def read_attribution(document: OkfDocument) -> Attribution:
     layout = read_citations(document.body)
+    references, _ = parse_references(layout.references)
+    return attribution_for(document, layout, references)
+
+
+def attribution_for(
+    document: OkfDocument, layout: CitationLayout, references: Iterable[Reference]
+) -> Attribution:
+    """Check structured and footnote evidence against the page's parsed numbered citations."""
     footnotes = read_footnotes(document.body)
     labels, definitions = footnotes.references, Counter(footnotes.definitions)
     style = "numbered" if layout.heading else "none"
@@ -73,7 +88,7 @@ def read_attribution(document: OkfDocument) -> Attribution:
             issues.append("footnote without a unique valid source")
     if definitions.keys() - set(labels):
         issues.append("unused footnote definition")
-    for ref in parse_references(layout.references)[0]:
+    for ref in references:
         key = str(ref.number)
         if key in entries:
             resource = entries[key].get("resource")

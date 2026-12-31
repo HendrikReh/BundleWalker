@@ -65,6 +65,18 @@
       "review_id": null
     }
   },
+  "health": {
+    "checked": 0,
+    "counts": {
+      "unchecked": 1
+    },
+    "deterministic_has_errors": false,
+    "findings": [],
+    "next_cursor": null,
+    "severities": {},
+    "titles": {},
+    "total": 1
+  },
   "ingestion_duplicate": {
     "review": null,
     "status": "duplicate"
@@ -98,6 +110,11 @@
   "mutation": {
     "review_id": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
     "status": "applied"
+  },
+  "neighborhood": {
+    "issues": [],
+    "pages": [],
+    "truncated": false
   },
   "open_bookmark": {
     "key": "22222222222222222222222222222222"
@@ -211,5 +228,12 @@
       "status": "pending",
       "summary": "Add agent notes"
     }
+  },
+  "workspace_start": {
+    "config_version": 3,
+    "csrf_token": "fixture-csrf-token",
+    "display_name": "knowledge",
+    "inventory": "deferred",
+    "pending_review": null
   }
 }

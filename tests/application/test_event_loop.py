@@ -340,13 +340,15 @@ async def test_the_event_loop_keeps_running_while_the_wiki_is_read(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     application = _application(tmp_path)
-    scan_readable = OkfRepository.scan_readable
+    from bundlewalker.okf.snapshot import Snapshot
 
-    def slow_scan(repository: OkfRepository) -> ReadableBundle:
+    count_types = Snapshot.count_types
+
+    def slow_scan(snapshot: Snapshot) -> tuple[dict[str, int], int]:
         time.sleep(0.3)
-        return scan_readable(repository)
+        return count_types(snapshot)
 
-    monkeypatch.setattr(OkfRepository, "scan_readable", slow_scan)
+    monkeypatch.setattr(Snapshot, "count_types", slow_scan)
     beats = 0
 
     async def heartbeat() -> None:

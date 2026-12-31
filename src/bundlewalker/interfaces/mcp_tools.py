@@ -30,15 +30,21 @@ from bundlewalker.application import (
     SynthesisResult,
     WorkspaceApplication,
     WorkspaceStatus,
+    audit,
+    capture_usage,
 )
+from bundlewalker.application.access import Access
 from bundlewalker.application.agent_access import AgentReader
 from bundlewalker.interfaces.mcp_schemas import (
+    HANDOFF_SPEC,
     READER_TOOL_SPECS,
     TOOL_SPECS,
     AgentSearchInput,
     AskInput,
     EmptyInput,
     EvidenceInput,
+    HandoffInput,
+    HandoffResult,
     LintInput,
     PrepareIngestionInput,
     PrepareRefreshInput,
@@ -117,16 +123,58 @@ def _tools[TargetT](
     return tools
 
 
+def _session_tool[T](tool: _Tool[T], access: Access) -> _Tool[T]:
+    """Build the schema and validator together without changing another session's tools."""
+    if (
+        access.role in {"reader", "legacy"}
+        or "model" not in tool.definition.inputSchema["properties"]
+    ):
+        return tool
+    definition = tool.definition.model_copy(deep=True)
+    schema = definition.inputSchema
+    props = schema["properties"]
+    if definition.name == "lint" and not access.grants.semantic:
+        props.clear()
+        definition.description = "Run deterministic offline lint."
+        definition.annotations = types.ToolAnnotations(
+            readOnlyHint=True, destructiveHint=False, idempotentHint=True, openWorldHint=False
+        )
+    elif not access.grants.models:
+        del props["model"]
+    else:
+        props["model"] = {"type": "string", "enum": sorted(access.grants.models)}
+        if not access.grants.configured:
+            if definition.name == "lint":
+                schema["if"] = {
+                    "properties": {"semantic": {"const": True}},
+                    "required": ["semantic"],
+                }
+                schema["then"] = {"required": ["model"]}
+            else:
+                schema.setdefault("required", []).append("model")
+    validator = validator_for(schema)
+    validator.check_schema(schema)
+    return _Tool(definition, validator(schema), tool.handler)
+
+
 def register_mcp_tools(
     server: Server[None],
     application: WorkspaceApplication,
     reader: AgentReader | None = None,
+    *,
+    access: Access,
 ) -> None:
     """Register static definitions and the workspace-bound tool dispatcher."""
 
-    tools = _APPLICATION_TOOLS if reader is None else _READER_TOOLS
+    tools = {
+        name: _session_tool(tool, access)
+        for name, tool in _APPLICATION_TOOLS.items()
+        if reader is None and access.permits(name)
+    }
 
     async def _list_tools() -> list[types.Tool]:
+        if reader is not None:
+            return [tool.definition for tool in _READER_TOOLS.values()]
         return [tool.definition for tool in tools.values()]
 
     async def _call_tool(
@@ -135,7 +183,14 @@ def register_mcp_tools(
     ) -> types.CallToolResult:
         if reader is not None:
             return await _dispatch_reader(reader, _READER_TOOLS.get(name), arguments)
-        return await _dispatch_tool(server, application, name, arguments)
+        with audit.via("mcp"), capture_usage() as usage:
+            if name not in tools:
+                await audit.record("denied", "denied")
+                return _unknown_tool_result()
+            result = await _dispatch_tool(server, application, tools[name], arguments, access)
+            if usage:
+                result.meta = {"bundlewalker/usage": usage}
+            return result
 
     server.list_tools()(_list_tools)
     server.call_tool(validate_input=False)(_call_tool)
@@ -209,16 +264,16 @@ async def _dispatch_reader(
 async def _dispatch_tool(
     server: Server[None],
     application: WorkspaceApplication,
-    name: str,
+    tool: _Tool[WorkspaceApplication],
     arguments: dict[str, Any],
+    access: Access,
 ) -> types.CallToolResult:
-    tool = _APPLICATION_TOOLS.get(name)
-    if tool is None:
-        return _unknown_tool_result()
+    name = tool.definition.name
     try:
         try:
             tool_input = tool.validated(arguments)
         except (jsonschema.ValidationError, ValidationError):
+            await audit.record("denied", "denied")
             return error_result(
                 ApplicationError(
                     ApplicationErrorCode.INVALID_INPUT,
@@ -226,6 +281,12 @@ async def _dispatch_tool(
                 )
             )
 
+        if access.role != "legacy":
+            try:
+                _authorize_provider(tool_input, access)
+            except ApplicationError:
+                await audit.record("denied", "denied")
+                raise
         progress_messages = _progress_messages(name, tool_input)
         progress_token = _request_progress_token(server)
         if progress_messages is not None:
@@ -252,6 +313,45 @@ async def _dispatch_tool(
                 "BundleWalker operation failed",
             )
         )
+
+
+def _authorize_provider(request: BaseModel, access: Access) -> None:
+    if isinstance(request, LintInput) and not request.semantic:
+        if request.model is not None:
+            raise ApplicationError(
+                ApplicationErrorCode.INVALID_INPUT, "Offline lint takes no model."
+            )
+        return
+    if isinstance(request, (AskInput, PrepareIngestionInput, PrepareRefreshInput, LintInput)):
+        request.model = access.grants.select(
+            request.model,
+            source=isinstance(request, PrepareIngestionInput),
+            semantic=isinstance(request, LintInput),
+        )
+
+
+@audit.observed("request_review_decision")
+async def _handoff(
+    application: WorkspaceApplication, request: HandoffInput
+) -> types.CallToolResult:
+    review = await application.get_pending_review()
+    if not review or review.review_id != request.review_id:
+        raise ApplicationError(
+            ApplicationErrorCode.REVIEW_ID_MISMATCH, "This review is no longer pending."
+        )
+    if request.action == "apply" and review.status == "stale":
+        raise ApplicationError(
+            ApplicationErrorCode.REVIEW_STALE, "Stale review. Only the owner can discard it."
+        )
+    result = HandoffResult(
+        review_id=review.review_id, action=request.action, status=review.status.value
+    )
+    return success_result(
+        result,
+        f"Owner decision required for {review.review_id}. No action taken. "
+        "Inspect the complete diff with bundlewalker review show or in the cockpit. "
+        f"Requested action is {request.action}. Confirm the exact ID before deciding.",
+    )
 
 
 async def _workspace_status(
@@ -371,8 +471,9 @@ async def _read_evidence(reader: AgentReader, request: EvidenceInput) -> types.C
 
 
 _APPLICATION_TOOLS = _tools(
-    TOOL_SPECS,
+    (*TOOL_SPECS, HANDOFF_SPEC),
     {
+        "request_review_decision": _handler(HandoffInput, _handoff),
         "workspace_status": _handler(EmptyInput, _workspace_status),
         "search_concepts": _handler(SearchInput, _search_concepts),
         "concept_evidence": _handler(EvidenceInput, _concept_evidence),
@@ -406,6 +507,9 @@ def _request_progress_token(server: Server[None]) -> str | int | None:
 def _progress_messages(name: str, tool_input: BaseModel) -> tuple[str, str] | None:
     messages = {
         "ask": ("Answering workspace question", "Answered workspace question"),
+        "search_concepts": ("Searching concepts", "Completed search"),
+        "concept_evidence": ("Checking evidence", "Checked evidence"),
+        "lint": ("Checking workspace", "Completed workspace checks"),
         "prepare_ingestion": ("Preparing ingestion review", "Prepared ingestion review"),
         "prepare_synthesis": ("Preparing synthesis review", "Prepared synthesis review"),
         "prepare_refresh": ("Preparing refresh review", "Prepared refresh review"),

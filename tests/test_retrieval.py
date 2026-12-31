@@ -42,6 +42,32 @@ def repository(tmp_path: Path) -> OkfRepository:
     return OkfRepository(root)
 
 
+def test_single_word_miss_checks_each_field_only_once() -> None:
+    from bundlewalker import retrieval
+
+    checks: list[str] = []
+
+    class Text(str):
+        def __contains__(self, value: str, /) -> bool:
+            checks.append(value)
+            return super().__contains__(value)
+
+    fields = vars(retrieval)["_Fields"]("key", "Topic", "digest", "key.md", (Text(" other "),) * 4)
+    rank = vars(retrieval)["_ranked"]
+    assert list(rank([fields], "missing", None)) == []
+    assert checks == ["missing"] * 4
+
+
+def test_single_word_preserves_substrings_and_prefers_a_whole_word(tmp_path: Path) -> None:
+    root = tmp_path / "wiki"
+    write_concept(root, "topics/a", title="Agents", description="Plural")
+    write_concept(root, "topics/b", title="Agent", description="Singular")
+
+    results = LexicalRetriever(OkfRepository(root)).search(" AGENT ", concept_type=None, limit=10)
+
+    assert [item.concept_id for item in results] == ["topics/b", "topics/a"]
+
+
 def test_title_match_outranks_body_match(repository: OkfRepository) -> None:
     retriever = LexicalRetriever(repository)
 
@@ -126,3 +152,57 @@ def test_blank_query_returns_no_results(repository: OkfRepository) -> None:
     retriever = LexicalRetriever(repository)
 
     assert retriever.search(" \n ", concept_type=None, limit=10) == []
+
+
+def test_policy_runs_once_in_rank_order_until_enough_hits(repository: OkfRepository) -> None:
+    from bundlewalker.retrieval import search_documents
+
+    examined: list[str] = []
+
+    def accept(key: str) -> bool:
+        examined.append(key)
+        return key != "topics/typed-agents"
+
+    docs = repository.scan().values()
+    result = search_documents(docs, "typed agents", None, 1, eligible=accept)
+    assert [doc.concept_id for doc in result] == ["topics/python"]
+    assert examined == ["topics/typed-agents", "topics/python"]
+
+
+def test_cache_off_warm_evicted_or_unavailable_return_same_rankings(
+    repository: OkfRepository, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from bundlewalker.okf import cache
+    from bundlewalker.retrieval import search_readable
+
+    def results():
+        return [
+            search_readable(repository, q, kind, 2)
+            for q, kind in [
+                ("typed AGENTS", None),
+                ("stable signal", None),
+                ("tools", "Entity"),
+                ("agents", "Topic"),
+                ("straße", None),
+                ("agent", None),
+            ]
+        ]
+
+    monkeypatch.setattr(cache, "_shared", cache.BoundedCache[tuple[object, object], object](0))
+    direct = results()
+    assert cache.derived_bytes() == 0
+    for budget in (512, 1 << 20):
+        monkeypatch.setattr(
+            cache, "_shared", cache.BoundedCache[tuple[object, object], object](budget)
+        )
+        assert results() == results() == direct
+        assert cache.derived_bytes() <= budget
+    assert cache.derived_bytes() > 0
+    cache.clear_derived()
+    assert cache.derived_bytes() == 0
+
+    def unavailable(key: Path) -> str:
+        raise MemoryError
+
+    monkeypatch.setattr("bundlewalker.retrieval._INDEXES.get", unavailable)
+    assert search_readable(repository, "typed AGENTS", None, 2) == direct[0]

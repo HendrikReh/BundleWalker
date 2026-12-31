@@ -5,8 +5,11 @@
 
 from __future__ import annotations
 
+from collections.abc import Callable
+from datetime import datetime
 from pathlib import Path
 
+from bundlewalker.cancellation import checkpoint
 from bundlewalker.domain import Severity
 from bundlewalker.errors import ReviewLintError, ReviewStaleError, TransactionError
 from bundlewalker.files import path_exists, path_is_dir, path_is_symlink
@@ -22,7 +25,7 @@ from bundlewalker.transactions import (
     swap,
 )
 from bundlewalker.transactions.journal import Manifest
-from bundlewalker.transactions.plan import RawDestination
+from bundlewalker.transactions.plan import RawDestination, Tree
 from bundlewalker.transactions.raw_files import RawDestinationCompatibilityError
 from bundlewalker.transactions.swap import ConcurrentLiveEditError
 from bundlewalker.workspace import Workspace
@@ -36,12 +39,14 @@ def accept_and_commit_locked(
     workspace: Workspace,
     transaction_dir: Path,
     manifest: Manifest,
+    *,
+    clock: Callable[[], datetime] | None = None,
 ) -> None:
     """Make the last checks on a pending review, accept it, and carry the commit out.
 
-    The caller has just found the review pending: under the lock it still holds, the staged
-    proposal, the live wiki and the live concepts all matched what was reviewed. They are not
-    read a second time before the review is accepted. The commit reads the proposal again
+    The caller checked the proposal and live wiki under the lock it still holds.
+    For a Current proposal, recheck the base and deadlines after lint. Even a new
+    filename can redirect a legacy citation. The commit reads the proposal again
     before the swap and the replaced wiki after it.
     """
     prospective, _backup = journal.wiki_paths(transaction_dir)
@@ -54,6 +59,17 @@ def accept_and_commit_locked(
     # The commit carries over what other programs keep in the wiki right before the swap.
     # Doing it here as well shows whether it can be done while the review can still wait.
     other_programs.carry_over(workspace, prospective)
+    identity, review = journal.authenticated_review_records(transaction_dir, manifest)
+    if not reviews.eligible_roots(
+        workspace,
+        review,
+        clock,
+        prospective,
+        manifest.drafts,
+        expected_base=identity.base_wiki_digest,
+    ):
+        raise ReviewStaleError("pending evidence is no longer current")
+    checkpoint()
     manifest = manifest.in_phase("accepted")
     journal.write_manifest(transaction_dir, manifest)
     try:
@@ -73,7 +89,7 @@ def resume_accepted_commit_locked(
 ) -> None:
     if manifest.phase not in {"accepted", "raw-persisted", "swapping"}:
         raise TransactionError(f"transaction decision cannot resume from phase: {manifest.phase}")
-    identity, _review = journal.authenticated_review_records(transaction_dir, manifest)
+    identity, review = journal.authenticated_review_records(transaction_dir, manifest)
     prospective, backup = journal.wiki_paths(transaction_dir)
 
     if manifest.phase == "accepted":
@@ -96,10 +112,7 @@ def resume_accepted_commit_locked(
     # The last look at the live wiki comes before the swap and not in the middle of it:
     # whatever runs between the two renames runs while the workspace has no wiki directory.
     disk.sync_tree(workspace.wiki_dir)
-    if (
-        disk.materialized_tree_digest(workspace.wiki_dir, transaction_dir)
-        != identity.base_wiki_digest
-    ):
+    if swap.identify_tree(workspace.wiki_dir, transaction_dir, identity, review) is not Tree.BASE:
         storage.cleanup_transaction(workspace, transaction_dir)
         raise TransactionError("live wiki changed during swap")
 
@@ -119,20 +132,20 @@ def resume_accepted_commit_locked(
         journal.write_manifest(transaction_dir, manifest)
         reviews.verify_prospective(workspace.wiki_dir, identity.prospective_digest)
         disk.sync_tree(backup)
-        final_base = disk.materialized_tree_digest(backup, transaction_dir)
-        if final_base != identity.base_wiki_digest:
-            swap.restore_concurrent_backup(workspace, transaction_dir, backup)
+        if swap.identify_tree(backup, transaction_dir, identity, review) is not Tree.BASE:
+            swap.restore_concurrent_backup(workspace, transaction_dir, backup, identity)
             raise ConcurrentLiveEditError("live wiki changed during swap")
         swap.quarantine_backup_and_cleanup(
             workspace,
             transaction_dir,
             backup,
-            identity.base_wiki_digest,
+            identity,
+            review,
         )
     except ConcurrentLiveEditError as exc:
         raise TransactionError(str(exc)) from exc
     except (OSError, TransactionError) as exc:
-        if _swap_has_not_begun(workspace, prospective, backup):
+        if manifest.phase != "new-live" and _swap_has_not_begun(workspace, prospective, backup):
             # Nothing has moved, so there is nothing to put right. Recovery would resume
             # this accepted commit, which is the very thing that has just failed, and would
             # do so from inside every one of its own failures. The review stays accepted,
@@ -140,7 +153,7 @@ def resume_accepted_commit_locked(
             raise TransactionError(
                 f"transaction commit failed before the wiki was replaced: {exc}"
             ) from exc
-        swap.settle_failed_swap(workspace, transaction_dir, manifest.phase, identity, exc)
+        swap.settle_failed_swap(workspace, transaction_dir, manifest.phase, identity, review, exc)
 
 
 def _swap_has_not_begun(workspace: Workspace, prospective: Path, backup: Path) -> bool:

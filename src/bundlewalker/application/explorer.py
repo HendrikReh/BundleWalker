@@ -8,7 +8,6 @@ import stat
 from collections.abc import Generator
 from contextlib import contextmanager
 from datetime import UTC, datetime
-from hashlib import sha256
 from pathlib import Path
 from tempfile import TemporaryDirectory
 
@@ -17,17 +16,18 @@ from pydantic import BaseModel
 from bundlewalker.application.errors import ApplicationError, ApplicationErrorCode
 from bundlewalker.domain import OkfDocument, is_concept_id
 from bundlewalker.errors import OkfError
-from bundlewalker.files import DIRECTORY_FLAGS, path_is_dir, path_is_file, path_is_symlink
-from bundlewalker.okf.attribution import Binding, read_attribution
+from bundlewalker.evidence import EvidenceView
+from bundlewalker.files import path_is_dir, path_is_file, path_is_symlink
+from bundlewalker.okf.attribution import Binding, attribution_for
 from bundlewalker.okf.bundle import BundleInfo, read_bundle_info, split_bundle_metadata
 from bundlewalker.okf.citations import parse_references, read_citations
 from bundlewalker.okf.documents import RESERVED_NAMES, parse_document
 from bundlewalker.okf.fields import normalize_fields, text
 from bundlewalker.okf.graph import edges_for
 from bundlewalker.okf.lint import lint_bundle
-from bundlewalker.okf.provenance import SOURCE_RESOURCE_PREFIX
 from bundlewalker.okf.references import Inventory
 from bundlewalker.okf.signals import document_signals
+from bundlewalker.originals import checked_original, consistent_originals
 from bundlewalker.paths import belongs_to_another_program
 from bundlewalker.workspace import Workspace
 
@@ -45,6 +45,7 @@ class BundleLink(BaseModel):
 
 
 class BundlePage(BaseModel):
+    current_id: str | None = None
     id: str
     type: str
     title: str
@@ -155,10 +156,11 @@ def snapshot(root: Path, *, assets: bool = False) -> Generator[Path]:
         raise invalid("Cannot inspect this bundle. Check its files and permissions.") from exc
 
 
-def _links(doc: OkfDocument, info: BundleInfo, inventory: Inventory) -> tuple[BundleLink, ...]:
-    attribution = read_attribution(doc)
+def page_links(doc: OkfDocument, info: BundleInfo, inventory: Inventory) -> tuple[BundleLink, ...]:
+    layout = read_citations(doc.body)
+    numbered, _ = parse_references(layout.references)
+    attribution = attribution_for(doc, layout, numbered)
     bindings = list(attribution.bindings) if not attribution.issues else []
-    numbered, _ = parse_references(read_citations(doc.body).references)
     bindings.extend(Binding(str(r.number), r.target, r.start_line, r.end_line) for r in numbered)
     by_resource: dict[str, list[Binding]] = {}
     for binding in dict.fromkeys(bindings):
@@ -198,18 +200,28 @@ def _links(doc: OkfDocument, info: BundleInfo, inventory: Inventory) -> tuple[Bu
     return tuple(result)
 
 
-def _page(doc: OkfDocument, info: BundleInfo, inventory: Inventory, now: datetime) -> BundlePage:
+def bundle_page(
+    doc: OkfDocument,
+    info: BundleInfo,
+    inventory: Inventory,
+    now: datetime,
+    view: EvidenceView | None,
+    *,
+    links: tuple[BundleLink, ...] | None = None,
+    summary: bool = False,
+) -> BundlePage:
     fields = normalize_fields(doc.metadata.model_extra or {})
     signals = document_signals(doc, now=now)
-    metadata, _ = split_bundle_metadata(doc.path.read_bytes().decode("utf-8"))
+    metadata = "" if summary else split_bundle_metadata(doc.path.read_bytes().decode("utf-8"))[0]
     return BundlePage(
+        current_id=view.current_match(doc.concept_id) if view else None,
         id=doc.concept_id,
         title=doc.metadata.title or doc.concept_id,
         type=doc.metadata.type,
-        body=doc.body,
+        body="" if summary else doc.body,
         metadata=metadata,
         digest=doc.digest,
-        links=_links(doc, info, inventory),
+        links=page_links(doc, info, inventory) if links is None else links,
         status=signals.status,
         trust=signals.trust,
         bound=signals.bound,
@@ -217,10 +229,12 @@ def _page(doc: OkfDocument, info: BundleInfo, inventory: Inventory, now: datetim
         current=signals.current,
         historical=signals.historical,
         deadline=str(fields.raw.get("stale_after") or "")[:64],
-        verifications=tuple(f"{e.get('by')} · {e.get('at')}"[:512] for e in fields.verified),
-        sources=tuple(
-            value for source in fields.sources if (value := text(source.get("resource")))
-        ),
+        verifications=()
+        if summary
+        else tuple(f"{e.get('by')} · {e.get('at')}"[:512] for e in fields.verified),
+        sources=()
+        if summary
+        else tuple(value for source in fields.sources if (value := text(source.get("resource")))),
     )
 
 
@@ -234,22 +248,35 @@ def documents(folder: Path) -> Generator[OkfDocument]:
             continue  # Lint reports malformed entries alongside readable pages.
 
 
-def explore(root: Path) -> BundleView:
+def readable_bundle_info(folder: Path) -> BundleInfo:
+    """Keep reading valid pages while lint reports a malformed index."""
+    try:
+        return read_bundle_info(folder)
+    except OkfError:
+        return BundleInfo()
+
+
+@consistent_originals()
+def explore(
+    root: Path, *, workspace: Workspace | None = None, as_of: datetime | None = None
+) -> BundleView:
     with snapshot(root) as folder:
-        try:
-            info = read_bundle_info(folder)
-        except OkfError:
-            info = BundleInfo()
+        info = readable_bundle_info(folder)
         docs = {doc.concept_id: doc for doc in documents(folder)}
         inventory = Inventory.for_concepts(folder, docs)
-        now = datetime.now(UTC)
+        now = as_of or datetime.now(UTC)
+        view = (
+            EvidenceView(folder, docs, now, workspace, bundle=info, inventory=inventory)
+            if workspace
+            else None
+        )
         issues = lint_bundle(folder, profile="okf")
         return BundleView(
             title=info.title or root.name,
             version=info.declared,
             description=info.description,
             license=info.license,
-            pages=tuple(_page(doc, info, inventory, now) for doc in docs.values()),
+            pages=tuple(bundle_page(doc, info, inventory, now, view) for doc in docs.values()),
             issues=tuple(
                 BundleIssue(
                     code=i.code, severity=i.severity.value, path=i.path or "", message=i.message
@@ -269,28 +296,9 @@ def original(workspace: Workspace, key: str, digest: str) -> tuple[str, str]:
         if path.resolve(strict=True) != path:
             raise error
         doc = parse_document(path, workspace.wiki_dir)
-        raw = text((doc.metadata.model_extra or {}).get("raw_path"))
-        if doc.digest != digest or doc.metadata.type != "Source" or not raw:
+        if doc.digest != digest:
             raise error
-        source = workspace.root / raw
-        if (
-            Path(raw).is_absolute()
-            or source.parent != workspace.raw_dir
-            or source.suffix not in {".md", ".txt"}
-            or source.resolve(strict=True) != source
-        ):
-            raise error
-        fd = os.open(source.parent, DIRECTORY_FLAGS)
-        try:
-            data = _regular_bytes(fd, source.name, 4_000_000)
-        finally:
-            os.close(fd)
-        checksum = sha256(data).hexdigest()
-        if (doc.metadata.model_extra or {}).get(
-            "source_sha256"
-        ) != checksum or doc.metadata.resource != SOURCE_RESOURCE_PREFIX + checksum:
-            raise error
-        return data.decode("utf-8"), checksum
+        return checked_original(workspace, doc)
     except (OSError, ValueError, OkfError) as exc:
         raise error from exc
 

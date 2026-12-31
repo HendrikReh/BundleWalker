@@ -57,7 +57,32 @@ test("shows Ask progress and prevents a duplicate submission", async () => {
   });
   vi.mocked(fetch)
     .mockResolvedValueOnce(jsonResponse(workspace))
-    .mockReturnValueOnce(pendingAsk);
+    .mockReturnValueOnce(pendingAsk)
+    .mockResolvedValueOnce(
+      jsonResponse({
+        items: [
+          {
+            concept_id: "topics/agents",
+            digest: "a".repeat(64),
+            support: "leaf",
+            current_reason: null,
+            trusted_reason: null,
+            failure_path: [],
+            warnings: [],
+            expires: null,
+            trust: "human-reviewed",
+            current: 1,
+            historical: 0,
+            status: "stable",
+            raw_status: null,
+            freshness: "fresh",
+            computation: "not_applicable",
+            successor: null,
+            as_of: "2026-12-30T12:34:56Z",
+          },
+        ],
+      }),
+    );
   const user = userEvent.setup();
   renderAsk();
 
@@ -76,6 +101,11 @@ test("shows Ask progress and prevents a duplicate submission", async () => {
   ).toHaveLength(1);
 
   resolveAsk(jsonResponse(answer));
+  await screen.findByText(/2026-12-30T12:34:56Z/);
+  expect(
+    screen.getByText(/may differ from the pages used for this answer/i),
+  ).toBeTruthy();
+  expect(screen.getByText(/aaaaaaaaaaaa/)).toBeTruthy();
   await screen.findByRole("heading", { name: "Agent tools", level: 2 });
   expect(screen.getByRole("status").textContent).toContain("Answer ready");
 });

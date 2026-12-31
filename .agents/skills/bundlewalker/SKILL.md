@@ -5,6 +5,10 @@ description: Consult a local BundleWalker wiki through MCP when the user asks wh
 
 # Consult BundleWalker
 
+Keep the reader flag explicit during the MCP migration. An unconfigured
+server may still decide reviews. Never switch to a preparation or full-access
+process to complete a lookup.
+
 Use the BundleWalker MCP reader for the intended workspace. If several are
 connected and the target is unclear, ask which to use. If the reader is
 missing, explain how to connect `bundlewalker-mcp --workspace /absolute/path --trusted`

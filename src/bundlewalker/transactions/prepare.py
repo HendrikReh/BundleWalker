@@ -7,19 +7,27 @@ from __future__ import annotations
 
 import hashlib
 import uuid
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from datetime import datetime
 from pathlib import Path, PurePosixPath
 
 from pydantic import ValidationError
 
-from bundlewalker.changes import ChangeValidationContext, build_prospective_wiki
+from bundlewalker.cancellation import checkpoint
+from bundlewalker.changes import (
+    ChangeValidationContext,
+    build_prospective_wiki,
+    require_unchanged_reads,
+)
 from bundlewalker.domain import ChangeSet, ReviewKind
-from bundlewalker.errors import TransactionError
+from bundlewalker.errors import AgentFailure, AgentRunError, TransactionError
 from bundlewalker.files import path_exists, path_is_dir, path_is_file, path_is_symlink
 from bundlewalker.okf.derived import tree_diff
+from bundlewalker.okf.repository import OkfRepository
+from bundlewalker.okf.snapshot import consistent_tree
 from bundlewalker.transactions import disk, journal, live_wiki, raw_files, storage
 from bundlewalker.transactions.journal import DraftRecord, Identity, Manifest, ReviewRecord
+from bundlewalker.transactions.reviews import eligible_roots, link_notice
 from bundlewalker.workspace import RawSource, Workspace
 
 _VALIDATION_WORKSPACE_NAME = "validation-workspace"
@@ -39,6 +47,33 @@ class PreparedTransaction:
     backup_wiki: Path
     summary: str
     diff: str
+
+
+def _recheck_evidence(
+    workspace: Workspace,
+    context: ChangeValidationContext,
+    prospective: Path,
+    drafts: tuple[DraftRecord, ...],
+    base_wiki_digest: str,
+    review: ReviewRecord,
+) -> None:
+    """Copying and linting can outlast a deadline or overlap an external edit."""
+    if not context.current_roots:
+        if context.read_revisions:
+            with consistent_tree(workspace.wiki_dir):
+                require_unchanged_reads(context.read_revisions, context.repository.get)
+        return
+    if not eligible_roots(
+        workspace,
+        review,
+        context.clock,
+        prospective,
+        drafts,
+        expected_base=base_wiki_digest,
+        read_revisions=context.read_revisions,
+        resolutions=context.resolutions,
+    ):
+        raise AgentRunError("query citation is not current", reason=AgentFailure.EVIDENCE_CHANGED)
 
 
 def prepare_transaction_locked(
@@ -74,15 +109,21 @@ def prepare_transaction_locked(
         owns_staging_dir = True
         disk.sync_directory(scratch_root)
         validation_workspace = Workspace(root=validation_root, config=workspace.config)
-        _stage_validation_workspace(workspace, validation_workspace, raw_source)
+        checkpoint()
+        links = _stage_validation_workspace(workspace, validation_workspace, raw_source)
+        checkpoint()
         build_prospective_wiki(
             validation_workspace,
             change_set,
-            context,
+            replace(context, repository=OkfRepository(validation_workspace.wiki_dir)),
             staged_prospective,
             occurred_at,
         )
-        diff = tree_diff(workspace.wiki_dir, staged_prospective)
+        checkpoint()
+        # The owner must see the difference from the same base the journal binds.
+        # Neither materialized tree alone identifies links replaced during Apply.
+        diff = link_notice(links)
+        diff += tree_diff(validation_workspace.wiki_dir, staged_prospective)
         prospective_digest = disk.tree_digest(staged_prospective)
         base_wiki_digest = disk.tree_digest(validation_workspace.wiki_dir)
         drafts = tuple(
@@ -91,6 +132,7 @@ def prepare_transaction_locked(
         )
         review = ReviewRecord(
             schema_version=journal.REVIEW_SCHEMA_VERSION,
+            current_roots=context.current_roots,
             transaction_id=transaction_id,
             kind=kind,
             summary=change_set.summary,
@@ -126,6 +168,8 @@ def prepare_transaction_locked(
         )
         journal.write_identity(staging_dir, identity)
         journal.write_manifest(staging_dir, manifest)
+        _recheck_evidence(workspace, context, staged_prospective, drafts, base_wiki_digest, review)
+        checkpoint()
         storage.publish_staged_transaction(staging_dir, transaction_dir)
         owns_staging_dir = False
     except (OSError, ValidationError) as exc:
@@ -152,16 +196,16 @@ def _stage_validation_workspace(
     workspace: Workspace,
     validation_workspace: Workspace,
     raw_source: RawSource | None,
-) -> None:
+) -> tuple[disk.Link, ...]:
     validation_workspace.root.mkdir(parents=True)
-    disk.copy_tree_materialized(workspace.wiki_dir, validation_workspace.wiki_dir)
+    links = disk.copy_tree_materialized(workspace.wiki_dir, validation_workspace.wiki_dir)
     if path_is_dir(workspace.raw_dir) and not path_is_symlink(workspace.raw_dir):
         disk.copy_tree_materialized(workspace.raw_dir, validation_workspace.raw_dir)
     else:
         validation_workspace.raw_dir.mkdir(parents=True)
 
     if raw_source is None:
-        return
+        return links
     relative = raw_files.validated_raw_relative(workspace, raw_source.stored_relative_path)
     destination = validation_workspace.root.joinpath(*PurePosixPath(relative).parts)
     destination.parent.mkdir(parents=True, exist_ok=True)
@@ -172,6 +216,7 @@ def _stage_validation_workspace(
             raise TransactionError(f"staged raw destination has a different digest: {relative}")
     else:
         destination.write_bytes(raw_source.content)
+    return links
 
 
 def _validate_source_pair(

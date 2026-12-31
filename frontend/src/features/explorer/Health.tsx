@@ -43,7 +43,13 @@ export function Health({
       <section aria-labelledby="folder-upkeep">
         <h2 id="folder-upkeep">Upkeep</h2>
         <Upkeep
-          pages={data.pages}
+          total={data.pages.length}
+          checked={
+            data.pages.filter((p) => p.trust === "human-reviewed").length
+          }
+          counts={Object.fromEntries(
+            rows.map((row) => [row.key, row.ids.size]),
+          )}
           rows={rows}
           renderCount={({ key }, sentence) => (
             <button className="link-button" onClick={() => choose(key)}>

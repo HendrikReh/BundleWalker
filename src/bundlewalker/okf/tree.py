@@ -9,6 +9,7 @@ from collections.abc import Callable, Iterator
 from dataclasses import dataclass
 from pathlib import Path
 
+from bundlewalker.cancellation import checkpoint
 from bundlewalker.files import path_mode
 from bundlewalker.paths import belongs_to_another_program
 
@@ -29,15 +30,24 @@ def bundle_entries(
     """
     pending = [os.fspath(root)]
     while pending:
+        checkpoint()
         directory = pending.pop()
         try:
             with os.scandir(directory) as listing:
-                entries = [entry for entry in listing if not belongs_to_another_program(entry.name)]
+                entries: list[os.DirEntry[str]] = []
+                for i, entry in enumerate(listing):
+                    if i % 64 == 0:
+                        checkpoint()
+                    if not belongs_to_another_program(entry.name):
+                        entries.append(entry)
         except OSError:
             if unlisted is not None:
                 unlisted(Path(directory))
             continue
-        for entry in entries:
+        # A tolerant scan consumes this entire walk before parsing the first file.
+        for i, entry in enumerate(entries):
+            if i % 64 == 0:
+                checkpoint()
             yield Path(entry.path)
             try:
                 enter = entry.is_dir(follow_symlinks=False)

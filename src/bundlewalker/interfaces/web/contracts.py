@@ -29,6 +29,7 @@ from bundlewalker.application import (
     IngestionResult,
     LintResult,
     MutationResult,
+    PendingReviewSummary,
     RefreshResult,
     Relationship,
     ReviewResult,
@@ -36,6 +37,7 @@ from bundlewalker.application import (
     WorkspaceStatus,
     bundle_copy,
     exchange,
+    managed,
 )
 from bundlewalker.application import explorer as ex
 from bundlewalker.application.about import About
@@ -222,6 +224,16 @@ class WebOpenBookmarkResponse(_WebModel):
     key: str = Field(pattern=r"^[0-9a-f]{32}$")
 
 
+class WebWorkspaceStartResponse(_WebModel):
+    """First visit only. Counts and invalid-file notices follow in full status."""
+
+    display_name: str
+    config_version: int
+    inventory: Literal["deferred"] = "deferred"
+    pending_review: WebPendingReviewSummary | None
+    csrf_token: str = Field(min_length=1)
+
+
 class WebWorkspaceResponse(_WebModel):
     display_name: str
     config_version: int
@@ -242,6 +254,22 @@ class WebConceptSummary(_WebModel):
 class WebConceptPageResponse(_WebModel):
     items: tuple[WebConceptSummary, ...]
     next_cursor: str | None
+
+
+class WebLibraryRequest(managed.Selection):
+    """The fields of a managed Library query, before URL encoding."""
+
+
+class WebNeighborhoodRequest(_WebModel):
+    id: ConceptId
+    digest: str = Field(pattern=r"^[a-f0-9]{64}$")
+    view: managed.View
+
+
+class WebNeighborhoodResponse(_WebModel):
+    pages: tuple[ex.BundlePage, ...]
+    issues: tuple[ex.BundleIssue, ...]
+    truncated: bool
 
 
 class WebConceptResponse(WebConceptSummary):
@@ -318,6 +346,15 @@ class WebLintFinding(_WebModel):
 class WebLintResponse(_WebModel):
     findings: tuple[WebLintFinding, ...]
     deterministic_has_errors: bool
+
+
+class WebHealthResponse(WebLintResponse):
+    total: int
+    checked: int
+    counts: dict[str, int]
+    severities: dict[str, int]
+    titles: dict[str, str]
+    next_cursor: str | None
 
 
 class WebIngestionRequest(_WebModel):
@@ -447,6 +484,17 @@ class WebErrorResponse(_WebModel):
     error: WebErrorDetail
 
 
+def to_web_pending(pending: PendingReviewSummary | None) -> WebPendingReviewSummary | None:
+    if pending is None:
+        return None
+    return WebPendingReviewSummary(
+        review_id=pending.review_id,
+        kind=pending.kind,
+        status=pending.status,
+        summary=pending.summary,
+    )
+
+
 def to_web_workspace(
     status: WorkspaceStatus,
     csrf_token: str,
@@ -459,16 +507,7 @@ def to_web_workspace(
         display_name=display_name or status.display_name,
         config_version=status.config_version,
         concept_counts=dict(status.concept_counts),
-        pending_review=(
-            WebPendingReviewSummary(
-                review_id=pending.review_id,
-                kind=pending.kind,
-                status=pending.status,
-                summary=pending.summary,
-            )
-            if pending is not None
-            else None
-        ),
+        pending_review=to_web_pending(pending),
         invalid_documents=status.invalid_documents,
         csrf_token=csrf_token,
     )

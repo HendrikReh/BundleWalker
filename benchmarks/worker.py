@@ -96,7 +96,7 @@ def _validate_output_path(path: Path, workspace: Path) -> Path:
     return absolute
 
 
-def _require_safe_fixture_tree(root: Path) -> None:
+def require_safe_fixture_tree(root: Path) -> None:
     for path in (root, *root.rglob("*")):
         metadata = path.lstat()
         if stat.S_ISLNK(metadata.st_mode):
@@ -124,7 +124,7 @@ def _regular_file_size(root: Path) -> int:
 
 def _reconstruct_fixture(workspace_path: Path, profile: WorkspaceProfile) -> GeneratedFixture:
     root = _require_unaliased_existing_directory(workspace_path)
-    _require_safe_fixture_tree(root)
+    require_safe_fixture_tree(root)
     workspace = discover_workspace(root)
     if workspace.root != root:
         raise ValueError("benchmark workspace must name the generated fixture root")

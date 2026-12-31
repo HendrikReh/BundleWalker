@@ -10,12 +10,13 @@ import stat
 import sys
 import threading
 import time
-from collections.abc import Callable, Generator
-from contextlib import AbstractContextManager, contextmanager
-from contextvars import ContextVar
+from collections.abc import AsyncGenerator, Callable, Generator
+from contextlib import AbstractContextManager, asynccontextmanager, contextmanager, suppress
+from contextvars import ContextVar, copy_context
 from dataclasses import dataclass
 from weakref import WeakValueDictionary
 
+from bundlewalker.cancellation import checkpoint, stop_requested
 from bundlewalker.errors import TransactionError, WorkspaceBusyError
 from bundlewalker.files import flush_directory, open_directory_below
 from bundlewalker.workspace import PRIVATE_DIRECTORY, Workspace
@@ -46,36 +47,111 @@ class _Patience:
 
 _TURNS: WeakValueDictionary[str, threading.Lock] = WeakValueDictionary()
 _TURNS_GUARD = threading.Lock()
+_OPERATIONS: WeakValueDictionary[str, threading.Lock] = WeakValueDictionary()
 _ON_THIS_THREAD: ContextVar[bool] = ContextVar("bundlewalker_blocking_work_on_this_thread")
 _PATIENCE: ContextVar[_Patience] = ContextVar("bundlewalker_patience_for_the_workspace")
 _SERVER_SWITCH_INTERVAL = 0.00005
 
 
-async def off_event_loop[ResultT](workspace: Workspace, work: Callable[[], ResultT]) -> ResultT:
+async def _acquire(
+    workspace: Workspace, slots: WeakValueDictionary[str, threading.Lock], patience: _Patience
+) -> threading.Lock:
+    # Wait outside the worker pool. A burst for one busy workspace must leave
+    # workers available to serve other roots. The locks work across event loops.
+    key = os.fspath(workspace.root)
+    with _TURNS_GUARD:
+        slot = slots.setdefault(key, threading.Lock())
+    began = time.monotonic()
+    pause = _FIRST_LOCK_PAUSE
+    while not slot.acquire(blocking=False):
+        remaining = patience.seconds - (time.monotonic() - began)
+        if remaining <= 0:
+            raise WorkspaceBusyError("this process is still working on the workspace")
+        await asyncio.sleep(min(remaining, pause))
+        pause = min(pause * 2, _LONGEST_LOCK_PAUSE)
+    patience.spend(time.monotonic() - began)
+    return slot
+
+
+@asynccontextmanager
+async def expensive_operation(workspace: Workspace) -> AsyncGenerator[None]:
+    """Admit one long request per resolved root without occupying a worker or file lock."""
+    slot = await _acquire(workspace, _OPERATIONS, _Patience(LOCK_WAIT_SECONDS))
+    try:
+        yield
+    finally:
+        slot.release()
+
+
+async def off_event_loop[ResultT](
+    workspace: Workspace,
+    work: Callable[[], ResultT],
+    *,
+    single_page: bool = False,
+    drain_on_cancel: bool = False,
+) -> ResultT:
     """Do blocking work for a workspace on a worker thread and wait for its result.
 
     Reading or writing a workspace takes as long as its wiki is large. A server answers every
     request on one event loop, so that work must not run there: nothing else would be answered
     until it is done.
 
-    The pieces of work for one workspace still run one after another, exactly as they did
-    when each of them ran on the event loop itself. Nothing in this process therefore sees a
-    wiki that another piece of work in this process is halfway through changing. Other
-    processes are kept apart by ``workspace_lock``.
+    Full reads and changes take turns within the process. Other processes
+    coordinate durable changes through workspace_lock.
 
     A piece waits ``LOCK_WAIT_SECONDS`` at most, for its turn and for other processes taken
     together, and then gives up with ``WorkspaceBusyError``.
 
-    If the caller is cancelled, the piece that is running finishes; its result is dropped.
+    A single-page read verifies its own bytes and can proceed during a full scan.
+    On cancellation, queued work stops before entry. A running worker stops at its
+    next explicit checkpoint. Committing accepted changes has no such checkpoint.
+    Set drain_on_cancel when the caller owns a resource the worker borrows.
     """
     if _ON_THIS_THREAD.get(False):
         return work()
 
-    def in_turn() -> ResultT:
-        with _a_turn(workspace):
-            return work()
+    signal = threading.Event()
+    patience = _Patience(LOCK_WAIT_SECONDS)
+    slot = None if single_page else await _acquire(workspace, _TURNS, patience)
 
-    return await asyncio.to_thread(in_turn)
+    def in_turn() -> ResultT:
+        try:
+            stop_requested.set(signal)
+            _PATIENCE.set(patience)
+            checkpoint()
+            return work()
+        finally:
+            # A cancelled caller's loop may stop before another callback runs.
+            # The worker owns the turn until it exits, even across event loops.
+            if slot is not None:
+                slot.release()
+
+    # The submitted worker owns its turn until completion, even if the caller
+    # disconnects. Shield the future so cancellation cannot release it early.
+    try:
+        context = copy_context()
+        future = asyncio.get_running_loop().run_in_executor(None, context.run, in_turn)
+    except BaseException:
+        if slot is not None:
+            slot.release()
+        raise
+
+    def observe_failure(result: asyncio.Future[ResultT]) -> None:
+        if not result.cancelled():
+            result.exception()  # Observe failures even after caller cancellation.
+
+    future.add_done_callback(observe_failure)
+    try:
+        return await asyncio.shield(future)
+    except asyncio.CancelledError:
+        signal.set()
+        if drain_on_cancel:
+            # Even a repeated disconnect must not let the caller close a borrowed
+            # stream while the worker is unwinding. The callback observes errors.
+            while not future.done():
+                with suppress(asyncio.CancelledError):
+                    await asyncio.wait((future,))
+        raise
 
 
 @contextmanager
@@ -123,38 +199,6 @@ def prompt_thread_switches() -> Generator[None]:
         # Python keeps whole microseconds and cuts the rest off; half of one more makes
         # the value it handed out come back as the same number.
         sys.setswitchinterval(previous + 5e-7)
-
-
-@contextmanager
-def _a_turn(workspace: Workspace) -> Generator[None]:
-    """Let the earlier pieces of work for this workspace end, then run one piece."""
-    patience = _Patience(LOCK_WAIT_SECONDS)
-    turn = _turn(workspace)
-    began = time.monotonic()
-    if not turn.acquire(timeout=patience.seconds):
-        raise WorkspaceBusyError(
-            "this process was still working on the workspace after "
-            f"{LOCK_WAIT_SECONDS:g} seconds of waiting"
-        )
-    try:
-        patience.spend(time.monotonic() - began)
-        token = _PATIENCE.set(patience)
-        try:
-            yield
-        finally:
-            _PATIENCE.reset(token)
-    finally:
-        turn.release()
-
-
-def _turn(workspace: Workspace) -> threading.Lock:
-    key = os.path.realpath(workspace.root)
-    with _TURNS_GUARD:
-        turn = _TURNS.get(key)
-        if turn is None:
-            turn = threading.Lock()
-            _TURNS[key] = turn
-        return turn
 
 
 def open_workspace_directory(
@@ -209,6 +253,7 @@ def workspace_lock(workspace: Workspace) -> Generator[None]:
                     raise TransactionError("workspace transaction lock is not a regular file")
                 _lock_patiently(descriptor, _PATIENCE.get(None) or _Patience(LOCK_WAIT_SECONDS))
                 locked = True
+                checkpoint()
             except OSError as exc:
                 raise TransactionError("could not acquire workspace transaction lock") from exc
             yield
@@ -233,6 +278,7 @@ def _lock_patiently(descriptor: int, patience: _Patience) -> None:
     try:
         while True:
             try:
+                checkpoint()
                 fcntl.flock(descriptor, fcntl.LOCK_EX | fcntl.LOCK_NB)
             except BlockingIOError:
                 remaining = patience.seconds - (time.monotonic() - began)

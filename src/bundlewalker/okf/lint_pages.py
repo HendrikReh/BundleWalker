@@ -4,14 +4,16 @@
 """Lint rules for the pages of a bundle: whether they parse, their fields and their links."""
 
 from collections.abc import Iterable, Iterator, Mapping
+from pathlib import Path
 
+from bundlewalker.cancellation import checkpoint
 from bundlewalker.domain import ConceptType, LintFinding, OkfDocument, Severity
 from bundlewalker.errors import OkfError
 from bundlewalker.okf.attribution import read_attribution
 from bundlewalker.okf.bundle import BundleInfo
 from bundlewalker.okf.computations import computation_state
 from bundlewalker.okf.discovery import NonConcept
-from bundlewalker.okf.documents import RESERVED_NAMES, parse_document
+from bundlewalker.okf.documents import RESERVED_NAMES, parse_document_bytes, scan_reader
 from bundlewalker.okf.fields import items, normalize_fields, parse_okf_instant
 from bundlewalker.okf.findings import finding
 from bundlewalker.okf.graph import references_for
@@ -31,28 +33,30 @@ def parse_documents(
     documents: dict[str, OkfDocument] = {}
     findings: list[LintFinding] = []
     folded_ids: dict[str, str] = {}
-    for page in pages:
-        try:
-            document = (
-                parse_document(page.path, tree.root, exact_names=True)
-                if exact
-                else parse_document(page.path, tree.root)
-            )
-        except NonConcept:
-            message = "Markdown without a concept type"
-            findings.append(finding(Severity.WARNING, "OKF002", message, page.relative))
-            continue
-        except OkfError as exc:
-            message = str(exc).replace(str(page.path), page.relative)
-            findings.append(finding(Severity.ERROR, "OKF001", message, page.relative))
-            continue
-        folded_id = document.concept_id.casefold()
-        if not exact and (previous := folded_ids.get(folded_id)):
-            message = f"case-folded concept path collision: {previous} and {document.concept_id}"
-            findings.append(finding(Severity.ERROR, "OKF001", message, page.relative))
-        else:
-            folded_ids[folded_id] = document.concept_id
-        documents[page.relative] = document
+    with scan_reader(tree.root) as read:
+        for index, page in enumerate(pages):
+            if index % 64 == 0:
+                checkpoint()
+            try:
+                relative = Path(page.relative)
+                document = parse_document_bytes(page.path, relative, read(page.path, relative))
+            except NonConcept:
+                message = "Markdown without a concept type"
+                findings.append(finding(Severity.WARNING, "OKF002", message, page.relative))
+                continue
+            except OkfError as exc:
+                message = str(exc).replace(str(page.path), page.relative)
+                findings.append(finding(Severity.ERROR, "OKF001", message, page.relative))
+                continue
+            folded_id = document.concept_id.casefold()
+            if not exact and (previous := folded_ids.get(folded_id)):
+                message = (
+                    f"case-folded concept path collision: {previous} and {document.concept_id}"
+                )
+                findings.append(finding(Severity.ERROR, "OKF001", message, page.relative))
+            else:
+                folded_ids[folded_id] = document.concept_id
+            documents[page.relative] = document
     in_order = sorted(documents.items(), key=lambda item: item[1].concept_id)
     return dict(in_order), findings
 

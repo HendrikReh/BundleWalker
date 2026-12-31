@@ -83,7 +83,7 @@ test("focuses and titles a route-level concept error", async () => {
   vi.mocked(fetch).mockImplementation((input) => {
     if (input === "/api/v1/workspace")
       return Promise.resolve(jsonResponse(workspace));
-    if (input === "/api/v1/concepts")
+    if (input === "/api/v1/library")
       return Promise.resolve(jsonResponse({ items: [], next_cursor: null }));
     return Promise.resolve(
       new Response(
@@ -143,6 +143,12 @@ test("says what Health found in words, not by color alone", async () => {
           : input === "/api/v1/explorer"
             ? bundleOf([bundlePage("topics/agents", { freshness: "stale" })])
             : {
+                total: 1,
+                checked: 1,
+                titles: { "topics/agents.md": "Agents" },
+                counts: { overdue: 1 },
+                severities: { warning: 1 },
+                next_cursor: null,
                 findings: [
                   {
                     origin: "deterministic",
@@ -189,7 +195,7 @@ test("opens the metadata of a concept without accessibility violations", async (
   vi.mocked(fetch).mockImplementation((input) => {
     if (input === "/api/v1/workspace")
       return Promise.resolve(jsonResponse(workspace));
-    if (input === "/api/v1/concepts")
+    if (input === "/api/v1/library")
       return Promise.resolve(
         jsonResponse({ items: [agents], next_cursor: null }),
       );

@@ -1,0 +1,16 @@
+{
+  "suite": 2,
+  "review": "https://github.com/HendrikReh/BundleWalker/pull/173",
+  "p95_ms": {
+    "search": 250,
+    "open": 100,
+    "trusted": 500,
+    "library": 500,
+    "lint": 5000
+  },
+  "maximum_bytes": {
+    "cache": 268435456,
+    "idle_rss": 536870911,
+    "transaction_rss": 1073741823
+  }
+}

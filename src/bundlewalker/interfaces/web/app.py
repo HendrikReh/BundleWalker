@@ -17,7 +17,14 @@ from starlette.responses import JSONResponse, PlainTextResponse, RedirectRespons
 from starlette.routing import Route, Router
 from starlette.types import ASGIApp, Message, Receive, Scope, Send
 
-from bundlewalker.application import ApplicationError, WorkspaceApplication, about
+from bundlewalker.application import (
+    ApplicationError,
+    WorkspaceApplication,
+    about,
+    audit,
+    capture_usage,
+)
+from bundlewalker.application.administration import Workspace
 from bundlewalker.application.bookmarks import WorkspaceManager
 from bundlewalker.interfaces.web.api import (
     create_about_route,
@@ -28,7 +35,6 @@ from bundlewalker.interfaces.web.assets import ValidatedWebAssets, validate_web_
 from bundlewalker.interfaces.web.contracts import MAX_WEB_REQUEST_BYTES, WebOpenBookmarkResponse
 from bundlewalker.interfaces.web.errors import unexpected_exception_handler
 from bundlewalker.interfaces.web.security import BrowserSession, BrowserSessionStore
-from bundlewalker.workspace import Workspace
 
 COCKPIT_COOKIE_NAME: Final = "bundlewalker_cockpit"
 _MUTATING_METHODS = frozenset({"POST", "PUT", "PATCH", "DELETE"})
@@ -233,9 +239,19 @@ class WebSecurityMiddleware:
             if body is None:
                 await _error_response(413, scope, receive, send_hardened)
                 return
-            replay_receive = _replay_body(body)
+            replay_receive = _replay_body(body, receive)
 
-        await self._app(scope, replay_receive, send_hardened)
+        with audit.via("web"), capture_usage() as usage:
+
+            async def with_usage(message: Message) -> None:
+                if message["type"] == "http.response.start" and usage:
+                    headers = MutableHeaders(scope=message)
+                    headers["X-BundleWalker-Usage"] = ", ".join(
+                        f"{key}={value}" for key, value in usage.items()
+                    )
+                await send_hardened(message)
+
+            await self._app(scope, replay_receive, with_usage)
 
     def _hardened_send(self, send: Send) -> Send:
         async def send_hardened(message: Message) -> None:
@@ -288,13 +304,13 @@ async def _read_bounded_body(receive: Receive) -> bytes | None:
             return b"".join(chunks)
 
 
-def _replay_body(body: bytes) -> Receive:
+def _replay_body(body: bytes, upstream: Receive) -> Receive:
     consumed = False
 
     async def receive() -> Message:
         nonlocal consumed
         if consumed:
-            return {"type": "http.disconnect"}
+            return await upstream()
         consumed = True
         return {"type": "http.request", "body": body, "more_body": False}
 

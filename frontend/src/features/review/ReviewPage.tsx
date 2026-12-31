@@ -50,6 +50,15 @@ export function ReviewPage() {
   const [announcement, setAnnouncement] = useState<string | null>(null);
   const [reconciliationError, setReconciliationError] = useState<unknown>(null);
   const review = reviewQuery.data;
+  const stale = review?.status === "stale";
+  // A refetch can invalidate a proposal even when its ID stays the same.
+  if (
+    asking &&
+    (asking.reviewId !== review?.review_id ||
+      (stale && asking.resolution === "apply"))
+  ) {
+    setAsking(null);
+  }
   const imports = useImportQueue();
   const queued =
     imports.current?.status === "Awaiting review" &&
@@ -72,6 +81,7 @@ export function ReviewPage() {
     if (
       review === undefined ||
       review === null ||
+      (stale && resolution === "apply") ||
       reconciling ||
       reconciliationError !== null
     ) {
@@ -118,7 +128,7 @@ export function ReviewPage() {
           "concept-search",
           "concept-evidence",
           "relationships",
-          "explorer",
+          "neighborhood",
         ].map((key) => queryClient.invalidateQueries({ queryKey: [key] })),
         queryClient.invalidateQueries(
           { queryKey: queryKeys.lint },
@@ -266,7 +276,7 @@ export function ReviewPage() {
           <button
             className="button--primary"
             type="button"
-            disabled={busy}
+            disabled={busy || stale}
             onClick={() =>
               setAsking({ resolution: "apply", reviewId: review_id })
             }

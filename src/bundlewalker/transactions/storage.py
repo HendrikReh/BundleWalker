@@ -98,6 +98,11 @@ def cleanup_transaction(workspace: Workspace, transaction_dir: Path) -> None:
         for backup in backup_candidates:
             if path_is_dir(backup) and not path_is_symlink(backup):
                 disk.sync_tree(backup)
+    retire_entry(workspace, transaction_dir)
+
+
+def retire_entry(workspace: Workspace, transaction_dir: Path) -> None:
+    """Retire a prepared proposal or a finished transaction whose trees are synced."""
     if path_is_dir(transaction_dir) and not path_is_symlink(transaction_dir):
         disk.sync_directory(transaction_dir)
         _retire_transaction_directory(workspace, transaction_dir)

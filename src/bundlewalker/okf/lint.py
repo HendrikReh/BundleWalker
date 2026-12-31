@@ -12,7 +12,7 @@ from pathlib import Path
 from types import MappingProxyType
 from typing import Literal
 
-from bundlewalker.domain import LintFinding, Severity
+from bundlewalker.domain import LintFinding, OkfDocument, Severity
 from bundlewalker.errors import OkfError
 from bundlewalker.files import path_is_dir, path_is_symlink
 from bundlewalker.okf.bundle import BundleInfo, read_bundle_info
@@ -33,6 +33,7 @@ def lint_bundle(
     *,
     staged_raw: Mapping[str, Path] = _NOTHING_STAGED,
     profile: Literal["workspace", "okf"] = "workspace",
+    collected: dict[str, OkfDocument] | None = None,
 ) -> list[LintFinding]:
     """Return all deterministic conformance and health findings for an OKF bundle.
 
@@ -44,7 +45,8 @@ def lint_bundle(
     Source document names it, the file that has its content now.
     """
     return sorted(
-        _findings(wiki_root, workspace, staged_raw, exact=profile == "okf"), key=finding_order
+        _findings(wiki_root, workspace, staged_raw, exact=profile == "okf", collected=collected),
+        key=finding_order,
     )
 
 
@@ -58,6 +60,7 @@ def _findings(
     staged_raw: Mapping[str, Path],
     *,
     exact: bool,
+    collected: dict[str, OkfDocument] | None,
 ) -> Iterator[LintFinding]:
     """Run the rules. ``exact`` is for any OKF bundle, not only for one of BundleWalker."""
     if (problem := _root_problem(root)) is not None:
@@ -66,6 +69,14 @@ def _findings(
     tree = BundleTree.read(root)
     yield from lint_entries(tree)
     documents, parse_findings = parse_documents(tree, exact=exact)
+    if collected is not None:
+        # Match tolerant discovery's first spelling when concept names collide.
+        seen: set[str] = set()
+        for doc in documents.values():
+            folded = doc.concept_id.casefold()
+            if folded not in seen:
+                collected[doc.concept_id] = doc
+                seen.add(folded)
     pages = documents.values()
     yield from parse_findings
     yield from lint_indexes(tree, tuple(pages), workspace_checks=not exact)

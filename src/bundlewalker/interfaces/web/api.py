@@ -5,15 +5,18 @@
 
 import asyncio
 from collections.abc import Awaitable, Callable
+from contextlib import suppress
 from functools import wraps
 from json import JSONDecodeError
 from pathlib import Path
-from typing import Final
+from tempfile import TemporaryFile
+from typing import BinaryIO, Final
 
 from pydantic import BaseModel, ValidationError
 from starlette.requests import Request
-from starlette.responses import JSONResponse, Response
+from starlette.responses import JSONResponse, Response, StreamingResponse
 from starlette.routing import Route
+from starlette.types import Receive, Scope, Send
 
 from bundlewalker.application import (
     MAX_CONCEPT_PAGE_SIZE,
@@ -25,9 +28,11 @@ from bundlewalker.application import (
     capture,
     exchange,
     maintenance,
+    managed,
 )
 from bundlewalker.application import explorer as ex
 from bundlewalker.application.about import About
+from bundlewalker.application.administration import Workspace
 from bundlewalker.application.bookmarks import WorkspaceManager
 from bundlewalker.domain import is_concept_id
 from bundlewalker.interfaces.web import contracts as dto
@@ -63,7 +68,6 @@ from bundlewalker.interfaces.web.contracts import (
 )
 from bundlewalker.interfaces.web.errors import map_application_error
 from bundlewalker.interfaces.web.folder_picker import choose_workspace_directory
-from bundlewalker.workspace import Workspace
 
 _DEFAULT_SEARCH_LIMIT: Final = 10
 _MAX_SEARCH_LIMIT: Final = 10
@@ -83,6 +87,17 @@ def _bounded(handler: _Handler) -> _Handler:
     async def bounded(request: Request) -> Response:
         try:
             return await handler(request)
+        except managed.ExpiredCursor:
+            return JSONResponse(
+                dto.WebErrorResponse(
+                    error=dto.WebErrorDetail(
+                        code="cursor_expired",
+                        message="This view changed or expired. Reload to continue.",
+                        retryable=False,
+                    )
+                ).model_dump(mode="json"),
+                status_code=409,
+            )
         except ApplicationError as error:
             return _application_error(error)
 
@@ -122,11 +137,76 @@ def _evidence_handler(application: WorkspaceApplication) -> _Handler:
     return evidence
 
 
+class ArchiveResponse(Response):
+    """Own the unlinked spool through compression, send failure or disconnect."""
+
+    def __init__(self, application: WorkspaceApplication):
+        super().__init__()
+        self.application = application
+
+    async def _prepare(self, output: BinaryIO, receive: Receive) -> bool:
+        async def disconnected() -> None:
+            while (await receive())["type"] != "http.disconnect":
+                pass
+
+        writer = asyncio.create_task(self.application.export_archive(output))
+        closed = asyncio.create_task(disconnected())
+        try:
+            done, _ = await asyncio.wait((writer, closed), return_when=asyncio.FIRST_COMPLETED)
+            if closed in done:
+                return False
+            await writer
+            return True
+        finally:
+            closed.cancel()
+            writer.cancel()
+            await asyncio.gather(closed, writer, return_exceptions=True)
+
+    async def __call__(self, scope: Scope, receive: Receive, send: Send) -> None:
+        opening = asyncio.create_task(asyncio.to_thread(TemporaryFile, mode="w+b"))
+
+        async def close() -> None:
+            # Even a disconnect during open must claim and close the resulting file.
+            stream = await opening
+            await asyncio.to_thread(stream.close)
+
+        try:
+            output = await asyncio.shield(opening)
+            try:
+                if not await self._prepare(output, receive):
+                    return
+            except ApplicationError as error:
+                await _application_error(error)(scope, receive, send)
+                return
+            response = StreamingResponse(
+                iter(lambda: output.read(exchange.BLOCK), b""),
+                media_type="application/zip",
+                headers={"Content-Disposition": 'attachment; filename="okf-bundle.zip"'},
+            )
+            await response(scope, receive, send)
+        finally:
+            closing = asyncio.create_task(close())
+            try:
+                await asyncio.shield(closing)
+            except asyncio.CancelledError:
+                # A second cancellation must not abandon queued cleanup.
+                while not closing.done():
+                    with suppress(asyncio.CancelledError):
+                        await asyncio.wait((closing,))
+                closing.result()
+                raise
+
+
 def _explorer_routes(application: WorkspaceApplication) -> tuple[Route, ...]:
+    @_bounded
+    async def download(request: Request) -> Response:
+        await _read_json(request, dto.WebExportRequest)
+        return ArchiveResponse(application)
+
     @_bounded
     async def export_bundle(request: Request) -> Response:
         await _read_json(request, dto.WebExportRequest)
-        archive = await application.inspect_bundle(lambda ws: exchange.export(ws.wiki_dir))
+        archive = await application.export_bundle()
         return _json_response(dto.WebExportResponse(archive=archive))
 
     @_bounded
@@ -137,15 +217,13 @@ def _explorer_routes(application: WorkspaceApplication) -> tuple[Route, ...]:
 
     @_bounded
     async def explore(_: Request) -> Response:
-        return _json_response(await application.inspect_bundle(lambda ws: ex.explore(ws.wiki_dir)))
+        return _json_response(await application.explore_bundle())
 
     @_bounded
     async def passage(request: Request) -> Response:
         payload = await _read_json(request, dto.WebPassageRequest)
         return _json_response(
-            await application.inspect_bundle(
-                lambda ws: ex.passage(ws, payload.id, payload.digest, payload.start, payload.end)
-            )
+            await application.read_passage(payload.id, payload.digest, payload.start, payload.end)
         )
 
     async def edit_request(request: Request) -> maintenance.Maintenance:
@@ -166,19 +244,75 @@ def _explorer_routes(application: WorkspaceApplication) -> tuple[Route, ...]:
     @_bounded
     async def compare(request: Request) -> Response:
         change = await edit_request(request)
-        versions = await application.inspect_bundle(
-            lambda ws: maintenance.source_versions(ws, change)
-        )
-        diff = await asyncio.to_thread(maintenance.compare, *versions)
+        diff = await application.compare_source(change)
         return _json_response(dto.WebComparisonResponse(diff=diff))
 
     return (
+        Route("/api/v1/export", download, methods=["POST"]),
         Route("/api/v1/explorer/export", export_bundle, methods=["POST"]),
         Route("/api/v1/capture", preview, methods=["POST"]),
         Route("/api/v1/explorer/edits", edits, methods=["POST"]),
         Route("/api/v1/explorer/compare", compare, methods=["POST"]),
         Route("/api/v1/explorer", explore, methods=["GET"]),
         Route("/api/v1/explorer/passage", passage, methods=["POST"]),
+    )
+
+
+def _managed_routes(application: WorkspaceApplication) -> tuple[Route, ...]:
+    @_bounded
+    async def library(request: Request) -> Response:
+        params = dict(request.query_params)
+        if len(params) != len(request.query_params.multi_items()):
+            raise ex.invalid("Duplicate Library parameter.")
+        cursor = params.pop("cursor", None)
+        limit = _bounded_integer(
+            params.pop("limit", None),
+            default=10 if params.get("query") and cursor is None else 100,
+            minimum=1,
+            maximum=100,
+            label="page size",
+        )
+        try:
+            selection = dto.WebLibraryRequest.model_validate(
+                {**params, "current_only": _current(request) == "true"}
+            )
+        except ValidationError:
+            raise ex.invalid("Invalid Library filters.") from None
+        return _json_response(
+            to_web_concept_page(await application.library(selection, limit, cursor))
+        )
+
+    @_bounded
+    async def health(request: Request) -> Response:
+        result = await application.health(request.query_params.get("cursor"))
+        lint = to_web_lint(result.lint)
+        return _json_response(
+            dto.WebHealthResponse(
+                findings=lint.findings,
+                deterministic_has_errors=lint.deterministic_has_errors,
+                total=result.total,
+                checked=result.checked,
+                counts=result.counts,
+                severities=result.severities,
+                titles=result.titles,
+                next_cursor=result.next_cursor,
+            )
+        )
+
+    @_bounded
+    async def neighborhood(request: Request) -> Response:
+        payload = await _read_json(request, dto.WebNeighborhoodRequest)
+        result = await application.neighborhood(payload.id, payload.digest, payload.view)
+        return _json_response(
+            dto.WebNeighborhoodResponse(
+                pages=result.pages, issues=result.issues, truncated=result.truncated
+            )
+        )
+
+    return (
+        Route("/api/v1/library", library, methods=["GET"]),
+        Route("/api/v1/health", health, methods=["GET"]),
+        Route("/api/v1/neighborhood", neighborhood, methods=["POST"]),
     )
 
 
@@ -200,8 +334,20 @@ def create_api_routes(
     @_bounded
     async def workspace(request: Request) -> Response:
         session = request.state.browser_session
-        status = await application.status()
         name = await asyncio.to_thread(manager.display_name, application.workspace.root)
+        if request.headers.get("prefer") == "return=minimal":
+            pending = await application.pending_summary()
+            response = _json_response(
+                dto.WebWorkspaceStartResponse(
+                    display_name=name or application.workspace.root.name,
+                    config_version=application.workspace.config.version,
+                    pending_review=dto.to_web_pending(pending),
+                    csrf_token=session.csrf_token,
+                )
+            )
+            response.headers["Preference-Applied"] = "return=minimal"
+            return response
+        status = await application.status()
         return _json_response(to_web_workspace(status, session.csrf_token, display_name=name))
 
     @_bounded
@@ -316,6 +462,7 @@ def create_api_routes(
     return (
         *_explorer_routes(application),
         Route("/api/v1/workspace", workspace, methods=["GET"]),
+        *_managed_routes(application),
         Route("/api/v1/concepts", concepts, methods=["GET"]),
         Route("/api/v1/concepts/search", search, methods=["GET"]),
         Route("/api/v1/review", review, methods=["GET"]),
@@ -415,9 +562,7 @@ def create_manager_routes(
     @_bounded
     async def search_workspaces(request: Request) -> Response:
         payload = await _read_json(request, dto.WebCrossSearchRequest)
-        return _json_response(
-            await asyncio.to_thread(exchange.search, manager, payload.ids, payload.query)
-        )
+        return _json_response(await exchange.search(manager, payload.ids, payload.query))
 
     @_bounded
     async def explore_folder(request: Request) -> Response:

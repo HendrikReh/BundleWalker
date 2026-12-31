@@ -100,14 +100,14 @@ def test_case_folded_concept_collision_is_an_okf_error(
     _write_concept(root, "topics/first", metadata, "\n# One\n")
     _write_concept(root, "topics/second", metadata, "\n# Two\n")
     regenerate_indexes(root)
-    real_parse_document = parse_document
+    real_parse_document = lint_pages.parse_document_bytes
 
-    def parse_with_collision(path: Path, bundle_root: Path) -> OkfDocument:
-        document = real_parse_document(path, bundle_root)
+    def parse_with_collision(path: Path, relative: Path, content: bytes) -> OkfDocument:
+        document = real_parse_document(path, relative, content)
         concept_id = "topics/Straße" if path.stem == "first" else "topics/STRASSE"
         return document.model_copy(update={"concept_id": concept_id})
 
-    monkeypatch.setattr(lint_pages, "parse_document", parse_with_collision)
+    monkeypatch.setattr(lint_pages, "parse_document_bytes", parse_with_collision)
 
     collisions = _findings_with_code(lint_bundle(root), "OKF001")
 
@@ -1222,3 +1222,60 @@ def test_one_lint_lists_each_directory_once(
 
     directories = [path for path in root.rglob("*") if path.is_dir()]
     assert listed == dict.fromkeys([root, *directories], 1)
+
+
+def test_lint_uses_one_layout_per_page_and_reads_fresh_bytes(tmp_path: Path) -> None:
+    from bundlewalker.okf import citations
+    from bundlewalker.workspace import initialize_workspace
+
+    ws = initialize_workspace(tmp_path / "knowledge")
+    root = ws.wiki_dir
+    for i in range(8):
+        _write_concept(
+            root,
+            f"topics/p{i}",
+            {"type": "Topic"},
+            f"Claim {i} [1].\n\n# Citations\n\n[1] [Page](/topics/p0.md)\n",
+        )
+    regenerate_indexes(root)
+    from unittest.mock import patch
+
+    with patch.object(citations, "_find_heading", wraps=vars(citations)["_find_heading"]) as find:
+        lint_bundle(root, ws)
+        assert find.call_count == 8
+    page = root / "topics/p1.md"
+    page.write_text(page.read_text().replace("/topics/p0.md", "/topics/no.md"))
+    assert any(f.code == "LINK001" and f.path == "topics/p1.md" for f in lint_bundle(root))
+
+
+def test_lint_does_not_resolve_each_page(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    root = tmp_path / "wiki"
+    for i in range(8):
+        _write_concept(root, f"topics/p{i}", {"type": "Topic"}, f"Claim {i}.\n")
+    regenerate_indexes(root)
+    original = Path.resolve
+
+    def resolve(self: Path, strict: bool = False) -> Path:
+        assert self.parent != root / "topics" or not self.name.startswith("p")
+        return original(self, strict=strict)
+
+    monkeypatch.setattr(Path, "resolve", resolve)
+    assert not [f for f in lint_bundle(root) if f.code == "OKF001"]
+
+
+@pytest.mark.parametrize("redirect", ["directory", "page"])
+def test_lint_rejects_replaced_links_after_inventory(tmp_path: Path, redirect: str) -> None:
+    from bundlewalker.okf.tree import BundleTree
+
+    root = tmp_path / "wiki"
+    _write_concept(root, "topics/one", {"type": "Topic"}, "Original")
+    tree = BundleTree.read(root)
+    target = root / "topics"
+    if redirect == "page":
+        target /= "one.md"
+    outside = tmp_path / "moved"
+    target.rename(outside)
+    target.symlink_to(outside)
+    docs, findings = lint_pages.parse_documents(tree)
+    assert not docs
+    assert [(entry.code, entry.path) for entry in findings] == [("OKF001", "topics/one.md")]

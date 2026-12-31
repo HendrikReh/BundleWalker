@@ -6,6 +6,7 @@ from __future__ import annotations
 import shutil
 from base64 import urlsafe_b64decode, urlsafe_b64encode
 from collections import Counter
+from collections.abc import Callable
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
@@ -389,12 +390,17 @@ async def test_ask_uses_injected_offline_runner(application: WorkspaceApplicatio
     assert result.markdown.startswith("# Answer")
 
 
+@pytest.mark.parametrize("save", [False, True])
 async def test_a_question_over_the_limit_never_reaches_a_model(
     application: WorkspaceApplication,
+    save: bool,
 ) -> None:
     """The limit counts for everybody who asks, whether their adapter checks it or not."""
+    ask = application.prepare_synthesis if save else application.ask
     with pytest.raises(ApplicationError) as raised:
-        await application.ask("x" * (MAX_QUESTION_CHARACTERS + 1), explicit_model="test:model")
+        await ask("x" * (MAX_QUESTION_CHARACTERS + 1), explicit_model="test:model")
+
+    assert await application.get_pending_review() is None
 
     assert raised.value.code is ApplicationErrorCode.INVALID_INPUT
     assert raised.value.safe_message == "question exceeds the supported limit"
@@ -773,11 +779,12 @@ async def test_a_synthesis_reads_the_live_wiki_once_in_each_step(
     result = await application.prepare_synthesis("What do agents use?", explicit_model="test:model")
 
     assert "[1] [Agents](/topics/agents.md)" in result.answer.markdown
-    # Before the model, after it, before staging, under the lock while staging, and for the
-    # review that is shown.
-    assert scans.pop(application.workspace.wiki_dir) == 5
-    # The staged tree is read once to write its indexes.
-    assert list(scans.values()) == [1]
+    # The model, answer validation, pre-staging check and displayed review use live pages.
+    assert scans.pop(application.workspace.wiki_dir) == 4
+    # Under lock, validate the copied base and read the proposal once for its indexes.
+    assert sorted(scans.values()) == [1, 1]
+    assert {root.name for root in scans} == {"wiki", "prospective-wiki"}
+    assert any(root.parent.name == "validation-workspace" for root in scans)
 
 
 async def test_the_shown_answer_is_the_one_that_was_checked(
@@ -799,3 +806,33 @@ async def test_the_shown_answer_is_the_one_that_was_checked(
     with pytest.raises(ApplicationError):
         await application.prepare_synthesis("What do agents use?", explicit_model="test:model")
     assert get_pending_review(application.workspace) is None
+
+
+async def test_handoff_rejects_another_pending_review(
+    application: WorkspaceApplication, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from bundlewalker.transactions import PreparedTransaction, discard_pending_review
+
+    replacement_ids: list[str] = []
+
+    def swap(
+        workspace: Workspace,
+        answer: AnsweredQuestion,
+        *,
+        occurred_at: datetime,
+        clock: Callable[[], datetime],
+    ) -> PreparedTransaction:
+        prepared = prepare_synthesis(workspace, answer, occurred_at=occurred_at, clock=clock)
+        discard_pending_review(workspace, prepared.transaction_id)
+        other = prepare_synthesis(workspace, answer, occurred_at=occurred_at, clock=clock)
+        replacement_ids.append(other.transaction_id)
+        return prepared
+
+    monkeypatch.setattr(ask_workflow, "prepare_synthesis", swap)
+    before = _live_tree_bytes(application.workspace)
+    with pytest.raises(ApplicationError) as raised:
+        await application.prepare_synthesis("What do agents use?", explicit_model="test:model")
+    assert raised.value.code == ApplicationErrorCode.TRANSACTION_FAILED
+    pending = await application.get_pending_review()
+    assert pending and replacement_ids == [pending.review_id]
+    assert _live_tree_bytes(application.workspace) == before

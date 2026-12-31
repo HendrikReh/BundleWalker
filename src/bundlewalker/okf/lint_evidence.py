@@ -11,12 +11,13 @@ from typing import Protocol
 
 from bundlewalker.domain import LintFinding, OkfDocument, Severity
 from bundlewalker.files import path_is_file, path_is_symlink
-from bundlewalker.okf.attribution import read_attribution
+from bundlewalker.okf.attribution import Attribution, attribution_for
 from bundlewalker.okf.bundle import BundleInfo
-from bundlewalker.okf.citations import Reference, parse_references, read_citations
+from bundlewalker.okf.citations import Reference, numbers_match, parse_references, read_citations
 from bundlewalker.okf.findings import finding
 from bundlewalker.okf.provenance import SOURCE_RESOURCE_PREFIX, recorded_generator
 from bundlewalker.okf.references import Inventory, resolve_reference
+from bundlewalker.okf.snapshot import optional_tree
 from bundlewalker.paths import relative_parts
 
 _SHA256 = re.compile(r"^[0-9a-f]{64}$")
@@ -72,7 +73,8 @@ def verified_line_counts(
 ) -> dict[str, int]:
     """Return the line counts of all raw sources, or none if any source has a problem."""
     by_path = {document.path.relative_to(root).as_posix(): document for document in documents}
-    line_counts, findings = lint_sources(by_path, workspace, {})
+    with optional_tree(workspace.raw_dir):
+        line_counts, findings = lint_sources(by_path, workspace, {})
     return {} if findings else line_counts
 
 
@@ -129,15 +131,17 @@ def lint_citations(
     documents: Mapping[str, OkfDocument], line_counts: Mapping[str, int], inventory: Inventory
 ) -> Iterator[LintFinding]:
     for path, document in documents.items():
-        yield from _lint_attribution(document, inventory, line_counts)
         layout = read_citations(document.body)
         references, malformed = parse_references(layout.references)
+        yield from _lint_attribution(
+            document, inventory, line_counts, attribution_for(document, layout, references)
+        )
         numbers = [reference.number for reference in references]
         markers = layout.claim_markers(cited=frozenset(numbers))
         problems = [f"citation reference {number} is malformed" for number in malformed]
         if markers.problem is not None:
             problems.append("citation markers exceed supported numeric or count limits")
-        if not _numbers_match(markers.numbers, numbers):
+        if not numbers_match(markers.numbers, numbers):
             problems.append(
                 "citation markers do not match references: "
                 f"markers={sorted(set(markers.numbers))}, references={sorted(numbers)}"
@@ -155,13 +159,6 @@ def lint_citations(
                 problems.append(f"citation {reference.number} {problem}")
         for problem in problems:
             yield finding(Severity.ERROR, "CITATION001", problem, path)
-
-
-def _numbers_match(markers: Iterable[int], references: list[int]) -> bool:
-    """Each marker has exactly one reference and each reference a marker, counted from 1."""
-    return set(markers) == set(references) and sorted(references) == list(
-        range(1, len(references) + 1)
-    )
 
 
 def _reference_problem(
@@ -183,9 +180,11 @@ def _reference_problem(
 
 
 def _lint_attribution(
-    document: OkfDocument, inventory: Inventory, line_counts: Mapping[str, int]
+    document: OkfDocument,
+    inventory: Inventory,
+    line_counts: Mapping[str, int],
+    attribution: Attribution,
 ) -> Iterator[LintFinding]:
-    attribution = read_attribution(document)
     owner = document.concept_id + ".md"
     managed = (recorded_generator(document.metadata) or "").startswith("bundlewalker/")
     for issue in attribution.issues:

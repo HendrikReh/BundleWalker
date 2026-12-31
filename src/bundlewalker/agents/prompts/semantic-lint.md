@@ -19,3 +19,7 @@ Return only semantic findings with one of these exact codes:
 Every finding must include at least one `evidence_paths` concept ID. You must successfully call
 `read_concept` for every evidence path during this run. Prefer precise, concise messages. The
 application verifies codes and read evidence after the run and treats all findings as advisory.
+
+A read returns at most 64,000 body characters. If `next_offset` is present and non-null,
+continue `read_concept` with that offset and the original digest as `revision`.
+Read every window before citing a page. Raw source line numbers are separate from page offsets.

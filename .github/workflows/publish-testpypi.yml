@@ -76,7 +76,7 @@ jobs:
           actual="$(uv run python -c 'from importlib.metadata import version; print(version("bundlewalker"))')"
           test "$actual" = "${{ inputs.version }}"
           case "$actual" in
-            0.11.0a*|0.11.0rc*) ;;
+            0.12.0a*|0.12.0rc*) ;;
             *) exit 1 ;;
           esac
       - name: Run offline acceptance gates

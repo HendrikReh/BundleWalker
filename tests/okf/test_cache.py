@@ -5,6 +5,8 @@ from __future__ import annotations
 
 from concurrent.futures import ThreadPoolExecutor
 
+import pytest
+
 from bundlewalker.okf.cache import BoundedCache
 
 
@@ -120,3 +122,41 @@ def test_several_threads_can_use_one_cache() -> None:
 
     assert sum(hits) > 0
     assert 0 < cache.cost <= 64
+
+
+def test_namespaces_share_one_budget_and_bypass_does_not_replace_hot_values(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from bundlewalker.okf import cache
+
+    monkeypatch.setattr(cache, "_shared", BoundedCache[tuple[object, object], object](300))
+    left = cache.DerivedCache[str, int]()
+    right = cache.DerivedCache[str, int]()
+    left.put("same", 1, 50)
+    assert right.get("same") is None
+    right.put("same", 2, 50)
+    assert left.get("same") is None and right.get("same") == 2
+    assert 0 < cache.derived_bytes() <= cache.derived_limit() == 300
+    with cache.uncached():
+        assert cache.derived_limit() == 0
+        assert right.get("same") is None
+        right.put("same", 3, 10)
+    assert right.get("same") == 2
+    cache.clear_derived()
+    assert cache.derived_bytes() == 0
+
+
+@pytest.mark.parametrize(
+    ("setting", "expected"), [(None, 256), ("7", 7), ("999", 256), ("0", 0), ("-1", 0), ("x", 0)]
+)
+def test_process_limit(setting: str | None, expected: int, monkeypatch: pytest.MonkeyPatch) -> None:
+    import subprocess
+    import sys
+
+    if setting is None:
+        monkeypatch.delenv("BUNDLEWALKER_CACHE_MIB", raising=False)
+    else:
+        monkeypatch.setenv("BUNDLEWALKER_CACHE_MIB", setting)
+    read_limit = "from bundlewalker.okf.cache import derived_limit; print(derived_limit())"
+    actual = subprocess.check_output([sys.executable, "-c", read_limit], text=True)
+    assert int(actual) == expected * 1024**2

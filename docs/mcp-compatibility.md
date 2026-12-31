@@ -1,5 +1,10 @@
 # MCP host compatibility
 
+**0.12.0 compatibility preview.** [Explicit roles](user-guide.md#explicit-mcp-roles)
+require a new host discovery check. The [local SDK and installed-wheel probes](maintainers/evidence/2026-12-30-m3-transition.md)
+exercise tool lists and denials. They do not certify a particular editor or
+host. Keep the dated release and host records below separate.
+
 This record distinguishes a documented configuration from an observed compatibility run. A host
 is certified only for the capabilities listed as observed; BundleWalker's model-provider behavior
 is a separate boundary from MCP transport and host behavior.

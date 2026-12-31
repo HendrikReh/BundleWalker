@@ -5,16 +5,24 @@ from __future__ import annotations
 
 import logging
 import os
+import stat
 from collections.abc import Callable, Iterable, Iterator
 from dataclasses import dataclass
 from enum import Enum, auto
 from pathlib import Path, PurePosixPath
 
+from bundlewalker.cancellation import checkpoint
 from bundlewalker.domain import OkfDocument
 from bundlewalker.errors import InvalidDocumentError, OkfError
 from bundlewalker.files import path_is_dir, path_is_file, path_is_symlink
 from bundlewalker.okf.discovery import NonConcept
-from bundlewalker.okf.documents import RESERVED_NAMES, concept_path, parse_document
+from bundlewalker.okf.documents import (
+    RESERVED_NAMES,
+    concept_path,
+    parse_document,
+    parse_document_bytes,
+    scan_reader,
+)
 from bundlewalker.okf.tree import bundle_entries
 from bundlewalker.paths import belongs_to_another_program, can_name_a_file, relative_parts
 
@@ -92,18 +100,27 @@ class OkfRepository:
         """
         documents: list[OkfDocument] = []
         folded_paths: dict[str, str] = {}
-        for path in self._document_paths(unlisted=_refuse_unlisted):
-            try:
-                document = parse_document(path, self.root)
-            except NonConcept:
-                continue
-            folded = document.concept_id.casefold()
-            if previous := folded_paths.get(folded):
-                raise OkfError(
-                    f"case-folded concept path collision: {previous} and {document.concept_id}"
-                )
-            folded_paths[folded] = document.concept_id
-            documents.append(document)
+        with scan_reader(self.root) as read:
+            paths = self._document_paths(unlisted=_refuse_unlisted)
+            for i, (path, linked) in enumerate(paths):
+                if i % 64 == 0:
+                    checkpoint()
+                relative = path.relative_to(self.root)
+                try:
+                    document = (
+                        parse_document(path, self.root)
+                        if linked
+                        else parse_document_bytes(path, relative, read(path, relative))
+                    )
+                except NonConcept:
+                    continue
+                folded = document.concept_id.casefold()
+                if previous := folded_paths.get(folded):
+                    raise OkfError(
+                        f"case-folded concept path collision: {previous} and {document.concept_id}"
+                    )
+                folded_paths[folded] = document.concept_id
+                documents.append(document)
 
         return {
             document.concept_id: document
@@ -124,29 +141,40 @@ class OkfRepository:
             relative = directory.relative_to(self.root).as_posix()
             skipped.append(SkippedDocument(relative, _UNLISTED))
 
-        for path in sorted(self._document_paths(unlisted=skip_directory)):
-            relative = path.relative_to(self.root).as_posix()
-            try:
-                document = parse_document(path, self.root)
-            except NonConcept:
-                continue
-            except InvalidDocumentError as error:
-                skipped.append(SkippedDocument(relative, error.problem))
-                continue
-            folded = document.concept_id.casefold()
-            if previous := folded_paths.get(folded):
-                skipped.append(
-                    SkippedDocument(relative, f"concept path differs only by case from {previous}")
-                )
-                continue
-            folded_paths[folded] = document.concept_id
-            documents[document.concept_id] = document
+        with scan_reader(self.root) as read:
+            paths = sorted(self._document_paths(unlisted=skip_directory))
+            for i, (path, linked) in enumerate(paths):
+                if i % 64 == 0:
+                    checkpoint()
+                relative = path.relative_to(self.root)
+                try:
+                    document = (
+                        parse_document(path, self.root)
+                        if linked
+                        else parse_document_bytes(path, relative, read(path, relative))
+                    )
+                except NonConcept:
+                    continue
+                except InvalidDocumentError as error:
+                    skipped.append(SkippedDocument(relative.as_posix(), error.problem))
+                    continue
+                folded = document.concept_id.casefold()
+                if previous := folded_paths.get(folded):
+                    skipped.append(
+                        SkippedDocument(
+                            relative.as_posix(),
+                            f"concept path differs only by case from {previous}",
+                        )
+                    )
+                    continue
+                folded_paths[folded] = document.concept_id
+                documents[document.concept_id] = document
         skipped.sort(key=lambda entry: PurePosixPath(entry.path))
         for entry in skipped:
             _LOGGER.debug("left out %s: %s", entry.path, entry.reason)
         return ReadableBundle(dict(sorted(documents.items())), tuple(skipped))
 
-    def _document_paths(self, *, unlisted: Callable[[Path], None]) -> Iterator[Path]:
+    def _document_paths(self, *, unlisted: Callable[[Path], None]) -> Iterator[tuple[Path, bool]]:
         if not path_is_dir(self.root):
             raise OkfError(f"bundle root is not a directory: {self.root}")
 
@@ -156,8 +184,18 @@ class OkfRepository:
             unlisted(directory)
 
         for path in bundle_entries(self.root, unlisted=report):
-            if _concept_name(path.name) is not None and _may_be_a_file(path):
-                yield path
+            if _concept_name(path.name) is None:
+                continue
+            try:
+                mode = path.lstat().st_mode
+            except OSError:
+                # A path we cannot inspect must still be reported by the reader.
+                yield path, False
+            else:
+                if stat.S_ISREG(mode):
+                    yield path, False
+                elif stat.S_ISLNK(mode) and _may_be_a_file(path):
+                    yield path, True
 
     def get(self, concept_id: str) -> OkfDocument:
         """Return one document, or fail if it does not exist or is not valid.
@@ -247,17 +285,22 @@ class OkfRepository:
 
     def children(self, directory: str = "") -> DirectoryListing:
         """List the directories and the concepts directly below a directory, from one scan."""
-        parent = _concept_directory(directory)
-        directories: set[str] = set()
-        concepts: list[ConceptSummary] = []
-        for document in self.scan().values():
-            document_parent = PurePosixPath(document.concept_id).parent
-            if document_parent == parent:
-                concepts.append(ConceptSummary.from_document(document))
-            elif document_parent.is_relative_to(parent):
-                next_level = document_parent.relative_to(parent).parts[0]
-                directories.add((parent / next_level).as_posix())
-        return DirectoryListing(tuple(sorted(directories)), tuple(concepts))
+        return directory_listing(self.scan().values(), directory)
+
+
+def directory_listing(documents: Iterable[OkfDocument], directory: str) -> DirectoryListing:
+    """List children from the very same documents used for eligibility checks."""
+    parent = _concept_directory(directory)
+    directories: set[str] = set()
+    concepts: list[ConceptSummary] = []
+    for document in documents:
+        document_parent = PurePosixPath(document.concept_id).parent
+        if document_parent == parent:
+            concepts.append(ConceptSummary.from_document(document))
+        elif document_parent.is_relative_to(parent):
+            next_level = document_parent.relative_to(parent).parts[0]
+            directories.add((parent / next_level).as_posix())
+    return DirectoryListing(tuple(sorted(directories)), tuple(concepts))
 
 
 def _refuse_unlisted(directory: Path) -> None:

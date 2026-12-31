@@ -135,11 +135,11 @@ def tree_diff(old: Path, new: Path) -> str:
             tofile=new_name,
             lineterm="\n",
         )
-        chunks.extend(_terminate_diff_chunk(chunk) for chunk in diff_chunks)
+        chunks.extend(terminate_diff_chunk(chunk) for chunk in diff_chunks)
     return "".join(chunks)
 
 
-def _terminate_diff_chunk(chunk: str) -> str:
+def terminate_diff_chunk(chunk: str) -> str:
     if chunk.endswith(("\n", "\r")):
         return chunk
     return f"{chunk}\n\\ No newline at end of file\n"
@@ -267,7 +267,7 @@ def _read_text_tree(root: Path) -> dict[PurePosixPath, str]:
         if not path_is_file(path) or path_is_symlink(path):
             continue
         try:
-            text = path.read_text(encoding="utf-8")
+            text = path.read_text(encoding="utf-8", newline="")
         except UnicodeDecodeError:
             continue
         files[PurePosixPath(path.relative_to(root).as_posix())] = text

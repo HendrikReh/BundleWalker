@@ -4,7 +4,10 @@
 import { anyOf, isNull, type Check } from "./check";
 import {
   isWebAboutResponse,
-  isWebExportResponse,
+  isWebHealthResponse,
+  isWebNeighborhoodResponse,
+  type WebNeighborhoodRequest,
+  type WebLibraryRequest,
   isWebCrossSearchResponse,
   type WebCrossSearchRequest,
   isWebCaptureResponse,
@@ -38,6 +41,8 @@ import {
   isWebBundleResponse,
   isWebPassageResponse,
   isWebWorkspaceResponse,
+  isWebWorkspaceStartResponse,
+  type WebWorkspaceStartResponse,
   type WebPassageRequest,
   type WebFolderRequest,
   type WebAnswerResponse,
@@ -102,8 +107,43 @@ export class ApiClient {
     );
   }
 
-  exportBundle() {
-    return this.#post("/api/v1/explorer/export", {}, isWebExportResponse);
+  async exportBundle() {
+    const response = await this.#send(
+      "/api/v1/export",
+      true,
+      {},
+      "application/zip",
+    );
+    if (response.headers.get("content-type") !== "application/zip")
+      throw new Error("Invalid ZIP response");
+    return response.blob();
+  }
+
+  library(selection: WebLibraryRequest, cursor: string | null) {
+    const params = new URLSearchParams();
+    for (const [key, value] of Object.entries(selection))
+      if (value) params.set(key, String(value));
+    if (cursor) params.set("cursor", cursor);
+    return this.#get(
+      "/api/v1/library" + (params.size ? "?" + params.toString() : ""),
+      isWebConceptPageResponse,
+    );
+  }
+
+  health(cursor: string | null) {
+    return this.#get(
+      "/api/v1/health" +
+        (cursor ? "?cursor=" + encodeURIComponent(cursor) : ""),
+      isWebHealthResponse,
+    );
+  }
+
+  neighborhood(request: WebNeighborhoodRequest) {
+    return this.#post(
+      "/api/v1/neighborhood",
+      request,
+      isWebNeighborhoodResponse,
+    );
   }
 
   searchWorkspaces(request: WebCrossSearchRequest) {
@@ -134,14 +174,12 @@ export class ApiClient {
     );
   }
 
-  explore(path?: string) {
-    return path === undefined
-      ? this.#get("/api/v1/explorer", isWebBundleResponse)
-      : this.#post(
-          "/api/v1/bookmarks/explore",
-          { path } satisfies WebFolderRequest,
-          isWebBundleResponse,
-        );
+  explore(path: string) {
+    return this.#post(
+      "/api/v1/bookmarks/explore",
+      { path } satisfies WebFolderRequest,
+      isWebBundleResponse,
+    );
   }
 
   passage(data: WebPassageRequest) {
@@ -192,11 +230,19 @@ export class ApiClient {
     return `/w/${key}/`;
   }
 
-  async workspace(): Promise<WebWorkspaceResponse> {
-    const workspace = await this.#get(
-      "/api/v1/workspace",
-      isWebWorkspaceResponse,
-    );
+  async workspace(
+    minimal = false,
+  ): Promise<WebWorkspaceResponse | WebWorkspaceStartResponse> {
+    const path = "/api/v1/workspace";
+    const workspace = minimal
+      ? await this.#request(
+          path,
+          anyOf(isWebWorkspaceStartResponse, isWebWorkspaceResponse),
+          false,
+          undefined,
+          true,
+        )
+      : await this.#get(path, isWebWorkspaceResponse);
     this.#csrfToken = workspace.csrf_token;
     return workspace;
   }
@@ -312,11 +358,32 @@ export class ApiClient {
     check: Check<T>,
     stateChanging: boolean,
     body?: unknown,
+    minimal = false,
   ): Promise<T> {
+    const response = await this.#send(
+      path,
+      stateChanging,
+      body,
+      "application/json",
+      minimal,
+    );
+    const value: unknown = await response.json();
+    if (!check(value)) throw new Error("Invalid API response");
+    return value;
+  }
+
+  async #send(
+    path: string,
+    stateChanging: boolean,
+    body: unknown,
+    accept: string,
+    minimal = false,
+  ) {
     if (!path.startsWith("/") || path.startsWith("//")) {
       throw new Error("API paths must be same-origin relative paths");
     }
-    const headers = new Headers({ Accept: "application/json" });
+    const headers = new Headers({ Accept: accept });
+    if (minimal) headers.set("Prefer", "return=minimal");
     const init: RequestInit = { credentials: "same-origin", headers };
     const manager =
       path === "/api/v1/bookmarks" || path.startsWith("/api/v1/bookmarks/");
@@ -344,9 +411,7 @@ export class ApiClient {
         },
       );
     }
-    const value: unknown = await response.json();
-    if (!check(value)) throw new Error("Invalid API response");
-    return value;
+    return response;
   }
 }
 

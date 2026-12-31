@@ -5,9 +5,13 @@
 
 from __future__ import annotations
 
+import os
 from collections import OrderedDict
-from collections.abc import Hashable
+from collections.abc import Callable, Generator, Hashable
+from contextlib import contextmanager
+from contextvars import ContextVar
 from threading import Lock
+from typing import cast
 
 
 class BoundedCache[K: Hashable, V]:
@@ -23,6 +27,10 @@ class BoundedCache[K: Hashable, V]:
         self._entries: OrderedDict[K, tuple[V, int]] = OrderedDict()
         self._cost = 0
         self._lock = Lock()
+
+    @property
+    def budget(self) -> int:
+        return self._budget
 
     @property
     def cost(self) -> int:
@@ -55,3 +63,65 @@ class BoundedCache[K: Hashable, V]:
         with self._lock:
             self._entries.clear()
             self._cost = 0
+
+    def forget(self, matches: Callable[[K], bool]) -> None:
+        with self._lock:
+            for key in [key for key in self._entries if matches(key)]:
+                self._cost -= self._entries.pop(key)[1]
+
+
+def _capacity() -> int:
+    try:
+        mib = int(os.environ.get("BUNDLEWALKER_CACHE_MIB", "256"))
+    except ValueError:
+        return 0
+    return max(0, min(mib, 256)) * 1024 * 1024
+
+
+# One process-wide LRU. A namespace token separates unrelated typed keys, including
+# identical Markdown text used by two different parsers. Costs are estimates, not RSS.
+_shared = BoundedCache[tuple[object, Hashable], object](_capacity())
+
+
+_bypass = ContextVar("bundlewalker_no_cache", default=False)
+
+
+@contextmanager
+def uncached() -> Generator[None]:
+    """Bypass derived state for this caller, including its worker threads."""
+    token = _bypass.set(True)
+    try:
+        yield
+    finally:
+        _bypass.reset(token)
+
+
+def derived_limit() -> int:
+    return 0 if _bypass.get() else _shared.budget
+
+
+def derived_bytes() -> int:
+    return _shared.cost
+
+
+def clear_derived() -> None:
+    _shared.clear()
+
+
+class DerivedCache[K: Hashable, V]:
+    """Disposable content-derived facts. Never store authorization or mutable workspaces."""
+
+    def __init__(self) -> None:
+        self._namespace = object()
+
+    def get(self, key: K) -> V | None:
+        if _bypass.get():
+            return None
+        return cast(V | None, _shared.get((self._namespace, key)))
+
+    def put(self, key: K, value: V, cost: int) -> None:
+        if not _bypass.get():
+            _shared.put((self._namespace, key), value, max(1, cost) + 128)
+
+    def clear(self) -> None:
+        _shared.forget(lambda pair: pair[0] is self._namespace)

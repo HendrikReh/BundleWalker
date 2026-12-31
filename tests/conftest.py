@@ -9,7 +9,7 @@ from collections.abc import Generator
 import pytest
 
 import bundlewalker.coordination as coordination
-from bundlewalker.okf.documents import clear_parse_cache
+from bundlewalker.okf.cache import clear_derived
 
 
 @pytest.fixture(autouse=True)
@@ -35,4 +35,4 @@ def impatient_for_the_workspace(monkeypatch: pytest.MonkeyPatch) -> None:
 @pytest.fixture(autouse=True)
 def every_test_parses_its_own_documents() -> None:
     """Start each test without what an earlier test left in the parse cache."""
-    clear_parse_cache()
+    clear_derived()

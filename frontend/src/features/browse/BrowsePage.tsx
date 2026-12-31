@@ -1,38 +1,24 @@
 // Copyright (C) 2026 Hendrik Reh
 // SPDX-License-Identifier: LicenseRef-BundleWalker-NC-1.0
 
-import { useMemo, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import { Link, Outlet, useMatch, useSearchParams } from "react-router";
 
-import {
-  useBundle,
-  useConceptPages,
-  useConceptSearch,
-  useWorkspace,
-} from "../../api/queries";
-import type { BundlePage, WebConceptSummary } from "../../api/contracts";
+import { useLibrary, useWorkspace } from "../../api/queries";
+import type { WebConceptSummary } from "../../api/contracts";
 import { Icon } from "../../components/Icon";
 import { RequestError } from "../../components/RequestError";
 import type { StateField } from "../../components/stateWords";
-import { STATE_WORDS, stateSummary } from "../../components/stateWords";
+import { STATE_WORDS } from "../../components/stateWords";
 import { encodeConceptRoute } from "../../routing/conceptRoute";
-import { metrics } from "../explorer/metrics";
+import { upkeepLabels } from "../explorer/metrics";
 import type { LibraryContext } from "./LibraryHome";
 import { FirstSteps } from "./LibraryHome";
 import type { StateFilter } from "./libraryFilter";
-import {
-  filterPages,
-  isNarrowed,
-  NO_FILTER,
-  searchPages,
-} from "./libraryFilter";
+import { isNarrowed, NO_FILTER } from "./libraryFilter";
 import { typeName } from "./typeNames";
 
 const MAX_TYPE_OPTIONS = 100;
-/** The server answers a search with its best pages and never with more than these. */
-const SEARCH_LIMIT = 10;
-const ROWS_AT_ONCE = 100;
-
 const FILTER_LABELS: readonly (readonly [StateField, string])[] = [
   ["trust", "Checked"],
   ["freshness", "Review date"],
@@ -54,18 +40,18 @@ export function BrowsePage() {
   const [chosenType, setChosenType] = useState("");
   const [filter, setFilter] = useState<StateFilter>(() => ({
     ...NO_FILTER,
-    show: params.get("show") ?? "",
+    show: upkeepLabels.find((m) => m.key === params.get("show"))?.key ?? "",
   }));
   const [moreFilters, setMoreFilters] = useState(false);
-  const [everyMatch, setEveryMatch] = useState(false);
   const [currentOnly, setCurrentOnly] = useState(false);
-  const [limit, setLimit] = useState(ROWS_AT_ONCE);
   const openId = useMatch("/browse/*")?.params["*"] ?? "";
 
   const workspace = useWorkspace({ refetchOnMount: false });
+  const { data, refetch } = workspace;
+  const deferred = data !== undefined && "inventory" in data;
   const counts = useMemo(
-    () => workspace.data?.concept_counts ?? {},
-    [workspace.data?.concept_counts],
+    () => (data && "concept_counts" in data ? data.concept_counts : {}),
+    [data],
   );
   const types = useMemo(
     () => Object.entries(counts).sort().slice(0, MAX_TYPE_OPTIONS),
@@ -74,68 +60,43 @@ export function BrowsePage() {
   const total = Object.values(counts).reduce((sum, count) => sum + count, 0);
   const type = Object.hasOwn(counts, chosenType) ? chosenType : "";
 
-  // The small requests are enough for all pages in their order and for the best matches.
-  // Everything else looks at each page, for which the list needs the snapshot.
-  const fromSnapshot =
-    isNarrowed(filter) || everyMatch || (type !== "" && query === "");
-  const isSearch = !fromSnapshot && query !== "";
-  const pages = useConceptPages();
-  const search = useConceptSearch(
-    isSearch ? query : "",
-    type || undefined,
-    currentOnly,
-  );
-  const bundle = useBundle(fromSnapshot);
-  const metric = useMemo(
-    () =>
-      bundle.data && filter.show
-        ? metrics(bundle.data).find(({ key }) => key === filter.show)
-        : undefined,
-    [bundle.data, filter.show],
-  );
-  const rows = useMemo((): readonly Row[] => {
-    if (fromSnapshot)
-      return searchPages(
-        filterPages(bundle.data?.pages ?? [], type, filter, metric),
-        query,
-      ).map(snapshotRow);
-    const found = isSearch
-      ? search.data?.items
-      : pages.data?.pages.flatMap((page) => page.items);
-    const unique = new Map((found ?? []).map((c) => [c.concept_id, c]));
-    return [...unique.values()].map((c) => summaryRow(c, isSearch));
-  }, [
-    bundle.data,
-    filter,
-    fromSnapshot,
-    isSearch,
-    metric,
-    pages.data,
+  const isSearch = query !== "";
+  const isWhole = !isSearch && !type && !isNarrowed(filter);
+  const metric = upkeepLabels.find((m) => m.key === filter.show);
+  const source = useLibrary({
     query,
-    search.data,
     type,
-  ]);
-
-  const source = fromSnapshot ? bundle : isSearch ? search : pages;
-  const isWhole = !fromSnapshot && !isSearch;
-  const atLimit = isSearch && rows.length >= SEARCH_LIMIT;
+    current_only: isSearch && currentOnly,
+    ...filter,
+  });
+  // Full reads take turns on the server. Queue the inventory only once
+  // the first Library response has arrived, so it cannot block the list.
+  const ready = source.isSuccess || source.isError;
+  useEffect(() => {
+    if (deferred && ready) void refetch({ cancelRefetch: false });
+  }, [deferred, ready, refetch]);
+  const rows = useMemo(() => {
+    const unique = new Map<string, Row>();
+    if (!source.expired)
+      for (const page of source.data?.pages ?? [])
+        for (const item of page.items)
+          unique.set(item.concept_id, summaryRow(item, isSearch));
+    return [...unique.values()];
+  }, [source.expired, source.data, isSearch]);
+  const atLimit =
+    isSearch && source.hasNextPage && source.data?.pages.length === 1;
 
   function submit() {
     setQuery(input.trim());
-    setEveryMatch(false);
-    setLimit(ROWS_AT_ONCE);
   }
   function narrow(change: Partial<StateFilter>) {
     setFilter({ ...filter, ...change });
-    setLimit(ROWS_AT_ONCE);
   }
   function showAll() {
     setInput("");
     setQuery("");
     setChosenType("");
     setFilter(NO_FILTER);
-    setEveryMatch(false);
-    setLimit(ROWS_AT_ONCE);
     if (params.has("show")) setParams({}, { replace: true });
   }
 
@@ -143,9 +104,11 @@ export function BrowsePage() {
 
   if (
     openId === "" &&
+    !deferred &&
     total === 0 &&
     isWhole &&
-    pages.data !== undefined &&
+    source.data !== undefined &&
+    !source.expired &&
     rows.length === 0
   )
     return <FirstSteps />;
@@ -175,7 +138,6 @@ export function BrowsePage() {
                 setInput(event.target.value);
                 if (event.target.value === "") {
                   setQuery("");
-                  setEveryMatch(false);
                 }
               }}
             />
@@ -186,10 +148,10 @@ export function BrowsePage() {
           <div className="filter-row">
             <select
               aria-label="Type"
+              disabled={deferred}
               value={type}
               onChange={(event) => {
                 setChosenType(event.target.value);
-                setLimit(ROWS_AT_ONCE);
               }}
             >
               <option value="">All types</option>
@@ -230,7 +192,22 @@ export function BrowsePage() {
             </div>
           ) : null}
         </form>
-        {source.error ? <RequestError error={source.error} /> : null}
+        {source.expired ? (
+          <div role="alert">
+            The Library changed or this list expired.{" "}
+            <button
+              type="button"
+              onClick={() => {
+                void workspace.refetch();
+                void source.restart();
+              }}
+            >
+              Restart results
+            </button>
+          </div>
+        ) : source.error ? (
+          <RequestError error={source.error} />
+        ) : null}
         {source.isPending ? (
           <p className="loading-state" role="status">
             {isWhole
@@ -240,7 +217,9 @@ export function BrowsePage() {
                 : "Filtering pages…"}
           </p>
         ) : null}
-        {source.data === undefined ? null : (
+        {source.data === undefined ||
+        source.expired ||
+        (deferred && !rows.length && isWhole) ? null : (
           <div className="list-summary">
             <p role={rows.length === 0 ? "status" : undefined}>
               {summaryOf({
@@ -257,9 +236,10 @@ export function BrowsePage() {
               <button
                 type="button"
                 className="link-button"
-                onClick={() => setEveryMatch(true)}
+                disabled={source.isFetchingNextPage}
+                onClick={() => void source.fetchNextPage()}
               >
-                Show every match
+                Show more matches
               </button>
             ) : null}
             {isWhole ? null : (
@@ -269,7 +249,7 @@ export function BrowsePage() {
             )}
           </div>
         )}
-        {isSearch ? (
+        {query !== "" ? (
           <label className="choice list-choice">
             <input
               type="checkbox"
@@ -280,34 +260,23 @@ export function BrowsePage() {
           </label>
         ) : null}
         {query === "" ? (
-          groupByType(rows.slice(0, isWhole ? undefined : limit)).map(
-            ([name, group]) => (
-              <section key={name}>
-                <h2>{typeName(name)}</h2>
-                <PageList rows={group} openId={openId} />
-              </section>
-            ),
-          )
+          groupByType(rows).map(([name, group]) => (
+            <section key={name}>
+              <h2>{typeName(name)}</h2>
+              <PageList rows={group} openId={openId} />
+            </section>
+          ))
         ) : (
-          <PageList rows={rows.slice(0, limit)} openId={openId} />
+          <PageList rows={rows} openId={openId} />
         )}
-        {isWhole && pages.hasNextPage ? (
+        {source.hasNextPage && !atLimit && !source.expired ? (
           <button
             className="load-more"
             type="button"
-            disabled={pages.isFetchingNextPage}
-            onClick={() => void pages.fetchNextPage()}
+            disabled={source.isFetchingNextPage}
+            onClick={() => void source.fetchNextPage()}
           >
-            {pages.isFetchingNextPage ? "Loading…" : "Load more"}
-          </button>
-        ) : null}
-        {!isWhole && rows.length > limit ? (
-          <button
-            className="load-more"
-            type="button"
-            onClick={() => setLimit(limit + ROWS_AT_ONCE)}
-          >
-            Load more
+            {source.isFetchingNextPage ? "Loading…" : "Load more"}
           </button>
         ) : null}
       </nav>
@@ -353,15 +322,6 @@ function summaryRow(concept: WebConceptSummary, withType: boolean): Row {
   const { concept_id: id, title, type, description } = concept;
   const about = [withType ? `${type}.` : "", description].filter(Boolean);
   return { id, title, type, about: about.join(" ") };
-}
-
-function snapshotRow(page: BundlePage): Row {
-  return {
-    id: page.id,
-    title: page.title,
-    type: page.type,
-    about: stateSummary(page),
-  };
 }
 
 function PageList({

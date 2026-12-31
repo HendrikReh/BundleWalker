@@ -31,7 +31,7 @@ afterEach(() => {
 
 async function openAbout(facts: unknown = FACTS, address = "/browse") {
   serve({
-    "/api/v1/concepts": { items: [], next_cursor: null },
+    "/api/v1/library": { items: [], next_cursor: null },
     "/api/v1/bookmarks": { csrf_token: "manager", items: [] },
     ...(facts === null ? {} : { [ABOUT]: facts }),
   });

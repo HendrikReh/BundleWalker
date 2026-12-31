@@ -16,12 +16,21 @@ from typer.core import TyperGroup
 from bundlewalker import __version__
 from bundlewalker.application import (
     AnswerResult,
+    ApplicationDependencies,
     ApplicationError,
     ApplicationErrorCode,
     DiagnosticsApplication,
+    EvidenceResult,
     LifecycleApplication,
     ReviewResult,
     WorkspaceApplication,
+    audit,
+    capture_usage,
+)
+from bundlewalker.application.administration import (
+    Workspace,
+    discover_workspace,
+    initialize_workspace,
 )
 from bundlewalker.application.bookmarks import WorkspaceManager
 from bundlewalker.conventions import ConventionsStyle
@@ -34,7 +43,6 @@ from bundlewalker.interfaces.doctor import (
     write_support_report,
 )
 from bundlewalker.logs import DEBUG_VARIABLE, debug_requested, enable_debug_log
-from bundlewalker.workspace import Workspace, discover_workspace, initialize_workspace
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -66,6 +74,8 @@ app = typer.Typer(
 )
 review_app = typer.Typer(no_args_is_help=True)
 workspace_app = typer.Typer(no_args_is_help=True)
+audit_app = typer.Typer(no_args_is_help=True)
+app.add_typer(audit_app, name="audit")
 app.add_typer(review_app, name="review")
 app.add_typer(workspace_app, name="workspace")
 
@@ -98,12 +108,32 @@ def main(
     """Build and maintain a local, review-first OKF knowledge workspace."""
     if debug or debug_requested(os.environ):
         enable_debug_log()
-    if context.invoked_subcommand in {None, "doctor", "init", "workspace"}:
+    if context.invoked_subcommand in {None, "doctor", "init", "workspace", "audit"}:
         return
     try:
         context.obj = discover_workspace()
     except BundleWalkerError as exc:
         context.obj = exc
+
+
+@audit_app.command("show")
+def audit_show() -> None:
+    """Show retained local events. Set BUNDLEWALKER_AUDIT=1 to enable future recording."""
+    try:
+        for event in audit.history():
+            typer.echo(event.model_dump_json())
+    except (OSError, ValueError, RuntimeError) as error:
+        raise typer.BadParameter("Cannot read private audit history.") from error
+
+
+@audit_app.command("clear")
+def audit_clear() -> None:
+    """Delete local operational history for this owner across workspaces."""
+    try:
+        audit.clear()
+    except (OSError, ValueError, RuntimeError) as error:
+        raise typer.BadParameter("Cannot clear private audit history.") from error
+    typer.echo("Local audit history cleared.")
 
 
 @app.command("init")
@@ -339,7 +369,9 @@ def ask_command(
     model: str | None = typer.Option(None, "--model"),
     save: bool = typer.Option(False, "--save"),
     current_only: bool = typer.Option(
-        False, "--current-only", help="Use stable concepts and follow replacements."
+        False,
+        "--current-only",
+        help="Use stable concepts with current evidence and follow replacements in search.",
     ),
     show_evidence: bool = typer.Option(
         False, "--show-evidence", help="Show verification and freshness for cited concepts."
@@ -350,20 +382,29 @@ def ask_command(
     if save and refresh is not None:
         _exit_for_error(UsageError("--save and --refresh are mutually exclusive"))
 
-    application = WorkspaceApplication(current_workspace(context))
+    snapshots: list[EvidenceResult] = []
+    application = WorkspaceApplication(
+        current_workspace(context),
+        ApplicationDependencies(answer_evidence=snapshots.append if show_evidence else None),
+    )
 
     def display(result: AnswerResult) -> None:
         typer.echo(result.markdown)
         if show_evidence and result.answer.citations:
             citations = result.answer.citations
-            evidence = _run(application.evidence(tuple(c.concept_id for c in citations)))
+            (evidence,) = snapshots
             by_id = {item.concept_id: item for item in evidence.items}
             typer.echo("\n## Evidence")
             for c in citations:
                 item = by_id[c.concept_id]
                 typer.echo(
                     f"[{c.number}] {item.trust}, {item.status}, "
-                    f"{item.freshness}, {item.computation}"
+                    f"{item.freshness}, {item.computation}, support {item.support}, "
+                    f"current {item.current_reason or 'yes'}, "
+                    f"trusted {item.trusted_reason or 'yes'}"
+                    + (" via " + " -> ".join(item.failure_path) if item.failure_path else "")
+                    + (" (" + ", ".join(item.warnings) + ")" if item.warnings else "")
+                    + f", revision {item.digest}, checked at {item.as_of}"
                 )
 
     try:
@@ -474,6 +515,7 @@ def review_discard(context: typer.Context, review_id: str) -> None:
 def _render_review(review: ReviewResult, *, include_id: bool = True) -> None:
     if include_id:
         typer.echo(f"Review ID: {review.review_id}")
+    typer.echo(f"Recorded kind: {review.kind}")
     typer.echo(f"Status: {review.status}")
     typer.echo(f"Summary: {review.summary}")
     typer.echo(review.diff, nl=not review.diff.endswith("\n"))
@@ -500,8 +542,14 @@ def _review_changes(application: WorkspaceApplication, review: ReviewResult) -> 
 
 def _run[ResultT](use_case: Coroutine[Any, Any, ResultT]) -> ResultT:
     """Run one use case to its end on this thread, so that Ctrl-C reaches its work."""
-    with blocking_work_on_this_thread():
-        return asyncio.run(use_case)
+    with blocking_work_on_this_thread(), capture_usage() as usage:
+        try:
+            return asyncio.run(use_case)
+        finally:
+            if usage and os.environ.get("BUNDLEWALKER_USAGE") == "1":
+                typer.echo(
+                    "Model usage " + ", ".join(f"{k}={v}" for k, v in usage.items()), err=True
+                )
 
 
 def current_workspace(context: typer.Context) -> Workspace:

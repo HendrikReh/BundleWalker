@@ -155,7 +155,18 @@ async def test_query_agent_has_the_strict_read_only_contract(tmp_path: Path) -> 
     assert "existing" in instructions
 
 
-async def test_query_runner_reads_then_returns_a_verified_cited_answer(tmp_path: Path) -> None:
+async def test_query_runner_reads_then_returns_a_verified_cited_answer(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from threading import get_ident
+
+    event_thread = get_ident()
+
+    def validate(*args: Any, **kwargs: Any) -> dict[str, OkfDocument]:
+        assert get_ident() != event_thread
+        return validate_cited_answer(*args, **kwargs)
+
+    monkeypatch.setattr(query_module, "validate_cited_answer", validate)
     dependencies = _dependencies(tmp_path)
     expected = _answer()
     calls = 0
@@ -747,3 +758,156 @@ async def test_query_runner_drops_sensitive_provider_exception_chains(tmp_path: 
     assert error.__context__ is None
     assert secret not in formatted
     assert "provider echoed" not in formatted
+
+
+@pytest.mark.parametrize("continuation", ["complete", "missing", "gap", "changed"])
+async def test_whole_page_citation_requires_every_window(tmp_path: Path, continuation: str) -> None:
+    dependencies = _dependencies(tmp_path)
+    page = dependencies.repository.root / "topics/agents.md"
+    page.write_text("---\ntype: Topic\n---\n" + "a" * 128_000)
+    digest = dependencies.repository.get("topics/agents").digest
+    calls = 0
+
+    def respond(_messages: list[ModelMessage], info: AgentInfo) -> ModelResponse:
+        nonlocal calls
+        calls += 1
+        if calls == 1:
+            return ModelResponse(
+                parts=[ToolCallPart("read_concept", {"concept_id": "topics/agents"})]
+            )
+        if calls == 2 and continuation != "missing":
+            if continuation == "changed":
+                page.write_text(page.read_text() + "different")
+            return ModelResponse(
+                parts=[
+                    ToolCallPart(
+                        "read_concept",
+                        {
+                            "concept_id": "topics/agents",
+                            "offset": 64001 if continuation == "gap" else 64000,
+                            "revision": digest,
+                        },
+                    )
+                ]
+            )
+        return ModelResponse(
+            parts=[ToolCallPart(info.output_tools[0].name, _answer().model_dump(mode="json"))]
+        )
+
+    run = run_query_agent(FunctionModel(respond), dependencies, "Why?")
+    if continuation == "complete":
+        assert (await run)[0] == _answer()
+    else:
+        with pytest.raises(AgentRunError):
+            await run
+    assert calls == (2 if continuation == "missing" else 3)
+
+
+@pytest.mark.parametrize(
+    ("limit", "calls"),
+    [("requests", 1), ("tools", 1), ("bytes", 0), ("time", 1), ("retry", 1), ("history", 1)],
+)
+async def test_budget_stops_before_another_request(
+    tmp_path: Path, limit: str, calls: int, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from bundlewalker.agents.budget import RunLimits, capture_usage
+
+    deps = _dependencies(tmp_path)
+    deps.limits = RunLimits(
+        requests=1 if limit in ("requests", "retry") else 8,
+        tools=1 if limit == "tools" else 8,
+        context_bytes={"bytes": 1, "history": 6_000}.get(limit, 4_000_000),
+        seconds=0.1 if limit == "time" else 20,
+    )
+    # Fire the real asyncio deadline inside the provider. A short wall-clock race
+    # could instead expire while the library is still preparing its first call.
+    deadline = asyncio.timeout(None)
+    if limit == "time":
+        normal_timeout = asyncio.timeout
+
+        def controlled_timeout(seconds: float | None) -> asyncio.Timeout:
+            return deadline if seconds == deps.limits.seconds else normal_timeout(seconds)
+
+        monkeypatch.setattr(asyncio, "timeout", controlled_timeout)
+    if limit == "history":
+        with (deps.repository.root / "topics/agents.md").open("a") as out:
+            out.write("x" * 20_000)
+    actual = 0
+
+    async def respond(messages: list[ModelMessage], info: AgentInfo) -> ModelResponse:
+        nonlocal actual
+        actual += 1
+        if limit == "time":
+            deadline.reschedule(asyncio.get_running_loop().time())
+            await asyncio.sleep(10)
+        if limit == "retry":
+            return ModelResponse(parts=[ToolCallPart(tool_name=info.output_tools[0].name, args={})])
+        return ModelResponse(
+            parts=[
+                ToolCallPart(tool_name="read_concept", args={"concept_id": "topics/agents"})
+                for _ in range(2 if limit == "tools" else 1)
+            ]
+        )
+
+    with capture_usage() as usage, pytest.raises(AgentRunError) as failure:
+        await run_query_agent(FunctionModel(respond), deps, "What?")
+    assert failure.value.reason == AgentFailure.BUDGET_EXHAUSTED
+    assert actual == calls
+    assert usage["requests"] == calls
+    assert usage["tools"] <= deps.limits.tools
+
+
+async def test_cancellation_keeps_single_run(tmp_path: Path) -> None:
+    started = asyncio.Event()
+    calls = 0
+
+    async def wait(messages: list[ModelMessage], info: AgentInfo) -> ModelResponse:
+        nonlocal calls
+        calls += 1
+        started.set()
+        await asyncio.sleep(10)
+        raise AssertionError
+
+    task = asyncio.create_task(
+        run_query_agent(FunctionModel(wait), _dependencies(tmp_path), "What?")
+    )
+    await asyncio.wait_for(started.wait(), timeout=10)
+    task.cancel()
+    with pytest.raises(asyncio.CancelledError):
+        await task
+    assert calls == 1
+
+
+async def test_long_read_and_output_retries_share_one_usage_report(tmp_path: Path) -> None:
+    from bundlewalker.agents.budget import capture_usage
+
+    deps = _dependencies(tmp_path)
+    page = deps.repository.root / "topics/agents.md"
+    with page.open("a") as out:
+        out.write("x" * 127_960)
+    digest = deps.repository.get("topics/agents").digest
+    calls = 0
+
+    def respond(messages: list[ModelMessage], info: AgentInfo) -> ModelResponse:
+        nonlocal calls
+        calls += 1
+        if calls <= 2:
+            args: dict[str, Any] = {"concept_id": "topics/agents"}
+            if calls == 2:
+                args.update(offset=64000, revision=digest)
+            return ModelResponse(parts=[ToolCallPart(tool_name="read_concept", args=args)])
+        return ModelResponse(
+            parts=[
+                ToolCallPart(
+                    tool_name=info.output_tools[0].name,
+                    args={} if calls < 5 else _answer().model_dump(mode="json"),
+                )
+            ]
+        )
+
+    with capture_usage() as usage:
+        answer, keys = await run_query_agent(FunctionModel(respond), deps, "What?")
+    assert keys == {"topics/agents"} and answer == _answer()
+    assert usage["requests"] == 5 and usage["tools"] == 5
+    assert usage["context_bytes"] > 3 * 127_960
+    assert usage["input_tokens"] > 0

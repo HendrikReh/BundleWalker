@@ -3,12 +3,16 @@
 
 """Prepare human revisions and new immutable source versions for normal review."""
 
+import asyncio
 from datetime import datetime
 from difflib import unified_diff
 from typing import Literal
 
 from pydantic import BaseModel, ConfigDict, ValidationError
 
+from bundlewalker.application import reviews
+from bundlewalker.application.contracts import ReviewResult
+from bundlewalker.application.execution import WorkspaceContext
 from bundlewalker.application.explorer import invalid, original
 from bundlewalker.changes import ChangeValidationContext
 from bundlewalker.domain import (
@@ -19,6 +23,8 @@ from bundlewalker.domain import (
     DraftConcept,
     ReviewKind,
 )
+from bundlewalker.errors import OkfError
+from bundlewalker.okf.derived import terminate_diff_chunk
 from bundlewalker.okf.repository import OkfRepository
 from bundlewalker.okf.revision import Revision
 from bundlewalker.transactions import ensure_no_pending_review, prepare_transaction
@@ -70,15 +76,23 @@ def source_versions(workspace: Workspace, request: Maintenance) -> tuple[list[st
 
 def compare(accepted: list[str], proposed: list[str]) -> str:
     """Return the difference. It can take seconds, so do not hold a workspace meanwhile."""
-    return "".join(unified_diff(accepted, proposed, fromfile="accepted", tofile="proposed"))
+    chunks = unified_diff(accepted, proposed, fromfile="accepted", tofile="proposed")
+    return "".join(terminate_diff_chunk(chunk) for chunk in chunks)
 
 
 def prepare(workspace: Workspace, request: Maintenance, now: datetime) -> str:
     ensure_no_pending_review(workspace)
     revision = request.revision
     repository = OkfRepository(workspace.wiki_dir)
-    documents = repository.scan()
-    page = documents.get(revision.key)
+    # Only source replacement needs all existing digests up front. The transaction
+    # still validates the entire bundle after taking its lock.
+    documents = repository.scan() if revision.action == "version" else None
+    try:
+        page = (
+            documents.get(revision.key) if documents is not None else repository.get(revision.key)
+        )
+    except OkfError as exc:
+        raise invalid("Page changed or unavailable. Reload the explorer.") from exc
     if page is None or page.digest != request.digest:
         raise invalid("Page changed or unavailable. Reload the explorer.")
     source = None
@@ -95,7 +109,7 @@ def prepare(workspace: Workspace, request: Maintenance, now: datetime) -> str:
             description=page.metadata.description or title,
         )
         drafts = [draft]
-        if revision.action == "version":
+        if documents is not None:
             if (page.metadata.model_extra or {}).get("status") == "deprecated":
                 raise invalid("Update the current version of this source instead.")
             source_versions(workspace, request)
@@ -147,5 +161,21 @@ def prepare(workspace: Workspace, request: Maintenance, now: datetime) -> str:
         context,
         source,
         now,
-        kind=ReviewKind.INGESTION if source else ReviewKind.REFRESH,
+        kind=ReviewKind.SOURCE_REPLACEMENT if source else ReviewKind(revision.action),
     ).transaction_id
+
+
+async def compare_source(ctx: WorkspaceContext, request: Maintenance) -> str:
+    versions = await ctx.locked_read(lambda ws: source_versions(ws, request))
+    # Neither the file lock nor the workspace turn is needed for detached lines.
+    return await asyncio.to_thread(compare, *versions)
+
+
+async def prepare_revision(ctx: WorkspaceContext, request: Maintenance) -> ReviewResult:
+    def stage() -> ReviewResult:
+        clock = ctx.dependencies.clock
+        review_id = prepare(ctx.workspace, request, clock())
+        return reviews.handoff(ctx.workspace, review_id, clock)
+
+    async with ctx.operation():
+        return await ctx.run(stage)

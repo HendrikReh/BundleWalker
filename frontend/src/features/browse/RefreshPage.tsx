@@ -7,7 +7,7 @@ import type { FormEvent } from "react";
 import { Link, useNavigate, useParams } from "react-router";
 
 import { confirmReview } from "../../api/pendingReview";
-import { useConcept, usePrepareRefresh } from "../../api/queries";
+import { useConcept, usePrepareRefresh, useWorkspace } from "../../api/queries";
 import type { WebRefreshResponse } from "../../api/contracts";
 import { Icon } from "../../components/Icon";
 import { Answer } from "../../components/Answer";
@@ -31,6 +31,7 @@ export function RefreshPage() {
   const concept = useConcept(conceptId);
   const refresh = usePrepareRefresh(conceptId);
   const queryClient = useQueryClient();
+  const pending = useWorkspace({ refetchOnMount: false }).data?.pending_review;
   const navigate = useNavigate();
 
   async function reconcilePendingReview(reviewId: string) {
@@ -43,6 +44,7 @@ export function RefreshPage() {
     event.preventDefault();
     if (
       refresh.isPending ||
+      pending ||
       prepared !== null ||
       !instruction.trim() ||
       concept.data === undefined ||
@@ -151,7 +153,7 @@ export function RefreshPage() {
           <button
             className="button--primary"
             type="submit"
-            disabled={refresh.isPending || prepared !== null}
+            disabled={refresh.isPending || !!pending || prepared !== null}
           >
             Prepare proposal
           </button>

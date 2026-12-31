@@ -103,6 +103,137 @@ async def probe() -> None:
 asyncio.run(probe())
 """
 
+# Self-contained because the release workflow copies only this harness.
+MCP_TRANSITION_PROBE = r"""
+import asyncio
+import json
+import subprocess
+import sys
+import tempfile
+from datetime import UTC, datetime
+from pathlib import Path
+
+from mcp import ClientSession
+from mcp.client.stdio import StdioServerParameters, stdio_client
+
+from bundlewalker.domain import Citation, CitedAnswer, OkfMetadata
+from bundlewalker.okf.derived import regenerate_indexes
+from bundlewalker.okf.documents import render_document
+from bundlewalker.transactions import get_pending_review
+from bundlewalker.workflows.ask import AnsweredQuestion, prepare_synthesis
+from bundlewalker.workspace import initialize_workspace
+
+
+def stage(ws):
+    now = datetime.now(UTC)
+    (ws.wiki_dir / "topics" / "agents.md").write_text(
+        render_document(
+            OkfMetadata(type="Topic", title="Agents", description="Tool use.", timestamp=now),
+            "# Agents\n\nAgents can use tools.\n",
+        ),
+        encoding="utf-8",
+    )
+    regenerate_indexes(ws.wiki_dir)
+    prepare_synthesis(
+        ws,
+        AnsweredQuestion(
+            answer=CitedAnswer(
+                title="Agent tools",
+                body="# Answer\n\nAgents can use tools [1].\n",
+                citations=[Citation(number=1, concept_id="topics/agents")],
+            ),
+            read_ids=frozenset({"topics/agents"}),
+        ),
+        occurred_at=now,
+    )
+    pending = get_pending_review(ws)
+    if pending is None:
+        raise ValueError("missing synthetic review")
+    return pending
+
+
+async def check_handoff(ws, params, pending):
+    # Start a new stdio process before the independent owner decision.
+    async with stdio_client(params) as (read, write), ClientSession(read, write) as session:
+        await session.initialize()
+        result = await session.call_tool("get_pending_review", {})
+        review = result.structuredContent["review"]
+        if review["review_id"] != pending.review_id or review["diff"] != pending.diff:
+            raise ValueError("handoff lost or changed across restart")
+
+    def owner(*args):
+        return subprocess.run(
+            [sys.argv[2], "review", *args], cwd=ws.root, check=True,
+            capture_output=True, text=True, timeout=30,
+        ).stdout
+
+    shown = owner("show")
+    if pending.review_id not in shown or pending.diff not in shown:
+        raise ValueError("owner did not see the complete review")
+    owner("discard", pending.review_id)
+    if get_pending_review(ws) is not None:
+        raise ValueError("owner decision did not resolve review")
+    return {"request": "apply", "survived_restart": True, "owner_decision": "discard"}
+
+
+async def probe(root):
+    ws = initialize_workspace(root / "roles")
+    pending = stage(ws)
+    modes = {}
+    reader = {"search_concepts", "read_concept", "concept_evidence"}
+    prepare = {
+        "search_concepts", "concept_evidence", "lint", "ask",
+        "prepare_synthesis", "prepare_refresh",
+    }
+    full = prepare | {"workspace_status", "get_pending_review", "request_review_decision"}
+    for mode, expected in [
+        ("read-only", reader), ("trusted", reader), ("prepare", prepare),
+        ("full-access", full), ("restricted", reader),
+    ]:
+        role = mode
+        if mode == "restricted":
+            ws = initialize_workspace(root / "restricted")
+            with (ws.root / "bundlewalker.toml").open("a") as out:
+                out.write("\n[agent_policy]\n")
+            pending = stage(ws)
+            role = "full-access"
+        args = ["--workspace", str(ws.root), "--" + role]
+        if role in {"prepare", "full-access"}:
+            args.extend(["--allow-model", "test:offline"])
+        params = StdioServerParameters(command=sys.argv[1], args=args, env={}, cwd=ws.root)
+        async with stdio_client(params) as (read, write), ClientSession(read, write) as session:
+            await session.initialize()
+            tools = (await session.list_tools()).tools
+            names = sorted(t.name for t in tools)
+            if names != sorted(expected) or any(t.annotations.destructiveHint for t in tools):
+                raise ValueError("unexpected transition surface")
+            identity = {"review_id": pending.review_id}
+            for name in ("apply_review", "discard_review"):
+                if not (await session.call_tool(name, identity)).isError:
+                    raise ValueError("unexpected decision permission")
+            if not (await session.call_tool("ask", {"question": "Offline probe"})).isError:
+                raise ValueError("unexpected configured model permission")
+            request = {**identity, "action": "apply"}
+            result = await session.call_tool("request_review_decision", request)
+            if mode == "full-access":
+                expected_result = {**request, "status": "pending", "owner_required": True}
+                if result.isError or result.structuredContent != expected_result:
+                    raise ValueError("owner handoff failed")
+            elif not result.isError:
+                raise ValueError("unexpected handoff permission")
+            modes[mode] = names
+        current = get_pending_review(ws)
+        if current is None or current.review_id != pending.review_id:
+            raise ValueError("agent changed pending state")
+        if mode == "full-access":
+            handoff = await check_handoff(ws, params, pending)
+    return {"modes": modes, "handoff": handoff}
+
+
+with tempfile.TemporaryDirectory() as folder:
+    print(json.dumps(asyncio.run(probe(Path(folder)))))
+"""
+
 
 @dataclass(frozen=True)
 class RehearsalConfig:
@@ -112,6 +243,7 @@ class RehearsalConfig:
     bundlewalker: Path
     bundlewalker_mcp: Path
     workspace: Path | None = None
+    check_mcp_transition: bool = False
 
 
 class RehearsalFailure(RuntimeError):
@@ -382,6 +514,7 @@ def _normalized_config(config: RehearsalConfig) -> RehearsalConfig:
         bundlewalker=config.bundlewalker,
         bundlewalker_mcp=config.bundlewalker_mcp,
         workspace=config.workspace.resolve() if config.workspace is not None else None,
+        check_mcp_transition=config.check_mcp_transition,
     )
 
 
@@ -855,7 +988,27 @@ def _execute_rehearsal(  # noqa: C901 - a nested function for each phase, one af
                 cast(list[str], tool_values), expected_tools(config.version)
             )
             evidence["mcp_tools"] = exact_tools
-            return {"commands": [command], "tools": exact_tools}
+            commands = [command]
+            if config.check_mcp_transition:
+                matrix = _record_command(
+                    evidence,
+                    [
+                        sys.executable,
+                        "-c",
+                        MCP_TRANSITION_PROBE,
+                        os.fspath(entrypoints["bundlewalker_mcp"]),
+                        os.fspath(entrypoints["bundlewalker"]),
+                    ],
+                    cwd=rollback,
+                    run_root=config.run_root,
+                    timeout=180.0,
+                )
+                require_success(matrix, category="mcp")
+                report = json.loads(_stdout(matrix, category="mcp"))
+                evidence["mcp_modes"] = report["modes"]
+                evidence["mcp_handoff"] = report["handoff"]
+                commands.append(matrix)
+            return {"commands": commands, "tools": exact_tools}
 
         def final_invariants() -> dict[str, object]:
             final_digests = {
@@ -937,6 +1090,11 @@ def _parse_config(argv: Sequence[str] | None) -> RehearsalConfig:
         type=Path,
         help="rehearse with a copy of this workspace instead of a newly initialized one",
     )
+    parser.add_argument(
+        "--check-mcp-transition",
+        action="store_true",
+        help="Exercise Release A roles against an installed package in a synthetic workspace.",
+    )
     arguments = parser.parse_args(argv)
     return RehearsalConfig(
         version=cast(str, arguments.version),
@@ -945,6 +1103,7 @@ def _parse_config(argv: Sequence[str] | None) -> RehearsalConfig:
         bundlewalker=cast(Path, arguments.bundlewalker),
         bundlewalker_mcp=cast(Path, arguments.bundlewalker_mcp),
         workspace=cast(Path | None, arguments.workspace),
+        check_mcp_transition=arguments.check_mcp_transition,
     )
 
 

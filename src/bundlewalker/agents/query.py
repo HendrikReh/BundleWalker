@@ -3,6 +3,10 @@
 
 from __future__ import annotations
 
+import asyncio
+from collections.abc import Callable
+from datetime import UTC, datetime
+from functools import partial
 from typing import TYPE_CHECKING, Any
 
 from bundlewalker.agents.common import (
@@ -15,6 +19,8 @@ from bundlewalker.agents.common import (
     read_prompt,
     workspace_context,
 )
+from bundlewalker.changes import require_unchanged_reads
+from bundlewalker.coordination import off_event_loop
 from bundlewalker.domain import (
     MAX_ANSWER_BODY_CHARACTERS,
     MAX_CITATIONS,
@@ -23,9 +29,12 @@ from bundlewalker.domain import (
     OkfDocument,
 )
 from bundlewalker.errors import AgentFailure, AgentRunError, UsageError
+from bundlewalker.evidence import CurrentChecks, EvidenceView, ResolvedCitation
 from bundlewalker.okf.citations import MarkerProblem, read_citations
 from bundlewalker.okf.repository import OkfRepository
-from bundlewalker.okf.signals import lifecycle
+from bundlewalker.okf.snapshot import consistent_tree
+from bundlewalker.originals import consistent_originals
+from bundlewalker.workspace import Workspace
 
 if TYPE_CHECKING:
     # At run time the model library is reached through bundlewalker.agents.runtime, which
@@ -102,12 +111,24 @@ async def _run_query_agent(
         failure="query agent could not produce an answer",
     )
     run_reads = frozenset(dependencies.read_ids).difference(previous_reads)
-    validate_cited_answer(
+    validate = partial(
+        validate_cited_answer,
         answer,
         dependencies.repository,
-        run_reads,
+        run_reads & dependencies.complete_ids,
+        partial_ids=run_reads - dependencies.complete_ids,
+        read_revisions=frozenset(dependencies.read_revisions | dependencies.supporting_revisions),
+        resolutions=frozenset(dependencies.resolutions),
+        current_only=dependencies.current_only,
+        workspace=dependencies.retriever.workspace,
+        now=dependencies.instant(),
+        clock=dependencies.clock,
         refreshed=refresh_target.concept_id if refresh_target is not None else None,
     )
+    if dependencies.retriever.workspace is None:
+        await asyncio.to_thread(validate)
+    else:
+        await off_event_loop(dependencies.retriever.workspace, validate)
     return answer, frozenset(run_reads)
 
 
@@ -135,25 +156,59 @@ def _framed_prompt(
     raise error
 
 
+type CaptureEvidence = Callable[[EvidenceView, tuple[str, ...]], None]
+
+
 def validate_cited_answer(
     answer: CitedAnswer,
     repository: OkfRepository,
     read_ids: frozenset[str],
     *,
+    partial_ids: frozenset[str] = frozenset(),
+    clock: Callable[[], datetime] | None = None,
     refreshed: str | None = None,
+    read_revisions: frozenset[tuple[str, str]] = frozenset(),
+    resolutions: frozenset[ResolvedCitation] = frozenset(),
     current_only: bool = False,
+    workspace: Workspace | None = None,
+    now: datetime | None = None,
+    capture_evidence: CaptureEvidence | None = None,
 ) -> dict[str, OkfDocument]:
     """Reject an answer whose citations are malformed, lead nowhere or were not read.
 
+    Partially read pages must remain current but cannot authorize a whole-page citation.
     ``refreshed`` is the synthesis that the answer revises. It cannot be a source of itself.
 
     Returns the documents that the answer was checked against, for a caller that goes on from
     the same reading of the wiki.
     """
+    checks = CurrentChecks()
+    with consistent_originals(), consistent_tree(repository.root):
+        documents = _answer_documents(answer, repository, read_ids, refreshed)
+        view = None
+        if current_only:
+            view = EvidenceView(repository.root, documents, now or datetime.now(UTC), workspace)
+            if not checks.include(view, read_ids | partial_ids, resolutions):
+                raise AgentRunError(
+                    "query citation is not current", reason=AgentFailure.EVIDENCE_CHANGED
+                )
+        require_unchanged_reads(read_revisions, documents.get)
+        if capture_evidence is not None:
+            if view is None:
+                view = EvidenceView(repository.root, documents, now or datetime.now(UTC), workspace)
+            capture_evidence(view, tuple(c.concept_id for c in answer.citations))
+    if not checks.unexpired(clock):
+        raise AgentRunError("query citation is not current", reason=AgentFailure.EVIDENCE_CHANGED)
+    return documents
+
+
+def _answer_documents(
+    answer: CitedAnswer, repository: OkfRepository, read_ids: frozenset[str], refreshed: str | None
+) -> dict[str, OkfDocument]:
     try:
         _require_supported_size(answer)
         _require_matching_markers(answer)
-        return _require_read_targets(answer, repository, read_ids, refreshed, current_only)
+        return _require_read_targets(answer, repository, read_ids, refreshed)
     except AgentRunError as exc:
         error = AgentRunError(str(exc), reason=AgentFailure.OUTPUT_REJECTED)
     except (AttributeError, TypeError):
@@ -196,7 +251,6 @@ def _require_read_targets(
     repository: OkfRepository,
     read_ids: frozenset[str],
     refreshed: str | None,
-    current_only: bool,
 ) -> dict[str, OkfDocument]:
     documents = repository.scan()
     for citation in answer.citations:
@@ -204,12 +258,6 @@ def _require_read_targets(
             raise AgentRunError(f"refreshed synthesis cannot cite itself: {refreshed}")
         if citation.concept_id not in documents:
             raise AgentRunError(f"query citation target does not exist: {citation.concept_id}")
-        if (
-            current_only
-            and lifecycle((documents[citation.concept_id].metadata.model_extra or {}).get("status"))
-            != "stable"
-        ):
-            raise AgentRunError("query citation is not current")
         if citation.concept_id not in read_ids:
             raise AgentRunError(f"query citation target was not read: {citation.concept_id}")
     return documents
