@@ -9,7 +9,8 @@ from functools import partial
 
 from bundlewalker.application.contracts import MutationResult, PendingReviewSummary, ReviewResult
 from bundlewalker.application.execution import WorkspaceContext
-from bundlewalker.errors import TransactionError
+from bundlewalker.domain import ReviewStatus
+from bundlewalker.errors import ReviewStaleError, TransactionError
 from bundlewalker.transactions import (
     apply_pending_review,
     discard_pending_review,
@@ -51,11 +52,19 @@ async def pending(ctx: WorkspaceContext) -> ReviewResult | None:
     return await ctx.run(partial(_pending, ctx.workspace, ctx.dependencies.clock))
 
 
-def handoff(workspace: Workspace, expected_id: str, clock: Callable[[], datetime]) -> ReviewResult:
+def handoff(
+    workspace: Workspace,
+    expected_id: str,
+    clock: Callable[[], datetime],
+    *,
+    current_only: bool = False,
+) -> ReviewResult:
     """Another owner session may have resolved or replaced the proposal after staging."""
     review = _pending(workspace, clock)
     if review is None or review.review_id != expected_id:
         raise TransactionError("pending review changed after preparation")
+    if current_only and review.status is not ReviewStatus.PENDING:
+        raise ReviewStaleError("review is stale")
     return review
 
 

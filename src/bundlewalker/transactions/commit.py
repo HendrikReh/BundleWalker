@@ -25,7 +25,7 @@ from bundlewalker.transactions import (
     swap,
 )
 from bundlewalker.transactions.journal import Manifest
-from bundlewalker.transactions.plan import RawDestination
+from bundlewalker.transactions.plan import RawDestination, Tree
 from bundlewalker.transactions.raw_files import RawDestinationCompatibilityError
 from bundlewalker.transactions.swap import ConcurrentLiveEditError
 from bundlewalker.workspace import Workspace
@@ -89,7 +89,7 @@ def resume_accepted_commit_locked(
 ) -> None:
     if manifest.phase not in {"accepted", "raw-persisted", "swapping"}:
         raise TransactionError(f"transaction decision cannot resume from phase: {manifest.phase}")
-    identity, _review = journal.authenticated_review_records(transaction_dir, manifest)
+    identity, review = journal.authenticated_review_records(transaction_dir, manifest)
     prospective, backup = journal.wiki_paths(transaction_dir)
 
     if manifest.phase == "accepted":
@@ -112,10 +112,7 @@ def resume_accepted_commit_locked(
     # The last look at the live wiki comes before the swap and not in the middle of it:
     # whatever runs between the two renames runs while the workspace has no wiki directory.
     disk.sync_tree(workspace.wiki_dir)
-    if (
-        disk.materialized_tree_digest(workspace.wiki_dir, transaction_dir)
-        != identity.base_wiki_digest
-    ):
+    if swap.identify_tree(workspace.wiki_dir, transaction_dir, identity, review) is not Tree.BASE:
         storage.cleanup_transaction(workspace, transaction_dir)
         raise TransactionError("live wiki changed during swap")
 
@@ -135,15 +132,15 @@ def resume_accepted_commit_locked(
         journal.write_manifest(transaction_dir, manifest)
         reviews.verify_prospective(workspace.wiki_dir, identity.prospective_digest)
         disk.sync_tree(backup)
-        final_base = disk.materialized_tree_digest(backup, transaction_dir)
-        if final_base != identity.base_wiki_digest:
+        if swap.identify_tree(backup, transaction_dir, identity, review) is not Tree.BASE:
             swap.restore_concurrent_backup(workspace, transaction_dir, backup)
             raise ConcurrentLiveEditError("live wiki changed during swap")
         swap.quarantine_backup_and_cleanup(
             workspace,
             transaction_dir,
             backup,
-            identity.base_wiki_digest,
+            identity,
+            review,
         )
     except ConcurrentLiveEditError as exc:
         raise TransactionError(str(exc)) from exc
@@ -156,7 +153,7 @@ def resume_accepted_commit_locked(
             raise TransactionError(
                 f"transaction commit failed before the wiki was replaced: {exc}"
             ) from exc
-        swap.settle_failed_swap(workspace, transaction_dir, manifest.phase, identity, exc)
+        swap.settle_failed_swap(workspace, transaction_dir, manifest.phase, identity, review, exc)
 
 
 def _swap_has_not_begun(workspace: Workspace, prospective: Path, backup: Path) -> bool:

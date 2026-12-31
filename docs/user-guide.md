@@ -439,9 +439,13 @@ proposal waits past a deadline, Apply refuses it. This includes pages the model
 read only in part. Reading a page in part still does not permit a whole-page
 citation. Before staging and applying a Current change, BundleWalker checks
 the proposed citations too. For example, a refresh cannot cite a page that
-already depends on the refreshed answer. Discard a stale proposal and check
-the relevant pages before preparing a new one. An already accepted interrupted change
-still finishes recovery under the original decision.
+already depends on the refreshed answer.
+
+If evidence expires just after a Current save or refresh creates a review,
+BundleWalker reports a stale review and withholds the answer. You can still
+inspect the diff. Discard the stale review and check the relevant pages before
+trying again. If you already accepted the change, recovery honors that decision
+even if the evidence expires later.
 
 Trust counts valid verification events at or after generation, including equality.
 Future checks and mismatched content digests

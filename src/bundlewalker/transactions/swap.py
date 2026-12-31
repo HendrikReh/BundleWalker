@@ -10,8 +10,8 @@ from pathlib import Path
 from typing import NoReturn
 
 from bundlewalker.errors import TransactionError
-from bundlewalker.transactions import disk, journal, live_wiki, storage
-from bundlewalker.transactions.journal import Identity
+from bundlewalker.transactions import disk, journal, live_wiki, reviews, storage
+from bundlewalker.transactions.journal import Identity, ReviewRecord
 from bundlewalker.transactions.plan import Phase, Refusal, Step, Tree, Trees, plan_swap
 from bundlewalker.workspace import Workspace
 
@@ -20,19 +20,32 @@ class ConcurrentLiveEditError(Exception):
     pass
 
 
-def observe_trees(workspace: Workspace, transaction_dir: Path, identity: Identity) -> Trees:
+def identify_tree(
+    path: Path, transaction_dir: Path, identity: Identity, review: ReviewRecord | None
+) -> Tree:
+    """Only legacy journals lack a review. New trees are always materialized."""
+    digest, links = disk.materialized_tree_state(path, transaction_dir)
+    if digest == identity.base_wiki_digest:
+        if review is None or reviews.links_match(review, links):
+            return Tree.BASE
+        return Tree.OTHER
+    if digest == identity.prospective_digest and not links:
+        return Tree.NEW
+    return Tree.OTHER
+
+
+def observe_trees(
+    workspace: Workspace, transaction_dir: Path, identity: Identity, review: ReviewRecord | None
+) -> Trees:
     """Find out which wiki tree stands at each place that a commit moves trees between."""
 
     def tree_at(path: Path, label: str) -> Tree:
         if not disk.directory_exists(path, label):
             return Tree.MISSING
         try:
-            digest = disk.materialized_tree_digest(path, transaction_dir)
+            return identify_tree(path, transaction_dir, identity, review)
         except TransactionError:
             return Tree.OTHER
-        if digest == identity.base_wiki_digest:
-            return Tree.BASE
-        return Tree.NEW if digest == identity.prospective_digest else Tree.OTHER
 
     live_wiki.validate_configured_wiki(workspace, allow_missing=True)
     return Trees(
@@ -90,12 +103,13 @@ def quarantine_backup_and_cleanup(
     workspace: Workspace,
     transaction_dir: Path,
     backup: Path,
-    expected_digest: str,
+    identity: Identity,
+    review: ReviewRecord,
 ) -> None:
     quarantine = transaction_dir / f"{storage.RETIRED_BACKUP_PREFIX}{uuid.uuid4().hex}"
     live_wiki.rename_workspace_entry(workspace, backup, quarantine)
     disk.sync_tree(quarantine)
-    if disk.materialized_tree_digest(quarantine, transaction_dir) != expected_digest:
+    if identify_tree(quarantine, transaction_dir, identity, review) is not Tree.BASE:
         restore_concurrent_backup(workspace, transaction_dir, quarantine)
         raise ConcurrentLiveEditError("live wiki changed during swap")
     storage.cleanup_transaction(workspace, transaction_dir)
@@ -106,6 +120,7 @@ def settle_failed_swap(
     transaction_dir: Path,
     phase: Phase,
     identity: Identity,
+    review: ReviewRecord,
     cause: OSError | TransactionError,
 ) -> NoReturn:
     """Leave a whole wiki behind after a commit failed in the middle, and report the failure.
@@ -113,7 +128,7 @@ def settle_failed_swap(
     Either wiki may be the one that is left, so the report says which.
     """
     try:
-        trees = observe_trees(workspace, transaction_dir, identity)
+        trees = observe_trees(workspace, transaction_dir, identity, review)
         plan = plan_swap(phase, trees)
         settle_swap(workspace, transaction_dir, plan)
     except TransactionError as recovery_error:

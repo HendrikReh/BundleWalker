@@ -172,7 +172,12 @@ async def prepare_synthesis(
                 clock=ctx.dependencies.clock,
                 occurred_at=ctx.dependencies.clock() if current_only else occurred_at,
             )
-            review = reviews.handoff(ctx.workspace, prepared.transaction_id, ctx.dependencies.clock)
+            review = reviews.handoff(
+                ctx.workspace,
+                prepared.transaction_id,
+                ctx.dependencies.clock,
+                current_only=current_only,
+            )
             return SynthesisResult(
                 answer=AnswerResult(answer=answered.answer, markdown=answered.markdown),
                 review=review,
@@ -234,7 +239,10 @@ async def prepare_refresh(
                 concept_id=refreshed.target.concept_id,
                 answer=answer,
                 review=reviews.handoff(
-                    ctx.workspace, outcome.transaction_id, ctx.dependencies.clock
+                    ctx.workspace,
+                    outcome.transaction_id,
+                    ctx.dependencies.clock,
+                    current_only=current_only,
                 ),
             )
 

@@ -49,6 +49,10 @@ before a later release makes the offline reader the default. Workspace format
 
 ### Fixed
 
+- Apply and recovery check for symbolic links added or removed after acceptance
+  of a new review, even when the file contents are identical.
+- Current save and refresh withhold the answer if the newly created review
+  has already gone stale. The review remains available to inspect and discard.
 - `ask --show-evidence` reports the revisions and evidence checked with the answer.
 - Current answers and reviews reject citations redirected by a newly added page
   in an older wiki, even when both possible targets are still eligible.

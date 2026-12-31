@@ -135,13 +135,17 @@ def link_notice(paths: Iterable[str]) -> str:
 
 
 def _links_match(review: ReviewRecord, revisions: Revisions) -> bool:
+    return links_match(
+        review, (name for name, info in revisions.items() if info and stat.S_ISLNK(info[2]))
+    )
+
+
+def links_match(review: ReviewRecord, paths: Iterable[str]) -> bool:
     # Version 1 predates the notice. Materialized hashes alone cannot distinguish
     # a new link from the regular file whose bytes it still presents.
     if review.schema_version == 1:
         return True
-    expected = link_notice(
-        name for name, info in revisions.items() if info and stat.S_ISLNK(info[2])
-    )
+    expected = link_notice(paths)
     return review.diff.startswith(expected) and not review.diff.startswith(
         _LINK_NOTICE, len(expected)
     )

@@ -38,7 +38,7 @@ CASES = {
         "application/test_evidence_decisions.py::test_current_rechecks_partial_reads",
         "workflows/test_lint.py::test_lint_rejects_mixed_originals",
         "workflows/test_lint.py::test_semantic_lint_guards_final_ledger",
-        "application/test_evidence_decisions.py::test_expiry_during_staging_leaves_no_review",
+        "application/test_evidence_decisions.py::test_expiry_at_publication",
         "agents/test_ingest.py::test_ingestion_does_not_retry_output_against_changed_evidence",
         "application/test_evidence_decisions.py::test_current_model_read_rejects_late_evidence_drift",
         "workflows/test_ask.py::test_cited_revision_cannot_change_after_a_tool_read",
@@ -76,6 +76,9 @@ CASES = {
         "interfaces/test_mcp_tools.py::test_cancellation_immediately_after_persistence_leaves_review_discoverable",
     ],
     "A07": [
+        "test_transactions.py::test_swap_preserves_same_byte_link_edit",
+        "test_transactions.py::test_recovery_preserves_same_byte_link_edit",
+        "test_transactions.py::test_recovery_restores_unchanged_linked_base",
         "test_transaction_interruptions.py",
         "test_transaction_crash_recovery.py",
         "test_transaction_raw_storage.py",

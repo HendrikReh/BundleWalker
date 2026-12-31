@@ -303,8 +303,9 @@ async def test_stale_edit_checks_target_before_scanning_the_bundle(
 
 
 @pytest.mark.parametrize("refresh", [False, True])
-async def test_expiry_during_staging_leaves_no_review(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, refresh: bool
+@pytest.mark.parametrize("published", [False, True], ids=["staging", "published"])
+async def test_expiry_at_publication(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, refresh: bool, published: bool
 ) -> None:
     from bundlewalker.transactions import prepare
     from tests.runners import current_refresh_runner, query_runner, write_refresh_target
@@ -330,8 +331,18 @@ async def test_expiry_during_staging_leaves_no_review(
         write_manifest(directory, manifest)
         now += timedelta(days=1)
 
-    monkeypatch.setattr(prepare.journal, "write_manifest", expire)
-    with pytest.raises(ApplicationError):
+    publish = prepare.storage.publish_staged_transaction
+
+    def expire_after_publish(staging: Path, destination: Path) -> None:
+        nonlocal now
+        publish(staging, destination)
+        now += timedelta(days=1)
+
+    if published:
+        monkeypatch.setattr(prepare.storage, "publish_staged_transaction", expire_after_publish)
+    else:
+        monkeypatch.setattr(prepare.journal, "write_manifest", expire)
+    with pytest.raises(ApplicationError) as error:
         if refresh:
             await app.prepare_refresh(
                 "Refresh this answer",
@@ -344,6 +355,15 @@ async def test_expiry_during_staging_leaves_no_review(
                 "What do agents use?", explicit_model="test:model", current_only=True
             )
     assert now > NOW
+    if published:
+        assert error.value.code == "review_stale"
+        assert error.value.safe_message == "review is stale"
+        app = WorkspaceApplication(ws, ApplicationDependencies(clock=lambda: now))
+        pending = await app.get_pending_review()
+        assert pending and pending.status == "stale"
+        with pytest.raises(ApplicationError, match="review is stale"):
+            await app.apply_review(pending.review_id)
+        await app.discard_review(pending.review_id)
     assert await app.get_pending_review() is None
 
 

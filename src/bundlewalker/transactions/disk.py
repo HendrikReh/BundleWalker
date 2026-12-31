@@ -106,13 +106,17 @@ def _tree_entries(root: Path) -> list[tuple[str, os.DirEntry[str]]]:
 
 
 def materialized_tree_digest(source: Path, transaction_dir: Path) -> str:
-    """Return the identity of a tree as if every symbolic link in it were what it points to.
+    return materialized_tree_state(source, transaction_dir)[0]
+
+
+def materialized_tree_state(source: Path, transaction_dir: Path) -> tuple[str, tuple[str, ...]]:
+    """Return the materialized digest and the paths of the links it flattens.
 
     A tree without links is its own materialized form and is hashed where it is. Only a tree
     that holds a link is copied first, with the links followed.
     """
     try:
-        return tree_digest(source)
+        return tree_digest(source), ()
     except _TreeContainsSymlinkError:
         pass
     scratch_parent = transaction_dir if path_is_dir(transaction_dir) else transaction_dir.parent
@@ -127,8 +131,8 @@ def materialized_tree_digest(source: Path, transaction_dir: Path) -> str:
         raise TransactionError("could not create tree identity staging") from exc
     try:
         materialized = scratch / "tree"
-        copy_tree_materialized(source, materialized)
-        return tree_digest(materialized)
+        links = copy_tree_materialized(source, materialized)
+        return tree_digest(materialized), links
     finally:
         _remove_tree_if_safe(scratch)
 
