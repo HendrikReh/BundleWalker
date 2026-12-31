@@ -87,7 +87,9 @@ def discard_pending_review(workspace: Workspace, review_id: str) -> None:
     with workspace_lock(workspace):
         transaction_dir, _ = _require_pending_manifest_locked(workspace, review_id)
         checkpoint()
-        storage.cleanup_transaction(workspace, transaction_dir)
+        # A prepared proposal has no live writes to sync. Even a dangling link
+        # in the live wiki must leave the authenticated proposal discardable.
+        storage.retire_entry(workspace, transaction_dir)
 
 
 def recover_transactions(workspace: Workspace) -> None:

@@ -129,7 +129,7 @@ async def test_current_model_read_rejects_late_evidence_drift(
     if event == "copy":
         copy = commit.disk.copy_tree_materialized
 
-        def copy_during_edit(source: Path, destination: Path) -> tuple[str, ...]:
+        def copy_during_edit(source: Path, destination: Path) -> tuple[commit.disk.Link, ...]:
             if source != ws.wiki_dir:
                 return copy(source, destination)
             before = leaf.read_bytes()
@@ -303,9 +303,9 @@ async def test_stale_edit_checks_target_before_scanning_the_bundle(
 
 
 @pytest.mark.parametrize("refresh", [False, True])
-@pytest.mark.parametrize("published", [False, True], ids=["staging", "published"])
+@pytest.mark.parametrize("boundary", ["staging", "published", "lost_link_target"])
 async def test_expiry_at_publication(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, refresh: bool, published: bool
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, refresh: bool, boundary: str
 ) -> None:
     from bundlewalker.transactions import prepare
     from tests.runners import current_refresh_runner, query_runner, write_refresh_target
@@ -324,6 +324,11 @@ async def test_expiry_at_publication(
             refresh_runner=current_refresh_runner,
         ),
     )
+    published = boundary != "staging"
+    notes = ws.wiki_dir / "notes.txt"
+    if boundary == "lost_link_target":
+        notes.write_text("Notes")
+        (ws.wiki_dir / "alias.txt").symlink_to("notes.txt")
     write_manifest = prepare.journal.write_manifest
 
     def expire(directory: Path, manifest: prepare.Manifest) -> None:
@@ -336,7 +341,10 @@ async def test_expiry_at_publication(
     def expire_after_publish(staging: Path, destination: Path) -> None:
         nonlocal now
         publish(staging, destination)
-        now += timedelta(days=1)
+        if boundary == "lost_link_target":
+            notes.unlink()
+        else:
+            now += timedelta(days=1)
 
     if published:
         monkeypatch.setattr(prepare.storage, "publish_staged_transaction", expire_after_publish)
@@ -354,7 +362,10 @@ async def test_expiry_at_publication(
             await app.prepare_synthesis(
                 "What do agents use?", explicit_model="test:model", current_only=True
             )
-    assert now > NOW
+    if boundary == "lost_link_target":
+        assert not notes.exists()
+    else:
+        assert now > NOW
     if published:
         assert error.value.code == "review_stale"
         assert error.value.safe_message == "review is stale"
@@ -690,10 +701,12 @@ def _redirect_pending(
     if phase == "pending":
         redirect()
     elif phase in ("after_hash", "status_hash"):
-        digest = commit.disk.materialized_tree_digest
+        digest = commit.disk.materialized_tree_state
         hashes = 0
 
-        def redirect_after_hash(source: Path, transaction_dir: Path) -> str:
+        def redirect_after_hash(
+            source: Path, transaction_dir: Path
+        ) -> tuple[str, tuple[commit.disk.Link, ...]]:
             nonlocal hashes
             result = digest(source, transaction_dir)
             if source == root:
@@ -702,7 +715,7 @@ def _redirect_pending(
                     redirect()
             return result
 
-        monkeypatch.setattr(commit.disk, "materialized_tree_digest", redirect_after_hash)
+        monkeypatch.setattr(commit.disk, "materialized_tree_state", redirect_after_hash)
     else:
         carry = commit.other_programs.carry_over
 

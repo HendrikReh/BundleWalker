@@ -133,7 +133,7 @@ def resume_accepted_commit_locked(
         reviews.verify_prospective(workspace.wiki_dir, identity.prospective_digest)
         disk.sync_tree(backup)
         if swap.identify_tree(backup, transaction_dir, identity, review) is not Tree.BASE:
-            swap.restore_concurrent_backup(workspace, transaction_dir, backup)
+            swap.restore_concurrent_backup(workspace, transaction_dir, backup, identity)
             raise ConcurrentLiveEditError("live wiki changed during swap")
         swap.quarantine_backup_and_cleanup(
             workspace,
@@ -145,7 +145,7 @@ def resume_accepted_commit_locked(
     except ConcurrentLiveEditError as exc:
         raise TransactionError(str(exc)) from exc
     except (OSError, TransactionError) as exc:
-        if _swap_has_not_begun(workspace, prospective, backup):
+        if manifest.phase != "new-live" and _swap_has_not_begun(workspace, prospective, backup):
             # Nothing has moved, so there is nothing to put right. Recovery would resume
             # this accepted commit, which is the very thing that has just failed, and would
             # do so from inside every one of its own failures. The review stays accepted,

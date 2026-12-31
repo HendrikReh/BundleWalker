@@ -6,19 +6,19 @@
 from __future__ import annotations
 
 import stat
-from collections.abc import Callable, Iterable
+from collections.abc import Callable
 from dataclasses import dataclass
 from datetime import UTC, datetime
 from pathlib import Path
 
 from bundlewalker.changes import require_unchanged_reads
 from bundlewalker.domain import ChangeOperation, OkfDocument, ReviewKind, ReviewStatus
-from bundlewalker.errors import OkfError, TransactionError
+from bundlewalker.errors import OkfError, TransactionError, WorkspaceBusyError
 from bundlewalker.evidence import CurrentChecks, EvidenceView, ResolvedCitation
 from bundlewalker.files import path_is_dir, path_is_symlink
 from bundlewalker.okf.discovery import occupied_paths, path_key
 from bundlewalker.okf.repository import OkfRepository
-from bundlewalker.okf.snapshot import Revisions, consistent_tree
+from bundlewalker.okf.snapshot import consistent_tree
 from bundlewalker.originals import consistent_originals
 from bundlewalker.transactions import disk, journal, raw_files, storage
 from bundlewalker.transactions.journal import (
@@ -127,28 +127,52 @@ def pending_review_from_manifest(
 
 
 _LINK_NOTICE = "Materialize symlink "
+_TARGET_NOTICE = "Symlink target SHA-256 "
 
 
-def link_notice(paths: Iterable[str]) -> str:
-    """Canonical, single-line path records in the authenticated review preamble."""
-    return "".join(f"{_LINK_NOTICE}{'wiki/' + name!a}\n" for name in sorted(paths))
+def _link_paths(links: tuple[disk.Link, ...]) -> str:
+    return "".join(f"{_LINK_NOTICE}{'wiki/' + link.path!a}\n" for link in sorted(links))
 
 
-def _links_match(review: ReviewRecord, revisions: Revisions) -> bool:
-    return links_match(
-        review, (name for name, info in revisions.items() if info and stat.S_ISLNK(info[2]))
+def link_notice(links: tuple[disk.Link, ...]) -> str:
+    """Keep the original path records first and bind targets in the same order."""
+    return _link_paths(links) + "".join(
+        f"{_TARGET_NOTICE}{link.target_digest}\n" for link in sorted(links)
     )
 
 
-def links_match(review: ReviewRecord, paths: Iterable[str]) -> bool:
-    # Version 1 predates the notice. Materialized hashes alone cannot distinguish
-    # a new link from the regular file whose bytes it still presents.
+def links_match(review: ReviewRecord, links: tuple[disk.Link, ...]) -> bool:
+    # Version 1 predates notices. Early version 2 reviews recorded only paths.
     if review.schema_version == 1:
         return True
-    expected = link_notice(paths)
+    paths = _link_paths(links)
+    if not review.diff.startswith(paths):
+        return False
+    expected = link_notice(links) if review.diff.startswith(_TARGET_NOTICE, len(paths)) else paths
     return review.diff.startswith(expected) and not review.diff.startswith(
-        _LINK_NOTICE, len(expected)
+        (_LINK_NOTICE, _TARGET_NOTICE), len(expected)
     )
+
+
+def _matching_documents(
+    workspace: Workspace,
+    review: ReviewRecord,
+    prospective: Path,
+    drafts: tuple[DraftRecord, ...],
+    expected_base: str,
+) -> dict[str, OkfDocument] | None:
+    """Check the authenticated base and drafts inside the caller's consistent tree."""
+    try:
+        digest, links = disk.materialized_tree_state(workspace.wiki_dir, prospective.parent)
+    except WorkspaceBusyError:
+        raise
+    except TransactionError:
+        # A broken live link makes the proposal stale. Its records remain inspectable.
+        return None
+    if digest != expected_base or not links_match(review, links):
+        return None
+    documents = OkfRepository(workspace.wiki_dir).scan()
+    return documents if _drafts_match(workspace, drafts, documents) else None
 
 
 def eligible_roots(
@@ -167,20 +191,15 @@ def eligible_roots(
     try:
         # Recheck the cited originals after the potentially long closing tree walk.
         with consistent_originals(), consistent_tree(workspace.wiki_dir) as revisions:
-            if not _links_match(review, revisions):
-                return False
             if not roots:
-                return True
-            # The authenticated base binds every path, including the absence
-            # of files that would shadow legacy references. Guard the hash and scan
-            # together so an edit between them cannot redirect a pending citation.
-            if (
-                disk.materialized_tree_digest(workspace.wiki_dir, prospective.parent)
-                != expected_base
-            ):
-                return False
-            documents = OkfRepository(workspace.wiki_dir).scan()
-            if not _drafts_match(workspace, drafts, documents):
+                links = tuple(
+                    disk.link_state(workspace.wiki_dir, name)
+                    for name, info in revisions.items()
+                    if info and stat.S_ISLNK(info[2])
+                )
+                return links_match(review, links)
+            documents = _matching_documents(workspace, review, prospective, drafts, expected_base)
+            if documents is None:
                 return False
             require_unchanged_reads(read_revisions, documents.get)
             now = clock() if clock else datetime.now(UTC)
@@ -263,16 +282,11 @@ def _preconditions_match(
             workspace, review, clock, prospective, drafts, expected_base=expected_base
         )
     try:
-        with consistent_tree(workspace.wiki_dir) as revisions:
-            if not _links_match(review, revisions):
-                return False
-            if (
-                disk.materialized_tree_digest(workspace.wiki_dir, prospective.parent)
-                != expected_base
-            ):
-                return False
-            live_documents = OkfRepository(workspace.wiki_dir).scan()
-            return _drafts_match(workspace, drafts, live_documents)
+        with consistent_tree(workspace.wiki_dir):
+            return (
+                _matching_documents(workspace, review, prospective, drafts, expected_base)
+                is not None
+            )
     except OkfError:
         return False
 

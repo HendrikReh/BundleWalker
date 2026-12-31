@@ -44,11 +44,11 @@ REVIEWS = """
     swapping       -          -        new          *            move-new-in
     swapping       base|new   base     *            *            clean-up
     swapping       new        -        -            *            clean-up
-    new-live       -          base     *            *            put-base-back
+    new-live       -          base     -|new        *            put-base-back
     new-live       -          -        new          *            move-new-in
-    new-live       base|new   base     *            *            clean-up
-    new-live       base|new   -        *            *            clean-up
-    new-live       other      -        *            *            clean-up
+    new-live       base|new   base     -|new        *            clean-up
+    new-live       base|new   -        -|new        *            clean-up
+    new-live       other      -        -|new        *            clean-up
 """
 
 # The first journal format. "lost" stands for a manifest that cannot be read.
@@ -202,7 +202,7 @@ def test_a_failed_commit_and_a_later_recovery_settle_a_swap_the_same_way() -> No
         ("raw-persisted", Trees(Tree.MISSING, Tree.MISSING, Tree.NEW), "directory is missing"),
         ("swapping", Trees(Tree.NEW, Tree.MISSING, Tree.NEW), "has the review applied already"),
         ("swapping", Trees(Tree.MISSING, Tree.OTHER, Tree.NEW), "does not match reviewed base"),
-        ("new-live", Trees(Tree.MISSING, Tree.MISSING, Tree.OTHER), "no tree .* can replace it"),
+        ("new-live", Trees(Tree.MISSING, Tree.MISSING, Tree.OTHER), "displaced wiki"),
     ],
 )
 def test_a_refusal_says_what_does_not_fit(phase: Phase, trees: Trees, reason: str) -> None:

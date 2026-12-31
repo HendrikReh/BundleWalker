@@ -410,7 +410,89 @@ def test_recovery_preserves_same_byte_link_edit(
     assert ws.wiki_dir.exists() == (location != "backup")
 
 
-@pytest.mark.parametrize("record", ["current", "legacy_journal", "legacy_review"])
+@pytest.mark.parametrize("quarantined", [False, True])
+def test_rollback_keeps_edits_to_both_wikis(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, quarantined: bool
+) -> None:
+    ws, source, changes, context = _ingestion(tmp_path)
+    (ws.wiki_dir / "notes.txt").write_text("Notes")
+    _replace_alias(ws.wiki_dir, linked=False)
+    staged = prepare_transaction(ws, changes, context, source, NOW, kind=ReviewKind.INGESTION)
+    sync = disk.sync_tree
+
+    def edit_both(tree: Path) -> None:
+        sync(tree)
+        target = (
+            tree.name.startswith(".retired-backup-") if quarantined else tree == staged.backup_wiki
+        )
+        if target:
+            _replace_alias(tree, linked=True)
+            (ws.wiki_dir / "other.txt").write_text("Second edit")
+
+    with monkeypatch.context() as patch:
+        patch.setattr(disk, "sync_tree", edit_both)
+        with pytest.raises(TransactionError):
+            apply_pending_review(ws, staged.transaction_id)
+    with pytest.raises(TransactionError, match="displaced wiki"):
+        recover_transactions(ws)
+    assert (ws.wiki_dir / "alias.txt").is_symlink()
+    assert (staged.prospective_wiki / "other.txt").read_text() == "Second edit"
+
+
+@pytest.mark.parametrize("phase", ["pending", "swap", "recovery"])
+def test_same_byte_retarget_preserves_the_edit(
+    tmp_path: Path, phase: str, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    ws, source, changes, context = _ingestion(tmp_path)
+    for name in ("notes.txt", "twin.txt"):
+        (ws.wiki_dir / name).write_text("Notes")
+    _replace_alias(ws.wiki_dir, linked=True)
+    staged = prepare_transaction(ws, changes, context, source, NOW, kind=ReviewKind.INGESTION)
+    assert "notes.txt" not in staged.diff.partition("--- ")[0]
+    carry = commit.other_programs.carry_over
+
+    def retarget(root: Path) -> None:
+        alias = root / "alias.txt"
+        alias.unlink()
+        alias.symlink_to("twin.txt")
+
+    def change_after_acceptance(workspace: Workspace, prospective: Path) -> None:
+        carry(workspace, prospective)
+        if _manifest(staged)["phase"] == "swapping":
+            retarget(workspace.wiki_dir)
+
+    root = ws.wiki_dir
+    if phase == "recovery":
+        _persist_raw(staged, source)
+        _set_phase(staged, "swapping")
+        root = ws.wiki_dir.rename(staged.backup_wiki)
+        retarget(root)
+        with pytest.raises(TransactionError, match=r"backup.*identity"):
+            recover_transactions(ws)
+    elif phase == "swap":
+        monkeypatch.setattr(commit.other_programs, "carry_over", change_after_acceptance)
+        with pytest.raises(TransactionError, match="changed during swap"):
+            apply_pending_review(ws, staged.transaction_id)
+    else:
+        retarget(root)
+        with pytest.raises(ReviewStaleError):
+            apply_pending_review(ws, staged.transaction_id)
+        discard_pending_review(ws, staged.transaction_id)
+    assert (root / "alias.txt").readlink() == Path("twin.txt")
+
+
+def test_lost_link_target_leaves_the_review_inspectable(tmp_path: Path) -> None:
+    ws, source, changes, context = _ingestion(tmp_path)
+    (ws.wiki_dir / "notes.txt").write_text("Notes")
+    _replace_alias(ws.wiki_dir, linked=True)
+    staged = prepare_transaction(ws, changes, context, source, NOW, kind=ReviewKind.INGESTION)
+    (ws.wiki_dir / "notes.txt").unlink()
+    review = get_pending_review(ws)
+    assert review and review.status is ReviewStatus.STALE and review.diff == staged.diff
+    discard_pending_review(ws, review.review_id)
+
+
+@pytest.mark.parametrize("record", ["current", "legacy_journal", "legacy_review", "paths_only"])
 def test_recovery_restores_unchanged_linked_base(tmp_path: Path, record: str) -> None:
     ws, source, changes, context = _ingestion(tmp_path)
     (ws.wiki_dir / "notes.txt").write_text("Notes")
@@ -420,12 +502,17 @@ def test_recovery_restores_unchanged_linked_base(tmp_path: Path, record: str) ->
     _set_phase(staged, "swapping")
     if record == "legacy_journal":
         _set_legacy_schema(staged)
-    elif record == "legacy_review":
+    elif record in {"legacy_review", "paths_only"}:
         review_path = staged.transaction_dir / "review.json"
         review = json.loads(review_path.read_bytes())
-        review["schema_version"] = 1
-        review.pop("current_roots")
-        review["diff"] = review["diff"].removeprefix("Materialize symlink 'wiki/alias.txt'\n")
+        paths, target, diff = review["diff"].split("\n", 2)
+        assert target.startswith("Symlink target SHA-256 ")
+        if record == "legacy_review":
+            review["schema_version"] = 1
+            review.pop("current_roots")
+            review["diff"] = diff
+        else:
+            review["diff"] = paths + "\n" + diff
         review_path.write_text(json.dumps(review))
         identity_path = staged.transaction_dir / "identity.json"
         identity = json.loads(identity_path.read_bytes())
@@ -2294,7 +2381,7 @@ def test_backup_change_immediately_after_final_digest_is_preserved_and_aborts(
     original_digest = disk.materialized_tree_state
     injected = False
 
-    def digest_then_change(path: Path, transaction_dir: Path) -> tuple[str, tuple[str, ...]]:
+    def digest_then_change(path: Path, transaction_dir: Path) -> tuple[str, tuple[disk.Link, ...]]:
         nonlocal injected
         digest = original_digest(path, transaction_dir)
         if path == prepared.backup_wiki and prepared.workspace.wiki_dir.is_dir():

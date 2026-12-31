@@ -2026,6 +2026,17 @@ what had happened by then:
 | `the raw source could not be stored, and the review is still pending` | The wiki is as it was before. Apply the same review again. |
 | `live wiki changed during swap` | Somebody edited the wiki at that moment. It is as they left it, and the review is gone. Prepare the change again. |
 
+A new review lists symbolic links that Apply will replace with regular files.
+The target fingerprints follow in the same order. Older reviews can check
+only the link information they recorded. A broken link can make a review
+stale. You can still inspect the diff and discard it.
+
+If both copies were edited during a swap, you may see
+`the displaced wiki changed during rollback`. Recovery stops and keeps both
+copies. Stop other writers and preserve the entire workspace, including
+`.bundlewalker/`, before comparing the live wiki with the displaced copy in
+the transaction directory. Keep both until you have reconciled the edits.
+
 Where the line names a reason, such as `No space left on device`, remove that cause first. After any
 other detail, `review show` tells whether the review is still pending, and `wiki/log.md` has an
 entry for every change that was applied.

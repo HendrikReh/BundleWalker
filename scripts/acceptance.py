@@ -76,6 +76,9 @@ CASES = {
         "interfaces/test_mcp_tools.py::test_cancellation_immediately_after_persistence_leaves_review_discoverable",
     ],
     "A07": [
+        "test_transactions.py::test_same_byte_retarget_preserves_the_edit",
+        "test_transactions.py::test_lost_link_target_leaves_the_review_inspectable",
+        "test_transactions.py::test_rollback_keeps_edits_to_both_wikis",
         "test_transactions.py::test_swap_preserves_same_byte_link_edit",
         "test_transactions.py::test_recovery_preserves_same_byte_link_edit",
         "test_transactions.py::test_recovery_restores_unchanged_linked_base",

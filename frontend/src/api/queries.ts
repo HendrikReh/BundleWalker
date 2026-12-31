@@ -186,9 +186,24 @@ export function usePrepareIngestion() {
   });
 }
 
+// A Current request can fail after it has already published the review.
+// Refresh both records even if the submitting page has since unmounted.
+function usePreparationError() {
+  const client = useQueryClient();
+  return async (error: Error) => {
+    if (error instanceof ApiError && error.code === "review_stale") {
+      await Promise.allSettled([
+        client.fetchQuery({ ...workspaceQuery, staleTime: 0 }),
+        client.fetchQuery({ ...reviewQuery, staleTime: 0 }),
+      ]);
+    }
+  };
+}
+
 export function usePrepareSynthesis() {
   return useMutation({
     mutationKey: queryKeys.synthesis,
+    onError: usePreparationError(),
     mutationFn: (options: {
       readonly question: string;
       readonly current_only?: boolean;
@@ -200,6 +215,7 @@ export function usePrepareSynthesis() {
 export function usePrepareRefresh(conceptId: string) {
   return useMutation({
     mutationKey: queryKeys.refresh(conceptId),
+    onError: usePreparationError(),
     mutationFn: (options: {
       readonly instruction: string;
       readonly current_only?: boolean;

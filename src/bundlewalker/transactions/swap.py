@@ -81,6 +81,7 @@ def restore_concurrent_backup(
     workspace: Workspace,
     transaction_dir: Path,
     backup: Path,
+    identity: Identity,
 ) -> None:
     """Undo the swap: the new wiki goes back to its staging place, the old one to its own.
 
@@ -96,6 +97,10 @@ def restore_concurrent_backup(
         ),
     )
     disk.sync_tree(workspace.wiki_dir)
+    # The replacement was briefly live. Another editor may have changed it too.
+    reviews.verify_prospective(
+        transaction_dir / journal.PROSPECTIVE_NAME, identity.prospective_digest
+    )
     storage.cleanup_transaction(workspace, transaction_dir)
 
 
@@ -110,7 +115,7 @@ def quarantine_backup_and_cleanup(
     live_wiki.rename_workspace_entry(workspace, backup, quarantine)
     disk.sync_tree(quarantine)
     if identify_tree(quarantine, transaction_dir, identity, review) is not Tree.BASE:
-        restore_concurrent_backup(workspace, transaction_dir, quarantine)
+        restore_concurrent_backup(workspace, transaction_dir, quarantine, identity)
         raise ConcurrentLiveEditError("live wiki changed during swap")
     storage.cleanup_transaction(workspace, transaction_dir)
 

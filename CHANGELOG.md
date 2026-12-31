@@ -49,8 +49,9 @@ before a later release makes the offline reader the default. Workspace format
 
 ### Fixed
 
-- Apply and recovery check for symbolic links added or removed after acceptance
-  of a new review, even when the file contents are identical.
+- Apply and recovery check for symbolic links added, removed or redirected
+  after acceptance of a new review, even when the file contents are identical.
+  A missing link target leaves the stale review available for inspection and discard.
 - Current save and refresh withhold the answer if the newly created review
   has already gone stale. The review remains available to inspect and discard.
 - `ask --show-evidence` reports the revisions and evidence checked with the answer.

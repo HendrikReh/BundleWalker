@@ -196,7 +196,7 @@ def _stage_validation_workspace(
     workspace: Workspace,
     validation_workspace: Workspace,
     raw_source: RawSource | None,
-) -> tuple[str, ...]:
+) -> tuple[disk.Link, ...]:
     validation_workspace.root.mkdir(parents=True)
     links = disk.copy_tree_materialized(workspace.wiki_dir, validation_workspace.wiki_dir)
     if path_is_dir(workspace.raw_dir) and not path_is_symlink(workspace.raw_dir):

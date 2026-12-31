@@ -113,6 +113,9 @@ def plan_recovery(phase: Phase, trees: Trees, raw: RawDestination) -> Step | Ref
 def plan_swap(phase: Phase, trees: Trees) -> Step | Refusal:
     """Decide how to settle a swap that may have moved the old wiki, the new one, or both."""
     match phase, trees.live, trees.backup, trees.prospective:
+        case "new-live", _, _, Tree.BASE | Tree.OTHER:
+            # An interrupted rollback can put a second editor's work back in staging.
+            return Refusal("the displaced wiki changed during rollback")
         case "swapping", Tree.BASE, Tree.MISSING, Tree.NEW:
             return Step.RESUME
         case "swapping", Tree.NEW, Tree.MISSING, Tree.MISSING:
